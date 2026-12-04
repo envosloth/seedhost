@@ -108,6 +108,7 @@ export class SeedHostApplication {
   private legacyOnboardingScope: { id: string; ledgerKey: string } | null = null;
   private process?: ServerProcess;
   private controlledProcess?: ServerProcess;
+  private failedStop?: { serverId: string; attemptId: string; process: ServerProcess };
   private unexpectedExit?: OwnershipLedger;
   private listener?: { host: string; port: number; close: () => Promise<void> };
   private schedules: ServerSchedule[] = [];
@@ -205,6 +206,7 @@ export class SeedHostApplication {
       }
       server = { ...active, profile: { ...active.profile, args: [...active.profile.args] },
         state: this.process?.state ?? 'offline', ownership, ownershipError, ownerName: this.nameOf(ownership.owner), mods, modsError, modInstallError, modTarget: target,
+        processAlive: this.process?.pid !== undefined, stopRecovery: this.stopRecovery(active.id),
         playerPort: await readServerPort(serverDir) };
     }
     const relay = this.relayReadback();
@@ -1225,6 +1227,30 @@ export class SeedHostApplication {
     await this.operation('stopServer', () => this.stopServerInsideOperation());
   }
 
+  private stopRecovery(serverId: string): { attemptId: string } | null {
+    const attempt = this.failedStop;
+    return attempt && attempt.serverId === serverId && attempt.process === this.process && attempt.process.pid !== undefined
+      ? { attemptId: attempt.attemptId } : null;
+  }
+
+  async forceStopServer(serverId: string, attemptId: string): Promise<void> {
+    await this.operation('forceStopServer', async () => {
+      const server = this.activeServer(), process = this.process;
+      if (!process || server?.id !== serverId || this.stopRecovery(serverId)?.attemptId !== attemptId) {
+        throw new Error('This shutdown recovery action is stale; refresh the current server status.');
+      }
+      await this.ledger().markUncertain();
+      this.controlledProcess = process;
+      try {
+        await process.forceStop();
+        if (process.pid !== undefined) throw new Error('The owned Java process is still running.');
+        this.failedStop = undefined;
+        this.groupHostSession?.close(); this.groupHostSession = undefined;
+        this.log('Java process force-stopped. Save unverified; existing world files and last verified backup were retained. No group ownership was released.');
+      } finally { this.controlledProcess = undefined; }
+    });
+  }
+
   private async stopServerInsideOperation(): Promise<void> {
       this.playerSamples.clear();
       const server = this.activeServer();
@@ -1238,10 +1264,16 @@ export class SeedHostApplication {
         await this.retainCompletedBackup(server);
         return;
       }
+      if (this.stopRecovery(server.id)) throw new Error('Graceful shutdown did not finish. Wait for Java to exit or use the explicit Force stop action.');
       await this.closeGameGateway();
-      this.controlledProcess = this.process;
+      const process = this.process;
+      this.controlledProcess = process;
       try {
-        await this.process.stop();
+        try { await process.stop(); }
+        catch (error) {
+          if (process.pid !== undefined) this.failedStop = { serverId: server.id, attemptId: randomUUID(), process };
+          throw error;
+        }
         this.groupHostSession?.close(); this.groupHostSession = undefined;
         // createSnapshot returns only after objects, the manifest and their directories are flushed,
         // so the ledger never points at a revision that a power cut could lose.

@@ -40,14 +40,20 @@ function show(){if(window&&!window.isDestroyed()){if(window.isMinimized())window
 // Borderless = the frameless window; fullscreen = the window owning the whole display, taskbar hidden.
 function windowState(){return {fullScreen:window.isFullScreen(),maximized:window.isMaximized()};}
 async function confirm(message:string,detail:string,action='Continue'):Promise<boolean>{return (await dialog.showMessageBox(window,{type:'question',message,detail,buttons:['Cancel',action],defaultId:0,cancelId:0,noLink:true})).response===1;}
+async function confirmForceStop(serverId:string,attemptId:string):Promise<boolean>{
+  if(!await confirm('Force stop the stuck Minecraft server?',
+    'Java did not finish shutting down. Recent changes may be lost. SeedHost will retain the current files and last verified backup, but will not publish this as a clean save. Choose Cancel to keep waiting.', 'Force stop'))return false;
+  await backend.forceStopServer(serverId,attemptId);
+  publicAddress?.invalidateVerification(serverId);
+  return true;
+}
 async function quit(){
   if(quitting)return;quitting=true;
   try{
     const state=await backend.getState();
     if(state.busy){show();appNotice='An operation is still in progress. Wait until it completes before quitting.';return;}
-    if(state.server?.state==='running'||state.server?.state==='starting'){
-      show();
-    }
+    if(state.server?.processAlive)show();
+    if(state.server?.stopRecovery&&!await confirmForceStop(state.server.id,state.server.stopRecovery.attemptId))return;
     incomingHandoff.close();await backend.close();await publicAddress?.close();await helpers?.closeAll();quitAllowed=true;app.quit();
   }catch(e){show();appNotice='Could not quit safely: '+String(e).slice(0,300);}
   finally{quitting=false;}
@@ -419,6 +425,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
           publishHolderEndpoint(null);
           return result;
         }
+        case 'forceStopServer':return await confirmForceStop(p.serverId,p.attemptId)?true:null;
         case 'createSnapshot':return backend.createSnapshot();
         case 'sendCommand':return backend.sendCommand(p.command);
         case 'saveSettings':return backend.saveSettings(p as any);

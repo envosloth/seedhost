@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- A Minecraft server whose Java process does not exit after `stop` no longer leaves the app with Stop permanently
+  disabled and no way forward. A failed graceful Stop now records that specific attempt, keeps the world and last
+  verified backup untouched, marks ownership `uncertain` and offers an explicit, confirmed **Force stop** for that same
+  world and attempt only. Force stop releases no group custody and never creates a snapshot from an unverified save.
+- A shutdown that logs `Exception stopping the server` but still exits with status zero is no longer published as a
+  clean save. Every mod that fails during world unload (for example SeedRenderer with Distant Horizons) could exit zero
+  with the JVM's world-unload threads gone, so the previous check trusted the exit code alone.
+
 ## 0.6.9-alpha
 
 Unsigned portable Windows alpha. Update the group relay and every participating hosting PC together before using

@@ -60,7 +60,7 @@
   }
   const TIMEOUT_MIN = 5, TIMEOUT_MAX = 3600;
   const isBusy = () => Boolean(pendingMethod || state?.busy);
-  const isStopped = () => !state?.server || ['offline', 'failed'].includes(state.server.state);
+  const isStopped = () => !state?.server || (!state.server.processAlive && ['offline', 'failed'].includes(state.server.state));
   const isHosting = () => state?.server?.ownership?.state === 'hosting';
   const ownsServer = () => {
     const ownership = state?.server?.ownership;
@@ -76,7 +76,7 @@
   const errorMessage = (error) => (typeof error?.message === 'string' ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '');
   const ACTION_FAILURES = {
     createServer: 'Couldn’t create the server', importServer: 'Couldn’t import the server', startServer: 'Couldn’t start the server',
-    stopServer: 'Couldn’t stop the server', createSnapshot: 'Couldn’t save a backup', restoreSnapshot: 'Couldn’t restore the backup',
+    forceStopServer: 'Couldn’t confirm the server stopped', stopServer: 'Couldn’t stop the server', createSnapshot: 'Couldn’t save a backup', restoreSnapshot: 'Couldn’t restore the backup',
     saveProfile: 'Couldn’t save the launch settings', configureSimpleProfile: 'Couldn’t save Java and memory', pickJava: 'Couldn’t use that Java',
     saveSettings: 'Couldn’t save your settings', saveRelay: 'Couldn’t save the relay', addPeer: 'Couldn’t save the trusted peer',
     sendSnapshot: 'Couldn’t send the snapshot', handoff: 'Couldn’t hand off hosting', sendCommand: 'Couldn’t send the command',
@@ -1081,14 +1081,19 @@
     $('ownership-state').textContent = !server ? '—' : !ownership ? 'Unknown · hosting blocked' :
       typeof ownership === 'object' ? `${ownership.state || 'Unknown'} · ${ownership.owner === state.deviceId ? 'this device' : 'another / unknown device'}` : String(ownership);
     const processLabels = { offline: 'Stopped', failed: 'Failed', running: 'Hosting', starting: 'Starting', stopping: 'Stopping' };
-    $('server-status').textContent = server ? processLabels[server.state] || `Unknown state: ${server.state}` : 'Not configured';
+    const stopRecovery = server?.stopRecovery;
+    const finishingStop = typeof state?.busy === 'string' && state.busy.startsWith('stopServer');
+    $('server-status').textContent = server ? stopRecovery ? 'Shutdown incomplete' : finishingStop ? 'Finishing Stop…' : processLabels[server.state] || `Unknown state: ${server.state}` : 'Not configured';
     $('server-status').className = 'badge';
     $('server-status').classList.toggle('is-running', server?.state === 'running');
     $('server-status').classList.toggle('is-working', ['starting', 'stopping'].includes(server?.state));
     $('server-status').classList.toggle('is-failed', server?.state === 'failed');
     $('import-server').disabled = blocked || active;
     $('start-server').disabled = blocked || !server || Boolean(server.modInstallError) || active || profileDirty || (!server.group && (!ownsServer() || !server.profile?.executable || !Array.isArray(server.profile?.args)));
-    $('stop-server').disabled = blocked || !server || (!['running', 'starting'].includes(server.state) && !(server.group && isStopped() && ownership?.owner === state?.deviceId && ['owned', 'offered'].includes(ownership?.state)));
+    $('stop-server').disabled = blocked || !server || Boolean(stopRecovery) || (!(server.processAlive ?? ['running', 'starting'].includes(server.state)) && !(server.group && isStopped() && ownership?.owner === state?.deviceId && ['owned', 'offered'].includes(ownership?.state)));
+    $('force-stop-server').hidden = !stopRecovery;
+    $('force-stop-server').disabled = blocked || !stopRecovery;
+    $('stop-recovery-reminder').hidden = !stopRecovery;
     $('create-snapshot').disabled = !canSnapshot();
     const cleanable = Boolean(server) && isStopped() && ['owned', 'offered', 'transferred'].includes(ownership?.state);
     $('clean-up').disabled = blocked || !cleanable;
@@ -1660,6 +1665,11 @@
     void refreshGroupRecovery();
   });
   // Same-PC publication retry and Park stay inline; nothing is executed without this click.
+  $('force-stop-server').addEventListener('click', async () => {
+    const server = state?.server;
+    if ($('force-stop-server').disabled || !server?.stopRecovery) return;
+    await runAction('forceStopServer', { serverId: server.id, attemptId: server.stopRecovery.attemptId });
+  });
   $('recovery-stop').addEventListener('click', async () => { if ($('recovery-stop').disabled) return; await runAction('stopServer'); void refreshGroupRecovery(); });
   $('recovery-park').addEventListener('click', async () => { if ($('recovery-park').disabled) return; await runAction('parkAtRelay'); void refreshGroupRecovery(); });
   async function checkRelay(foreground = true) {

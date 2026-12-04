@@ -192,11 +192,13 @@
               <div id="server-toolbar" class="server-toolbar" aria-label="Server actions">
                 <button id="start-server" type="button" class="button button-primary" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>Start server</button>
                 <button id="stop-server" type="button" class="button button-stop" disabled><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>Stop server</button>
+                <button id="force-stop-server" type="button" class="button button-stop" hidden disabled>Force stop…</button>
                 <button id="create-snapshot" type="button" class="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-backup"/></svg>Save backup</button>
                 <button id="recover-ownership" type="button" class="button" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Confirm stopped &amp; recover</button>
                 <button id="clean-up" type="button" class="button button-quiet" disabled title="Delete old server copies and backups that are no longer needed"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Free up space</button>
               </div>
               <p id="server-start-trust" class="field-help">Clicking Start executes your configured Java command, server software and mods on this PC. Only use files and launch settings you trust.</p>
+              <p id="stop-recovery-reminder" class="field-help" role="status" hidden>Java did not finish shutting down. Wait for it to exit, or use Force stop. Recent changes may be lost; the last verified backup stays unchanged.</p>
               <p id="server-recovery-reminder" class="field-help" hidden>Before recovering, check that all previous Java / server processes are stopped. Recovery restores local ownership; it does not stop orphaned processes.</p>
               <p id="group-recovery-status" class="field-help" role="status" hidden></p>
               <div id="group-recovery-actions" class="server-toolbar" hidden>

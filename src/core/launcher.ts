@@ -16,8 +16,19 @@ export interface ServerProcessProfile {
 interface LaunchContext {
   child?: ChildProcessWithoutNullStreams;
   closed: Promise<void>;
+  stopSent?: boolean;
+  shutdownError?: string;
   forceRequested: boolean;
   consoleError?: Error;
+}
+
+async function waitForClose(closed: Promise<void>, timeoutMs: number, timeoutMessage: () => string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([closed, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(timeoutMessage())), timeoutMs);
+    })]);
+  } finally { clearTimeout(timer); }
 }
 
 export class ServerProcess extends EventEmitter {
@@ -77,29 +88,25 @@ export class ServerProcess extends EventEmitter {
     const child = launch?.child;
     if (!launch || !child) return;
     this.setState('stopping', launch);
-    child.stdin.write('stop\n');
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        launch.closed,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(
-            'Graceful stop timed out; child is still owned. Explicit force-stop via forceStop() risks data loss.',
-          )), this.profile.stopTimeoutMs ?? 30_000);
-        }),
-      ]);
-      if (launch.consoleError) {
-        this.setState('failed', launch);
-        throw new Error(`Server console write failed during graceful stop: ${launch.consoleError.message}; save completion is unconfirmed.`, {
-          cause: launch.consoleError,
-        });
-      }
-      if (child.exitCode !== 0 || child.signalCode !== null) {
-        this.setState('failed', launch);
-        throw new Error(`Server exited abnormally during graceful stop (code ${child.exitCode}, signal ${child.signalCode}); save completion is unconfirmed.`);
-      }
-    } finally {
-      clearTimeout(timer);
+    if (!launch.stopSent && !launch.forceRequested) {
+      launch.stopSent = true;
+      child.stdin.write('stop\n');
+    }
+    await waitForClose(launch.closed, this.profile.stopTimeoutMs ?? 30_000, () =>
+      `${launch.shutdownError ? 'Minecraft reported an error during shutdown. ' : ''}Graceful stop timed out; child is still owned. Explicit force-stop risks data loss.`);
+    if (launch.consoleError) {
+      this.setState('failed', launch);
+      throw new Error(`Server console write failed during graceful stop: ${launch.consoleError.message}; save completion is unconfirmed.`, {
+        cause: launch.consoleError,
+      });
+    }
+    if (child.exitCode !== 0 || child.signalCode !== null) {
+      this.setState('failed', launch);
+      throw new Error(`Server exited abnormally during graceful stop (code ${child.exitCode}, signal ${child.signalCode}); save completion is unconfirmed.`);
+    }
+    if (launch.forceRequested || launch.shutdownError) {
+      this.setState('failed', launch);
+      throw new Error(`${launch.shutdownError ?? 'Server was force-stopped'}; save completion is unconfirmed.`);
     }
   }
 
@@ -107,10 +114,15 @@ export class ServerProcess extends EventEmitter {
     const launch = this.launch;
     const child = launch?.child;
     if (!launch || !child) return;
-    launch.forceRequested = true;
-    this.setState('stopping', launch);
-    child.kill('SIGKILL');
-    await launch.closed;
+    if (!launch.forceRequested) {
+      launch.forceRequested = true;
+      this.setState('stopping', launch);
+      if (child.exitCode === null && child.signalCode === null && !child.kill('SIGKILL')) {
+        launch.forceRequested = false;
+        throw new Error('Could not terminate the owned Java process; save completion is unconfirmed.');
+      }
+    }
+    await waitForClose(launch.closed, 10_000, () => 'Force-stop did not confirm the process and its output closed; save completion is unconfirmed.');
   }
 
   async start(): Promise<void> {
@@ -149,6 +161,14 @@ export class ServerProcess extends EventEmitter {
         startupLines.push(bounded);
         if (startupLines.length > 16) startupLines.shift();
         if (/FAILED TO BIND TO PORT|Address already in use|EADDRINUSE/i.test(line)) bindReason = bounded;
+      };
+      const captureLine = (line: string): void => {
+        captureStartupLine(line);
+        // Minecraft may log a failed shutdown but still exit with status zero.
+        if (launch.stopSent && /(?:^|:\s*)Exception stopping the server[.!]?\s*$/.test(line)) {
+          launch.shutdownError = 'Minecraft reported “Exception stopping the server”';
+        }
+        this.emit('line', line);
       };
       let readinessTimer: ReturnType<typeof setTimeout> | undefined;
       const failStartup = (error: Error, terminate: boolean): void => {
@@ -205,8 +225,7 @@ export class ServerProcess extends EventEmitter {
       const stderr = createInterface({ input: child.stderr, crlfDelay: Infinity });
       stdout.on('line', (line: string) => {
         if (this.launch !== launch) return;
-        captureStartupLine(line);
-        this.emit('line', line);
+        captureLine(line);
         if (this.launch === launch && !ready && !startupError && this.currentState === 'starting' && line.includes(this.profile.readyPattern ?? 'Done (')) {
           ready = true;
           clearTimeout(readinessTimer);
@@ -215,7 +234,7 @@ export class ServerProcess extends EventEmitter {
         }
       });
       stderr.on('line', (line: string) => {
-        if (this.launch === launch) { captureStartupLine(line); this.emit('line', line); }
+        if (this.launch === launch) captureLine(line);
       });
     });
   }

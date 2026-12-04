@@ -201,6 +201,10 @@ test('stop timeout warns about explicit force-stop and leaves the owned child al
   assert.equal(server.pid, pid, 'stop timeout must never silently kill the child');
   assert.equal(server.state, 'stopping');
   assert.ok(lines.includes('console:stop'));
+  await assert.rejects(server.stop(), /timed out/i);
+  assert.equal(lines.filter(line => line === 'console:stop').length, 1, 'waiting again must not queue another stop');
+  await assert.rejects(server.start(), /active|already/i);
+  assert.equal(lines.filter(line => line === 'console:stop').length, 1, 'waiting again must not queue another stop');
   await assert.rejects(server.start(), /active|already/i);
   await server.forceStop();
   assert.equal(server.pid, undefined);

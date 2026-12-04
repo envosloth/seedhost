@@ -15,6 +15,8 @@ const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on('line', (command) => {
   console.log(`console:${command}`);
   if (args.includes('--exit-on-command')) process.exit(7);
+  if (command === 'stop' && args.includes('--shutdown-error')) console.error('[Server thread/ERROR]: Exception stopping the server');
+  if (command === 'stop' && args.includes('--shutdown-error')) console.error('[Server thread/ERROR]: Exception stopping the server');
   if (command === 'stop' && !args.includes('--ignore-stop')) {
     console.log('fixture stopping');
     input.close();
