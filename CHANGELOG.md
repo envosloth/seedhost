@@ -2,6 +2,87 @@
 
 ## Unreleased
 
+## 0.7.0-alpha
+
+Unsigned portable Windows alpha. A large quality-of-life release: more server types, modpacks, crash recovery, player
+admin, safer backups and guided upgrades. Update every hosting PC in a group together before using Multi-host Start.
+
+- **Six server types.** Create Vanilla, Fabric, Paper, Purpur, NeoForge or Forge servers. Paper and Purpur install
+  Modrinth *plugins* into `plugins/`; the others install mods. Server jars and installers are checksum-verified
+  (Paper Fill v3 SHA-256, Purpur MD5, NeoForge SHA-256, Forge SHA-1).
+- **Modpacks.** Search and install Modrinth modpacks from the Setup guide, or import a local `.mrpack` (the file path
+  never leaves the main process). A Fabric/NeoForge/Forge server's mods can be exported as a `.mrpack` that friends open
+  in Modrinth App or Prism Launcher.
+- **Start with Windows**, **start minimized to the tray**, and **auto-start one chosen server** when the app opens
+  (solo worlds only; group worlds are never started unattended).
+- **Crash recovery.** Crashes are explained in plain English from `crash-reports/` or the console (out of memory,
+  wrong Java, mod problem, port in use, world damage, frozen server) with a suggestion and a crash-report viewer.
+  **Auto-restart is on by default**: up to 3 tries in 10 minutes with 5/15/30 s backoff, then it pauses. It never
+  restarts after a port conflict, wrong Java version or world damage, never for group worlds, and a restore or upgrade
+  cancels a pending restart. A graceful Stop is never treated as a crash.
+- **Schedules** gain *Restart* with in-game countdown warnings and daily clock times (for example 04:00 every day).
+- **Players.** Ban/unban, per-player game mode, whitelist on/off, and the whitelist, operator and ban lists. Granting
+  or removing OP uses its own privileged channel and an explicit in-app confirmation; routine player actions can never
+  grant OP.
+- **Backups are capped at 3 per server** (keep 1, 2 or 3; default 1). Pin up to 2 backups to keep them; pins count
+  toward the cap and stay listed and restorable after cleanup. Optional off-PC mirror: each new backup is also copied as
+  a ZIP to a USB drive or cloud-synced folder.
+- **Live tick health.** Overview shows TPS/MSPT parsed from Vanilla `/tick query`, Paper/Purpur `/tps` and `/mspt`,
+  Spark/Carpet output and "Can't keep up" warnings.
+- **Guided upgrades.** Change Minecraft version or server type from Settings: SeedHost takes and pins a safety backup,
+  checks every Modrinth mod/plugin for a compatible build, and keeps `eula.txt`, `server.properties` and memory.
+- **Faster and steadier on Windows.** One warm helper process answers system checks instead of a new PowerShell per
+  call, Java 25's AOT cache is used for faster boots when available, and oversized `latest.log` files are trimmed
+  before launch. Fixed a race where overlapping Stop requests could fail on Windows.
+- Fixed while testing: the backup "keep" setting could not be saved (wrong field name), pinned backups could vanish
+  from the list, and pinning used to keep every older backup forever.
+
+- Automatic public Minecraft addresses when creating a server: sign in to playit.gg once inside Seed Hosting (in a
+  sandboxed in-app window that closes itself on approval — no browser tab or separate playit app needed), and every
+  new world created on this PC gets its own public playit address automatically, with Minecraft's `online-mode` kept
+  on. The Setup guide adds a **Public address** step right after creating a world, with one-click Copy. Regional
+  `*.gl.joinmc.link` addresses are now accepted alongside `*.tun.ply.gg` and `*.joinmc.link`.
+- Installed mods are now a library of cards: Modrinth icon, name, summary, version and download count, with a
+  "View on Modrinth" link and Remove. Jars added by hand are identified by their SHA-512 hash. When a newer
+  compatible version exists, an **Update** button swaps it in (verified download; the old jar is put back if
+  anything fails). Works offline with local facts only.
+- Start and Stop are one button that morphs through Starting… / Stopping… with a spinner; while Minecraft
+  boots it offers "Cancel start" on hover. Respects reduced-motion.
+- The notifications bell is centred in its button.
+- Redesigned desktop layout with two navigation levels. The sidebar holds Home, Friends and Settings plus a live list of
+  every server: one click opens a world, and status dots show what is running. Each server gets a header with its name,
+  status and Start/Stop, and its sections become tabs: Overview, Console, Players, Mods, Backups, Multi-host, Tunnels,
+  Scheduler, Settings and Files. Home leads with a "now running" strip. Overview opens with players, join address, port
+  and mod count. Friends uses two columns (people / things waiting for you) with avatars. Multi-host shows only "Create
+  group" until a group exists. The sidebar footer is a compact profile chip, notifications bell and quit button. Copy is
+  shortened throughout.
+- Friends: if two people send each other requests, sending back now accepts the pending one immediately and atomically.
+- Multi-host: invitations prefer this PC's Tailscale address and carry the LAN address as a second route (version-2
+  invitation codes). Accepting tries both, authenticated by the same relay pin, and saves the route that worked.
+  **Group settings** (formerly "Configure hosting connection") offers labeled one-click Tailscale and same-network
+  addresses.
+- Multi-host: new groups are owner-invite-only. Owners can switch on **Members can invite people** in Group settings;
+  switching it off revokes members' open invitations. Existing groups keep their saved setting.
+- Account polling backs off (up to 5 minutes) while the directory is unreachable and stops re-reading friend lists
+  offline. It resumes immediately on window focus or when the network returns.
+- The bundled account directory is now `omarchy-1.tail715de3.ts.net:10000`, reachable from the internet through
+  Tailscale Funnel. The old pre-reflash host was unreachable, so Friends could not connect. The directory accepts a
+  PROXY v1 header only from configured local forwarders (`--proxy-protocol-from`), so per-IP rate limits apply to the
+  real client and not to the tunnel.
+- Friends & Multi-host audit fixes:
+  - Hosting invitations are friends-only. The account directory now refuses `lookup` and `send` to anyone who is not an
+    accepted friend, so a stranger can no longer learn a user's device fingerprints or deliver a relay address that the
+    recipient might accept. Removing a friend also revokes any pending hosting invitation or friend request between the two.
+  - A directory whose clock runs ahead of this PC (a few seconds is enough) no longer makes the whole friends list
+    unreadable ("Invalid friendship list") or fails the readback of a just-accepted friend.
+  - Sign out works when the account directory cannot be reached; the saved session is removed from this PC and the app says
+    the directory could not be told.
+  - Windows virtual adapters (WSL/Hyper-V `vEthernet`, VirtualBox, VMware, loopback pseudo-interfaces) are never advertised as
+    a LAN route for hosting-group invitations or the always-on address.
+  - Deleting a world that is bound to a hosting group keeps the group as a pending group instead of orphaning it, so it can
+    still be started, left or disbanded from Multi-host. It is never auto-attached to another world.
+  - Sending a friend request to someone who already sent you one now says so instead of "already waiting".
+
 - A Minecraft server whose Java process does not exit after `stop` no longer leaves the app with Stop permanently
   disabled and no way forward. A failed graceful Stop now records that specific attempt, keeps the world and last
   verified backup untouched, marks ownership `uncertain` and offers an explicit, confirmed **Force stop** for that same
