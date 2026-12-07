@@ -71,7 +71,7 @@ test('launch approval reserves backend lock and runs only the captured immutable
     await assert.rejects(app.close(),/operation|progress/i);
     decision.resolve(true);await pending;
     const state=await app.getState();assert.equal(state.busy,null);assert.equal(state.server!.state,'running');
-    const launch=JSON.parse(state.logs.find(line=>line.startsWith('fixture '))!.slice('fixture '.length));
+    const launch=JSON.parse(state.logs.find(line=>line.startsWith('fixture {'))!.slice('fixture '.length));
     assert.deepEqual(launch.args,approvedProfile.args.slice(1));assert.equal(launch.cwd,original.serverDir);
     await app.stopServer();assert.equal((await app.getState()).server!.ownership.state,'owned');
   }finally{decision.resolve(false);await pending?.catch(()=>{});await app.close();await rm(root,{recursive:true,force:true});}

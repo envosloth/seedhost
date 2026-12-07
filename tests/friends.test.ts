@@ -21,7 +21,7 @@ async function root(t: TestContext, prefix: string): Promise<string> {
 }
 async function relayIn(t: TestContext, dir: string, options = {}) {
   const relay = new RelayNode(path.join(dir, 'relay'), await createIdentity(), { ...quiet, name: "Angel's relay", ...options });
-  await relay.open();
+  await relay.open(); await relay.setMemberInvites(true); // member-issued invitations are opt-in for new groups; these fixtures exercise them
   await relay.listen();
   t.after(() => relay.close());
   return relay;

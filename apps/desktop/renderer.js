@@ -12,7 +12,6 @@
   let settingsDirty = false;
   let serverKey = null;
   let renderedPeers = null;
-  let lastLogs = null;
 
   let errorKind = null;
   let relayDirty = false;
@@ -30,12 +29,19 @@
     sendCommand: 'Sending command…', saveSettings: 'Saving preferences…', startPeerListener: 'Starting peer listener…',
     addPeer: 'Saving trusted peer…', sendSnapshot: 'Sending snapshot…', handoff: 'Transferring hosting ownership…',
     cleanUp: 'Freeing up space…', saveRelay: 'Saving…',
-    addMods: 'Adding mods…', removeMod: 'Removing mod…', exportClientPack: 'Exporting the client pack…',
+    addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', exportClientPack: 'Exporting the client pack…',
     parkAtRelay: 'Handing the world to your always-on PC…', claimFromRelay: 'Taking over hosting…', checkRelay: 'Checking the always-on PC…',
     saveModTarget: 'Saving mod compatibility…', installMod: 'Reviewing / installing mod and dependencies…',
     createInvite: 'Creating an invitation code…', joinWithInvite: 'Joining the group…',
     alwaysOnEnable: 'Setting up this PC as the always-on PC…', alwaysOnDisable: 'Turning off the always-on PC…', alwaysOnNewCode: 'Making a new code…',
-    pairAlwaysOn: 'Finding your always-on PC and connecting…', publicAddressEnable: 'Setting up your public address…', publicAddressDisable: 'Turning off the public address…', setupFabricMods: 'Installing your mods and anything they need…',
+    pairAlwaysOn: 'Finding your always-on PC and connecting…', publicAddressEnable: 'Setting up your public address…', publicAddressDisable: 'Turning off the public address…', setupFabricMods: 'Installing your mods/plugins and anything they need…',
+    saveAppHostingPrefs: 'Saving startup preferences…', saveServerHostingPrefs: 'Saving automation preferences…',
+    pickBackupMirrorDir: 'Choosing backup mirror folder…', mirrorLatestBackup: 'Mirroring latest backup to external folder…', pinSnapshot: 'Updating backup pin…',
+    listCrashReports: 'Scanning crash reports…', readCrashReport: 'Reading crash report…', manageOperator: 'Updating operator permissions…',
+    probeTickHealth: 'Checking server TPS…', searchModpacks: 'Searching Modrinth modpacks…', pickMrpack: 'Inspecting .mrpack file…',
+    createServerFromMrpack: 'Installing modpack — downloading server files, loader, Java, and mods… this can take a few minutes.',
+    exportClientMrpack: 'Exporting Modrinth .mrpack for friends…', previewServerUpgrade: 'Checking mod compatibility for upgrade…',
+    upgradeServer: 'Creating safety backup and upgrading server… this can take a few minutes.',
   };
   let relayStatus = null;
   const trackedCall = (method, payload) => window.seedLoading ? window.seedLoading.run(busyLabels[method] || 'Working…', () => window.seedhost.call(method, payload)) : window.seedhost.call(method, payload);
@@ -81,14 +87,20 @@
     saveSettings: 'Couldn’t save your settings', saveRelay: 'Couldn’t save the relay', addPeer: 'Couldn’t save the trusted peer',
     sendSnapshot: 'Couldn’t send the snapshot', handoff: 'Couldn’t hand off hosting', sendCommand: 'Couldn’t send the command',
     startPeerListener: 'Couldn’t start the listener', cleanUp: 'Couldn’t free up space', addMods: 'Couldn’t add the mods',
-    removeMod: 'Couldn’t remove the mod', exportClientPack: 'Couldn’t export the client pack', installMod: 'Couldn’t install the mod',
+    removeMod: 'Couldn’t remove the mod', updateMod: 'Couldn’t update the mod', exportClientPack: 'Couldn’t export the client pack', installMod: 'Couldn’t install the mod',
     saveModTarget: 'Couldn’t save mod compatibility', createInvite: 'Couldn’t create an invitation', joinWithInvite: 'Couldn’t join the group',
     parkAtRelay: 'Couldn’t hand off to the always-on PC', claimFromRelay: 'Couldn’t take over hosting', saveOnboarding: 'Couldn’t save your setup progress',
     saveGameGateway: 'Couldn’t save the player address', checkGameGateway: 'Couldn’t test the player address', recoverStopped: 'Couldn’t recover ownership',
     selectServer: 'Couldn’t switch servers', deleteServer: 'Couldn’t delete the server', managePlayer: 'Couldn’t manage the player',
     saveServerSchedule: 'Couldn’t save the schedule', deleteServerSchedule: 'Couldn’t delete the schedule', runServerSchedule: 'Couldn’t run the schedule',
     alwaysOnEnable: 'Couldn’t make this the always-on PC', alwaysOnDisable: 'Couldn’t turn off the always-on PC', alwaysOnNewCode: 'Couldn’t make a new code',
-    pairAlwaysOn: 'Couldn’t connect to the always-on PC', publicAddressEnable: 'Couldn’t set up the public address', publicAddressDisable: 'Couldn’t turn off the public address', setupFabricMods: 'Couldn’t install the mods',
+    pairAlwaysOn: 'Couldn’t connect to the always-on PC', publicAddressEnable: 'Couldn’t set up the public address', publicAddressDisable: 'Couldn’t turn off the public address', setupFabricMods: 'Couldn’t install the mods/plugins',
+    saveAppHostingPrefs: 'Couldn’t save startup preferences', saveServerHostingPrefs: 'Couldn’t save server automation preferences',
+    pickBackupMirrorDir: 'Couldn’t set the backup mirror folder', mirrorLatestBackup: 'Couldn’t mirror the backup', pinSnapshot: 'Couldn’t update the backup pin',
+    listCrashReports: 'Couldn’t read crash reports', readCrashReport: 'Couldn’t open the crash report', manageOperator: 'Couldn’t update operator permissions',
+    probeTickHealth: 'Couldn’t check server tick health', searchModpacks: 'Couldn’t search modpacks', pickMrpack: 'Couldn’t inspect the .mrpack file',
+    createServerFromMrpack: 'Couldn’t install the modpack', exportClientMrpack: 'Couldn’t export the .mrpack',
+    previewServerUpgrade: 'Couldn’t check upgrade compatibility', upgradeServer: 'Couldn’t upgrade the server',
   };
   const element = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -118,7 +130,7 @@
     if ($('setup-dialog').open) { $('setup-error').textContent = message; $('setup-error').hidden = false; }
   }
 
-  const setupSteps = ['server', 'runtime', 'friends', 'ready'];
+  const setupSteps = ['server', 'address', 'runtime', 'friends', 'ready'];
   const DEFAULT_SERVER_NAME = 'My Minecraft server';
   const RECENT_RELEASES = 10;
 
@@ -169,12 +181,25 @@
     renderMemoryValue();
   }
   function renderMemoryValue() {
-    const memory = Number($('setup-runtime-memory').value);
+    const slider = $('setup-runtime-memory');
+    const memory = Number(slider.value);
+    const min = Number(slider.min) || 512, max = Number(slider.max) || 65536;
+    const pct = Math.max(0, Math.min(100, ((memory - min) / (max - min)) * 100));
+    slider.style.setProperty('--range-pct', pct.toFixed(1) + '%');
     const label = `${formatMemory(memory)} (${memory.toLocaleString()} MiB)`;
     $('setup-memory-value').textContent = label;
-    $('setup-runtime-memory').setAttribute('aria-valuetext', label);
+    slider.setAttribute('aria-valuetext', label);
+    const presets = document.querySelector('.ram-presets[data-ram-target="setup-runtime-memory"]');
+    if (presets) for (const btn of presets.querySelectorAll('button[data-ram]')) btn.classList.toggle('is-selected', Number(btn.dataset.ram) === memory);
   }
   $('setup-runtime-memory').addEventListener('input', renderMemoryValue);
+  document.querySelector('.ram-presets[data-ram-target="setup-runtime-memory"]')?.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-ram]');
+    if (!btn || btn.disabled || $('setup-runtime-memory').disabled) return;
+    $('setup-runtime-memory').step = '512';
+    $('setup-runtime-memory').value = btn.dataset.ram;
+    renderMemoryValue();
+  });
   // Tiles and chips are the visible controls. Each hidden <select> stays the single form value the guide
   // reads and validates; picks flow into it and programmatic changes flow back onto the tiles.
   function syncBridges() {
@@ -203,10 +228,11 @@
     }
   }
   // Live preview of the world being created: it follows every choice and says plainly what is still needed.
+  const LOADER_PREVIEW = { vanilla: 'Vanilla', fabric: 'Fabric · mods ready', paper: 'Paper · plugins ready', purpur: 'Purpur · plugins ready', neoforge: 'NeoForge · mods ready', forge: 'Forge · mods ready' };
   function renderWorldPreview() {
     const name = $('setup-name').value.trim();
     $('world-preview-name').textContent = name || 'Untitled world';
-    $('world-preview-meta').textContent = [$('setup-loader').value === 'fabric' ? 'Fabric · mods ready' : 'Vanilla', $('setup-version').value || 'pick a version', 'memory adjustable next'].join(' · ');
+    $('world-preview-meta').textContent = [LOADER_PREVIEW[$('setup-loader').value] || 'Vanilla', $('setup-version').value || 'pick a version', 'memory adjustable next'].join(' · ');
     const missing = [!name && 'a name', !$('setup-version').value && 'a version'].filter(Boolean);
     $('world-preview-ready').textContent = missing.length ? 'Still needed: ' + missing.join(', ') : 'Ready to create ✓';
     $('world-preview-ready').classList.toggle('is-ready', !missing.length);
@@ -281,6 +307,7 @@
     const gateway = gatewayConfigured ? 'complete' : setupDraft?.skipped.includes('gateway') ? 'skipped' : state?.gateway?.error || alwaysOnStatus?.error ? 'unavailable' : 'pending';
     return {
       server: server ? 'complete' : 'pending',
+      address: state?.publicAgent || playitAgent?.approved ? 'complete' : setupDraft?.skipped.includes('address') ? 'skipped' : 'pending',
       runtime,
       friends: setupDraft?.friendsConfigured || relay ? 'complete' : setupDraft?.skipped.includes('friends') ? 'skipped' : 'pending',
       gateway,
@@ -296,6 +323,7 @@
     const rows = [
       [Boolean(server), server ? `Server: ${server.name}` : 'Server: not created yet — go back to “Your server”.'],
       [setupPrepared(), setupPrepared() ? `Runs with ${java ? `Java ${java.major}` : 'your chosen Java'}${memory ? ` and ${formatMemory(memory)} of memory` : ''}.` : server?.modInstallError ? `Java & memory: unavailable until this is repaired — ${server.modInstallError}` : 'Java & memory: not set yet.'],
+      [checks.address === 'complete', checks.address === 'complete' && setupAddressValue() ? `Public address: ${setupAddressValue()}` : checks.address === 'complete' ? 'Public address: playit.gg is connected. New worlds get an address automatically.' : checks.address === 'skipped' ? 'Public address: skipped. Turn it on any time from the server’s Join address card.' : 'Public address: not set up yet (optional).'],
       [checks.friends === 'complete', setupDraft?.friendsConfigured === 'request-pending' ? 'Friends: request configured — waiting for them to accept.' : setupDraft?.friendsConfigured === 'accepted' ? 'Friends: accepted and confirmed.' : state?.relay ? `Friends: in group “${state.relay.name}”.` : checks.friends === 'skipped' ? 'Friends: skipped — add them any time from the Friends tab.' : 'Friends: not set up yet — finish the step or explicitly skip it.'],
 
     ];
@@ -326,29 +354,36 @@
     }
     $('setup-title').textContent = server ? 'Setup guide' : 'Welcome to Seed Hosting';
     for (const id of ['setup-back', 'setup-later', 'setup-save-close', 'setup-skip', 'setup-unskip', 'setup-next']) $(id).disabled = blocked;
-    $('setup-back').hidden = step === 'server' && (setupMode !== 'create' || Boolean(server));
-    $('setup-skip').hidden = !['friends', 'gateway'].includes(step) || setupChecks()[step] === 'complete';
-    $('setup-unskip').hidden = !['friends', 'gateway'].includes(step) || !setupDraft.skipped.includes(step);
+    $('setup-back').hidden = step === 'server' && (setupMode === 'choose' || Boolean(server));
+    $('setup-skip').hidden = !['address', 'friends', 'gateway'].includes(step) || setupChecks()[step] === 'complete';
+    $('setup-unskip').hidden = !['address', 'friends', 'gateway'].includes(step) || !setupDraft.skipped.includes(step);
     $('setup-next').hidden = step === 'server' && !server;
     $('setup-next').textContent = step === 'ready' ? 'Go to my server' : step === 'server' ? 'Continue' : 'Next';
     $('setup-later').hidden = step === 'ready';
-    // Server stage: a plain choice first; the creation form appears only once the user picks it.
-    $('setup-intro').hidden = Boolean(server) || setupMode === 'create';
-    $('setup-choices').hidden = Boolean(server) || setupMode === 'create';
+    // Server stage: a plain choice first; the creation or modpack form appears only once the user picks it.
+    $('setup-intro').hidden = Boolean(server) || setupMode !== 'choose';
+    $('setup-choices').hidden = Boolean(server) || setupMode !== 'choose';
     $('setup-create-form').hidden = Boolean(server) || setupMode !== 'create';
+    if ($('setup-modpack-form')) $('setup-modpack-form').hidden = Boolean(server) || setupMode !== 'modpack';
     $('setup-name').disabled = blocked || Boolean(server);
     for (const id of ['setup-loader', 'setup-version', 'setup-all-versions', 'setup-create']) $(id).disabled = blocked || Boolean(server);
     $('setup-existing').hidden = !server;
-    $('setup-existing').textContent = server ? `✓ “${server.name}” is ready on this PC. Continue to check its Java and memory.` : '';
+    $('setup-existing').textContent = server ? `✓ “${server.name}” is ready on this PC. Continue to set up its public address and memory.` : '';
     $('setup-import').disabled = blocked || Boolean(server);
     $('setup-choose-create').disabled = blocked || Boolean(server);
+    if ($('setup-choose-modpack')) $('setup-choose-modpack').disabled = blocked || Boolean(server);
     $('setup-choose-join').disabled = blocked;
     // Runtime stage.
-    for (const id of ['setup-runtime-java', 'setup-runtime-memory', 'setup-custom-java-args', 'setup-runtime-pick', 'setup-profile-save']) $(id).disabled = blocked || !server || !isStopped() || !ownsServer() || Boolean(server.modInstallError);
+    const runtimeLocked = blocked || !server || !isStopped() || !ownsServer() || Boolean(server.modInstallError);
+    for (const id of ['setup-runtime-java', 'setup-runtime-memory', 'setup-custom-java-args', 'setup-runtime-pick', 'setup-profile-save']) $(id).disabled = runtimeLocked;
+    const setupPresets = document.querySelector('.ram-presets[data-ram-target="setup-runtime-memory"]');
+    if (setupPresets) for (const btn of setupPresets.querySelectorAll('button[data-ram]')) btn.disabled = runtimeLocked;
     $('setup-runtime-feedback').textContent = !server ? 'Create or import a server first.' : !isStopped() ? 'Stop the server before changing Java or memory.' : !ownsServer() ? 'Ownership is not confirmed on this PC. Recover local ownership or check the group before changing settings.' : server.modInstallError ? server.modInstallError : $('setup-runtime-feedback').textContent || '';
+    renderSetupAddress(blocked);
     // Always-on PC stage.
     renderAlwaysOn(blocked);
     renderSetupMods(blocked, server);
+    renderSetupModpack(blocked, server);
     for (const id of ['setup-gateway-enabled', 'setup-gateway-port', 'setup-gateway-save', 'setup-gateway-check']) $(id).disabled = blocked;
     $('setup-storage-check').disabled = blocked || !state.relay;
     if (!state.relay && !$('setup-storage-status').dataset.checked) $('setup-storage-status').textContent = 'Join the always-on PC’s group first (Friends step).';
@@ -364,6 +399,127 @@
     $('setup-random-name').disabled = $('setup-name').disabled;
     renderWorldPreview();
   }
+  // One-time playit approval for this PC. The window opens inside Seed Hosting; afterwards every new world is
+  // published automatically. Polls only while the guide shows this step.
+  let playitAgent = null, playitAgentQueried = false, playitAgentBusy = false, playitAgentInFlight = false, playitAgentTimer = null, setupServerPublic = null, setupPublicServerId = '', setupPublicFetchedId = '', setupPublicRequest = 0;
+  function syncSetupPublicContext() {
+    const id = setupServer()?.id ?? '';
+    if (id !== setupPublicServerId) { setupPublicServerId = id; setupPublicFetchedId = ''; setupServerPublic = null; ++setupPublicRequest; }
+    return id;
+  }
+  function setupAddressValue() {
+    const server = setupServer(); if (!server) return null;
+    const entry = state?.servers?.find(candidate => candidate.id === server.id);
+    return entry?.publicJoinAddress?.address || entry?.publicReservedAddress || null;
+  }
+  async function refreshPlayitAgent() {
+    if (!bridgeReady || playitAgentInFlight) return;
+    playitAgentInFlight = true;
+    playitAgentQueried = true;
+    const before = JSON.stringify([playitAgent, setupServerPublic, setupPublicServerId, setupPublicFetchedId]);
+    try {
+      syncSetupPublicContext();
+      try {
+        const result = await window.seedhost.call('playitAgentStatus');
+        if (result && typeof result === 'object') playitAgent = result;
+        else if (playitAgent === null) playitAgent = { approved: false, state: 'off', detail: '', approveUrl: null };
+      }
+      catch (error) { playitAgent = { approved: false, state: 'error', detail: errorMessage(error), approveUrl: null }; }
+      const server = setupServer(), nowApproved = Boolean(state?.publicAgent || playitAgent?.approved);
+      if (nowApproved && server && !setupAddressValue() && state?.server?.id === server.id) {
+        const request = ++setupPublicRequest, capturedId = server.id;
+        setupPublicFetchedId = capturedId;
+        try { const result = await window.seedhost.call('publicAddressStatus', { id: capturedId }); if (request === setupPublicRequest && syncSetupPublicContext() === capturedId) setupServerPublic = result && typeof result === 'object' ? result : null; }
+        catch { if (request === setupPublicRequest && syncSetupPublicContext() === capturedId) setupServerPublic = null; }
+      }
+      if (nowApproved && (!state?.publicAgent || !setupAddressValue())) await refresh();
+    } finally {
+      playitAgentInFlight = false;
+      if ($('setup-dialog').open) {
+        if (JSON.stringify([playitAgent, setupServerPublic, setupPublicServerId, setupPublicFetchedId]) !== before) renderSetup();
+        else schedulePlayitAgent();
+      }
+    }
+  }
+  function schedulePlayitAgent() {
+    const onStep = $('setup-dialog').open && setupDraft?.step === 'address';
+    if (!onStep) playitAgentQueried = false;
+    const approved = Boolean(state?.publicAgent || playitAgent?.approved);
+    const server = setupServer();
+    const canFetchServerPublic = Boolean(approved && server && state?.server?.id === server.id && !setupAddressValue());
+    const ms = !onStep ? 0 : !approved ? 1500 : server && !setupAddressValue() ? 3000 : 0;
+    const needImmediate = Boolean(ms && !playitAgentInFlight && (!playitAgentQueried || (canFetchServerPublic && setupPublicFetchedId !== server.id)));
+    if ((playitAgentTimer?.ms ?? 0) !== ms) {
+      clearInterval(playitAgentTimer?.id);
+      playitAgentTimer = ms ? { ms, id: setInterval(() => void refreshPlayitAgent(), ms) } : null;
+    }
+    if (needImmediate) void refreshPlayitAgent();
+  }
+  function renderSetupAddress(blocked) {
+    syncSetupPublicContext();
+    const server = setupServer();
+    const approved = Boolean(state?.publicAgent || playitAgent?.approved);
+    const readyAddress = approved ? setupAddressValue() : null;
+    const agentState = playitAgent?.state || 'off';
+    const waiting = !approved && agentState === 'approve';
+    const preparing = !approved && (playitAgentBusy || ['starting', 'downloading'].includes(agentState));
+    const serverState = setupServerPublic?.state || 'off';
+    const reserving = approved && server && !readyAddress && (setupPublicFetchedId !== server.id || ['starting', 'creating', 'pending', 'downloading'].includes(serverState));
+    const failed = !approved && agentState === 'error' && !playitAgentBusy;
+    const view = readyAddress ? 'ready' : reserving ? 'reserving' : approved ? 'approved' : waiting ? 'approve' : preparing ? 'preparing' : failed ? 'error' : 'off';
+    $('setup-address-card').dataset.state = view;
+    $('setup-address-title').textContent = {
+      ready: 'Your world has a public address', reserving: 'Reserving your world’s address…', approved: 'playit.gg is connected',
+      approve: 'Finish in the playit.gg window', preparing: 'Getting playit ready…', error: 'That didn’t work', off: 'Connect playit.gg once',
+    }[view];
+    $('setup-address-detail').textContent = {
+      ready: 'Done. Every world you create from now on gets its own address automatically.',
+      reserving: 'playit is assigning the address. This usually takes under a minute.',
+      approved: server ? (serverState === 'error' ? `This world’s address couldn’t be set up: ${setupServerPublic?.detail || 'unknown error'}` : 'Every new world gets its own address automatically. This world doesn’t have one yet.') : 'Every world you create from now on gets its own address automatically.',
+      approve: 'Sign in or make a free account, then press Approve. The window closes by itself when you’re done.',
+      preparing: 'Downloading playit.gg’s official agent (about 6 MB) and checking it. This only happens once.',
+      error: `${playitAgent?.detail || 'playit couldn’t be reached.'} Press the button to try again.`,
+      off: 'Seed Hosting uses playit.gg, a free tunnel service. A playit window opens right here: sign in or make a free account, then press Approve. You only do this once on this PC. After that, every world you create gets its own address automatically.',
+    }[view];
+    const steps = $('setup-address-steps');
+    steps.hidden = !(waiting || preparing || reserving);
+    const order = ['download', 'approve', 'done'], now = reserving ? 'done' : waiting ? 'approve' : 'download';
+    for (const li of steps.querySelectorAll('li')) { li.classList.toggle('is-now', li.dataset.step === now); li.classList.toggle('is-done', order.indexOf(li.dataset.step) < order.indexOf(now)); }
+    $('setup-address-result').hidden = !readyAddress;
+    $('setup-address-value').textContent = readyAddress || '';
+    $('setup-address-copy').disabled = blocked || !readyAddress;
+    $('setup-address-connect').hidden = approved || waiting || preparing;
+    $('setup-address-connect').querySelector('span').textContent = failed ? 'Try again' : 'Sign in with playit.gg';
+    $('setup-address-reopen').hidden = !waiting;
+    $('setup-address-enable').hidden = !(approved && server && !readyAddress && ['off', 'error'].includes(serverState) && setupServerPublic !== null);
+    for (const id of ['setup-address-connect', 'setup-address-reopen', 'setup-address-enable']) $(id).disabled = blocked || playitAgentBusy;
+    schedulePlayitAgent();
+  }
+  $('setup-address-connect').addEventListener('click', async () => {
+    if ($('setup-address-connect').disabled || playitAgentBusy) return;
+    playitAgentBusy = true; renderSetup();
+    try { const result = await window.seedhost.call('playitAgentConnect'); if (result && typeof result === 'object') playitAgent = result; }
+    catch (error) { playitAgent = { approved: false, state: 'error', detail: errorMessage(error), approveUrl: null }; }
+    finally { playitAgentBusy = false; renderSetup(); }
+  });
+  $('setup-address-reopen').addEventListener('click', async () => {
+    if ($('setup-address-reopen').disabled) return;
+    try { const result = await window.seedhost.call('playitAgentOpenApproval'); if (result && typeof result === 'object') playitAgent = result; } catch { /* the poll shows the state */ }
+    renderSetup();
+  });
+  $('setup-address-enable').addEventListener('click', async () => {
+    const server = setupServer();
+    if ($('setup-address-enable').disabled || !server) return;
+    playitAgentBusy = true; renderSetup();
+    try { setupServerPublic = await window.seedhost.call('publicAddressEnable', { id: server.id }); }
+    catch (error) { setupServerPublic = { state: 'error', detail: errorMessage(error) }; }
+    finally { playitAgentBusy = false; await refresh(); renderSetup(); }
+  });
+  $('setup-address-copy').addEventListener('click', () => {
+    const value = $('setup-address-value').textContent;
+    if (value) void copyText('setup-address-copy', value);
+  });
+
   function openSetup(step, newServer = false) {
     if (!bridgeReady || isBusy()) return;
     if (!$('setup-dialog').open) {
@@ -397,6 +553,7 @@
   function closeSetup() {
     if (isBusy()) return false;
     setupGeneration++;
+    clearInterval(playitAgentTimer?.id); playitAgentTimer = null; playitAgentQueried = false;
     $('setup-dialog').close(); setupReturnFocus?.focus();
     return true;
   }
@@ -467,6 +624,8 @@
   });
   $('import-server-empty').addEventListener('click', () => { openSetup('server'); $('setup-import').focus(); });
   $('setup-choose-create').addEventListener('click', () => { if ($('setup-choose-create').disabled) return; setupMode = 'create'; renderSetup(); $('setup-name').focus(); });
+  $('setup-choose-modpack')?.addEventListener('click', () => { if ($('setup-choose-modpack').disabled) return; setupMode = 'modpack'; renderSetup(); if (setupModpackQuery === null && !setupModpackLoading) void searchSetupModpacks(0, ''); $('setup-modpack-query')?.focus(); });
+  $('setup-modpack-back')?.addEventListener('click', () => { setupMode = 'choose'; renderSetup(); });
   $('setup-choose-join').addEventListener('click', async () => {
     if ($('setup-choose-join').disabled) return;
     await saveSetup('friends');
@@ -488,7 +647,7 @@
     renderFriends();
   });
   $('setup-back').addEventListener('click', () => {
-    if (setupDraft.step === 'server' && setupMode === 'create') { setupMode = 'choose'; return renderSetup(); }
+    if (setupDraft.step === 'server' && (setupMode === 'create' || setupMode === 'modpack')) { setupMode = 'choose'; return renderSetup(); }
     return saveSetup(setupSteps[Math.max(0, setupSteps.indexOf(setupDraft.step) - 1)]);
   });
   // “Join a friend’s world” lands on the Friends page: the guide closes first, then sign-in or the add-by-username form is focused.
@@ -620,61 +779,76 @@
     const serverId = setupServerId;
     const current = () => generation === setupGeneration && setupServerId === serverId && state.server?.id === serverId && $('setup-dialog').open;
     if (!current()) return;
-    if (setupServer() && draft.loader === 'fabric' && setupPickedMods.size) {
+    if (setupServer() && draft.loader !== 'vanilla' && setupPickedMods.size) {
       const picked = [...setupPickedMods.keys()];
       await runAction('setupFabricMods', { projectIds: picked }, result => {
         const failed = result?.failed ?? [];
         setupPickedMods.clear();
-        if (failed.length) showError(`Some mods couldn’t be added: ${failed.map(f => `${setupModTitles.get(f.projectId) ?? f.projectId} (${f.reason})`).join('; ')}. You can try others later under My server → Mods.`);
+        if (failed.length) showError(`Some mods/plugins couldn’t be added: ${failed.map(f => `${setupModTitles.get(f.projectId) ?? f.projectId} (${f.reason})`).join('; ')}. You can try others later under My server → Mods.`);
       });
     }
     if (current() && setupServer()) {
       fillMemory('setup-runtime-memory', profileMemoryMiB(setupServer()) ?? draft.memoryMiB);
       $('setup-runtime-feedback').textContent = 'Ready — Java and memory are already set up.';
       await loadSetupMetadata();
-      if (current() && await saveSetup('runtime', false, false, generation)) await clearCreatedDraft(generation, serverId);
+      if (current() && await saveSetup('address', false, false, generation)) await clearCreatedDraft(generation, serverId);
     }
   });
 
-  // ---------- Setup guide: pick Fabric mods before the world exists ----------
+  // ---------- Setup guide: pick mods or plugins before the world exists ----------
   const setupPickedMods = new Map(); // projectId → title, in pick order
   const setupModTitles = new Map();
   let setupModHits = [], setupModLoading = false, setupModQuery = null, setupModContext = null, setupModRequest = 0, setupModNotice = '';
   let setupModOffset = 0, setupModTotal = 0, setupModSort = 'downloads';
   const sortScopeNote = sort => sort.startsWith('title-') ? ' Alphabetical order applies only to this loaded page, not the full Modrinth catalogue; pages are selected by downloads.' : '';
   const sortLabel = id => $(id).selectedOptions[0]?.textContent || 'Downloads';
+  const SETUP_MOD_LOADERS = new Set(['fabric', 'paper', 'purpur', 'neoforge', 'forge']);
+  const SETUP_PLUGIN_LOADERS = new Set(['paper', 'purpur']);
+  const LOADER_DISPLAY = { vanilla: 'Vanilla', fabric: 'Fabric', paper: 'Paper', purpur: 'Purpur', neoforge: 'NeoForge', forge: 'Forge' };
   async function searchSetupMods(offset = 0, query = $('setup-mod-query').value.trim(), sort = $('setup-mod-sort').value) {
     const gameVersion = $('setup-version').value;
-    if (!gameVersion || $('setup-loader').value !== 'fabric') return;
+    const loader = $('setup-loader').value;
+    if (!gameVersion || !SETUP_MOD_LOADERS.has(loader)) return;
     const token = ++setupModRequest;
     const context = setupModContext;
+    const isPlugin = SETUP_PLUGIN_LOADERS.has(loader);
+    const kindWord = isPlugin ? 'plugins' : 'mods';
+    const loaderLabel = LOADER_DISPLAY[loader] || loader;
     setupModLoading = true; setupModNotice = ''; setupModQuery = query; setupModSort = sort; setupModHits = []; renderSetup();
     try {
-      const result = await trackedCall('searchSetupMods', { query, gameVersion, offset, sort });
+      const result = await trackedCall('searchSetupMods', { query, gameVersion, offset, loader, sort });
       if (token !== setupModRequest || context !== setupModContext) return;
       if (!Array.isArray(result?.hits) || !Number.isSafeInteger(result.total) || result.total < 0) throw new Error('Modrinth returned an invalid search result.');
       setupModHits = result.hits; setupModOffset = offset; setupModTotal = result.total;
-      if (!setupModHits.length) setupModNotice = query ? `No Fabric mods for ${gameVersion} match “${query}”.` : `No Fabric mods found for ${gameVersion}.`;
+      if (!setupModHits.length) setupModNotice = query ? `No ${loaderLabel} ${kindWord} for ${gameVersion} match “${query}”.` : `No ${loaderLabel} ${kindWord} found for ${gameVersion}.`;
     } catch (error) {
       if (token !== setupModRequest || context !== setupModContext) return;
-      setupModHits = []; setupModOffset = 0; setupModTotal = 0; setupModNotice = `Couldn’t reach Modrinth: ${errorMessage(error)} You can add mods later too.`;
+      setupModHits = []; setupModOffset = 0; setupModTotal = 0; setupModNotice = `Couldn’t reach Modrinth: ${errorMessage(error)} You can add ${kindWord} later too.`;
     } finally { if (token === setupModRequest) { setupModLoading = false; renderSetup(); } }
   }
   function renderSetupMods(blocked, server) {
-    const fabric = $('setup-loader').value === 'fabric';
+    const loader = $('setup-loader').value;
+    const supportsMods = SETUP_MOD_LOADERS.has(loader);
+    const isPlugin = SETUP_PLUGIN_LOADERS.has(loader);
+    const kindWord = isPlugin ? 'plugins' : 'mods';
+    const kindSingular = isPlugin ? 'plugin' : 'mod';
+    const loaderLabel = LOADER_DISPLAY[loader] || loader;
     const version = $('setup-version').value;
-    const context = JSON.stringify([fabric, version]);
+    const context = JSON.stringify([loader, version]);
     if (setupModContext !== context) {
       setupModContext = context; setupModRequest++; setupModLoading = false;
       setupModHits = []; setupModQuery = null; setupModOffset = 0; setupModTotal = 0; setupModNotice = '';
       setupPickedMods.clear();
     }
-    $('setup-mods').hidden = !fabric || Boolean(server);
+    $('setup-mods').hidden = !supportsMods || Boolean(server);
     if ($('setup-mods').hidden) return;
+    if ($('setup-mods-title')) $('setup-mods-title').textContent = isPlugin ? 'Plugins' : 'Mods';
+    if ($('setup-mods-help')) $('setup-mods-help').textContent = isPlugin ? `Pick any ${loaderLabel} plugins from Modrinth. Players join with normal Vanilla Minecraft — no client installs needed.` : `Pick any ${loaderLabel} mods from Modrinth. Only ones that work with your version are shown; required extras are added for you.`;
+    if ($('setup-mod-query')) $('setup-mod-query').placeholder = isPlugin ? 'Search plugins — e.g. EssentialsX, LuckPerms, Chunky' : 'Search mods — e.g. Sodium, Lithium, Waystones';
     if (version && !setupModLoading && setupModQuery === null && !setupModNotice) queueMicrotask(() => void searchSetupMods());
     for (const id of ['setup-mod-query', 'setup-mod-sort']) $(id).disabled = blocked || !version;
     $('setup-mod-search').disabled = blocked || !version || setupModLoading;
-    $('setup-mod-status').textContent = (!version ? 'Choose a Minecraft version to see compatible mods.' : setupModLoading ? 'Searching Modrinth…' : setupModNotice || `${setupModQuery ? `Results for “${setupModQuery}”` : `Fabric mods for ${version}`} · ${sortLabel('setup-mod-sort')}.`) + sortScopeNote(setupModSort);
+    $('setup-mod-status').textContent = (!version ? `Choose a Minecraft version to see compatible ${kindWord}.` : setupModLoading ? 'Searching Modrinth…' : setupModNotice || `${setupModQuery ? `Results for “${setupModQuery}”` : `${loaderLabel} ${kindWord} for ${version}`} · ${sortLabel('setup-mod-sort')}.`) + sortScopeNote(setupModSort);
     $('setup-mod-list').setAttribute('aria-busy', String(setupModLoading));
     $('setup-mod-previous').disabled = blocked || setupModLoading || setupModOffset === 0;
     $('setup-mod-next').disabled = blocked || setupModLoading || !setupModHits.length || setupModOffset + MOD_PAGE_SIZE >= setupModTotal || setupModOffset + MOD_PAGE_SIZE > 10000;
@@ -699,8 +873,118 @@
       }));
     }
     $('setup-mod-picked').hidden = !setupPickedMods.size;
-    $('setup-mod-picked').textContent = setupPickedMods.size ? `${setupPickedMods.size} mod${setupPickedMods.size === 1 ? '' : 's'} will be installed: ${[...setupPickedMods.values()].join(', ')}` : '';
+    $('setup-mod-picked').textContent = setupPickedMods.size ? `${setupPickedMods.size} ${setupPickedMods.size === 1 ? kindSingular : kindWord} will be installed: ${[...setupPickedMods.values()].join(', ')}` : '';
   }
+  // ---------- Setup guide: Modrinth modpacks (.mrpack search + local import) ----------
+  let setupModpackHits = [], setupModpackLoading = false, setupModpackQuery = null, setupModpackRequest = 0, setupModpackNotice = '';
+  let setupModpackOffset = 0, setupModpackTotal = 0, setupModpackSelected = null;
+  async function searchSetupModpacks(offset = 0, query = ($('setup-modpack-query')?.value || '').trim()) {
+    if (!$('setup-modpack-form') || !bridgeReady) return;
+    const token = ++setupModpackRequest;
+    setupModpackLoading = true; setupModpackNotice = ''; setupModpackQuery = query; setupModpackHits = []; renderSetup();
+    try {
+      const result = await trackedCall('searchModpacks', { query, offset, sort: query ? 'relevance' : 'downloads' });
+      if (token !== setupModpackRequest) return;
+      if (!Array.isArray(result?.hits) || !Number.isSafeInteger(result.total)) throw new Error('Modrinth returned an invalid modpack search result.');
+      setupModpackHits = result.hits; setupModpackOffset = offset; setupModpackTotal = result.total;
+      if (!setupModpackHits.length) setupModpackNotice = query ? `No Modrinth modpacks match “${query}”.` : 'No Modrinth modpacks found.';
+    } catch (error) {
+      if (token !== setupModpackRequest) return;
+      setupModpackHits = []; setupModpackOffset = 0; setupModpackTotal = 0; setupModpackNotice = `Couldn’t reach Modrinth: ${errorMessage(error)}`;
+    } finally { if (token === setupModpackRequest) { setupModpackLoading = false; renderSetup(); } }
+  }
+  function selectSetupModpack(choice) {
+    setupModpackSelected = choice;
+    if (choice && $('setup-modpack-name')) $('setup-modpack-name').value = (choice.title || 'Modpack world').slice(0, 80);
+    renderSetup();
+    if (choice) $('setup-modpack-name')?.focus();
+  }
+  function renderSetupModpack(blocked, server) {
+    if (!$('setup-modpack-form') || $('setup-modpack-form').hidden) return;
+    const locked = blocked || Boolean(server);
+    $('setup-modpack-query').disabled = locked;
+    $('setup-modpack-search').disabled = locked || setupModpackLoading;
+    $('setup-mrpack-pick').disabled = locked;
+    $('setup-modpack-back').disabled = blocked;
+    $('setup-modpack-status').textContent = setupModpackLoading ? 'Searching Modrinth modpacks…' : setupModpackNotice || (setupModpackQuery ? `Modpacks matching “${setupModpackQuery}”` : 'Popular Modrinth modpacks');
+    $('setup-modpack-list').setAttribute('aria-busy', String(setupModpackLoading));
+    $('setup-modpack-previous').disabled = locked || setupModpackLoading || setupModpackOffset === 0;
+    $('setup-modpack-next').disabled = locked || setupModpackLoading || !setupModpackHits.length || setupModpackOffset + MOD_PAGE_SIZE >= setupModpackTotal || setupModpackOffset + MOD_PAGE_SIZE > 10000;
+    $('setup-modpack-page').textContent = setupModpackHits.length ? `${setupModpackOffset + 1}–${setupModpackOffset + setupModpackHits.length} of ${setupModpackTotal.toLocaleString()}` : 'No modpacks loaded';
+    const selKey = setupModpackSelected?.source === 'modrinth' ? setupModpackSelected.projectId : '';
+    const sig = JSON.stringify([setupModpackHits.map(h => h.projectId), selKey, locked]);
+    if ($('setup-modpack-list').dataset.signature !== sig) {
+      $('setup-modpack-list').dataset.signature = sig;
+      $('setup-modpack-list').replaceChildren(...setupModpackHits.map(hit => {
+        const picked = selKey === hit.projectId;
+        const row = element('li', 'setup-mod' + (picked ? ' is-picked' : ''));
+        let icon;
+        if (hit.iconUrl) { icon = element('img'); icon.src = hit.iconUrl; icon.alt = ''; icon.loading = 'lazy'; icon.referrerPolicy = 'no-referrer'; }
+        else icon = element('span', 'setup-mod-icon');
+        const copy = element('div');
+        const metaBits = [hit.loaders?.slice(0, 2).join('/'), hit.gameVersions?.slice(-1)[0]].filter(Boolean).join(' · ');
+        copy.append(element('strong', '', hit.title), element('span', '', (metaBits ? `${metaBits} — ` : '') + (hit.description || `by ${hit.author}`)));
+        const btn = element('button', 'button button-small' + (picked ? '' : ' button-primary'), picked ? 'Selected ✓' : 'Select');
+        btn.type = 'button'; btn.dataset.setupModpack = hit.projectId; btn.disabled = locked;
+        row.append(icon, copy, btn);
+        return row;
+      }));
+    }
+    $('setup-modpack-selected').hidden = !setupModpackSelected;
+    if (setupModpackSelected) {
+      $('setup-modpack-selected-title').textContent = setupModpackSelected.title;
+      $('setup-modpack-selected-meta').textContent = setupModpackSelected.meta;
+      $('setup-modpack-name').disabled = locked;
+      $('setup-modpack-create').disabled = locked;
+      $('setup-modpack-clear').disabled = locked;
+    }
+  }
+  $('setup-modpack-search')?.addEventListener('click', () => void searchSetupModpacks(0));
+  $('setup-modpack-query')?.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); void searchSetupModpacks(0); } });
+  $('setup-modpack-next')?.addEventListener('click', () => { if (!$('setup-modpack-next').disabled) void searchSetupModpacks(setupModpackOffset + MOD_PAGE_SIZE, setupModpackQuery || ''); });
+  $('setup-modpack-previous')?.addEventListener('click', () => { if (!$('setup-modpack-previous').disabled) void searchSetupModpacks(Math.max(0, setupModpackOffset - MOD_PAGE_SIZE), setupModpackQuery || ''); });
+  $('setup-modpack-list')?.addEventListener('click', event => {
+    const btn = event.target.closest('button[data-setup-modpack]');
+    if (!btn || btn.disabled) return;
+    const hit = setupModpackHits.find(h => h.projectId === btn.dataset.setupModpack);
+    if (!hit) return;
+    const meta = [hit.loaders?.join(', '), hit.gameVersions?.slice(-3).join(', '), hit.author ? `by ${hit.author}` : ''].filter(Boolean).join(' · ');
+    selectSetupModpack({ source: 'modrinth', projectId: hit.projectId, title: hit.title, meta: meta || 'Modrinth modpack' });
+  });
+  $('setup-mrpack-pick')?.addEventListener('click', async () => {
+    if ($('setup-mrpack-pick').disabled) return;
+    try {
+      const picked = await trackedCall('pickMrpack');
+      if (!picked || !picked.token) return;
+      const ins = picked.inspection || {};
+      const title = ins.name || picked.filename.replace(/\.mrpack$/i, '');
+      const meta = [ins.loader, ins.minecraftVersion, Number.isInteger(ins.serverFileCount) ? `${ins.serverFileCount} server files` : '', picked.filename].filter(Boolean).join(' · ');
+      selectSetupModpack({ source: 'local', token: picked.token, title, meta });
+    } catch (error) { showError(`Couldn’t inspect that .mrpack file: ${errorMessage(error)}`); }
+  });
+  $('setup-modpack-clear')?.addEventListener('click', () => selectSetupModpack(null));
+  $('setup-modpack-form')?.addEventListener('submit', async event => {
+    event.preventDefault(); if ($('setup-modpack-create').disabled || !setupModpackSelected) return;
+    const generation = setupGeneration;
+    const name = $('setup-modpack-name').value.trim();
+    if (!name || /[\x00\x0d\x0a]/.test(name)) return invalid('setup-modpack-name', 'Give your modpack world a name.');
+    $('setup-error').hidden = true;
+    const payload = {
+      name, javaExecutable: '', memoryMiB: 4096, eulaAccepted: true,
+      source: setupModpackSelected.source,
+      ...(setupModpackSelected.source === 'modrinth' ? { projectId: setupModpackSelected.projectId } : { token: setupModpackSelected.token }),
+    };
+    if (!await createOrImportForGuide('createServerFromMrpack', payload)) return;
+    const serverId = setupServerId;
+    const current = () => generation === setupGeneration && setupServerId === serverId && state.server?.id === serverId && $('setup-dialog').open;
+    if (current() && setupServer()) {
+      setupModpackSelected = null;
+      fillMemory('setup-runtime-memory', profileMemoryMiB(setupServer()) ?? 4096);
+      $('setup-runtime-feedback').textContent = 'Ready — Java, loader, mods, and memory are set up.';
+      await loadSetupMetadata();
+      if (current() && await saveSetup('address', false, false, generation)) await clearCreatedDraft(generation, serverId);
+    }
+  });
   $('setup-mod-search').addEventListener('click', () => void searchSetupMods());
   $('setup-mod-sort').addEventListener('change', () => void searchSetupMods(0));
   $('setup-mod-next').addEventListener('click', () => { if (!$('setup-mod-next').disabled) void searchSetupMods(setupModOffset + MOD_PAGE_SIZE, setupModQuery, setupModSort); });
@@ -832,7 +1116,7 @@
     $('public-detail').textContent = live ? 'Verified on this PC. Friends put this in Minecraft → Multiplayer → Add Server. This local address does not follow multi-host handoffs.'
       : remoteJoin ? `Join at ${remoteJoin} — the address the current host published through the group. It changes when hosting moves to another PC.`
       : stopped ? 'Address reserved. No running Minecraft process is tracked for this server on this PC.'
-      : st === 'approve' ? 'playit.gg opened in your browser. Make a free account or log in, then click the big Approve button. Come back here after — the rest is automatic.'
+      : st === 'approve' ? 'Sign in to playit.gg in the window that opened (or make a free account), then press Approve. You only do this once on this PC; every new world gets its address automatically after that.'
       : working ? 'This takes about a minute. You don’t need to do anything.'
       : st === 'error' ? `${status.detail} Press the button to try again.`
       : remote && !shownAddress ? 'This world is hosted on another PC. Its current public endpoint is not available to this PC yet; any address saved on this PC is a reserved local route, not this PC’s join address.'
@@ -923,8 +1207,13 @@
       const code = alwaysOnStatus?.code;
       if ($('always-on-code').textContent !== (code || '— — —')) { $('always-on-code').textContent = code || '— — —'; $('always-on-code').classList.remove('is-new'); void $('always-on-code').offsetWidth; if (code) $('always-on-code').classList.add('is-new'); }
       $('always-on-new-code').textContent = code ? 'New code' : 'Show a code';
-      const address = alwaysOnStatus?.addresses?.[0];
-      $('always-on-address').textContent = address && alwaysOnStatus.gamePort ? `${address}${alwaysOnStatus.gamePort === 25565 ? '' : ':' + alwaysOnStatus.gamePort}` : '—';
+      // Name each route for who it works for: a bare LAN IP looks universal but only works at home.
+      const port = alwaysOnStatus?.gamePort, suffix = port === 25565 ? '' : ':' + port;
+      const routes = Array.isArray(alwaysOnStatus?.routes) && alwaysOnStatus.routes.length ? alwaysOnStatus.routes
+        : (alwaysOnStatus?.addresses ?? []).slice(0, 1).map(host => ({ kind: null, host }));
+      const labels = { tailscale: 'Tailscale', lan: 'Same network' };
+      $('always-on-address').textContent = port && routes.length
+        ? routes.slice(0, 3).map(route => (labels[route.kind] ? labels[route.kind] + ': ' : '') + route.host + suffix).join(' · ') : '—';
       const members = alwaysOnStatus?.members ?? [];
       $('always-on-members').textContent = members.length ? members.map(m => m.name).join(', ') : 'None yet';
     }
@@ -980,14 +1269,36 @@
   let snapshotLoading = false;
   let snapshots = null;
   let snapshotNotice = '';
+  let backupPolicyBusy = false;
+  const MAX_PINNED_BACKUPS = 2; // mirrors src/core/hosting-prefs.ts (latest + 2 pins = 3-backup cap)
   function renderHistory() {
     const context = JSON.stringify([state?.server?.serverDir, state?.server?.storeDir, state?.server?.snapshotId]);
-    if (context !== snapshotContext) { snapshotContext = context; snapshotRequest++; snapshotLoading = false; snapshots = null; snapshotNotice = ''; $('snapshot-list').replaceChildren(); }
-    $('snapshot-history').hidden = !state?.server;
-    $('refresh-snapshots').disabled = !bridgeReady || isBusy() || !state?.server || snapshotLoading;
-    $('snapshot-history-status').textContent = snapshotLoading ? 'Loading backups…' : snapshotNotice || (!state?.server ? '' : !isStopped() ? 'Stop the server to restore a backup.' : !ownsServer() ? 'Only the PC currently hosting this world can restore it.' : state.server.modInstallError ? 'Restore is unavailable until the unfinished mod install is repaired.' : snapshots?.length ? `${snapshots.length} backup${snapshots.length === 1 ? '' : 's'}. A backup is saved automatically each time you stop the server.` : 'No backups yet. One is saved each time you stop the server.');
-    for (const button of $('snapshot-list').querySelectorAll('button')) button.disabled = !canSnapshot() || snapshotLoading || button.dataset.current === 'true';
-    if (bridgeReady && state?.server && isStopped() && ownsServer() && snapshots === null && !snapshotLoading && !snapshotNotice) queueMicrotask(() => void loadSnapshots(false));
+    if (context !== snapshotContext) { snapshotContext = context; snapshotRequest++; snapshotLoading = false; snapshots = null; snapshotNotice = ''; $('snapshot-list').replaceChildren(); $('backup-policy-feedback').textContent = ''; }
+    const server = state?.server;
+    $('snapshot-history').hidden = !server;
+    const prefs = server?.hostingPrefs || {};
+    const retention = String(prefs.backupRetentionCount || 1);
+    if ($('backup-retention') && $('backup-retention').value !== retention) {
+      const opt = [...$('backup-retention').options].some(o => o.value === retention);
+      $('backup-retention').value = opt ? retention : '1';
+    }
+    const mirrorDir = typeof prefs.backupMirrorDir === 'string' && prefs.backupMirrorDir ? prefs.backupMirrorDir : '';
+    if ($('backup-mirror-path')) { $('backup-mirror-path').textContent = mirrorDir || 'Not configured'; $('backup-mirror-path').title = mirrorDir; }
+    const policyLocked = !bridgeReady || isBusy() || !server || backupPolicyBusy;
+    if ($('backup-retention')) $('backup-retention').disabled = policyLocked;
+    if ($('pick-backup-mirror')) $('pick-backup-mirror').disabled = policyLocked;
+    if ($('mirror-backup-now')) { $('mirror-backup-now').hidden = !mirrorDir; $('mirror-backup-now').disabled = policyLocked || !canSnapshot() || !snapshots?.length; }
+    if ($('clear-backup-mirror')) { $('clear-backup-mirror').hidden = !mirrorDir; $('clear-backup-mirror').disabled = policyLocked; }
+    $('refresh-snapshots').disabled = !bridgeReady || isBusy() || !server || snapshotLoading;
+    $('snapshot-history-status').textContent = snapshotLoading ? 'Loading backups…' : snapshotNotice || (!server ? '' : !isStopped() ? 'Stop the server to restore a backup.' : !ownsServer() ? 'Only the PC currently hosting this world can restore it.' : server.modInstallError ? 'Restore is unavailable until the unfinished mod install is repaired.' : snapshots?.length ? `${snapshots.length} backup${snapshots.length === 1 ? '' : 's'}. A backup is saved automatically each time you stop the server.` : 'No backups yet. One is saved each time you stop the server.');
+    for (const button of $('snapshot-list').querySelectorAll('button[data-snapshot]')) button.disabled = !canSnapshot() || snapshotLoading || button.dataset.current === 'true';
+    const pinsFull = (prefs.pinnedSnapshots?.length ?? 0) >= MAX_PINNED_BACKUPS;
+    for (const button of $('snapshot-list').querySelectorAll('button[data-pin-snapshot]')) {
+      const blockedByCap = pinsFull && button.dataset.pinned !== 'true';
+      button.disabled = policyLocked || snapshotLoading || blockedByCap;
+      button.title = blockedByCap ? `You can pin up to ${MAX_PINNED_BACKUPS} backups. Unpin one first.` : button.dataset.pinned === 'true' ? 'Unpin so normal cleanup can replace this backup' : 'Pin so cleanup keeps this backup (counts toward the 3-backup limit)';
+    }
+    if (bridgeReady && server && isStopped() && ownsServer() && snapshots === null && !snapshotLoading && !snapshotNotice) queueMicrotask(() => void loadSnapshots(false));
   }
   async function loadSnapshots(foreground = true) {
     if (!bridgeReady || !state?.server || snapshotLoading) return;
@@ -999,21 +1310,65 @@
       if (!Array.isArray(result) || result.some(item => typeof item.id !== 'string' || typeof item.current !== 'boolean' || !Number.isSafeInteger(item.fileCount) || !Number.isSafeInteger(item.bytes))) throw new Error('Invalid snapshot history.');
       snapshots = result;
       $('snapshot-list').replaceChildren(...result.map(snapshot => {
-        const item = element('li', 'snapshot-item');
+        const item = element('li', 'snapshot-item' + (snapshot.pinned ? ' is-pinned' : ''));
         const content = element('div');
-        const title = element('strong', 'snapshot-title', snapshot.current ? 'Latest backup' : `Backup ${result.length - result.indexOf(snapshot)}`);
+        const titleRow = element('div', 'snapshot-title-row');
+        titleRow.append(element('strong', 'snapshot-title', snapshot.current ? 'Latest backup' : `Backup ${result.length - result.indexOf(snapshot)}`));
+        if (snapshot.pinned) titleRow.append(element('span', 'badge is-running snapshot-badge', 'Pinned'));
+        if (snapshot.manual) titleRow.append(element('span', 'badge snapshot-badge', 'Manual'));
         const code = element('code', 'snapshot-identifier', snapshot.id.slice(0, 12)); code.title = snapshot.id;
         const meta = element('p', 'field-help', `${formatBytes(snapshot.bytes)} · ${snapshot.fileCount} files · `); meta.append(code);
-        content.append(title, meta);
+        content.append(titleRow, meta);
+        const actions = element('div', 'snapshot-actions');
+        const pinBtn = element('button', 'button button-small' + (snapshot.pinned ? ' is-pinned' : ''), snapshot.pinned ? 'Unpin' : 'Pin');
+        pinBtn.type = 'button'; pinBtn.dataset.pinSnapshot = snapshot.id; pinBtn.dataset.pinned = String(Boolean(snapshot.pinned));
         const button = element('button', 'button button-small', snapshot.current ? 'Current' : 'Restore…');
         button.type = 'button'; button.dataset.snapshot = snapshot.id; button.dataset.current = String(snapshot.current); button.setAttribute('aria-label', snapshot.current ? 'Current backup' : `Restore backup ${snapshot.id}`);
-        item.append(content, button); return item;
+        actions.append(pinBtn, button);
+        item.append(content, actions); return item;
       }));
     } catch (error) { if (token === snapshotRequest) { snapshots = null; snapshotNotice = `Couldn’t load backups: ${errorMessage(error)}. Press Refresh to try again.`; } }
     finally { if (token === snapshotRequest) { snapshotLoading = false; renderHistory(); } }
   }
   $('refresh-snapshots').addEventListener('click', () => { if (!$('refresh-snapshots').disabled) void loadSnapshots(); });
+  async function saveBackupPolicy(patch, feedbackText) {
+    const id = state?.server?.id; if (!id || backupPolicyBusy) return;
+    backupPolicyBusy = true; $('backup-policy-feedback').textContent = 'Saving backup policy…'; renderHistory();
+    const ok = await runAction('saveServerHostingPrefs', { id, ...patch });
+    backupPolicyBusy = false;
+    if (ok) $('backup-policy-feedback').textContent = feedbackText;
+    else $('backup-policy-feedback').textContent = 'Could not save backup policy. Check the error above.';
+    renderHistory();
+  }
+  $('backup-retention')?.addEventListener('change', () => {
+    const n = Number($('backup-retention').value);
+    if (Number.isSafeInteger(n) && n >= 1 && n <= 3) void saveBackupPolicy({ backupRetentionCount: n }, n === 1 ? 'Keeping the latest backup only.' : `Keeping the last ${n} backups.`);
+  });
+  $('pick-backup-mirror')?.addEventListener('click', async () => {
+    const id = state?.server?.id; if (!id || $('pick-backup-mirror').disabled) return;
+    const ok = await runAction('pickBackupMirrorDir', { id });
+    if (ok) $('backup-policy-feedback').textContent = 'Backup mirror folder saved. New backups will copy there automatically.';
+  });
+  $('clear-backup-mirror')?.addEventListener('click', () => {
+    if ($('clear-backup-mirror').disabled) return;
+    void saveBackupPolicy({ clearBackupMirrorDir: true }, 'Cleared off-PC backup mirror folder.');
+  });
+  $('mirror-backup-now')?.addEventListener('click', async () => {
+    const id = state?.server?.id; if (!id || $('mirror-backup-now').disabled) return;
+    $('backup-policy-feedback').textContent = 'Mirroring latest backup…';
+    const ok = await runAction('mirrorLatestBackup', { id }, result => {
+      $('backup-policy-feedback').textContent = result?.filename ? `Mirrored ${result.filename} (${formatBytes(result.bytes || 0)}).` : 'Mirrored latest backup.';
+    });
+    if (!ok) $('backup-policy-feedback').textContent = 'Could not mirror backup. Check the error above.';
+  });
   $('snapshot-list').addEventListener('click', async event => {
+    const pinBtn = event.target.closest('button[data-pin-snapshot]');
+    if (pinBtn && !pinBtn.disabled && state?.server?.id) {
+      const pinned = pinBtn.dataset.pinned !== 'true';
+      const ok = await runAction('pinSnapshot', { id: state.server.id, snapshotId: pinBtn.dataset.pinSnapshot, pinned });
+      if (ok) { $('backup-policy-feedback').textContent = pinned ? 'Backup pinned — protected from retention cleanup.' : 'Backup unpinned.'; await loadSnapshots(false); }
+      return;
+    }
     const button = event.target.closest('button[data-snapshot]');
     if (!button || button.disabled || !canSnapshot()) return;
     await runAction('restoreSnapshot', { snapshotId: button.dataset.snapshot });
@@ -1091,6 +1446,7 @@
     $('import-server').disabled = blocked || active;
     $('start-server').disabled = blocked || !server || Boolean(server.modInstallError) || active || profileDirty || (!server.group && (!ownsServer() || !server.profile?.executable || !Array.isArray(server.profile?.args)));
     $('stop-server').disabled = blocked || !server || Boolean(stopRecovery) || (!(server.processAlive ?? ['running', 'starting'].includes(server.state)) && !(server.group && isStopped() && ownership?.owner === state?.deviceId && ['owned', 'offered'].includes(ownership?.state)));
+    renderPowerSwitch(server, stopRecovery);
     $('force-stop-server').hidden = !stopRecovery;
     $('force-stop-server').disabled = blocked || !stopRecovery;
     $('stop-recovery-reminder').hidden = !stopRecovery;
@@ -1127,12 +1483,6 @@
     $('console-state').className = server?.state === 'running' ? 'badge is-running' : ['starting', 'stopping'].includes(server?.state) ? 'badge is-working' : 'badge';
     $('server-command').disabled = blocked || server?.state !== 'running';
     $('send-command').disabled = $('server-command').disabled || !$('server-command').value.trim();
-    const logText = logs.join('\n');
-    if (logText !== lastLogs) {
-      $('console-lines').textContent = logText;
-      lastLogs = logText;
-      if ($('follow-logs').checked) $('console-output').scrollTop = $('console-output').scrollHeight;
-    }
     $('console-empty').hidden = Boolean(logs.length);
     $('device-fingerprint').value = state?.deviceId || '';
     $('copy-fingerprint').disabled = !bridgeReady || !state?.deviceId;
@@ -1159,10 +1509,12 @@
       $('persistent-address').checked = state?.settings?.persistentAddress === true;
       $('gateway-address').value = state?.settings?.gatewayAddress || '';
       $('start-at-login').checked = state?.settings?.startAtLogin === true;
+      if ($('start-minimized-to-tray')) $('start-minimized-to-tray').checked = state?.appPrefs?.startMinimizedToTray === true;
     }
     $('persistent-address').disabled = blocked;
     $('gateway-address').disabled = blocked || !$('persistent-address').checked;
     $('start-at-login').disabled = blocked;
+    if ($('start-minimized-to-tray')) $('start-minimized-to-tray').disabled = blocked;
     $('save-settings').disabled = blocked || !settingsDirty;
     const gatewayLabels = { off: 'Off', connecting: 'Connecting', ready: 'Ready tunnel', error: 'Error' };
     const gatewayLabel = state?.gateway ? gatewayLabels[state.gateway.state] || 'Unknown' : 'Unavailable in this build';
@@ -1182,35 +1534,197 @@
     window.seedDashboard.update(state, blocked);
   }
 
+  // Start and Stop share one slot: the button shows the one action that applies now, and morphs through
+  // Starting… / Stopping… while the process changes state. Both keep their ids, rules and click handlers.
+  let powerPhase = null;
+  function renderPowerSwitch(server, stopRecovery) {
+    const slot = $('power-switch'); if (!slot) return;
+    const busy = String(pendingMethod || state?.busy || '');
+    const alive = Boolean(server) && Boolean(server.processAlive ?? ['running', 'starting', 'stopping'].includes(server.state));
+    const starting = /^(startServer|startGroup)/.test(busy) || server?.state === 'starting';
+    const stopping = busy.startsWith('stopServer') || busy.startsWith('forceStopServer') || server?.state === 'stopping';
+    const startUsable = !$('start-server').disabled, stopUsable = !$('stop-server').disabled;
+    // Stop also stays reachable for a stopped group world whose publication must be retried.
+    let mode = stopRecovery || alive || stopping || (stopUsable && !startUsable) ? 'stop' : 'start';
+    if (starting && !alive && !stopRecovery) mode = 'start';
+    const phase = stopping ? 'stopping' : starting ? 'starting' : mode === 'stop' ? 'running' : 'stopped';
+    // While Minecraft boots, Stop is already live: it reads "Starting…" and offers "Cancel start" on hover.
+    const booting = phase === 'starting' && mode === 'stop';
+    slot.dataset.mode = mode;
+    if (phase !== powerPhase) {
+      slot.dataset.phase = phase;
+      if (powerPhase !== null) { slot.classList.remove('is-changing'); void slot.offsetWidth; slot.classList.add('is-changing'); }
+      powerPhase = phase;
+    }
+    $('start-server').querySelector('.power-label').textContent = phase === 'starting' && mode === 'start' ? 'Starting…' : 'Start server';
+    $('stop-server').querySelector('.power-label').textContent = phase === 'stopping' ? 'Stopping…' : booting ? 'Starting…' : 'Stop server';
+    $('stop-server').classList.toggle('is-booting', booting);
+    if (booting) $('stop-server').setAttribute('aria-label', 'Server is starting — stop it'); else $('stop-server').removeAttribute('aria-label');
+    $('start-server').setAttribute('aria-busy', String(phase === 'starting' && mode === 'start'));
+    $('stop-server').setAttribute('aria-busy', String(phase === 'stopping' || booting));
+    document.querySelector('.server-workspace-header')?.setAttribute('data-phase', phase);
+  }
+
   let renderedMods = null;
   $('installed-mod-query').addEventListener('input', renderMods);
+
+  // Installed-mod details (icon, summary, newer compatible version) come from a read-only Modrinth lookup.
+  // It runs only while the Mods page is on screen, once per installed set; polls never refetch it.
+  let modDetails = new Map(), modDetailsKey = null, modDetailsState = 'idle', modDetailsError = null, modDetailsToken = 0;
+  const modsVisible = () => $('mods-details').getClientRects().length > 0;
+  function loadModDetails() {
+    const server = state?.server, mods = server?.mods;
+    if (!bridgeReady || !server || server.modsError || !mods || !modsVisible()) return;
+    const key = JSON.stringify([server.id, server.modTarget?.loader ?? null, server.modTarget?.gameVersion ?? null,
+      ['server', 'client'].map(kind => (mods[kind] || []).map(mod => [mod.name, mod.size, mod.source?.versionId ?? null]))]);
+    if (key === modDetailsKey) return;
+    modDetailsKey = key;
+    const token = ++modDetailsToken;
+    if (!mods.server.length && !mods.client.length) { modDetails = new Map(); modDetailsState = 'ready'; modDetailsError = null; return; }
+    modDetailsState = 'loading';
+    Promise.resolve(window.seedhost.call('describeInstalledMods')).then((result) => {
+      if (token !== modDetailsToken) return;
+      const valid = result && Array.isArray(result.mods) && result.serverId === state?.server?.id;
+      modDetails = new Map(valid ? result.mods.map(mod => [`${mod.kind}/${mod.name}`, mod]) : []);
+      modDetailsState = 'ready'; modDetailsError = valid ? result.error || null : null;
+      renderedMods = null; renderMods();
+    }, (error) => {
+      if (token !== modDetailsToken) return;
+      modDetailsState = 'ready'; modDetailsError = errorMessage(error); modDetails = new Map();
+      renderedMods = null; renderMods();
+    });
+  }
+  if ('IntersectionObserver' in window) new IntersectionObserver((entries) => { if (entries.some(entry => entry.isIntersecting)) renderMods(); }).observe($('mods-details'));
+
+  const formatCount = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K` : String(n);
+  // "sodium-fabric-0.5.8+mc1.20.4.jar" → "Sodium fabric": a readable name for jars Modrinth doesn't know.
+  function modDisplayName(file) {
+    const base = file.replace(/\.jar$/i, '').replace(/[-_ +](?:v?\d[\w.+-]*|mc\d[\w.+-]*)$/i, '').replace(/[-_]+/g, ' ').trim() || file;
+    return base.charAt(0).toLocaleUpperCase() + base.slice(1);
+  }
+  function modIcon(title, iconUrl) {
+    const icon = element('div', 'mod-icon mod-card-icon', (title || 'M').slice(0, 1).toLocaleUpperCase());
+    try {
+      const url = new URL(iconUrl);
+      if (url.protocol === 'https:' && url.host === 'cdn.modrinth.com' && !url.username && !url.password) {
+        const image = element('img');
+        image.src = url.href; image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
+        image.addEventListener('load', () => icon.classList.add('has-image'), { once: true });
+        image.addEventListener('error', () => image.remove(), { once: true });
+        icon.append(image);
+      }
+    } catch { /* A missing or untrusted icon leaves the letter tile. */ }
+    return icon;
+  }
+  function iconButton(className, icon, label) {
+    const button = element('button', className);
+    button.type = 'button';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'icon'); svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use'); use.setAttribute('href', `#${icon}`); svg.append(use);
+    button.append(svg); if (label) button.append(element('span', '', label));
+    return button;
+  }
+  function modCard(kind, mod, index) {
+    const detail = modDetails.get(`${kind}/${mod.name}`);
+    const loading = !detail && modDetailsState === 'loading';
+    const title = detail?.title || mod.source?.title || modDisplayName(mod.name);
+    const item = element('li', 'mod-item mod-card');
+    item.style.setProperty('--i', String(Math.min(index, 12)));
+    if (loading) item.classList.add('is-loading');
+    if (detail?.update) item.classList.add('has-update');
+    const head = element('div', 'mod-card-head');
+    const copy = element('div', 'mod-card-copy');
+    const titleRow = element('div', 'mod-card-title-row');
+    const heading = element('h4', 'mod-card-title', title); heading.title = title;
+    titleRow.append(heading);
+    const version = detail?.versionNumber || mod.source?.versionNumber;
+    if (version) titleRow.append(element('span', 'mod-chip', version));
+    if (detail?.downloads) titleRow.append(element('span', 'mod-downloads', `${formatCount(detail.downloads)} downloads`));
+    copy.append(titleRow);
+    const known = detail ? detail.origin !== 'manual' : Boolean(mod.source);
+    const description = detail?.description
+      || (loading ? '' : known ? 'No description on Modrinth.' : modDetailsError ? 'Details unavailable — Modrinth couldn’t be reached.' : 'Added from a file. Not found on Modrinth, so there are no details or updates.');
+    const text = element('p', `mod-card-description${detail?.description ? '' : ' is-muted'}`, description);
+    copy.append(text);
+    head.append(modIcon(title, detail?.iconUrl), copy);
+    item.append(head);
+    if (detail?.update) {
+      const strip = element('div', 'mod-update-strip');
+      strip.append(element('span', 'mod-update-copy', `Update available · ${detail.update.versionNumber}`));
+      const update = iconButton('button button-small mod-update', 'i-update', 'Update');
+      update.dataset.modAction = 'update'; update.dataset.kind = kind; update.dataset.mod = mod.name;
+      update.setAttribute('aria-label', `Update ${title} to ${detail.update.versionNumber}`);
+      strip.append(update);
+      item.append(strip);
+    }
+    const foot = element('div', 'mod-card-foot');
+    const meta = element('div', 'mod-card-meta');
+    const name = element('span', 'mod-name', mod.name); name.title = mod.name;
+    meta.append(name, element('span', 'mod-size', formatBytes(mod.size)));
+    meta.append(element('span', `mod-source ${known ? 'is-modrinth' : 'is-manual'}`, known ? 'Modrinth' : 'Added by hand'));
+    const actions = element('div', 'mod-card-actions');
+    const slug = detail?.slug || mod.source?.slug;
+    if (slug) {
+      const link = element('a', 'mod-card-link');
+      link.href = `https://modrinth.com/mod/${encodeURIComponent(slug)}`; link.dataset.modAction = 'page'; link.dataset.slug = slug;
+      link.title = 'View on Modrinth'; link.setAttribute('aria-label', `View ${title} on Modrinth`);
+      link.append(iconButton('', 'i-external').firstChild);
+      actions.append(link);
+    }
+    const remove = iconButton('text-button mod-remove', 'i-trash', 'Remove');
+    remove.dataset.kind = kind; remove.dataset.name = mod.name;
+    remove.setAttribute('aria-label', `Remove ${mod.name}`);
+    actions.append(remove);
+    foot.append(meta, actions);
+    item.append(foot);
+    return item;
+  }
   function renderMods() {
     const server = state?.server;
     const mods = server?.mods || { server: [], client: [] };
     const editable = modsEditable();
-    $('mods-summary').textContent = server?.modsError ? 'Mods unavailable' : server ? `${mods.server.length} server · ${mods.client.length} client` : 'Server & client';
+    const loader = server?.modTarget?.loader || server?.mods?.loader || '';
+    const isPlugins = loader === 'paper' || loader === 'purpur';
+    const extPlural = isPlugins ? 'plugins' : 'mods';
+    const extCap = isPlugins ? 'Plugins' : 'Mods';
+    if ($('mods-heading-title')) $('mods-heading-title').textContent = isPlugins ? 'Installed plugins' : 'Installed mods';
+    if ($('server-mods-title')) $('server-mods-title').textContent = isPlugins ? 'Server plugins' : 'Server mods';
+    if ($('server-mods-help')) $('server-mods-help').textContent = isPlugins ? 'Loaded by Paper/Purpur on start. Friends join with normal Vanilla Minecraft — no client mods required.' : 'Loaded by the server on its next start. Players usually need the same mods.';
+    if ($('mod-browser-tag')) $('mod-browser-tag').textContent = isPlugins ? 'COMPATIBLE PLUGINS' : 'COMPATIBLE MODS';
+    if ($('mod-query')) $('mod-query').placeholder = isPlugins ? 'Search plugins, e.g. EssentialsX, LuckPerms, Chunky' : 'Search mods, e.g. Lithium';
+    loadModDetails();
+    const updates = [...modDetails.values()].filter(mod => mod.update).length;
+    const total = mods.server.length + mods.client.length;
+    $('mods-summary').textContent = server?.modsError ? `${extCap} unavailable` : server ? `${total} installed` : 'Server & client';
+    $('mod-updates-pill').hidden = !updates;
+    $('mod-updates-pill').textContent = updates ? `${updates} update${updates === 1 ? '' : 's'} available` : '';
     $('add-server-mods').disabled = !editable;
     $('add-client-mods').disabled = !editable;
     $('export-client-pack').disabled = !bridgeReady || isBusy() || Boolean(server?.modsError) || !mods.client.length;
+    if ($('export-client-mrpack')) {
+      const canMrpack = bridgeReady && !isBusy() && Boolean(server) && !server.modsError && !isPlugins && (mods.client.length > 0 || mods.server.length > 0);
+      $('export-client-mrpack').disabled = !canMrpack;
+      $('export-client-mrpack').title = isPlugins ? 'Paper/Purpur servers use server-side plugins — players join with normal Vanilla Minecraft.' : 'Export a Modrinth .mrpack file that friends can double-click into Modrinth App or Prism Launcher.';
+    }
     const query = $('installed-mod-query').value.trim().toLocaleLowerCase();
-    const signature = JSON.stringify([server?.id, mods, query]);
+    const signature = JSON.stringify([server?.id, mods, query, modDetailsState, modDetailsKey, modDetailsError, isPlugins]);
     if (signature !== renderedMods) {
+      const firstPaint = renderedMods === null || !String(renderedMods).startsWith(JSON.stringify([server?.id]).slice(0, -1));
       renderedMods = signature;
       for (const kind of ['server', 'client']) {
-        const filtered = mods[kind].filter(mod => mod.name.toLocaleLowerCase().includes(query));
-        $(`${kind}-mods`).replaceChildren(...filtered.map((mod) => {
-          const item = element('li', 'mod-item');
-          const remove = element('button', 'text-button', 'Remove');
-          remove.type = 'button';
-          remove.dataset.kind = kind;
-          remove.dataset.name = mod.name;
-          remove.setAttribute('aria-label', `Remove ${mod.name}`);
-          const name = element('span', 'mod-name', mod.name);
-          name.title = mod.name;
-          item.append(name, element('span', 'mod-size', mod.size >= 1048576 ? `${(mod.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(mod.size / 1024))} KB`), remove);
-          return item;
-        }));
-        if (!filtered.length) $(`${kind}-mods`).append(element('li', 'field-help', query ? 'No installed mods match this search.' : 'No mods installed in this section yet.'));
+        $(`${kind}-mods-count`).textContent = String(mods[kind].length);
+        const filtered = mods[kind].filter((mod) => {
+          const detail = modDetails.get(`${kind}/${mod.name}`);
+          return [mod.name, mod.source?.title, detail?.title, detail?.description].some(value => value && value.toLocaleLowerCase().includes(query));
+        });
+        const list = $(`${kind}-mods`);
+        list.classList.toggle('is-entering', firstPaint);
+        list.replaceChildren(...filtered.map((mod, index) => modCard(kind, mod, index)));
+        if (!filtered.length) {
+          const empty = element('li', 'field-help mod-empty', query ? `No installed ${extPlural} match this search.`
+            : kind === 'server' ? (isPlugins ? 'No server plugins yet. Browse Modrinth plugins below or add a .jar file.' : 'No server mods yet. Browse Modrinth below or add a .jar file.') : 'No client-only mods yet. Add shaders, minimaps or other player-side mods here.');
+          list.append(empty);
+        }
       }
     }
     for (const button of document.querySelectorAll('.mod-list button')) button.disabled = !editable;
@@ -1259,14 +1773,17 @@
     }
     for (const id of ['mod-loader', 'mod-game-version']) $(id).disabled = !modsEditable();
     $('save-mod-target').disabled = !modsEditable() || !modTargetDirty;
-    $('mod-target-feedback').textContent = state?.server?.modsError ? `Mods unavailable: ${state.server.modsError} Mod actions are blocked until metadata can be read safely.` : !state?.server ? 'Import a modded server to browse compatible mods.' : modTargetDirty ? 'Unsaved compatibility · save to update results. This does not install or change the loader.' : targetReady() ? `Showing mods for ${target.loader} ${target.gameVersion}${target.detected ? ' · detected from server' : ' · saved target'}.` : 'Loader or version could not be detected. Set both above; this does not install the loader.';
+    const isPlugins = target?.loader === 'paper' || target?.loader === 'purpur';
+    const extWord = isPlugins ? 'plugins' : 'mods';
+    const extCap = isPlugins ? 'Plugins' : 'Mods';
+    $('mod-target-feedback').textContent = state?.server?.modsError ? `${extCap} unavailable: ${state.server.modsError} Actions are blocked until metadata can be read safely.` : !state?.server ? 'Import a modded server to browse compatible mods.' : modTargetDirty ? 'Unsaved compatibility · save to update results. This does not install or change the loader.' : targetReady() ? `Showing ${extWord} for ${target.loader} ${target.gameVersion}${target.detected ? ' · detected from server' : ' · saved target'}.` : 'Loader or version could not be detected. Set both above; this does not install the loader.';
     const searchable = bridgeReady && targetReady() && !modTargetDirty;
     $('mod-query').disabled = !searchable;
     $('mod-sort').disabled = !searchable;
     $('search-mods').disabled = !searchable || modLoading;
     $('search-mods').textContent = modLoading ? 'Searching…' : 'Search';
     $('mod-results').setAttribute('aria-busy', String(modLoading));
-    $('mod-search-status').textContent = (state?.server?.modsError ? 'Mod browsing is blocked while mod metadata is unavailable.' : !targetReady() ? 'Save compatibility to browse mods.' : modTargetDirty ? 'Save compatibility before searching or installing.' : modLoading ? 'Loading compatible mods from Modrinth…' : modNotice || (modLoaded ? modHits.length ? `${modQuery ? `Results for “${modQuery}”` : 'Mods on Modrinth'} · ${sortLabel('mod-sort')} · ${modTotal.toLocaleString()} compatible projects. Placement follows each project’s server/client requirements.` : 'No compatible mods found. Try a different search or compatibility target.' : 'Open Mods to browse compatible mods.')) + sortScopeNote(modSort);
+    $('mod-search-status').textContent = (state?.server?.modsError ? `${extCap} browsing is blocked while metadata is unavailable.` : !targetReady() ? `Save compatibility to browse ${extWord}.` : modTargetDirty ? 'Save compatibility before searching or installing.' : modLoading ? `Loading compatible ${extWord} from Modrinth…` : modNotice || (modLoaded ? modHits.length ? `${modQuery ? `Results for “${modQuery}”` : `${extCap} on Modrinth`} · ${sortLabel('mod-sort')} · ${modTotal.toLocaleString()} compatible projects.${isPlugins ? ' Installed to plugins/.' : ' Placement follows each project’s server/client requirements.'}` : `No compatible ${extWord} found. Try a different search or compatibility target.` : `Open ${extCap} to browse compatible ${extWord}.`)) + sortScopeNote(modSort);
     const signature = JSON.stringify([modHits, state?.server?.mods]);
     if (signature !== renderedCatalogue) {
       renderedCatalogue = signature;
@@ -1610,6 +2127,13 @@
   }
 
   async function runAction(method, payload, onVerified) {
+    const actionToasts = {
+      startServer: 'Server started', stopServer: 'Server stopped and saved', createSnapshot: 'Backup saved',
+      restoreSnapshot: 'Backup restored', saveProfile: 'Launch settings saved', saveSettings: 'Preferences saved',
+      cleanUp: 'Old backups cleaned up', addMods: 'Mods updated', removeMod: 'Mod removed',
+      exportClientPack: 'Client pack exported', exportClientMrpack: 'Modrinth .mrpack exported', saveModTarget: 'Mod compatibility saved',
+      mirrorLatestBackup: 'Latest backup mirrored', saveAppHostingPrefs: 'Startup preferences saved',
+    };
     const responding = method === 'respondIncomingHandoff' && payload?.id === state?.incomingHandoff?.id;
     if (!bridgeReady || pendingMethod || (state?.busy && !responding)) return false;
     const actionServerId = state?.server?.id;
@@ -1627,6 +2151,7 @@
       if (!verified || result === null) return false;
       if (onVerified) await onVerified(result);
       if (state?.relay) void refreshFriends();
+      if (actionToasts[method]) window.seedToast?.(actionToasts[method], 'success');
       return true;
     } catch (error) {
       const reason = errorMessage(error);
@@ -1708,7 +2233,22 @@
       if ($(`add-${kind}-mods`).disabled) return;
       return runAction('addMods', { kind });
     });
-    $(`${kind}-mods`).addEventListener('click', (event) => {
+    $(`${kind}-mods`).addEventListener('click', async (event) => {
+      const link = event.target.closest('a[data-mod-action="page"]');
+      if (link) {
+        event.preventDefault();
+        try { await window.seedhost.call('openModPage', { slug: link.dataset.slug }); }
+        catch (error) { window.seedToast?.(`Couldn’t open Modrinth: ${errorMessage(error)}`, 'error'); }
+        return;
+      }
+      const update = event.target.closest('button[data-mod-action="update"]');
+      if (update) {
+        if (update.disabled) return;
+        return runAction('updateMod', { kind: update.dataset.kind, name: update.dataset.mod }, (result) => {
+          modDetailsKey = null; renderMods();
+          window.seedToast?.(result?.updated ? `${result.title} updated to ${result.to}` : `${result?.title || 'This mod'} is already up to date`, 'success');
+        });
+      }
       const button = event.target.closest('button[data-name]');
       if (!button || button.disabled) return;
       return runAction('removeMod', { kind: button.dataset.kind, name: button.dataset.name });
@@ -1717,6 +2257,10 @@
   $('export-client-pack').addEventListener('click', () => {
     if ($('export-client-pack').disabled) return;
     return runAction('exportClientPack');
+  });
+  $('export-client-mrpack')?.addEventListener('click', () => {
+    if ($('export-client-mrpack').disabled) return;
+    return runAction('exportClientMrpack');
   });
   $('clean-up').addEventListener('click', () => {
     if ($('clean-up').disabled) return;
@@ -1752,16 +2296,51 @@
       profileDirty = false;
     });
   });
+  const commandHistory = [];
+  let commandHistoryIndex = -1;
+  let commandHistoryDraft = '';
   $('server-command').addEventListener('input', () => {
+    commandHistoryIndex = -1;
     $('server-command').removeAttribute('aria-invalid');
     render();
+  });
+  $('server-command').addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    if (!commandHistory.length) return;
+    const input = $('server-command');
+    if (input.disabled) return;
+    event.preventDefault();
+    if (event.key === 'ArrowUp') {
+      if (commandHistoryIndex === -1) commandHistoryDraft = input.value;
+      if (commandHistoryIndex + 1 < commandHistory.length) commandHistoryIndex++;
+      input.value = commandHistory[commandHistory.length - 1 - commandHistoryIndex];
+    } else {
+      if (commandHistoryIndex <= 0) {
+        commandHistoryIndex = -1;
+        input.value = commandHistoryDraft;
+      } else {
+        commandHistoryIndex--;
+        input.value = commandHistory[commandHistory.length - 1 - commandHistoryIndex];
+      }
+    }
+    input.setSelectionRange(input.value.length, input.value.length);
+    $('send-command').disabled = input.disabled || !input.value.trim();
   });
   $('command-form').addEventListener('submit', (event) => {
     event.preventDefault();
     if ($('send-command').disabled) return;
     const command = $('server-command').value;
     if (!command.trim() || /[\0\r\n]/.test(command) || command.length > 4096) return invalid('server-command', 'Enter one command line (up to 4096 characters), without NUL characters or line breaks.');
-    return runAction('sendCommand', { command }, () => { $('server-command').value = ''; });
+    return runAction('sendCommand', { command }, () => {
+      const trimmed = command.trim();
+      if (commandHistory.at(-1) !== trimmed) {
+        commandHistory.push(trimmed);
+        if (commandHistory.length > 50) commandHistory.shift();
+      }
+      commandHistoryIndex = -1;
+      commandHistoryDraft = '';
+      $('server-command').value = '';
+    });
   });
   $('follow-logs').addEventListener('change', () => {
     if ($('follow-logs').checked) $('console-output').scrollTop = $('console-output').scrollHeight;
@@ -1868,6 +2447,7 @@
       await navigator.clipboard.writeText(text);
       const original = $(id).textContent;
       $(id).textContent = 'Copied';
+      window.seedToast?.('Copied to clipboard', 'success');
       setTimeout(() => { $(id).textContent = original; }, 1800);
     } catch (error) {
       showError(`Copy failed: ${errorMessage(error)}`);
@@ -1911,7 +2491,8 @@
     if (peer.fingerprint === state.relay?.fingerprint) return showError('This peer is your relay. Use Park on relay instead; it stores the server for any PC to claim.');
     return runAction(method, { fingerprint: peer.fingerprint });
   });
-  for (const [id, eventName] of [['persistent-address', 'change'], ['gateway-address', 'input'], ['start-at-login', 'change']]) {
+  for (const [id, eventName] of [['persistent-address', 'change'], ['gateway-address', 'input'], ['start-at-login', 'change'], ['start-minimized-to-tray', 'change']]) {
+    if (!$(id)) continue;
     $(id).addEventListener(eventName, () => {
       settingsDirty = true;
       $(id).removeAttribute('aria-invalid');
@@ -1924,6 +2505,8 @@
     const persistentAddress = $('persistent-address').checked;
     const gatewayAddress = $('gateway-address').value;
     const startAtLogin = $('start-at-login').checked;
+    const startMinimizedToTray = $('start-minimized-to-tray') ? $('start-minimized-to-tray').checked : Boolean(state?.appPrefs?.startMinimizedToTray);
+    const minimizedChanged = $('start-minimized-to-tray') ? startMinimizedToTray !== Boolean(state?.appPrefs?.startMinimizedToTray) : false;
     if (gatewayAddress.length > 253) return invalid('gateway-address', 'Gateway address must be at most 253 characters.');
     if (persistentAddress) {
       const match = /^([A-Za-z0-9.-]+):(\d{1,5})$/.exec(gatewayAddress);
@@ -1937,6 +2520,7 @@
       if (state.settings.persistentAddress !== persistentAddress || state.settings.gatewayAddress !== gatewayAddress || state.settings.startAtLogin !== startAtLogin) throw new Error('The saved preferences could not be confirmed. Your edits have been kept.');
     }).then(async (saved) => {
       if (!saved) return;
+      if (minimizedChanged && !await runAction('saveAppHostingPrefs', { startMinimizedToTray })) return;
       if (relayChanged && !await runAction('saveRelay', relay)) return;
       relayDirty = false;
       settingsDirty = false;
@@ -1979,13 +2563,43 @@
     return refreshInFlight;
   }
 
+  const hasPushEvents = typeof window.seedhost?.onEvent === 'function';
+  function pollIntervalMs() {
+    if (!hasPushEvents) return 1000;
+    const serverState = state?.server?.state;
+    const active = Boolean(pendingMethod || state?.busy || serverState === 'running' || serverState === 'starting' || serverState === 'stopping');
+    return active ? 2000 : 5000;
+  }
   function schedulePoll() {
     clearTimeout(pollTimer);
     if (document.hidden) return;
     pollTimer = setTimeout(async () => {
       await refresh();
       schedulePoll();
-    }, 1000);
+    }, pollIntervalMs());
+  }
+  if (hasPushEvents) {
+    window.seedhost.onEvent((msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'window' && msg.state) { renderWindowState(msg.state); return; }
+      if (msg.type === 'batch' && Array.isArray(msg.events)) {
+        let needsState = false;
+        for (const ev of msg.events) {
+          if (!ev || typeof ev !== 'object') continue;
+          if (ev.type === 'log' && typeof ev.serverId === 'string' && typeof ev.line === 'string') {
+            window.seedDashboard?.appendLogLine?.(ev.serverId, ev.line);
+          } else if (ev.type === 'crash' && typeof ev.serverId === 'string' && ev.diagnosis) {
+            window.seedDashboard?.notifyCrash?.(ev.serverId, ev.diagnosis);
+            window.seedNotifications?.crash?.(ev.serverId, ev.diagnosis);
+            window.seedToast?.(ev.diagnosis.headline || 'Server crashed unexpectedly', 'error');
+            needsState = true;
+          } else if (ev.type === 'state') {
+            needsState = true;
+          }
+        }
+        if (needsState && !document.hidden) void refresh();
+      }
+    });
   }
 
   // Appearance is a renderer-only preference remembered on this PC. Storage can be unavailable; defaults then apply.
@@ -2036,7 +2650,7 @@
   systemDark.addEventListener('change', () => { if (appearance.theme === 'system') applyAppearance(); });
   applyAppearance();
 
-  // Window chrome. Borderless offers only fullscreen; fullscreen offers only borderless.
+  // Window chrome. Resizable borderless window with minimize, maximize/restore, and fullscreen (F11).
   const hasBridge = () => typeof window.seedhost?.call === 'function';
   let fullScreen = false;
   function renderWindowState(windowState) {
@@ -2046,6 +2660,13 @@
     $('window-mode').dataset.mode = fullScreen ? 'fullscreen' : 'borderless';
     $('window-mode').setAttribute('aria-label', label);
     $('window-mode').title = `${label} (F11)`;
+    const maxBtn = $('window-maximize');
+    if (maxBtn && typeof windowState.maximized === 'boolean') {
+      maxBtn.dataset.maximized = String(windowState.maximized);
+      const maxLabel = windowState.maximized ? 'Restore window' : 'Maximize window';
+      maxBtn.setAttribute('aria-label', maxLabel);
+      maxBtn.title = maxLabel;
+    }
   }
   async function windowCall(method) {
     if (!hasBridge()) return showError('Window controls need the Seed Hosting desktop app.');
@@ -2056,9 +2677,14 @@
     }
   }
   $('window-minimize').addEventListener('click', () => windowCall('windowMinimize'));
+  $('window-maximize')?.addEventListener('click', () => windowCall('windowToggleMaximize'));
   $('window-mode').addEventListener('click', () => windowCall('windowToggleFullscreen'));
   $('window-close').addEventListener('click', () => windowCall(appearance.close === 'quit' ? 'quitApp' : 'windowClose'));
   $('quit-app').addEventListener('click', () => windowCall('quitApp'));
+  document.querySelector('.topbar')?.addEventListener('dblclick', (event) => {
+    if (event.target.closest('button, input, a, select, textarea, [role="button"]')) return;
+    if (hasBridge()) void windowCall('windowToggleMaximize');
+  });
   let resizeTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
@@ -2073,7 +2699,7 @@
     }
   });
 
-  // Splash covers the first authoritative read (and lets the mark finish drawing); never longer than 6 s.
+  // Splash covers the first authoritative read without holding the app hostage; never longer than 6 s.
   const splashStarted = performance.now();
   let splashDismissed = false;
   function dismissSplash() {
@@ -2083,8 +2709,8 @@
     setTimeout(() => {
       $('splash').classList.add('is-leaving');
       document.body.classList.remove('is-splashing');
-      setTimeout(() => { $('splash').hidden = true; }, reduced ? 0 : 420);
-    }, reduced ? 0 : Math.max(0, 1900 - (performance.now() - splashStarted)));
+      setTimeout(() => { $('splash').hidden = true; }, reduced ? 0 : 260);
+    }, reduced ? 0 : Math.max(0, 450 - (performance.now() - splashStarted)));
   }
   setTimeout(dismissSplash, 6000);
 

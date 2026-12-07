@@ -118,8 +118,24 @@ export class ServerProcess extends EventEmitter {
       launch.forceRequested = true;
       this.setState('stopping', launch);
       if (child.exitCode === null && child.signalCode === null && !child.kill('SIGKILL')) {
-        launch.forceRequested = false;
-        throw new Error('Could not terminate the owned Java process; save completion is unconfirmed.');
+        // On Windows, a child that just exited in the kernel closes its pipes (triggering stdin EOF)
+        // before libuv posts the 'exit' event, making TerminateProcess return false for an already-exiting
+        // process. Treat ESRCH or an immediately arriving close as already exited; fail if still alive.
+        let stillAlive = true;
+        if (child.pid !== undefined) {
+          try { process.kill(child.pid, 0); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') stillAlive = false; }
+        }
+        if (stillAlive) {
+          const closed = await Promise.race([
+            launch.closed.then(() => true),
+            new Promise<false>((resolve) => setTimeout(() => resolve(false), 250)),
+          ]);
+          if (!closed) {
+            launch.forceRequested = false;
+            throw new Error('Could not terminate the owned Java process; save completion is unconfirmed.');
+          }
+        }
       }
     }
     await waitForClose(launch.closed, 10_000, () => 'Force-stop did not confirm the process and its output closed; save completion is unconfirmed.');

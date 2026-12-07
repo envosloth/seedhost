@@ -12,9 +12,11 @@ test('renderer Start admits a stopped transferred group for backend acquisition 
   const start = renderer.match(/\$\('start-server'\)\.disabled = ([^;]+);/)[1];
   const stop = renderer.match(/\$\('stop-server'\)\.disabled = ([^;]+);/)[1];
   const server = { state: 'offline', group: { fingerprint: 'a'.repeat(64) }, ownership: { state: 'owned', owner: 'me' }, profile: { executable: '', args: [] } };
-  const evaluate = expression => new Function('blocked', 'server', 'active', 'ownsServer', 'profileDirty', 'ownership', 'state', 'isStopped', `return ${expression}`)(false, server, false, () => false, false, server.ownership, { deviceId: 'me' }, () => true);
+  const evaluate = (expression, stopRecovery = undefined) => new Function('blocked', 'server', 'active', 'ownsServer', 'profileDirty', 'ownership', 'state', 'isStopped', 'stopRecovery', `return ${expression}`)(false, server, false, () => false, false, server.ownership, { deviceId: 'me' }, () => true, stopRecovery);
   assert.equal(evaluate(start), false, 'the group backend, not a local transferred replica, decides Start');
   assert.equal(evaluate(stop), false, 'ordinary Stop must offer retry after failed publication');
+  // A hung JVM replaces ordinary Stop with the explicit, confirmed Force stop control.
+  assert.equal(evaluate(stop, { attemptId: 'attempt' }), true, 'Stop is disabled while shutdown recovery owns the exit');
 });
 
 test('desktop sources expose cohesive group Start instead of pending Download', async () => {

@@ -23,7 +23,7 @@
       const button=element('button','button button-small',g.pending?'Start server':'Open server Multi-host');button.type='button';button.disabled=working;
       button.addEventListener('click',()=>{if(!button.disabled)window.dispatchEvent(new CustomEvent('seedhost-group-action',{detail:{fingerprint:g.fingerprint,serverId:g.serverId,pending:g.pending}}));});
       li.append(button);
-      if(g.localAuthority){const routeButton=element('button','text-button','Configure hosting connection');routeButton.type='button';routeButton.dataset.controlRoute=g.fingerprint;routeButton.disabled=working;routeButton.addEventListener('click',()=>{if(!routeButton.disabled)void openControlRoute(g.fingerprint);});li.append(routeButton);}
+      if(g.localAuthority){const routeButton=element('button','text-button','Group settings');routeButton.type='button';routeButton.dataset.controlRoute=g.fingerprint;routeButton.disabled=working;routeButton.addEventListener('click',()=>{if(!routeButton.disabled)void openControlRoute(g.fingerprint);});li.append(routeButton);}
       return li;
     });
     $('hosting-group-list').replaceChildren(...(nodes.length?nodes:[friendEmpty(status?.signedIn?'No hosting groups yet. Open a server’s Multi-host page to create one, or accept an invitation here.':'Sign in to see your hosting groups.')]));
@@ -32,8 +32,19 @@
   // context bumps whenever the signed-in identity/context changes; opToken makes the newest async operation win.
   let context=0, opToken=0, worldContext=0, worldKey=null;
   let routePin=null,routeGeneration=0,routeLoading=false;
-  function routeControls(){for(const id of ['hosting-route-host','hosting-route-port','hosting-route-save','hosting-route-close'])$(id).disabled=working||routeLoading;}
-  function clearControlRoute(){routeGeneration++;routePin=null;routeLoading=false;$('hosting-route-host').value='';$('hosting-route-port').value='';$('hosting-route-feedback').textContent='';routeControls();}
+  function routeControls(){for(const id of ['hosting-route-host','hosting-route-port','hosting-route-save','hosting-route-close'])$(id).disabled=working||routeLoading;$('hosting-members-invite').disabled=working||routeLoading||!validPin(routePin);for(const chip of $('hosting-route-suggestions').querySelectorAll('button'))chip.disabled=working||routeLoading;}
+  function clearControlRoute(){routeGeneration++;routePin=null;routeLoading=false;$('hosting-route-host').value='';$('hosting-route-port').value='';$('hosting-route-feedback').textContent='';$('hosting-members-invite-feedback').textContent='';$('hosting-members-invite').checked=false;$('hosting-route-suggestions').replaceChildren();routeControls();}
+  // Labeled one-click routes: Tailscale reaches tailnet friends anywhere; LAN only works on the same home network.
+  function renderRouteSuggestions(reply){
+    const labels={tailscale:'Tailscale',lan:'Same network'};
+    const chips=(Array.isArray(reply?.suggestions)?reply.suggestions:[]).filter(r=>labels[r?.kind]&&validText(r.host)&&validPort(r.port)).map(r=>{
+      const chip=element('button','route-chip');chip.type='button';chip.dataset.routeHost=r.host;chip.dataset.routePort=String(r.port);
+      chip.append(element('span','route-chip-kind',labels[r.kind]),element('code','',`${r.host}:${r.port}`));
+      if(reply.advertised?.host===r.host&&reply.advertised?.port===r.port)chip.setAttribute('aria-pressed','true');
+      chip.addEventListener('click',()=>{if(chip.disabled)return;$('hosting-route-host').value=r.host;$('hosting-route-port').value=String(r.port);$('hosting-route-host').focus();});
+      return chip;});
+    $('hosting-route-suggestions').replaceChildren(...chips);$('hosting-route-suggestions').hidden=!chips.length;
+  }
   const validControlRoute=(reply,pin)=>reply&&reply.fingerprint===pin&&reply.reachability==='unverified'&&validText(reply.advertised?.host)&&validPort(reply.advertised?.port);
   async function openControlRoute(pin){
     if(working||!validPin(pin))return;
@@ -42,9 +53,21 @@
     $('hosting-route-listener').textContent='Reading this group’s local control listener…';$('hosting-route-dialog').showModal();
     try{const reply=await window.seedhost.call('getHostingControlRoute',{fingerprint:pin});if(!current())return;if(!validControlRoute(reply,pin))throw new Error('This group’s control route could not be confirmed.');
       $('hosting-route-host').value=reply.advertised.host;$('hosting-route-port').value=String(reply.advertised.port);
+      $('hosting-members-invite').checked=reply.memberInvites===true;renderRouteSuggestions(reply);
       $('hosting-route-listener').textContent=reply.listener&&validText(reply.listener.host)&&validPort(reply.listener.port)?`Local listener: ${reply.listener.host}:${reply.listener.port}. Reachability from your friend’s PC is unverified.`:'This group has no running local listener. Reachability is unverified.';
     }catch(error){if(current())$('hosting-route-feedback').textContent=message(error);}finally{if(current()){routeLoading=false;routeControls();}}
   }
+  $('hosting-members-invite').addEventListener('change',()=>{
+    const toggle=$('hosting-members-invite');if(toggle.disabled||!validPin(routePin))return;
+    const fingerprint=routePin,enabled=toggle.checked,generation=routeGeneration;toggle.disabled=true;
+    $('hosting-members-invite-feedback').textContent=enabled?'Letting members invite…':'Turning member invitations off…';
+    void window.seedhost.call('setGroupMemberInvites',{fingerprint,enabled}).then(reply=>{
+      if(generation!==routeGeneration)return;
+      if(reply?.memberInvites!==enabled)throw new Error('The setting could not be confirmed. Reopen Group settings to check.');
+      $('hosting-members-invite-feedback').textContent=enabled?'Members can now invite people to this group.':'Only you can invite people now. Members’ open invitations were revoked.';
+    }).catch(error=>{if(generation!==routeGeneration)return;toggle.checked=!enabled;$('hosting-members-invite-feedback').textContent=message(error);})
+      .finally(()=>{if(generation===routeGeneration)routeControls();});
+  });
   $('hosting-route-close').addEventListener('click',()=>{if(!working&&!routeLoading)$('hosting-route-dialog').close();});
   $('hosting-route-dialog').addEventListener('cancel',event=>{if(working||routeLoading)event.preventDefault();});
   $('hosting-route-dialog').addEventListener('close',clearControlRoute);
@@ -161,7 +184,7 @@
       return;
     }
     const requestNodes=feedbackId=>friendRequests.map(r=>{
-      const li=element('li','account-request'); li.dataset.friendRequest=r.id;
+      const li=element('li','account-request'); li.dataset.friendRequest=r.id; li.dataset.initial=r.from.slice(0,1).toUpperCase();
       li.append(element('p','','@'+r.from+' sent you a friend request.'), element('p','field-help','Accepting makes you friends in your app. It does not share hosting or world files.'));
       const actions=element('div','account-input-row');
       const accept=element('button','button button-primary button-small','Accept'); accept.type='button'; accept.dataset.friendAccept=r.id;
@@ -172,7 +195,7 @@
     });
     for(const [list,feedback] of [['friend-request-list','account-friends-feedback'],['setup-friend-request-list','setup-friend-feedback']]){const nodes=requestNodes(feedback);$(list).replaceChildren(...(nodes.length?nodes:[friendEmpty('No friend requests waiting.')]));}
     const friendNodes=friends.map(f=>{
-      const li=element('li','friend-item'); li.dataset.friendUsername=f.username;
+      const li=element('li','friend-item'); li.dataset.friendUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase();
       li.append(element('span','friend-name','@'+f.username));
       const when=friendWhen(f.since); if(when) li.append(element('span','subtle-label',when));
       const remove=element('button','text-button friend-remove','Remove'); remove.type='button'; remove.dataset.friendRemove=f.username;
@@ -291,12 +314,13 @@
       void withOp(feedbackId, async current=>{
         const result=await window.seedhost.call('accountFriendSend',{username});
         if(!current())return;
-        if(result?.sent!==true||result.username!==username||!validText(result.id))throw new Error('The friend request could not be confirmed. Refresh and check before retrying.');
+        const mutual=result?.added===true&&result.username===username;
+        if(!mutual&&(result?.sent!==true||result.username!==username||!validText(result.id)))throw new Error('The friend request could not be confirmed. Refresh and check before retrying.');
         if(!await readLists(current))return;
-        if(recordGuide && !await recordGuide('request-pending',current))return;
+        if(recordGuide && !await recordGuide(mutual?'accepted':'request-pending',current))return;
         if(!current())return;
         $(inputId).value=''; renderFriendLists();
-        $(feedbackId).textContent=`Friend request sent to @${username}. They accept it in their app.`;
+        $(feedbackId).textContent=mutual?`@${username} had already asked — you’re friends now.`:`Friend request sent to @${username}. They accept it in their app.`;
       });
     });
   }
@@ -369,23 +393,30 @@
     finally{ finishLoading?.(); checking=false; if(updateAgain&&!working){updateAgain=false;void update();} }
   }
   let updateAgain=false;
+  // Directory polling backs off while the service is unreachable (each attempt can cost a TLS timeout), and snaps
+  // back to normal on success, window focus or the network coming back.
+  const POLL_BASE=15000,POLL_MAX=300000;let pollDelay=POLL_BASE,pollTimer=null,pollHealthy=true;
+  function schedulePoll(){clearTimeout(pollTimer);pollTimer=setTimeout(()=>{void update().finally(schedulePoll);},document.hidden?Math.max(pollDelay,60000):pollDelay);}
+  function pollSoon(){if(pollDelay!==POLL_BASE||!pollHealthy){pollDelay=POLL_BASE;void update().finally(schedulePoll);}}
   async function update(){
     if(checking){updateAgain=true;return;}checking=true;
     const token=opToken, before=context;
-    let generation=before;
+    let generation=before;pollHealthy=true;
     const current=()=>token===opToken&&generation===context;
     try{
       const next=(await window.seedhost.call('accountStatus'))??{configured:false,signedIn:false,online:false,username:null,detail:'Account directory is not configured.'};
       if(!current())return;
       // Polling may observe a remote rename, but must not overwrite a newer local login/logout.
       applyStatus(next);generation=context;renderFriendLists();render();
+      pollHealthy=!(next.configured&&next.signedIn&&next.online===false);
       const worldGeneration=worldContext;
       const state=await window.seedhost.call('getState');
       if(!current())return;
       if(worldGeneration===worldContext)syncWorld(state);
       if(!working){
         if(status.signedIn){
-          if(!await readLists(current))return;
+          // Offline: keep the last verified lists on screen instead of paying two more directory timeouts.
+          if(status.online&&!await readLists(current))return;
           if(status.online){const hosting=await window.seedhost.call('accountRequests');if(!current())return;if(Array.isArray(hosting))hostingRequests=hosting;}
           else hostingRequests=[];
           await readGroups(current);if(!current())return;
@@ -394,8 +425,8 @@
       }else updateAgain=true;
       render();
       if(status.configured&&!status.signedIn&&!prompted&&!document.body.classList.contains('is-splashing')){prompted=true;$('account-dialog').showModal();}
-    }catch(e){if(current())$('account-status').textContent=message(e);}
-    finally{checking=false;render();if(updateAgain&&!working){updateAgain=false;void update();}}
+    }catch(e){pollHealthy=false;if(current())$('account-status').textContent=message(e);}
+    finally{checking=false;pollDelay=pollHealthy?POLL_BASE:Math.min(pollDelay*2,POLL_MAX);render();if(updateAgain&&!working){updateAgain=false;void update();}}
   }
   $('account-profile-form').addEventListener('submit',async event=>{
     event.preventDefault();if(working||!status?.signedIn||!status.online||!$('account-profile-form').reportValidity())return;
@@ -471,7 +502,8 @@
     renderFriendLists(); render();
   });});
   window.addEventListener('seedhost-account-changed',()=>void update());
-  void update();setInterval(()=>void update(),15000);
+  void update().finally(schedulePoll);
+  window.addEventListener('focus',pollSoon);window.addEventListener('online',pollSoon);
   // Signup appears after the splash; do not block local use if the directory is not configured.
   const initial=setInterval(()=>{if(!document.body.classList.contains('is-splashing')){clearInterval(initial);void update();}},500);
 })();

@@ -113,7 +113,7 @@ export async function pairingInvite(code: string, found: FoundAlwaysOn): Promise
 
 export interface AlwaysOnStatus {
   enabled: boolean; running: boolean; name: string; error: string | null;
-  addresses: string[]; port: number | null; gamePort: number | null;
+  addresses: string[]; routes?: { kind: 'tailscale' | 'lan'; host: string }[]; port: number | null; gamePort: number | null;
   code: string | null; codeExpiresAt: number | null;
   members: Array<{ name: string; fingerprint: string }>;
   custody: string;
@@ -157,9 +157,22 @@ export class AlwaysOnHost {
   async controlRoute() {
     const config = await readRelayConfig(this.root, 'Always-on PC');
     const advertised = config.advertise ? { ...config.advertise } : null;
+    const port = this.relay?.endpoint?.port;
     return { fingerprint: this.identity.fingerprint, listener: this.relay?.endpoint ? { ...this.relay.endpoint } : null,
+      memberInvites: config.memberInvites === true,
+      suggestions: port ? this.routes().map(route => ({ ...route, port })) : [],
       advertised, privateRoute: advertised ? isPrivateEndpointHost(advertised.host) : true, reachability: 'unverified' as const,
       detail: 'Friends connect to this TLS control route, not the account directory or Minecraft player address. Loopback works only on this PC; LAN addresses require the same network; VPN routes require both PCs on that VPN. Public ingress must already forward raw TLS to this helper. Saving does not create or test a route. Send a new invitation after changing it.' };
+  }
+
+  /** Owner-only setting, applied on the helper that holds the group authority. Turning it off revokes members' open invites. */
+  async setMemberInvites(enabled: boolean) {
+    if (typeof enabled !== 'boolean') throw new Error('Member invites must be true or false');
+    if (!this.relay) throw new Error('Open this group helper before changing who can invite');
+    await this.relay.setMemberInvites(enabled);
+    const readback = await this.controlRoute();
+    if (readback.memberInvites !== enabled) throw new Error('The invitation setting could not be verified');
+    return readback;
   }
 
   async setControlRoute(endpoint: { host: string; port: number }) {
@@ -289,9 +302,23 @@ export class AlwaysOnHost {
     return this.status();
   }
 
+  /** Tailscale first: it reaches the same friends from anywhere (including the same home network). The LAN
+   *  address rides along in invitations as the second route for a friend at home who is not on the tailnet. */
   private advertiseHost(): string | undefined {
     if (this.options.host && this.options.host !== '0.0.0.0') return this.options.host;
-    return privateLanAddresses()[0] ?? tailnetAddresses()[0];
+    return tailnetAddresses()[0] ?? privateLanAddresses()[0];
+  }
+
+  private alternateHosts(): string[] {
+    if (this.options.host && this.options.host !== '0.0.0.0') return [];
+    const primary = this.advertiseHost();
+    return [...tailnetAddresses(), ...privateLanAddresses()].filter(address => address !== primary).slice(0, 1);
+  }
+
+  /** Labeled routes for the UI: which address works for whom. */
+  private routes(): { kind: 'tailscale' | 'lan'; host: string }[] {
+    if (this.options.host && this.options.host !== '0.0.0.0') return [];
+    return [...tailnetAddresses().map(host => ({ kind: 'tailscale' as const, host })), ...privateLanAddresses().map(host => ({ kind: 'lan' as const, host }))];
   }
 
   private async start(name?: string, alwaysRole = true): Promise<void> {
@@ -319,7 +346,7 @@ export class AlwaysOnHost {
       // First free port from the usual one upward; paired PCs learn the actual port from the code lookup.
       let listenError: unknown;
       for (const port of this.controlPort !== undefined ? [this.controlPort] : this.options.port !== undefined ? [this.options.port] : [DEFAULT_RELAY_PORT, 47626, 47627, 47628, 47629]) {
-        try { await relay.listen({ host, port, advertise, advertiseHost: this.advertiseHost() }); listenError = undefined; break; }
+        try { await relay.listen({ host, port, advertise, advertiseHost: this.advertiseHost(), alternateHosts: () => this.alternateHosts() }); listenError = undefined; break; }
         catch (error) { listenError = error; }
       }
       if (listenError) throw new Error(`Couldn’t open Seed Hosting’s port: ${(listenError as Error).message}`);
@@ -398,7 +425,8 @@ export class AlwaysOnHost {
     const session = this.session && this.session.expiresAt > Date.now() ? this.session : undefined;
     return {
       enabled: this.enabled, running: Boolean(relay?.gameEndpoint), name: relay?.name ?? 'Always-on PC', error: this.error,
-      addresses: [...new Set([advertised, ...privateLanAddresses(), ...tailnetAddresses()].filter((a): a is string => Boolean(a)))],
+      addresses: [...new Set([advertised, ...tailnetAddresses(), ...privateLanAddresses()].filter((a): a is string => Boolean(a)))],
+      routes: this.routes(),
       port: relay?.endpoint?.port ?? null, gamePort: relay?.gameEndpoint?.port ?? null,
       code: session?.code ?? null, codeExpiresAt: session?.expiresAt ?? null,
       members: relay?.trusted ?? [], custody,

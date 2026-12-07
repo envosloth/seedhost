@@ -18,28 +18,38 @@ const launch = async () => {
 };
 const state = page => page.evaluate(() => window.seedhost.call('getWindowState'));
 
-test('fresh launch occupies fullscreen; F11, Escape and window button retain borderless control', { timeout: 60000 }, async () => {
+test('fresh launch opens a resizable borderless window; Maximize, F11, Escape and window button work', { timeout: 60000 }, async () => {
   const { app, page, root } = await launch();
   try {
-    console.log('REAL Electron: inspect fresh native fullscreen before renderer interaction');
-    assert.equal((await state(page)).fullScreen, true, 'fresh BrowserWindow must be fullscreen');
+    console.log('REAL Electron: inspect fresh resizable borderless window before renderer interaction');
+    const initial = await state(page);
+    assert.equal(initial.fullScreen, false, 'fresh BrowserWindow must start in resizable borderless mode');
+    assert.equal(initial.maximized, false, 'fresh BrowserWindow must not force maximized');
     assert.equal(app.windows().length, 1);
     await page.waitForFunction(() => document.querySelector('#splash').hidden);
     if (await page.locator('#setup-dialog').evaluate(d => d.open)) {
       await page.bringToFront(); await page.locator('#setup-later').click();
     }
-    await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'fullscreen');
+    await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'borderless');
     await mkdir(path.join(root, 'evidence'), { recursive: true });
-    await page.screenshot({ path: path.join(root, 'evidence/fullscreen.png') });
-    console.log('REAL Electron screenshot: ' + path.join(root, 'evidence/fullscreen.png'));
+    await page.screenshot({ path: path.join(root, 'evidence/borderless.png') });
+    console.log('REAL Electron screenshot: ' + path.join(root, 'evidence/borderless.png'));
+    await page.bringToFront(); await page.locator('#window-maximize').click();
+    await page.waitForFunction(() => document.querySelector('#window-maximize').dataset.maximized === 'true');
+    assert.equal((await state(page)).maximized, true);
+    await page.bringToFront(); await page.locator('#window-maximize').click();
+    await page.waitForFunction(() => document.querySelector('#window-maximize').dataset.maximized === 'false');
+    assert.equal((await state(page)).maximized, false);
     await page.bringToFront(); await page.locator('#window-mode').click();
+    await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'fullscreen');
+    assert.equal((await state(page)).fullScreen, true);
+    await page.bringToFront(); await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'borderless');
     assert.equal((await state(page)).fullScreen, false);
     await page.bringToFront(); await page.keyboard.press('F11');
     await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'fullscreen');
-    await page.bringToFront(); await page.keyboard.press('Escape');
+    await page.bringToFront(); await page.keyboard.press('F11');
     await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'borderless');
-    assert.equal((await state(page)).fullScreen, false);
-    console.log('PASS REAL fullscreen → button borderless → F11 fullscreen → Escape borderless');
+    console.log('PASS REAL borderless → maximize → restore → button fullscreen → Escape → F11 toggle');
   } finally { app.process().kill(); await app.close().catch(() => {}); }
 });

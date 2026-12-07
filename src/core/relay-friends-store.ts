@@ -47,7 +47,8 @@ export async function readRelayConfig(root: string, defaultName: string): Promis
   try { value = JSON.parse(await readFile(path.join(root, 'relay.json'), 'utf8')) as RelayConfig; }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return { version: 1, trusted: [], history: [], name: defaultName, memberInvites: true, redeemed: {} };
+    // New groups: only the owner invites until they opt members in (members could otherwise add people who host the world).
+    return { version: 1, trusted: [], history: [], name: defaultName, memberInvites: false, redeemed: {} };
   }
   try {
     if (value?.version !== 1 || !Array.isArray(value.trusted) || !Array.isArray(value.history) ||

@@ -2,7 +2,7 @@ import type { TLSSocket } from 'node:tls';
 import { connectPeer, PeerTransportError, isRetryablePeerError, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { TransferPeer } from './transfers.js';
-import { decodeInvite, type CreatedInvite } from './invites.js';
+import { decodeInvite, inviteRoutes, type CreatedInvite } from './invites.js';
 import { isPrivateEndpointHost } from './endpoints.js';
 import { friendName, validateServerMetadata } from './relay-friends-store.js';
 
@@ -12,7 +12,7 @@ export type RelayOperation = 'recover-checkout' | 'withdraw-offer' | 'recovery-s
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** The only hostnames this app's public addresses take; shared by the relay store and its clients. */
-export const HOST_ENDPOINT_ADDRESS = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|joinmc\.link)$/;
+export const HOST_ENDPOINT_ADDRESS = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
 export interface HostEndpoint { address: string; verifiedAt: number }
 export function validHostEndpoint(value: unknown): value is HostEndpoint {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -56,16 +56,24 @@ async function friendRequest(identity: PeerIdentity, relay: RelayPeer, request: 
   } finally { socket.destroy(); }
 }
 
-/** Redeem only against the code's pinned relay. Caller persists its local peer/config only after success. */
-export async function joinRelayInvite(identity: PeerIdentity, code: string, name: string): Promise<{ relayName: string }> {
+/** Redeem only against the code's pinned relay. Caller persists its local peer/config only after success.
+ *  A version-2 code names a second route to the SAME pinned relay (Tailscale + LAN): the TLS pin authenticates the relay
+ *  on either address before the token is disclosed, so trying the other route never widens who can redeem it. */
+export async function joinRelayInvite(identity: PeerIdentity, code: string, name: string): Promise<{ relayName: string; host: string; port: number }> {
   const invite = decodeInvite(code);
   const memberName = friendName(name);
   if (invite.relayFingerprint === identity.fingerprint) throw new Error('Cannot join your own relay identity');
-  let reply: Record<string, unknown>;
-  for (let attempt = 0; ; attempt++) {
+  const routes = inviteRoutes(invite);
+  // One route: retry it once (transient handshake). Two routes: try each once, primary first.
+  const attempts = routes.length > 1 ? routes : [routes[0]!, routes[0]!];
+  const failures: string[] = [];
+  let reply: Record<string, unknown> | undefined, joinedHost = invite.host;
+  for (let attempt = 0; attempt < attempts.length; attempt++) {
+    const host = attempts[attempt]!;
     try {
-      reply = await friendRequest(identity, { fingerprint: invite.relayFingerprint, host: invite.host, port: invite.port },
+      reply = await friendRequest(identity, { fingerprint: invite.relayFingerprint, host, port: invite.port },
         { ...relayRequest('join'), token: invite.token.toString('hex'), name: memberName });
+      joinedHost = host;
       break;
     } catch (error) {
       // Only an explicit refusal from the pinned relay warrants this diagnostic. Admission
@@ -73,23 +81,23 @@ export async function joinRelayInvite(identity: PeerIdentity, code: string, name
       if (error instanceof PeerTransportError && error.code === 'PEER_AUTHORIZATION_DENIED') {
         throw new PeerTransportError(error.code, 'Invitation unavailable: expired, used, revoked or not valid');
       }
-      // Join is replay-safe only with this exact token, certificate and pinned endpoint: the
+      if (!isRetryablePeerError(error)) throw error;
+      failures.push(`${host}:${invite.port} (${(error as Error).message})`);
+      // Join is replay-safe only with this exact token, certificate and pinned relay: the
       // relay's durable receipt allows the same device to recover a lost response, never another.
-      if (attempt === 0 && isRetryablePeerError(error)) {
+      if (attempt + 1 < attempts.length) {
         await delay(150);
         decodeInvite(code); // Expiry still fails closed before a second token disclosure.
         continue;
       }
-      if (isRetryablePeerError(error)) {
-        const privateRoute = isPrivateEndpointHost(invite.host)
-          ? ` The invitation names a private address (${invite.host}), which only works when both PCs share the same home network or VPN. Ask the group owner for an invitation that uses a public ingress or Tailscale address.` : '';
-        throw new Error(`Could not complete invitation acceptance at ${invite.host}:${invite.port}: ${(error as Error).message}. This pinned relay must be reachable separately from the account directory and Minecraft player address.${privateRoute} Retry the same invitation on this PC.`, { cause: error });
-      }
-      throw error;
+      const privateOnly = routes.every(route => isPrivateEndpointHost(route));
+      const privateRoute = privateOnly
+        ? ` The invitation names ${routes.length > 1 ? 'only private addresses' : `a private address (${invite.host})`}, which only work when both PCs share the same home network or VPN (such as Tailscale). Ask the group owner for an invitation that uses a public ingress, or join their Tailscale network.` : '';
+      throw new Error(`Could not complete invitation acceptance at ${failures.join(' or ')}. This pinned relay must be reachable separately from the account directory and Minecraft player address.${privateRoute} Retry the same invitation on this PC.`, { cause: error });
     }
   }
-  if (reply.type !== 'relay-joined' || typeof reply.relayName !== 'string') throw new Error('Invalid relay join reply');
-  return { relayName: friendName(reply.relayName, 100) };
+  if (!reply || reply.type !== 'relay-joined' || typeof reply.relayName !== 'string') throw new Error('Invalid relay join reply');
+  return { relayName: friendName(reply.relayName, 100), host: joinedHost, port: invite.port };
 }
 
 /** Member-generated invites default to 24 hours and the relay's configured advertised endpoint. */
@@ -299,7 +307,7 @@ const PUBLIC_STATES = new Set(['off', 'unsupported', 'downloading', 'approve', '
 export async function relayPublic(identity: PeerIdentity, relay: RelayPeer, op: 'public-status' | 'public-enable' | 'public-disable'): Promise<RelayPublicStatus> {
   const reply = await friendRequest(identity, relay, relayRequest(op));
   if (reply.type !== 'relay-public' || !PUBLIC_STATES.has(reply.state as string) || typeof reply.detail !== 'string') throw new Error('Invalid public address reply');
-  const address = typeof reply.address === 'string' && /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|joinmc\.link)$/.test(reply.address) ? reply.address : null;
+  const address = typeof reply.address === 'string' && /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/.test(reply.address) ? reply.address : null;
   const approveUrl = typeof reply.approveUrl === 'string' && /^https:\/\/playit\.gg\/claim\/[a-f0-9]{10}$/.test(reply.approveUrl) ? reply.approveUrl : null;
   return { state: reply.state as string, address, detail: reply.detail.slice(0, 300), approveUrl };
 }

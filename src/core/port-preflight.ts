@@ -58,14 +58,19 @@ export async function preflightMinecraftPort(serverDir: string): Promise<void> {
   if (!/^\d{1,5}$/.test(raw) || Number(raw) > 65535) throw new Error('Minecraft port configuration is invalid');
   // Parse bind scope with the same Java-properties decoder as the ordinary property editor.
   const scope = bindScope(text);
-  const hosts = deriveMinecraftProbeHosts(scope);
-  for (const host of new Set(hosts)) {
+  const uniqueHosts = [...new Set(deriveMinecraftProbeHosts(scope))];
+  const port = Number(raw);
+  const probeHost = (host: string): Promise<void> => new Promise<void>((resolve, reject) => {
     const probe = createServer();
-    await new Promise<void>((resolve, reject) => {
-      probe.once('error', error => reject(new Error(`Minecraft bind port ${raw} is unavailable; stop the conflicting service yourself or explicitly edit this server configuration.`, { cause: error })));
-      probe.listen({ port: Number(raw), host, exclusive: true }, () => {
-        probe.close(error => error ? reject(error) : resolve());
-      });
+    probe.once('error', error => reject(new Error(`Minecraft bind port ${raw} is unavailable; stop the conflicting service yourself or explicitly edit this server configuration.`, { cause: error })));
+    probe.listen({ port, host, exclusive: true }, () => {
+      probe.close(error => error ? reject(error) : resolve());
     });
-  }
+  });
+  // Probe wildcard addresses sequentially first so they never collide with our own specific-interface probes,
+  // then probe all distinct interface addresses in parallel.
+  const wildcards = uniqueHosts.filter(host => host === '0.0.0.0' || host === '::');
+  const specifics = uniqueHosts.filter(host => host !== '0.0.0.0' && host !== '::');
+  for (const host of wildcards) await probeHost(host);
+  if (specifics.length) await Promise.all(specifics.map(probeHost));
 }

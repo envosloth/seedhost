@@ -48,7 +48,7 @@ try{
  await click('#home-tab');await app.evaluate(({dialog},dir)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[dir]});dialog.showMessageBox=async()=>({response:1});},source);
  await click('#import-server');await page.waitForFunction(()=>document.querySelector('#server-list [data-action="open"]'));
  await click('#server-list [data-action="open"]');await click('#server-settings-tab');
- assert.equal(await page.locator('#settings-tab').isVisible(),false);assert.equal(await page.locator('#friends-tab').isVisible(),false);assert.equal(await page.locator('#profile-open').isVisible(),true);await shot('server-settings');
+ assert.equal(await page.locator('.sidebar #settings-tab').isVisible(),true);assert.equal(await page.locator('#server-tabs #server-settings-tab').isVisible(),true);assert.equal(await page.locator('#profile-open').isVisible(),true);await shot('server-settings');
  await click('#home-tab');await click('#settings-tab');assert.equal(await page.locator('#settings-panel').isVisible(),true);await shot('app-settings');
  console.log('STEP 5: sign out, log in with the new credentials, then restart and verify persisted session');
  await click('#friends-tab');await click('#account-signout');await page.waitForFunction(()=>!document.querySelector('#account-open').hidden);

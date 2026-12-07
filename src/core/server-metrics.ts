@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import path from 'node:path';
 import { promisify } from 'node:util';
 import { open } from 'node:fs/promises';
+import { readWindowsProcess, windowsPowerShellPath } from './windows-probe.js';
 
 export interface ServerResourceSample {
   pid: number | null;
@@ -60,12 +60,7 @@ function psDuration(text: string): number {
   return days * 86_400 + hours * 3_600 + minutes * 60 + seconds;
 }
 
-function windowsPowerShellPath(systemRoot: string | undefined): string {
-  if (!systemRoot || !path.win32.isAbsolute(systemRoot)) throw new Error('Windows SystemRoot is unavailable');
-  const root = path.win32.resolve(systemRoot);
-  if (!/^[A-Za-z]:\\/i.test(root)) throw new Error('Windows SystemRoot must be on a local drive');
-  return path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-}
+let cachedLinuxClkTck: number | null = null;
 
 async function readProcess(pid: number, dependencies: NonNullable<ServerMetricsOptions['testOnly']> = {}): Promise<ProcessReading> {
   const platform = dependencies.platform ?? process.platform;
@@ -73,12 +68,18 @@ async function readProcess(pid: number, dependencies: NonNullable<ServerMetricsO
   const text = dependencies.readText ?? readText;
   if (platform === 'linux') {
     const before = linuxStat(await text(`/proc/${pid}/stat`), pid);
-    const [status, boot, configuration] = await Promise.all([
-      text(`/proc/${pid}/status`), text('/proc/uptime'), execute('getconf', ['CLK_TCK'], commandOptions),
+    const ticksPromise = !dependencies.runFile && cachedLinuxClkTck !== null
+      ? Promise.resolve(cachedLinuxClkTck)
+      : execute('getconf', ['CLK_TCK'], commandOptions).then(c => {
+          const t = Number(c.stdout.trim());
+          if (!dependencies.runFile && Number.isSafeInteger(t) && t > 0) cachedLinuxClkTck = t;
+          return t;
+        });
+    const [status, boot, ticks] = await Promise.all([
+      text(`/proc/${pid}/status`), text('/proc/uptime'), ticksPromise,
     ]);
     const after = linuxStat(await text(`/proc/${pid}/stat`), pid);
     if (before.identity !== after.identity) throw new Error('Server PID reused during metrics read');
-    const ticks = Number(configuration.stdout.trim());
     const rss = /^VmRSS:\s+(\d+)\s+kB\s*$/m.exec(status);
     const uptime = Number(boot.trim().split(/\s+/)[0]);
     if (!Number.isSafeInteger(ticks) || ticks <= 0 || !rss || !Number.isFinite(uptime)) throw new Error('Invalid Linux process metrics');
@@ -95,6 +96,10 @@ async function readProcess(pid: number, dependencies: NonNullable<ServerMetricsO
       uptimeSeconds: psDuration(match[4]!), identity: match[5]!.replace(/\s+/g, ' ') };
   }
   if (platform !== 'win32') throw new Error('Unsupported process metrics platform');
+  // In production on Windows, use the persistent warm probe worker (~1-3 ms vs ~290 ms cold PowerShell spawn).
+  if (!dependencies.runFile) {
+    return readWindowsProcess(pid, dependencies.systemRoot ?? process.env.SystemRoot, commandOptions.timeout);
+  }
   // Only a validated integer enters this constant script; execFile never launches a shell.
   const script = `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $ErrorActionPreference = 'Stop'; `
     + `$p = Get-Process -Id ${pid} -ErrorAction Stop; $p.Refresh(); $start = $p.StartTime.ToUniversalTime(); `

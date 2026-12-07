@@ -11,7 +11,7 @@ const quiet = { name: "Angel's relay", log() {} };
 async function fixture(t) {
   const root = await mkdtemp(path.join(process.env.TMPDIR || path.resolve('.test-data'), 'relay-friends-'));
   const relay = new RelayNode(root, await createIdentity(), quiet);
-  await relay.open(); await relay.listen();
+  await relay.open(); await relay.listen(); await relay.setMemberInvites(true); // member-issued invitations are opt-in for new groups; these fixtures exercise them
   t.after(async () => { await relay.close(); await rm(root, {recursive:true,force:true}); });
   return {root, relay, peer:{fingerprint:relay.identity.fingerprint, ...relay.endpoint}};
 }
@@ -23,7 +23,8 @@ test('core pinned join, hashed persistence, same-certificate retry, member invit
   const files = await readdir(path.join(root,'invites'));
   assert.equal(files[0],createHash('sha256').update(decoded.token).digest('hex')+'.json');
   assert.ok(!(await readFile(path.join(root,'invites',files[0]),'utf8')).includes(decoded.token.toString('hex')));
-  assert.deepEqual(await joinRelayInvite(first,invite.code,'First'),{relayName:"Angel's relay"});
+  // The join reports the route that reached the pinned relay so the member saves a working address.
+  assert.deepEqual(await joinRelayInvite(first,invite.code,'First'),{relayName:"Angel's relay",host:decoded.host,port:decoded.port});
   assert.deepEqual(await readdir(path.join(root,'invites')),[]);
   await joinRelayInvite(first,invite.code,'First');
   await assert.rejects(joinRelayInvite(second,invite.code,'Second'),/used|expired|not valid/i);

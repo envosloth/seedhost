@@ -5,42 +5,101 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isServerId, newServerId } from './saved-state.js';
 import { syncDirectory } from './snapshots.js';
 
+export type ScheduleAction = 'backup' | 'stop' | 'restart' | 'command';
+export const RESTART_WARN_PRESETS = [0, 10, 30, 60, 300] as const;
+
 export interface ServerSchedule {
-  id: string; serverId: string; name: string; action: 'backup' | 'stop' | 'command'; command?: string;
-  intervalMinutes: number; enabled: boolean; nextRunAt: number; lastRunAt: number | null; lastOutcome: string | null;
+  id: string; serverId: string; name: string; action: ScheduleAction; command?: string;
+  intervalMinutes: number; dailyTime?: string; warnSeconds?: number;
+  enabled: boolean; nextRunAt: number; lastRunAt: number | null; lastOutcome: string | null;
 }
-export type ScheduleInput = Pick<ServerSchedule, 'name' | 'action' | 'intervalMinutes' | 'enabled'> & { id?: string; command?: string };
+export type ScheduleInput = Pick<ServerSchedule, 'name' | 'action' | 'intervalMinutes' | 'enabled'> & {
+  id?: string; command?: string; dailyTime?: string; warnSeconds?: number;
+};
+
 export function validScheduledCommand(value: unknown): value is string {
   return typeof value === 'string' && Boolean(value.trim()) && Buffer.byteLength(value) <= 1024 && !/[\x00-\x1f\x7f]/.test(value);
 }
+
+export function validDailyTime(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^([01]\d|2[0-3]):([0-5]\d)$/.test(value)) return false;
+  return true;
+}
+
+export function computeNextScheduleRun(input: Pick<ServerSchedule, 'intervalMinutes' | 'dailyTime'>, now = Date.now()): number {
+  if (input.dailyTime && validDailyTime(input.dailyTime)) {
+    const [hh, mm] = input.dailyTime.split(':').map(Number) as [number, number];
+    const candidate = new Date(now);
+    candidate.setSeconds(0, 0);
+    candidate.setHours(hh, mm, 0, 0);
+    if (candidate.getTime() <= now) {
+      candidate.setDate(candidate.getDate() + 1);
+    }
+    return candidate.getTime();
+  }
+  return now + input.intervalMinutes * 60000;
+}
+
 export function validateScheduleInput(value: unknown): ScheduleInput {
   const input = value as Record<string, unknown>;
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['id', 'name', 'action', 'command', 'intervalMinutes', 'enabled'].includes(key)) ||
+  const allowed = ['id', 'name', 'action', 'command', 'intervalMinutes', 'dailyTime', 'warnSeconds', 'enabled'];
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !allowed.includes(key)) ||
       typeof input.name !== 'string' || !input.name.trim() || input.name.length > 60 || /[\x00-\x1f\x7f]/.test(input.name) ||
-      (typeof input.action !== 'string' || !['backup', 'stop', 'command'].includes(input.action)) || !Number.isInteger(input.intervalMinutes) || Number(input.intervalMinutes) < 1 || Number(input.intervalMinutes) > 10080 || typeof input.enabled !== 'boolean' ||
-      ('id' in input && !isServerId(input.id)) || (input.action === 'command' ? !validScheduledCommand(input.command) : 'command' in input)) throw new Error('Invalid server schedule (1–10080 minutes; one bounded command line)');
-  return { ...('id' in input ? { id: input.id as string } : {}), name: input.name.trim(), action: input.action as ScheduleInput['action'], intervalMinutes: Number(input.intervalMinutes), enabled: input.enabled,
-    ...(input.action === 'command' ? { command: input.command as string } : {}) };
+      (typeof input.action !== 'string' || !['backup', 'stop', 'restart', 'command'].includes(input.action)) ||
+      !Number.isInteger(input.intervalMinutes) || Number(input.intervalMinutes) < 1 || Number(input.intervalMinutes) > 10080 ||
+      typeof input.enabled !== 'boolean' ||
+      ('id' in input && !isServerId(input.id)) ||
+      (input.action === 'command' ? !validScheduledCommand(input.command) : 'command' in input) ||
+      ('dailyTime' in input && input.dailyTime !== undefined && !validDailyTime(input.dailyTime)) ||
+      ('warnSeconds' in input && input.warnSeconds !== undefined && (input.action !== 'restart' && input.action !== 'stop' || !Number.isInteger(input.warnSeconds) || Number(input.warnSeconds) < 0 || Number(input.warnSeconds) > 600))) {
+    throw new Error('Invalid server schedule (1–10080 minutes or HH:MM daily time; one bounded command line)');
+  }
+  const result: ScheduleInput = {
+    ...('id' in input ? { id: input.id as string } : {}),
+    name: input.name.trim(),
+    action: input.action as ScheduleAction,
+    intervalMinutes: Number(input.intervalMinutes),
+    enabled: input.enabled,
+    ...(input.action === 'command' ? { command: input.command as string } : {}),
+  };
+  if (typeof input.dailyTime === 'string') result.dailyTime = input.dailyTime;
+  if (typeof input.warnSeconds === 'number') result.warnSeconds = input.warnSeconds;
+  return result;
 }
+
 export function createSchedule(serverId: string, input: ScheduleInput, now = Date.now()): ServerSchedule {
   if (!isServerId(serverId)) throw new Error('Invalid schedule server');
-  return { ...validateScheduleInput(input), id: input.id ?? newServerId(), serverId, nextRunAt: now + input.intervalMinutes * 60000, lastRunAt: null, lastOutcome: null };
+  const valid = validateScheduleInput(input);
+  return { ...valid, id: valid.id ?? newServerId(), serverId, nextRunAt: computeNextScheduleRun(valid, now), lastRunAt: null, lastOutcome: null };
 }
+
 function validateSavedSchedule(value: unknown): ServerSchedule {
   const record = value as ServerSchedule;
+  const allowed = ['id', 'serverId', 'name', 'action', 'command', 'intervalMinutes', 'dailyTime', 'warnSeconds', 'enabled', 'nextRunAt', 'lastRunAt', 'lastOutcome'];
   if (!record || typeof record !== 'object' || !isServerId(record.id) || !isServerId(record.serverId) ||
       !Number.isSafeInteger(record.nextRunAt) || record.nextRunAt < 0 || !(record.lastRunAt === null || Number.isSafeInteger(record.lastRunAt) && record.lastRunAt >= 0) ||
       !(record.lastOutcome === null || typeof record.lastOutcome === 'string' && record.lastOutcome.length <= 300) ||
-      Object.keys(record).some(key => !['id', 'serverId', 'name', 'action', 'command', 'intervalMinutes', 'enabled', 'nextRunAt', 'lastRunAt', 'lastOutcome'].includes(key))) throw new Error('Invalid saved server schedule');
-  const input = validateScheduleInput({ id: record.id, name: record.name, action: record.action, intervalMinutes: record.intervalMinutes, enabled: record.enabled, ...(record.action === 'command' ? { command: record.command } : {}) });
+      Object.keys(record).some(key => !allowed.includes(key))) throw new Error('Invalid saved server schedule');
+  const input = validateScheduleInput({
+    id: record.id,
+    name: record.name,
+    action: record.action,
+    intervalMinutes: record.intervalMinutes,
+    enabled: record.enabled,
+    ...(record.action === 'command' ? { command: record.command } : {}),
+    ...(record.dailyTime !== undefined ? { dailyTime: record.dailyTime } : {}),
+    ...(record.warnSeconds !== undefined ? { warnSeconds: record.warnSeconds } : {}),
+  });
   return { ...input, id: record.id, serverId: record.serverId, nextRunAt: record.nextRunAt, lastRunAt: record.lastRunAt, lastOutcome: record.lastOutcome };
 }
+
 async function ordinaryMetadata(root: string, file: string) {
   const base = await lstat(root);
   if (!base.isDirectory() || base.isSymbolicLink() || path.resolve(await realpath(root)).toLowerCase() !== path.resolve(root).toLowerCase()) throw new Error('Schedule profile directory is not ordinary');
   try { const stat = await lstat(file); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 512 * 1024) throw new Error('Schedule metadata must be a bounded ordinary file'); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 }
+
 export async function readScheduleSnapshot(root: string): Promise<{ jobs: ServerSchedule[]; revision: string | null }> {
   const file = path.join(root, 'schedules.json');
   await ordinaryMetadata(root, file);
@@ -63,9 +122,11 @@ export async function readScheduleSnapshot(root: string): Promise<{ jobs: Server
     return { jobs, revision: createHash('sha256').update(buffer.subarray(0, bytesRead)).digest('hex') };
   } finally { await handle.close(); }
 }
+
 export async function readSchedules(root: string): Promise<ServerSchedule[]> {
   return (await readScheduleSnapshot(root)).jobs;
 }
+
 export async function writeSchedules(root: string, jobs: ServerSchedule[], expectedRevision?: string | null): Promise<string> {
   if (jobs.length > 1000) throw new Error('Too many server schedules');
   const validated = jobs.map(validateSavedSchedule);

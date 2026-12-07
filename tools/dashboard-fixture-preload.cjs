@@ -6,8 +6,8 @@ function reset() {
   const deviceId = 'a'.repeat(64);
   const make = (id, name, ownerName) => ({ id, name, state: 'offline', ownerName, serverDir: '/fixture/' + id, storeDir: '/fixture/store/' + id, snapshotId: id + '-backup', ownership: { state: 'owned', owner: deviceId }, profile: { executable: 'fixture-java', args: ['-Xmx2048M', '-jar', 'server.jar', 'nogui'] }, mods: { server: [], client: [] }, modTarget: { loader: 'fabric', gameVersion: '1.21.1' } });
   const alpha = make('alpha', 'Mossy Hollow', 'This PC'), bravo = make('bravo', 'Sky Islands', null);
-  fixture = { calls: [], serverMap: { alpha, bravo }, state: { version: 'renderer-fixture', deviceId, server: alpha, servers: [{ id: 'alpha', name: alpha.name, active: true, state: 'offline', ownerName: 'This PC', configured: true, publicJoinAddress: { address: 'mossy-hollow.playit.gg:25565', reachability: 'unverified', source: 'playit', targetServerId: 'alpha' } }, { id: 'bravo', name: bravo.name, active: false, state: 'offline', ownerName: null, configured: true, publicJoinAddress: null }], peers: [], settings: {}, relay: null, logs: [], onboarding: { version: 1, step: 'ready', dismissed: true, completed: false, skipped: [], draft: { name: '', loader: 'vanilla', gameVersion: '', memoryMiB: 2048 }, error: null }, gateway: { enabled: false, localPort: 25565, state: 'off', detail: '' } }, dashboard: {}, files: {}, held: null, heldFriend: null, fail: null };
-  for (const id of ['alpha', 'bravo']) fixture.dashboard[id] = { serverId: id, state: 'offline', performance: { pid: null, cpuPercent: null, memoryMiB: null, uptimeSeconds: null, sampledAt: null, error: null }, players: { online: null, max: null, sample: [], error: null }, settings: { motd: id + ' world', 'max-players': 20, difficulty: 'normal', gamemode: 'survival', pvp: true, 'white-list': false, 'view-distance': 10, 'simulation-distance': 10, 'server-port': 25565 }, schedules: [], logs: [id + ' log'] };
+  fixture = { calls: [], serverMap: { alpha, bravo }, state: { version: 'renderer-fixture', deviceId, server: alpha, servers: [{ id: 'alpha', name: alpha.name, active: true, state: 'offline', ownerName: 'This PC', configured: true, autoStart: false, publicJoinAddress: { address: 'mossy-hollow.playit.gg:25565', reachability: 'unverified', source: 'playit', targetServerId: 'alpha' } }, { id: 'bravo', name: bravo.name, active: false, state: 'offline', ownerName: null, configured: true, autoStart: false, publicJoinAddress: null }], peers: [], settings: {}, appPrefs: { startMinimizedToTray: false }, relay: null, logs: [], onboarding: { version: 1, step: 'ready', dismissed: true, completed: false, skipped: [], draft: { name: '', loader: 'vanilla', gameVersion: '', memoryMiB: 2048 }, error: null }, gateway: { enabled: false, localPort: 25565, state: 'off', detail: '' } }, dashboard: {}, files: {}, held: null, heldFriend: null, fail: null };
+  for (const id of ['alpha', 'bravo']) fixture.dashboard[id] = { serverId: id, state: 'offline', performance: { pid: null, cpuPercent: null, memoryMiB: null, uptimeSeconds: null, sampledAt: null, error: null }, players: { online: null, max: null, sample: [], error: null }, playerLists: { whitelist: [], ops: [], banned: [] }, hostingPrefs: { autoStart: false, autoRestartOnCrash: true, backupRetentionCount: 1, protectManualBackups: false, backupMirrorDir: null, pinnedSnapshots: [], manualSnapshots: [] }, crashAutoRestart: { paused: false, recentAttempts: 0, maxAttempts: 3, pendingAt: null }, lastCrash: null, tickHealth: { status: 'offline', tps: null, mspt: null, lastSampledAt: null, overloadCount: 0, lastOverloadMs: null, source: null }, settings: { motd: id + ' world', 'max-players': 20, difficulty: 'normal', gamemode: 'survival', pvp: true, 'white-list': false, 'view-distance': 10, 'simulation-distance': 10, 'server-port': 25565 }, schedules: [], logs: [id + ' log'] };
 }
 reset();
 contextBridge.exposeInMainWorld('dashboardFixture', {
@@ -73,6 +73,10 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
   }
   if (method === 'saveOnboarding') fixture.state.onboarding = {...payload,version:1,error:null};
   if (method === 'getState') return clone(fixture.state);
+  if (method === 'playitAgentStatus' || method === 'playitAgentOpenApproval') return clone(fixture.playitAgent ?? { approved: false, state: 'off', detail: 'Not connected', approveUrl: null });
+  if (method === 'playitAgentConnect') { fixture.playitAgent = fixture.playitAgentAfterConnect ?? { approved: false, state: 'approve', detail: 'Waiting for approval', approveUrl: 'https://playit.gg/claim/0123456789' }; return clone(fixture.playitAgent); }
+  if (method === 'describeInstalledMods') return clone(fixture.modDetails ?? { serverId: fixture.state.server?.id, mods: [], error: null });
+  if (method === 'updateMod') { const m = fixture.modDetails?.mods?.find(x => x.kind === payload.kind && x.name === payload.name); if (m) { const to = m.update?.versionNumber; m.versionNumber = to; m.update = null; return { updated: true, from: null, to, title: m.title }; } return { updated: false, from: null, to: null, title: payload.name }; }
   if (method === 'selectServer') {
     fixture.state.server = fixture.serverMap[payload.id]; fixture.state.logs = [];
     fixture.state.servers.forEach(e => { e.active = e.id === payload.id; });
@@ -82,8 +86,56 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
     if (fixture.holdDashboard === payload.id) { fixture.holdDashboard = null; await new Promise(resolve => { fixture.held = { resolve }; }); }
     return response;
   }
-  if (method === 'listSnapshots') return [{ id: fixture.state.server.id + '-backup', current: true, bytes: 1024, fileCount: 2 }];
+  if (method === 'listSnapshots') { const sid = fixture.state.server.id; const prefs = fixture.dashboard[sid]?.hostingPrefs; const snapId = sid + '-backup'; return [{ id: snapId, current: true, bytes: 1024, fileCount: 2, pinned: Boolean(prefs?.pinnedSnapshots?.includes(snapId)), manual: Boolean(prefs?.manualSnapshots?.includes(snapId)) }]; }
   if (method === 'createSnapshot') fixture.state.server.snapshotId += '-new';
+  if (method === 'saveAppHostingPrefs') { fixture.state.appPrefs = { ...(fixture.state.appPrefs || {}), ...payload }; return clone(fixture.state.appPrefs); }
+  if (method === 'saveServerHostingPrefs') {
+    const d = fixture.dashboard[payload.id];
+    if (d) {
+      const next = { ...d.hostingPrefs };
+      if (typeof payload.autoStart === 'boolean') {
+        next.autoStart = payload.autoStart;
+        if (payload.autoStart) { for (const [oid, od] of Object.entries(fixture.dashboard)) if (oid !== payload.id && od.hostingPrefs) od.hostingPrefs.autoStart = false; }
+        for (const s of fixture.state.servers) s.autoStart = payload.autoStart ? s.id === payload.id : (s.id === payload.id ? false : s.autoStart);
+      }
+      if (typeof payload.autoRestartOnCrash === 'boolean') next.autoRestartOnCrash = payload.autoRestartOnCrash;
+      if (Number.isSafeInteger(payload.backupRetentionCount)) next.backupRetentionCount = payload.backupRetentionCount;
+      if (payload.clearBackupMirrorDir) next.backupMirrorDir = null;
+      d.hostingPrefs = next;
+      if (fixture.serverMap[payload.id]) fixture.serverMap[payload.id].hostingPrefs = clone(next);
+    }
+    return clone(d?.hostingPrefs);
+  }
+  if (method === 'pickBackupMirrorDir') { const d = fixture.dashboard[payload.id]; const dir = fixture.pickedMirrorDir ?? 'C:\\fixture\\mirror'; if (d && dir) { d.hostingPrefs.backupMirrorDir = dir; if (fixture.serverMap[payload.id]) fixture.serverMap[payload.id].hostingPrefs = clone(d.hostingPrefs); } return dir ? { backupMirrorDir: dir } : null; }
+  if (method === 'mirrorLatestBackup') return clone(fixture.mirrorResult ?? { filename: 'fixture-backup.zip', bytes: 1024, path: 'C:\\fixture\\mirror\\fixture-backup.zip' });
+  if (method === 'pinSnapshot') {
+    const sid = fixture.state.server?.id; const d = sid ? fixture.dashboard[sid] : null;
+    if (d) {
+      const set = new Set(d.hostingPrefs.pinnedSnapshots || []);
+      if (payload.pinned && !set.has(payload.snapshotId) && set.size >= 2) throw new Error('You can pin up to 2 backups — SeedHost keeps at most 3 per server. Unpin one first.');
+      if (payload.pinned) set.add(payload.snapshotId); else set.delete(payload.snapshotId);
+      d.hostingPrefs.pinnedSnapshots = [...set];
+      if (fixture.serverMap[sid]) fixture.serverMap[sid].hostingPrefs = clone(d.hostingPrefs);
+    }
+    return { snapshotId: payload.snapshotId, pinned: Boolean(payload.pinned) };
+  }
+  if (method === 'listCrashReports') return clone(fixture.crashReports?.[payload.id] ?? []);
+  if (method === 'readCrashReport') return clone(fixture.crashReportDetail?.[payload.filename] ?? { filename: payload.filename, text: '---- Minecraft Crash Report ----', diagnosis: { category: 'unknown', headline: 'Unknown crash', suggestion: 'Inspect logs', description: '', exception: null, suspectedMods: [] } });
+  if (method === 'manageOperator') {
+    const d = fixture.dashboard[payload.id];
+    if (d?.playerLists) {
+      if (payload.action === 'op' && !d.playerLists.ops.some(o => o.name === payload.name)) d.playerLists.ops.push({ name: payload.name, level: 4 });
+      if (payload.action === 'deop') d.playerLists.ops = d.playerLists.ops.filter(o => o.name !== payload.name);
+    }
+    return { ok: true };
+  }
+  if (method === 'probeTickHealth') return clone(fixture.dashboard[payload.id]?.tickHealth ?? { status: 'offline', tps: null, mspt: null, lastSampledAt: null, overloadCount: 0, lastOverloadMs: null, source: null });
+  if (method === 'searchModpacks') return clone(fixture.modpackSearch ?? { hits: [], total: 0, sort: payload?.sort || 'downloads' });
+  if (method === 'pickMrpack') return clone(fixture.pickedMrpack ?? null);
+  if (method === 'createServerFromMrpack') return { id: 'mrpack-server', name: payload.name };
+  if (method === 'exportClientMrpack') return { path: 'C:\\fixture\\client-pack.mrpack', fileCount: 1 };
+  if (method === 'previewServerUpgrade') return clone(fixture.upgradePreview ?? { currentLoader: 'fabric', currentGameVersion: '1.21.1', targetLoader: payload.targetLoader || 'fabric', targetGameVersion: payload.targetGameVersion, compatibleCount: 0, upgradableCount: 0, incompatibleCount: 0, manualCount: 0, mods: [] });
+  if (method === 'upgradeServer') return clone(fixture.upgradeResult ?? { upgraded: true, backupSnapshotId: 'pre-upgrade-backup', targetGameVersion: payload.targetGameVersion });
   if (method === 'listFriends') return clone(fixture.friends ?? (fixture.state.relay ? { members: [{name:'Fixture owner',fingerprint:fixture.state.deviceId,you:true}],canManage:true,owner:fixture.state.deviceId,custody:'unknown',holder:null } : { members: [], custody: 'unknown', holder: null }));
   if (method === 'publicAddressStatus') return { state: 'off', address: null, detail: 'needs-always-on' };
   if (method === 'playitStatus') return { state: 'unconnected' };

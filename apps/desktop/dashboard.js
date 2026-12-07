@@ -18,11 +18,21 @@
   homeHeader.append(homeTitle, el('p', 'page-lead', 'Your worlds, on your PCs. Choose a server to manage it.'));
   inner.append(homeHeader);
   const library = $('server-library'); inner.append(library); library.classList.add('card', 'home-library');
-  const actions = el('div', 'home-actions'); actions.append($('add-server'), $('import-server')); library.querySelector('.server-library-head').append(actions);
+  $('add-server').classList.add('button-primary');
+  const actions = el('div', 'home-actions'); actions.append($('add-server'), $('import-server')); homeHeader.append(actions);
   const limit = library.querySelector('.field-help'); limit.id = 'home-concurrency'; limit.textContent = 'One server can run at a time on this PC. Stop the server before switching; each world keeps its own settings and backups.';
   library.append($('server-empty'));
-  const selectionHint = el('p', 'field-help'); selectionHint.id = 'home-selection-hint'; selectionHint.setAttribute('role', 'status'); library.append(selectionHint);
-  const stopFirst = button('Stop server', 'button button-stop button-small'); stopFirst.id = 'home-stop-first'; stopFirst.hidden = true; library.append(stopFirst);
+  // The one running world is the most important thing on Home: a strip above the library, not a stray button below it.
+  const running = el('section', 'home-running'); running.id = 'home-running'; running.hidden = true; running.setAttribute('aria-labelledby', 'home-running-title');
+  const runningLed = el('span', 'led is-on'); runningLed.setAttribute('aria-hidden', 'true');
+  const runningCopy = el('div', 'home-running-copy'); const runningTitle = el('strong', '', ''); runningTitle.id = 'home-running-title';
+  const selectionHint = el('p', 'field-help'); selectionHint.id = 'home-selection-hint'; selectionHint.setAttribute('role', 'status');
+  runningCopy.append(runningTitle, selectionHint);
+  const openRunning = button('Open', 'button button-small'); openRunning.id = 'home-open-running';
+  const stopFirst = button('Stop server', 'button button-stop button-small'); stopFirst.id = 'home-stop-first'; stopFirst.hidden = true;
+  const runningActions = el('div', 'home-running-actions'); runningActions.append(openRunning, stopFirst);
+  running.append(runningLed, runningCopy, runningActions); homeHeader.after(running);
+  openRunning.addEventListener('click', () => { if (!openRunning.disabled && state?.server) selectPage('operate'); });
   stopFirst.addEventListener('click', () => {
     if (stopFirst.disabled || !hooks || !['running', 'starting'].includes(state?.server?.state)) return;
     void hooks.runAction('stopServer');
@@ -35,29 +45,63 @@
     const panel = el('section', 'page'); panel.id = name + '-panel'; panel.hidden = true; panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', tab.id);
     const body = el('div', 'page-inner'); const heading = el('header', 'page-header'); heading.append(el('h1', '', title)); body.append(heading); panel.append(body); $('settings-panel').before(panel); pages.splice(pages.length - 1, 0, name); return body;
   }
-  const playersBody = addPage('players', 'Players', 'Online & whitelist', 'i-friends');
-  playersBody.innerHTML += '<section class="card dashboard-card"><h2 id="players-count">Unavailable</h2><p id="players-help" class="field-help"></p><ul id="players-list" class="dashboard-list" aria-label="Sampled online players"></ul><form id="player-form" class="dashboard-inline-form"><div><label for="player-name">Minecraft name</label><input type="text" id="player-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="player-action">Action</label><select id="player-action"><option value="whitelist-add">Add to whitelist</option><option value="whitelist-remove">Remove from whitelist</option></select></div><button id="player-submit" type="submit" class="button">Send action</button></form><p id="player-feedback" class="field-help" role="status"></p></section>';
+  let pendingOperator = null; // in-app OP confirmation state (see requestOperatorConfirm)
+  const playersBody = addPage('players', 'Players', 'Online, whitelist & moderation', 'i-friends');
+  playersBody.innerHTML += '<section class="card dashboard-card"><div class="compact-heading"><h2 id="players-count">Unavailable</h2><div class="page-actions"><button id="whitelist-enable" type="button" class="button button-small" disabled>Whitelist ON</button><button id="whitelist-disable" type="button" class="button button-small" disabled>Whitelist OFF</button></div></div><p id="players-help" class="field-help"></p><ul id="players-list" class="dashboard-list" aria-label="Sampled online players"></ul><form id="player-form" class="dashboard-inline-form"><div><label for="player-name">Minecraft name</label><input type="text" id="player-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="player-action">Action</label><select id="player-action"><option value="whitelist-add">Add to whitelist</option><option value="whitelist-remove">Remove from whitelist</option><option value="kick">Kick player</option><option value="ban">Ban player</option><option value="pardon">Unban (pardon) player</option><option value="gamemode-survival">Gamemode: Survival</option><option value="gamemode-creative">Gamemode: Creative</option><option value="gamemode-adventure">Gamemode: Adventure</option><option value="gamemode-spectator">Gamemode: Spectator</option></select></div><button id="player-submit" type="submit" class="button">Send action</button></form><p id="player-feedback" class="field-help" role="status"></p></section><section id="operator-card" class="card dashboard-card"><h2>Server operators (Op)</h2><p class="field-help">Operators can run admin commands in-game. Granting or revoking operator status asks for confirmation.</p><form id="operator-form" class="dashboard-inline-form"><div><label for="operator-name">Minecraft name</label><input type="text" id="operator-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="operator-action">Privilege</label><select id="operator-action"><option value="op">Grant operator (Op)</option><option value="deop">Revoke operator (Deop)</option></select></div><button id="operator-submit" type="submit" class="button">Apply…</button></form><div id="operator-confirm" class="inline-confirm" role="alertdialog" aria-labelledby="operator-confirm-title" aria-describedby="operator-confirm-text" hidden><strong id="operator-confirm-title" class="inline-confirm-title"></strong><p id="operator-confirm-text" class="field-help"></p><div class="inline-confirm-actions"><button id="operator-confirm-yes" type="button" class="button button-danger"></button><button id="operator-confirm-cancel" type="button" class="button button-small">Cancel</button></div></div><p id="operator-feedback" class="field-help" role="status"></p></section><section id="player-lists-card" class="card dashboard-card"><h2>Saved server lists</h2><p class="field-help">Read from whitelist.json, ops.json, and banned-players.json in this server folder.</p><div class="player-lists-grid"><div><h3>Whitelist <span id="whitelist-count" class="mods-count">0</span></h3><ul id="whitelist-entries" class="dashboard-list compact-list" aria-label="Whitelisted players"></ul></div><div><h3>Operators <span id="ops-count" class="mods-count">0</span></h3><ul id="ops-entries" class="dashboard-list compact-list" aria-label="Server operators"></ul></div><div><h3>Banned <span id="banned-count" class="mods-count">0</span></h3><ul id="banned-entries" class="dashboard-list compact-list" aria-label="Banned players"></ul></div></div></section>';
   const locallyOwned = () => state?.server?.ownership?.owner === state?.deviceId && ['owned', 'hosting'].includes(state?.server?.ownership?.state);
   const canManagePlayers = () => !blocked && locallyOwned() && state?.server?.state === 'running';
   function renderPlayers() {
     const p = dashboard?.players;
     $('players-count').textContent = `${sampled(p?.online) ? p.online : 'Unavailable'} / ${sampled(p?.max) ? p.max : 'Unavailable'} online`;
     $('players-help').textContent = p?.error || 'Names are the server’s reported sample; the sample may not include every online player. Actions require this PC to own the running server.';
-    const signature = JSON.stringify([p?.sample, canManagePlayers()]);
+    const canManage = canManagePlayers();
+    const signature = JSON.stringify([p?.sample, canManage]);
     if ($('players-list').dataset.signature !== signature) {
       $('players-list').dataset.signature = signature;
       const list = Array.isArray(p?.sample) ? p.sample : [];
       $('players-list').replaceChildren(...(list.length ? list.map(player => {
-        const item = el('li', 'dashboard-list-row'); item.append(el('strong', '', player.name)); const kick = button('Kick'); kick.dataset.player = player.name; kick.disabled = !canManagePlayers(); item.append(kick); return item;
+        const item = el('li', 'dashboard-list-row'); item.append(el('strong', '', player.name));
+        const acts = el('div', 'page-actions');
+        const kick = button('Kick'); kick.dataset.player = player.name; kick.disabled = !canManage;
+        const ban = button('Ban', 'button button-small button-danger'); ban.dataset.banPlayer = player.name; ban.disabled = !canManage;
+        acts.append(kick, ban); item.append(acts); return item;
       }) : [el('li', 'field-help', p?.online === 0 ? 'No players online.' : 'No player names reported.')]));
     }
-    for (const id of ['player-name', 'player-action', 'player-submit']) $(id).disabled = !canManagePlayers();
+    for (const id of ['player-name', 'player-action', 'player-submit', 'whitelist-enable', 'whitelist-disable', 'operator-name', 'operator-action', 'operator-submit']) $(id).disabled = !canManage;
+    if (!canManage && pendingOperator) clearOperatorConfirm();
+    const lists = dashboard?.playerLists;
+    const listsSig = JSON.stringify([lists, canManage]);
+    if ($('player-lists-card').dataset.signature !== listsSig) {
+      $('player-lists-card').dataset.signature = listsSig;
+      const wl = Array.isArray(lists?.whitelist) ? lists.whitelist : [];
+      const ops = Array.isArray(lists?.ops) ? lists.ops : [];
+      const banned = Array.isArray(lists?.banned) ? lists.banned : [];
+      $('whitelist-count').textContent = String(wl.length);
+      $('ops-count').textContent = String(ops.length);
+      $('banned-count').textContent = String(banned.length);
+      $('whitelist-entries').replaceChildren(...(wl.length ? wl.map(entry => {
+        const li = el('li', 'dashboard-list-row'); li.append(el('span', '', entry.name));
+        const rem = button('Remove', 'text-button'); rem.dataset.listAction = 'whitelist-remove'; rem.dataset.listName = entry.name; rem.disabled = !canManage; li.append(rem); return li;
+      }) : [el('li', 'field-help', 'Whitelist empty.')]));
+      $('ops-entries').replaceChildren(...(ops.length ? ops.map(entry => {
+        const li = el('li', 'dashboard-list-row'); li.append(el('span', '', `${entry.name}${entry.level ? ` (Lv.${entry.level})` : ''}`));
+        const rev = button('Deop…', 'text-button'); rev.dataset.opAction = 'deop'; rev.dataset.listName = entry.name; rev.disabled = !canManage; li.append(rev); return li;
+      }) : [el('li', 'field-help', 'No operators.')]));
+      $('banned-entries').replaceChildren(...(banned.length ? banned.map(entry => {
+        const li = el('li', 'dashboard-list-row');
+        const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', entry.name));
+        if (entry.reason) copy.append(el('span', 'field-help', entry.reason));
+        li.append(copy);
+        const pardon = button('Unban', 'text-button'); pardon.dataset.listAction = 'pardon'; pardon.dataset.listName = entry.name; pardon.disabled = !canManage; li.append(pardon); return li;
+      }) : [el('li', 'field-help', 'No banned players.')]));
+    }
   }
   async function playerAction(action, name) {
-    if (!canManagePlayers() || !/^[A-Za-z0-9_]{1,16}$/.test(name)) return;
+    const nameless = action === 'whitelist-on' || action === 'whitelist-off';
+    if (!canManagePlayers() || (!nameless && !/^[A-Za-z0-9_]{1,16}$/.test(name))) return;
     const id = selectedId(), generation = selectionGeneration; $('player-feedback').textContent = 'Sending action…';
     const current = () => selectedId() === id && generation === selectionGeneration;
-    const ok = await hooks.runAction('managePlayer', { id, action, name });
+    const ok = await hooks.runAction('managePlayer', { id, action, name: nameless ? '' : name });
     if (!current()) return;
     if (ok) {
       const refreshed = await refreshDashboard(true);
@@ -65,14 +109,67 @@
       $('player-feedback').textContent = refreshed ? 'Command sent to the running server. Check Console for the result.' : 'Action sent, but server data could not be refreshed. Check Console for the result.';
     } else $('player-feedback').textContent = 'Action was not confirmed. Check the error above and try again.';
   }
+  // OP gives full command access, so it takes a deliberate second click in the app (no native popup).
+  function clearOperatorConfirm() {
+    if (pendingOperator?.timer) clearTimeout(pendingOperator.timer);
+    pendingOperator = null;
+    if ($('operator-confirm')) $('operator-confirm').hidden = true;
+  }
+  function requestOperatorConfirm(action, name) {
+    if (!canManagePlayers() || !/^[A-Za-z0-9_]{1,16}$/.test(name) || (action !== 'op' && action !== 'deop')) return;
+    clearOperatorConfirm();
+    const granting = action === 'op';
+    pendingOperator = { action, name, id: selectedId(), generation: selectionGeneration, timer: setTimeout(() => { clearOperatorConfirm(); $('operator-feedback').textContent = 'Operator change cancelled (no confirmation).'; }, 20000) };
+    $('operator-confirm-title').textContent = granting ? `Give ${name} operator (OP) powers?` : `Remove operator (OP) powers from ${name}?`;
+    $('operator-confirm-text').textContent = granting
+      ? 'Operators can run any server command, change game modes, kick or ban players, and edit the world. Only grant OP to players you trust.'
+      : `${name} loses operator command access immediately.`;
+    $('operator-confirm-yes').textContent = granting ? `Grant OP to ${name}` : `Remove OP from ${name}`;
+    $('operator-confirm').hidden = false;
+    $('operator-feedback').textContent = '';
+    $('operator-confirm-yes').focus();
+  }
+  $('operator-confirm-yes').addEventListener('click', () => {
+    const pending = pendingOperator; clearOperatorConfirm();
+    if (!pending || pending.id !== selectedId() || pending.generation !== selectionGeneration) return;
+    void operatorAction(pending.action, pending.name);
+  });
+  $('operator-confirm-cancel').addEventListener('click', () => { clearOperatorConfirm(); $('operator-feedback').textContent = 'Operator change cancelled.'; $('operator-name').focus(); });
+  $('operator-confirm').addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); $('operator-confirm-cancel').click(); } });
+  async function operatorAction(action, name) {
+    if (!canManagePlayers() || !/^[A-Za-z0-9_]{1,16}$/.test(name)) return;
+    const id = selectedId(), generation = selectionGeneration; $('operator-feedback').textContent = 'Sending operator change…';
+    const current = () => selectedId() === id && generation === selectionGeneration;
+    const ok = await hooks.runAction('manageOperator', { id, action, name });
+    if (!current()) return;
+    if (ok) {
+      const refreshed = await refreshDashboard(true);
+      if (!current()) return;
+      $('operator-feedback').textContent = refreshed ? `Sent ${action} ${name}. Check Console for confirmation.` : 'Operator command sent, but server data could not be refreshed.';
+    } else $('operator-feedback').textContent = 'Operator change failed. Check the error above and try again.';
+  }
   $('player-form').addEventListener('submit', event => { event.preventDefault(); void playerAction($('player-action').value, $('player-name').value); });
-  $('players-list').addEventListener('click', event => { const b = event.target.closest('button[data-player]'); if (b && !b.disabled) void playerAction('kick', b.dataset.player); });
+  $('whitelist-enable').addEventListener('click', () => void playerAction('whitelist-on', ''));
+  $('whitelist-disable').addEventListener('click', () => void playerAction('whitelist-off', ''));
+  $('operator-form').addEventListener('submit', event => { event.preventDefault(); requestOperatorConfirm($('operator-action').value, $('operator-name').value); });
+  $('players-list').addEventListener('click', event => {
+    const kick = event.target.closest('button[data-player]');
+    if (kick && !kick.disabled) { void playerAction('kick', kick.dataset.player); return; }
+    const ban = event.target.closest('button[data-ban-player]');
+    if (ban && !ban.disabled) void playerAction('ban', ban.dataset.banPlayer);
+  });
+  $('player-lists-card').addEventListener('click', event => {
+    const listBtn = event.target.closest('button[data-list-action]');
+    if (listBtn && !listBtn.disabled) { void playerAction(listBtn.dataset.listAction, listBtn.dataset.listName); return; }
+    const opBtn = event.target.closest('button[data-op-action]');
+    if (opBtn && !opBtn.disabled) requestOperatorConfirm(opBtn.dataset.opAction, opBtn.dataset.listName);
+  });
 
   const tunnelsBody = addPage('tunnels', 'Tunnels', 'Player addresses & routing', 'i-globe');
   const tunnelsScope = el('p', 'field-help', 'Each server has its own Playit address pointing to its Minecraft port on this PC. Assign distinct ports in Server settings before setting up the addresses. These local addresses do not follow multi-host handoffs; the shared-hosting gateway is configured separately below. An address is not proof of public reachability.'); tunnelsScope.id = 'tunnels-scope';
   tunnelsBody.append(tunnelsScope, $('public-card'), $('player-gateway'), $('playit-panel'));
 
-  const settingsBody = addPage('server-settings', 'Server settings', 'Properties & launch', 'i-settings');
+  const settingsBody = addPage('server-settings', 'Settings', 'Properties & launch', 'i-settings');
   const PROPERTY_FIELDS = [['motd', 'Message of the day', 'text', 200], ['server-port', 'Server port', 'number', null], ['max-players', 'Max players', 'number', null], ['difficulty', 'Difficulty', 'select', ['peaceful', 'easy', 'normal', 'hard']], ['gamemode', 'Game mode', 'select', ['survival', 'creative', 'adventure', 'spectator']], ['pvp', 'Player versus player', 'boolean', null], ['white-list', 'Whitelist', 'boolean', null], ['view-distance', 'View distance (chunks)', 'number', null], ['simulation-distance', 'Simulation distance (chunks)', 'number', null], ['hardcore', 'Hardcore (permanent death; takes effect on next start)', 'boolean', null], ['spawn-protection', 'Spawn protection radius (0 disables)', 'number', null], ['allow-flight', 'Allow flight (avoid kicking flight-enabled players)', 'boolean', null]];
   settingsBody.insertAdjacentHTML('beforeend', '<section class="card dashboard-card"><h2>Server properties</h2><p id="properties-help" class="field-help"></p><form id="properties-form" class="dashboard-form"></form><p id="properties-feedback" class="field-help" role="status"></p></section>');
   const propertyInput = field => $('property-' + field);
@@ -122,12 +219,151 @@
     if (!Object.keys(changed).length) { $('properties-feedback').textContent = 'No property changes to save.'; return; }
     const revisions = new Map(propertyRevisions);
     const ok = await panelAction('saveServerSettings', { settings: changed }, 'properties-feedback', d => !d.settingsError && Object.entries(changed).every(([k, v]) => propertyValue(k, d.settings) === v), 'Verified saved properties against the server read-back.');
-    if (ok) { for (const field of Object.keys(changed)) if (propertyRevisions.get(field) === revisions.get(field)) propertiesDirty.delete(field); renderProperties(); }
+    if (ok) { for (const field of Object.keys(changed)) if (propertyRevisions.get(field) === revisions.get(field)) propertiesDirty.delete(field); renderProperties(); window.seedToast?.('Server properties saved', 'success'); }
+  });
+  const memoryCard = el('section', 'card dashboard-card'); memoryCard.id = 'server-memory-card';
+  memoryCard.innerHTML = '<div class="memory-card-head"><h2>Memory allocation</h2><output id="settings-memory-value" class="ram-value-readout" for="settings-memory-slider">2 GB (2,048 MiB)</output></div><p id="settings-memory-help" class="field-help">Adjust Java heap (-Xmx). 4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.</p><label class="sr-only" for="settings-memory-slider">Server memory allocation</label><input id="settings-memory-slider" class="ram-slider" type="range" min="512" max="32768" step="512" value="2048"><div id="settings-memory-presets" class="ram-presets" role="group" aria-label="Memory presets"><button type="button" class="button button-small ram-preset" data-ram="2048">2 GB</button><button type="button" class="button button-small ram-preset" data-ram="4096">4 GB</button><button type="button" class="button button-small ram-preset" data-ram="6144">6 GB</button><button type="button" class="button button-small ram-preset" data-ram="8192">8 GB</button><button type="button" class="button button-small ram-preset" data-ram="12288">12 GB</button></div><div class="memory-card-actions"><span id="settings-memory-feedback" class="field-help" role="status"></span><button id="settings-memory-save" type="button" class="button button-small button-primary" disabled>Save memory</button></div>';
+  settingsBody.append(memoryCard);
+  let memoryDirty = false;
+  const formatRam = mib => mib % 1024 === 0 ? `${mib / 1024} GB` : `${(mib / 1024).toFixed(1)} GB`;
+  function currentServerMemoryMiB() {
+    const flag = state?.server?.profile?.args?.find(arg => /^-Xmx\d+[mMgG]$/.test(arg));
+    const m = flag && /^-Xmx(\d+)([mMgG])$/.exec(flag);
+    return m ? Number(m[1]) * (m[2].toLowerCase() === 'g' ? 1024 : 1) : null;
+  }
+  function paintMemorySlider(mib) {
+    const slider = $('settings-memory-slider');
+    const min = Number(slider.min), max = Number(slider.max);
+    const clamped = Math.min(max, Math.max(min, Number.isFinite(mib) ? mib : 2048));
+    slider.step = clamped % 512 !== 0 ? '1' : '512';
+    slider.value = String(clamped);
+    const pct = Math.max(0, Math.min(100, ((clamped - min) / (max - min)) * 100));
+    slider.style?.setProperty?.('--range-pct', pct.toFixed(1) + '%');
+    const label = `${formatRam(clamped)} (${clamped.toLocaleString()} MiB)`;
+    $('settings-memory-value').textContent = label;
+    slider.setAttribute('aria-valuetext', label);
+    for (const btn of $('settings-memory-presets').querySelectorAll('[data-ram]')) btn.classList.toggle('is-selected', Number(btn.dataset.ram) === clamped);
+  }
+  function renderMemoryCard() {
+    const server = state?.server;
+    const editable = stoppedOwned() && Boolean(server?.profile?.executable);
+    const current = currentServerMemoryMiB();
+    if (!memoryDirty) paintMemorySlider(current ?? 2048);
+    $('settings-memory-slider').disabled = !editable;
+    for (const btn of $('settings-memory-presets').querySelectorAll('[data-ram]')) btn.disabled = !editable;
+    const chosen = Number($('settings-memory-slider').value);
+    $('settings-memory-save').disabled = !editable || (!memoryDirty && chosen === current);
+    if (!server?.profile?.executable) $('settings-memory-feedback').textContent = 'Set a Java executable in Advanced launch settings or Setup guide first.';
+    else if (!stoppedOwned()) $('settings-memory-feedback').textContent = 'Stop this owned server to change memory.';
+    else if (!memoryDirty) $('settings-memory-feedback').textContent = current ? `Configured: ${formatRam(current)}` : 'No -Xmx flag detected; saving applies the selected heap.';
+  }
+  $('settings-memory-slider').addEventListener('input', () => { memoryDirty = true; paintMemorySlider(Number($('settings-memory-slider').value)); renderMemoryCard(); $('settings-memory-feedback').textContent = 'Unsaved memory change.'; });
+  $('settings-memory-presets').addEventListener('click', event => {
+    const btn = event.target.closest('button[data-ram]'); if (!btn || btn.disabled) return;
+    memoryDirty = true; paintMemorySlider(Number(btn.dataset.ram)); renderMemoryCard(); $('settings-memory-feedback').textContent = 'Unsaved memory change.';
+  });
+  $('settings-memory-save').addEventListener('click', async () => {
+    if ($('settings-memory-save').disabled || !hooks) return;
+    const javaExecutable = state?.server?.profile?.executable; const memoryMiB = Number($('settings-memory-slider').value);
+    if (!javaExecutable || !Number.isSafeInteger(memoryMiB) || memoryMiB < 512 || memoryMiB > 65536) return;
+    $('settings-memory-feedback').textContent = 'Saving memory…';
+    const ok = await hooks.runAction('configureSimpleProfile', { javaExecutable, memoryMiB });
+    if (ok) { memoryDirty = false; renderMemoryCard(); $('settings-memory-feedback').textContent = `Saved · ${formatRam(memoryMiB)} allocated.`; window.seedToast?.(`Memory set to ${formatRam(memoryMiB)}`, 'success'); }
+    else $('settings-memory-feedback').textContent = 'Could not save memory. Check the error above.';
+  });
+  settingsBody.insertAdjacentHTML('beforeend', '<section id="hosting-prefs-card" class="card dashboard-card"><h2>Automation &amp; crash recovery</h2><p class="field-help">Control unattended startup and automatic recovery for this server.</p><div class="prefs-stack"><label class="inline-check"><input id="pref-autostart" type="checkbox" disabled> <span>Auto-start this world when Seed Hosting opens <span class="field-help inline-note">(solo worlds only; one server at a time)</span></span></label><label class="inline-check"><input id="pref-autorestart" type="checkbox" disabled> <span>Auto-restart if Minecraft crashes <span class="field-help inline-note">(on by default; up to 3 retries in 10 minutes with backoff)</span></span></label></div><p id="pref-crash-status" class="field-help" hidden></p><p id="hosting-prefs-feedback" class="field-help" role="status"></p></section><section id="server-upgrade-card" class="card dashboard-card"><h2>Upgrade Minecraft or loader</h2><p id="upgrade-current" class="field-help">Stop this owned server to check mod compatibility and upgrade safely.</p><form id="upgrade-form" class="dashboard-inline-form"><div><label for="upgrade-version">Target Minecraft version</label><input id="upgrade-version" type="text" maxlength="32" placeholder="e.g. 1.21.4" autocomplete="off" spellcheck="false" required></div><div><label for="upgrade-loader">Server loader</label><select id="upgrade-loader"><option value="">Keep current</option><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option><option value="paper">Paper (plugins)</option><option value="purpur">Purpur (plugins)</option><option value="neoforge">NeoForge</option><option value="forge">Forge</option></select></div><button id="upgrade-check" type="submit" class="button">Check compatibility</button></form><div id="upgrade-preview" class="upgrade-preview" hidden><p id="upgrade-preview-summary" class="field-help"></p><ul id="upgrade-mod-list" class="dashboard-list compact-list" aria-label="Mod compatibility check"></ul><label class="inline-check"><input id="upgrade-update-mods" type="checkbox" checked> Update compatible Modrinth mods/plugins during upgrade</label><div class="page-actions"><button id="upgrade-apply" type="button" class="button button-primary">Back up &amp; upgrade</button><button id="upgrade-clear" type="button" class="button">Cancel</button></div></div><p id="upgrade-feedback" class="field-help" role="status"></p></section>');
+  let upgradePreview = null, upgradeBusy = false;
+  function resetUpgrade() { upgradePreview = null; upgradeBusy = false; $('upgrade-preview').hidden = true; $('upgrade-feedback').textContent = ''; }
+  function renderHostingPrefs() {
+    const server = state?.server;
+    const prefs = dashboard?.hostingPrefs || server?.hostingPrefs;
+    const isGroup = Boolean(server?.group);
+    const canEdit = !blocked && Boolean(server?.id);
+    $('pref-autostart').checked = Boolean(prefs?.autoStart);
+    $('pref-autostart').disabled = !canEdit || isGroup;
+    $('pref-autostart').title = isGroup ? 'Auto-start is disabled for shared multi-host groups to protect ownership handoffs.' : '';
+    $('pref-autorestart').checked = Boolean(prefs?.autoRestartOnCrash);
+    $('pref-autorestart').disabled = !canEdit;
+    const crashState = dashboard?.crashAutoRestart || server?.crashAutoRestart;
+    const statusEl = $('pref-crash-status');
+    if (crashState?.paused) {
+      statusEl.hidden = false;
+      statusEl.textContent = `Auto-restart paused after ${crashState.recentAttempts}/${crashState.maxAttempts} recent crashes. Review Crash reports on Console before starting again.`;
+    } else if (crashState?.pendingAt && crashState.pendingAt > Date.now()) {
+      statusEl.hidden = false;
+      // recentAttempts counts restarts already made; the pending one is the next attempt.
+      statusEl.textContent = `Crash auto-restart scheduled for ${new Date(crashState.pendingAt).toLocaleTimeString()} (attempt ${Math.min(crashState.recentAttempts + 1, crashState.maxAttempts)}/${crashState.maxAttempts}).`;
+    } else {
+      statusEl.hidden = true;
+      statusEl.textContent = '';
+    }
+  }
+  async function saveHostingToggle(patch, label) {
+    const id = selectedId(), generation = selectionGeneration; if (!id || blocked) return;
+    $('hosting-prefs-feedback').textContent = 'Saving preference…';
+    const current = () => selectedId() === id && generation === selectionGeneration;
+    const ok = await hooks.runAction('saveServerHostingPrefs', { id, ...patch });
+    if (!current()) return;
+    if (ok) { await refreshDashboard(true); if (current()) $('hosting-prefs-feedback').textContent = label; }
+    else { renderHostingPrefs(); $('hosting-prefs-feedback').textContent = 'Could not save preference. Check the error above.'; }
+  }
+  $('pref-autostart').addEventListener('change', () => void saveHostingToggle({ autoStart: $('pref-autostart').checked }, $('pref-autostart').checked ? 'Enabled auto-start on launch (cleared on other servers).' : 'Disabled auto-start on launch.'));
+  $('pref-autorestart').addEventListener('change', () => void saveHostingToggle({ autoRestartOnCrash: $('pref-autorestart').checked }, $('pref-autorestart').checked ? 'Enabled automatic crash restart.' : 'Disabled automatic crash restart.'));
+  function renderUpgradeCard() {
+    const server = state?.server;
+    const loader = server?.mods?.loader || null, mc = server?.mods?.gameVersion || null;
+    $('upgrade-current').textContent = loader || mc ? `Current: ${loader ? loader.charAt(0).toUpperCase() + loader.slice(1) : 'Unknown loader'}${mc ? ` · Minecraft ${mc}` : ''}. A pinned safety backup is created automatically before upgrading.` : 'Stop this owned server to check compatibility and upgrade its Minecraft version or loader. A pinned safety backup is created first.';
+    const editable = stoppedOwned() && Boolean(server?.profile?.executable) && !upgradeBusy;
+    for (const id of ['upgrade-version', 'upgrade-loader', 'upgrade-check']) $(id).disabled = !editable;
+    $('upgrade-apply').disabled = !editable || !upgradePreview;
+    $('upgrade-update-mods').disabled = !editable;
+    $('upgrade-clear').disabled = upgradeBusy;
+  }
+  $('upgrade-form').addEventListener('submit', async event => {
+    event.preventDefault(); if ($('upgrade-check').disabled) return;
+    const id = selectedId(), generation = selectionGeneration;
+    const targetGameVersion = $('upgrade-version').value.trim();
+    const targetLoader = $('upgrade-loader').value || undefined;
+    if (!targetGameVersion) return;
+    upgradeBusy = true; renderUpgradeCard(); $('upgrade-feedback').textContent = 'Checking Modrinth compatibility…';
+    try {
+      const preview = await window.seedhost.call('previewServerUpgrade', { id, targetGameVersion, ...(targetLoader ? { targetLoader } : {}) });
+      if (selectedId() !== id || generation !== selectionGeneration) return;
+      upgradePreview = preview;
+      const mods = Array.isArray(preview?.mods) ? preview.mods : [];
+      $('upgrade-preview-summary').textContent = `Target: ${preview.targetLoader} ${preview.targetGameVersion} · ${preview.compatibleCount} compatible · ${preview.upgradableCount} upgradable · ${preview.incompatibleCount} incompatible · ${preview.manualCount} manual`;
+      $('upgrade-mod-list').replaceChildren(...(mods.length ? mods.map(m => {
+        const li = el('li', 'dashboard-list-row');
+        const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', m.title || m.name));
+        if (m.reason) copy.append(el('span', 'field-help', m.reason));
+        const badge = el('span', 'badge' + (m.status === 'compatible' || m.status === 'upgradable' ? ' is-running' : m.status === 'incompatible' ? ' is-failed' : ''), m.status === 'upgradable' && m.targetVersion ? `Update -> ${m.targetVersion}` : m.status);
+        li.append(copy, badge); return li;
+      }) : [el('li', 'field-help', 'No installed mods/plugins to check. Server files will be upgraded cleanly.')]));
+      $('upgrade-preview').hidden = false;
+      $('upgrade-feedback').textContent = preview.incompatibleCount > 0 ? 'Some mods/plugins have no compatible build for the target version. Review them before upgrading.' : 'Compatibility check complete. Ready to back up and upgrade.';
+    } catch (error) {
+      if (selectedId() === id && generation === selectionGeneration) $('upgrade-feedback').textContent = `Compatibility check failed: ${reason(error)}`;
+    } finally { upgradeBusy = false; renderUpgradeCard(); }
+  });
+  $('upgrade-clear').addEventListener('click', () => { resetUpgrade(); renderUpgradeCard(); });
+  $('upgrade-apply').addEventListener('click', async () => {
+    if (!upgradePreview || $('upgrade-apply').disabled) return;
+    const id = selectedId(), generation = selectionGeneration;
+    const payload = { id, targetGameVersion: upgradePreview.targetGameVersion, updateMods: $('upgrade-update-mods').checked, ...(upgradePreview.targetLoader ? { targetLoader: upgradePreview.targetLoader } : {}) };
+    upgradeBusy = true; renderUpgradeCard(); $('upgrade-feedback').textContent = 'Creating safety backup and upgrading server files…';
+    const ok = await hooks.runAction('upgradeServer', payload);
+    upgradeBusy = false;
+    if (selectedId() !== id || generation !== selectionGeneration) return;
+    if (ok) {
+      resetUpgrade(); renderUpgradeCard();
+      $('upgrade-feedback').textContent = `Upgraded to ${payload.targetLoader || ''} ${payload.targetGameVersion}. Your previous world was saved as a pinned backup.`;
+      window.seedToast?.(`Upgraded to Minecraft ${payload.targetGameVersion}`, 'success');
+    } else { renderUpgradeCard(); $('upgrade-feedback').textContent = 'Upgrade did not complete. Check the error above; your pinned backup is safe.'; }
   });
   settingsBody.append($('profile-details'));
   settingsBody.append(el('p', 'warning-copy', 'The launch profile (Java path and arguments) is unchanged and remains the only way to change how the server starts. Memory and Java are also reachable from the setup guide.'));
 
-  const filesBody = addPage('server-files', 'Server files', 'Open managed folder', 'i-folder');
+  const filesBody = addPage('server-files', 'Files', 'Open managed folder', 'i-folder');
   filesBody.insertAdjacentHTML('beforeend', '<section class="card dashboard-card"><h2>Managed server folder</h2><p class="field-help">Server files opens this world’s managed working copy in your system file manager. Stop the server before editing files. Downloaded originals and backups are separate; edits here are not automatically backed up.</p><button id="file-open-folder" type="button" class="button">Open folder again</button><p id="file-feedback" class="field-help" role="status" aria-live="polite"></p></section>');
   let filesToken = 0, filesBusy = false;
   function resetFiles() { filesToken++; filesBusy = false; $('file-feedback').textContent = ''; }
@@ -159,7 +395,7 @@
   multiBody.append($('setup-gateway'));
   $('peers-tab').querySelector('.nav-text').textContent = 'Multi-host'; $('peers-tab').querySelector('.nav-sub').textContent = 'Group & world handoff';
   multiBody.querySelector('h1').textContent = 'Multi-host';
-  const multiScope = el('p', 'field-help multi-host-scope', 'The selected server’s hosting group is shown here. Membership, invitations and world handoffs use that group, not an unrelated server’s group. Account friendships and this PC’s optional always-on role are app-wide. Disband revokes the entire selected group, not just its local association.'); multiScope.id = 'multi-host-scope';
+  const multiScope = el('p', 'field-help multi-host-scope', 'Shows the selected server’s hosting group. Friendships and the always-on PC role are app-wide; every group belongs to one server.'); multiScope.id = 'multi-host-scope';
   multiBody.querySelector('.page-header').after(multiScope, $('relay-card'));
   const groupDanger = el('section', 'card dashboard-card'); groupDanger.innerHTML = '<h2>Disband hosting group</h2><p class="field-help">Group-wide revocation requires the group owner, an online updated relay, and this stopped world safely owned here. Older relays cannot verify disbanding; this never substitutes a local disconnect. Every member and outstanding invitation loses group access. Worlds, backups, accounts, friendships and Playit routes are kept; copies already held elsewhere cannot be erased. This group identity cannot be reused.</p><button id="disband-group" type="button" class="button button-danger">Disband group…</button><p id="disband-feedback" class="field-help" role="status"></p>'; multiBody.append(groupDanger);
   let groupMembership = null;
@@ -208,21 +444,32 @@
   const optionalRole = el('section', 'card dashboard-card'); optionalRole.innerHTML = '<h2>Always-on PC <span class="optional-tag">optional</span></h2><p id="multi-always-on-help" class="field-help">Off by default for new groups. Group control works while this app is open without a player gateway. This PC’s always-on role is app-wide; enabling or disabling it can affect other groups using this helper, not your separate local Playit routes. Existing opt-ins are kept.</p><p id="multi-always-on-status" class="field-help" role="status">Not checked</p><div class="page-actions"><button id="multi-always-on-enable" type="button" class="button">Enable this PC’s always-on role</button><button id="multi-always-on-disable" type="button" class="button">Disable this PC’s always-on role</button></div>'; multiBody.append(optionalRole);
 
   const schedulerBody = addPage('scheduler', 'Scheduler', 'Jobs while app is open', 'i-settings');
-  schedulerBody.innerHTML += '<section class="card dashboard-card"><p id="scheduler-help" class="field-help">Intervals run only while this app is open. These are not Windows scheduled tasks. No start jobs: backups require a stopped, owned world; stop and command jobs require a running, owned server.</p><ul id="schedule-list" class="dashboard-list" aria-label="Server schedules"></ul><h2 id="schedule-form-title">New schedule</h2><form id="schedule-form" class="dashboard-form"><div><label for="schedule-name">Name</label><input type="text" id="schedule-name" maxlength="80" required autocomplete="off"></div><div><label for="schedule-action">Action</label><select id="schedule-action"><option value="backup">Save backup</option><option value="stop">Stop server</option><option value="command">Console command</option></select></div><div id="schedule-command-field" hidden><label for="schedule-command">One console command</label><input type="text" id="schedule-command" maxlength="4096" autocomplete="off" spellcheck="false"></div><div><label for="schedule-interval">Interval (minutes)</label><input id="schedule-interval" type="number" min="1" step="1" value="60" required></div><label class="inline-check"><input id="schedule-enabled" type="checkbox" checked> Enabled</label><div class="page-actions"><button id="schedule-save" type="submit" class="button button-primary">Save schedule</button><button id="schedule-cancel" type="button" class="button" hidden>Cancel edit</button></div></form><p id="schedule-feedback" class="field-help" role="status"></p></section>';
+  schedulerBody.innerHTML += '<section class="card dashboard-card"><p id="scheduler-help" class="field-help">Schedules run only while this app is open. These are not Windows scheduled tasks. Backups require a stopped, owned world; stop, restart, and command jobs require a running, owned server.</p><ul id="schedule-list" class="dashboard-list" aria-label="Server schedules"></ul><h2 id="schedule-form-title">New schedule</h2><form id="schedule-form" class="dashboard-form"><div><label for="schedule-name">Name</label><input type="text" id="schedule-name" maxlength="80" required autocomplete="off"></div><div><label for="schedule-action">Action</label><select id="schedule-action"><option value="backup">Save backup</option><option value="restart">Restart server (with countdown)</option><option value="stop">Stop server</option><option value="command">Console command</option></select></div><div id="schedule-warn-field" hidden><label for="schedule-warn">In-game warning before restart</label><select id="schedule-warn"><option value="300">5 minutes before</option><option value="60" selected>1 minute before</option><option value="30">30 seconds before</option><option value="0">No countdown</option></select></div><div id="schedule-command-field" hidden><label for="schedule-command">One console command</label><input type="text" id="schedule-command" maxlength="4096" autocomplete="off" spellcheck="false"></div><div><label for="schedule-cadence">Timing</label><select id="schedule-cadence"><option value="interval">Every N minutes</option><option value="daily">Daily at clock time</option></select></div><div id="schedule-interval-field"><label for="schedule-interval">Interval (minutes)</label><input id="schedule-interval" type="number" min="1" step="1" value="60" required></div><div id="schedule-daily-field" hidden><label for="schedule-daily-time">Daily time (24h local)</label><input id="schedule-daily-time" type="time" value="04:00"></div><label class="inline-check"><input id="schedule-enabled" type="checkbox" checked> Enabled</label><div class="page-actions"><button id="schedule-save" type="submit" class="button button-primary">Save schedule</button><button id="schedule-cancel" type="button" class="button" hidden>Cancel edit</button></div></form><p id="schedule-feedback" class="field-help" role="status"></p></section>';
   let editingSchedule = null;
   const stoppedOwned = () => !blocked && locallyOwned() && state?.server?.ownership?.state === 'owned' && ['offline', 'failed'].includes(state?.server?.state) && !state?.server?.modInstallError;
   const dateLabel = value => value ? new Date(value).toLocaleString() : 'Not scheduled';
-  function resetSchedule() { editingSchedule = null; $('schedule-form').reset(); $('schedule-form-title').textContent = 'New schedule'; $('schedule-cancel').hidden = true; $('schedule-command-field').hidden = true; }
+  function syncScheduleFormFields() {
+    const action = $('schedule-action').value;
+    const daily = $('schedule-cadence').value === 'daily';
+    $('schedule-command-field').hidden = action !== 'command';
+    $('schedule-warn-field').hidden = action !== 'restart';
+    $('schedule-interval-field').hidden = daily;
+    $('schedule-daily-field').hidden = !daily;
+    $('schedule-interval').required = !daily;
+  }
+  function resetSchedule() { editingSchedule = null; $('schedule-form').reset(); $('schedule-cadence').value = 'interval'; $('schedule-warn').value = '60'; $('schedule-daily-time').value = '04:00'; $('schedule-form-title').textContent = 'New schedule'; $('schedule-cancel').hidden = true; syncScheduleFormFields(); }
   function renderSchedules() {
     const jobs = Array.isArray(dashboard?.schedules) ? dashboard.schedules : [];
     const unavailable = !dashboard || Boolean(dashboard.scheduleError);
-    $('scheduler-help').textContent = dashboard?.scheduleError ? `Scheduling unavailable: ${dashboard.scheduleError}. Repair the schedule metadata and refresh before trying again.` : 'Intervals run only while this app is open. These are not Windows scheduled tasks. No start jobs: backups require a stopped, owned world; stop and command jobs require a running, owned server.';
+    $('scheduler-help').textContent = dashboard?.scheduleError ? `Scheduling unavailable: ${dashboard.scheduleError}. Repair the schedule metadata and refresh before trying again.` : 'Schedules run only while this app is open. These are not Windows scheduled tasks. Backups require a stopped, owned world; stop, restart, and command jobs require a running, owned server.';
     const signature = JSON.stringify([jobs, blocked, locallyOwned(), state?.server?.state, unavailable]);
     if ($('schedule-list').dataset.signature !== signature) {
       $('schedule-list').dataset.signature = signature;
       $('schedule-list').replaceChildren(...(jobs.length ? jobs.map(job => {
         const item = el('li', 'dashboard-list-row'); const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', job.name));
-        copy.append(el('p', 'field-help', `${job.action} · every ${job.intervalMinutes} minutes · ${job.enabled ? 'Enabled' : 'Paused'}`));
+        const cadenceText = job.dailyTime ? `daily at ${job.dailyTime}` : `every ${job.intervalMinutes} minutes`;
+        const warnText = job.action === 'restart' && typeof job.warnSeconds === 'number' ? (job.warnSeconds > 0 ? ` · ${job.warnSeconds}s warning` : ' · immediate') : '';
+        copy.append(el('p', 'field-help', `${job.action}${warnText} · ${cadenceText} · ${job.enabled ? 'Enabled' : 'Paused'}`));
         copy.append(el('p', 'field-help', `Next: ${dateLabel(job.nextRunAt)} · Last: ${job.lastRunAt ? dateLabel(job.lastRunAt) : 'Never'} · ${job.lastOutcome == null ? 'No outcome yet' : typeof job.lastOutcome === 'string' ? job.lastOutcome : JSON.stringify(job.lastOutcome)}`));
         const actions = el('div', 'page-actions');
         for (const [action, text] of [['edit', 'Edit'], ['run', 'Run now'], ['delete', 'Delete']]) { const b = button(text); b.dataset.jobAction = action; b.dataset.jobId = job.id; b.disabled = blocked || unavailable || !locallyOwned() || (action === 'run' && !(job.action === 'backup' ? stoppedOwned() : canManagePlayers())); if (action === 'run' && b.disabled) b.title = job.action === 'backup' ? 'Stop this owned server before saving a backup' : 'Start this owned server before running this job'; actions.append(b); }
@@ -242,21 +489,32 @@
     if (!refreshed || !dashboard || !verify(dashboard)) { $(feedback).textContent = 'The server read-back did not confirm this change. Refresh and check before retrying.'; return false; }
     $(feedback).textContent = success; return true;
   }
-  $('schedule-action').addEventListener('change', () => { $('schedule-command-field').hidden = $('schedule-action').value !== 'command'; });
+  $('schedule-action').addEventListener('change', syncScheduleFormFields);
+  $('schedule-cadence').addEventListener('change', syncScheduleFormFields);
   $('schedule-cancel').addEventListener('click', resetSchedule);
   $('schedule-form').addEventListener('submit', async event => {
     event.preventDefault(); if ($('schedule-save').disabled) return;
-    const action = $('schedule-action').value, interval = Number($('schedule-interval').value), command = $('schedule-command').value;
-    if (!Number.isSafeInteger(interval) || interval < 1 || !/^[0-9]+$/.test($('schedule-interval').value)) { $('schedule-feedback').textContent = 'Use a positive whole number of minutes.'; return; }
-    if (action === 'command' && (!command.trim() || /[\0\r\n]/.test(command))) { $('schedule-feedback').textContent = 'Enter exactly one console command.'; return; }
-    const schedule = { ...(editingSchedule ? { id: editingSchedule } : {}), name: $('schedule-name').value.trim(), action, ...(action === 'command' ? { command } : {}), intervalMinutes: interval, enabled: $('schedule-enabled').checked };
+    const action = $('schedule-action').value, daily = $('schedule-cadence').value === 'daily';
+    const interval = daily ? 1440 : Number($('schedule-interval').value), command = $('schedule-command').value;
+    const dailyTime = $('schedule-daily-time').value;
+    const warnSeconds = Number($('schedule-warn').value);
+    if (!daily && (!Number.isSafeInteger(interval) || interval < 1 || !/^[0-9]+$/.test($('schedule-interval').value))) { $('schedule-feedback').textContent = 'Use a positive whole number of minutes.'; return; }
+    if (daily && !/^([01]\d|2[0-3]):[0-5]\d$/.test(dailyTime)) { $('schedule-feedback').textContent = 'Choose a valid 24-hour daily time (HH:MM).'; return; }
+    if (action === 'command' && (!command.trim() || /[\x00\x0d\x0a]/.test(command))) { $('schedule-feedback').textContent = 'Enter exactly one console command.'; return; }
+    const schedule = { ...(editingSchedule ? { id: editingSchedule } : {}), name: $('schedule-name').value.trim(), action, ...(action === 'command' ? { command } : {}), ...(action === 'restart' ? { warnSeconds } : {}), ...(daily ? { dailyTime } : {}), intervalMinutes: interval, enabled: $('schedule-enabled').checked };
     if (await panelAction('saveServerSchedule', { schedule }, 'schedule-feedback', d => d.schedules?.some(j => Object.entries(schedule).every(([k, v]) => j[k] === v)), 'Verified saved schedule.')) resetSchedule();
   });
   $('schedule-list').addEventListener('click', async event => {
     const b = event.target.closest('button[data-job-action]'); if (!b || b.disabled) return;
     const job = dashboard.schedules.find(j => j.id === b.dataset.jobId); if (!job) return;
     if (b.dataset.jobAction === 'edit') {
-      editingSchedule = job.id; $('schedule-name').value = job.name; $('schedule-action').value = job.action; $('schedule-interval').value = job.intervalMinutes; $('schedule-enabled').checked = job.enabled; $('schedule-command').value = job.command || ''; $('schedule-command-field').hidden = job.action !== 'command'; $('schedule-form-title').textContent = 'Edit schedule'; $('schedule-cancel').hidden = false; $('schedule-name').focus(); return;
+      editingSchedule = job.id; $('schedule-name').value = job.name; $('schedule-action').value = job.action;
+      $('schedule-cadence').value = job.dailyTime ? 'daily' : 'interval';
+      $('schedule-interval').value = job.intervalMinutes;
+      $('schedule-daily-time').value = job.dailyTime || '04:00';
+      $('schedule-warn').value = typeof job.warnSeconds === 'number' ? String(job.warnSeconds) : '60';
+      $('schedule-enabled').checked = job.enabled; $('schedule-command').value = job.command || '';
+      syncScheduleFormFields(); $('schedule-form-title').textContent = 'Edit schedule'; $('schedule-cancel').hidden = false; $('schedule-name').focus(); return;
     }
     if (b.dataset.jobAction === 'delete') { if (await panelAction('deleteServerSchedule', { scheduleId: job.id }, 'schedule-feedback', d => !d.schedules?.some(j => j.id === job.id), 'Verified removal.')) resetSchedule(); }
     else await panelAction('runServerSchedule', { scheduleId: job.id }, 'schedule-feedback', d => d.schedules?.some(j => j.id === job.id && j.lastOutcome != null), 'Runner outcome loaded below; check whether it succeeded.');
@@ -264,41 +522,328 @@
 
   // One header is shared by every server section; Home and App settings are renderer-only destinations.
   const serverHeader = el('section', 'server-workspace-header'); serverHeader.id = 'server-workspace-header';
-  home.before(serverHeader); serverHeader.append(document.querySelector('.server-identity'), $('server-toolbar'), $('server-start-trust'), $('server-recovery-reminder'), $('group-recovery-status'), $('group-recovery-actions'), $('server-action-hint'));
+  const lifecycleStepper = el('div', 'lifecycle-stepper'); lifecycleStepper.id = 'lifecycle-stepper'; lifecycleStepper.hidden = true; lifecycleStepper.setAttribute('role', 'status'); lifecycleStepper.setAttribute('aria-live', 'polite');
+  home.before(serverHeader); serverHeader.append(document.querySelector('.server-identity'), $('server-toolbar'), lifecycleStepper, $('server-start-trust'), $('server-recovery-reminder'), $('group-recovery-status'), $('group-recovery-actions'), $('server-action-hint'));
   const dashboardBar = el('div', 'dashboard-bar');
   const dashboardStatus = el('p', 'field-help'); dashboardStatus.id = 'dashboard-status'; dashboardStatus.setAttribute('role', 'status');
   const dashboardRefresh = button('Refresh data'); dashboardRefresh.id = 'dashboard-refresh'; dashboardBar.append(dashboardStatus, dashboardRefresh); serverHeader.append(dashboardBar);
  const backupsBody = addPage('backups', 'Backups', 'Local world revisions', 'i-backup');
  const backupActions = el('div', 'page-actions'); backupActions.append($('create-snapshot'), $('clean-up')); backupsBody.append(backupActions, $('snapshot-history'));
- $('operate-tab').querySelector('.nav-text').textContent = 'Performance'; $('operate-tab').querySelector('.nav-sub').textContent = 'Process & usage';
+ $('operate-tab').querySelector('.nav-text').textContent = 'Overview'; $('operate-tab').querySelector('.nav-sub').textContent = 'Status & performance';
   const performance = el('section', 'card performance-card'); performance.setAttribute('aria-labelledby', 'performance-title');
-  const performanceTitle = el('h1', '', 'Performance'); performanceTitle.id = 'performance-title'; performance.append(performanceTitle, el('p', 'field-help', 'Live process samples from this PC. Unavailable means no measurement, not zero usage.'));
+  const performanceTitle = el('h2', '', 'Performance'); performanceTitle.id = 'performance-title'; performance.append(performanceTitle, el('p', 'field-help', 'Live process samples from this PC. Unavailable means no measurement, not zero usage.'));
+  const textNode = s => typeof document.createTextNode === 'function' ? document.createTextNode(s) : el('span', '', s);
   const metrics = el('dl', 'performance-grid');
-  for (const [id, label] of [['cpu', 'CPU'], ['memory', 'Memory'], ['uptime', 'Uptime'], ['pid', 'Process ID']]) {
-    const group = el('div', 'metric well'); const value = el('dd', '', 'Unavailable'); value.id = 'performance-' + id; group.append(el('dt', '', label), value); metrics.append(group);
+  for (const [id, label, hasSpark] of [['cpu', 'CPU', true], ['memory', 'Memory', true], ['uptime', 'Uptime', false], ['pid', 'Process ID', false]]) {
+    const group = el('div', 'metric well'); const value = el('dd', '', 'Unavailable'); value.id = 'performance-' + id; group.append(el('dt', '', label), value);
+    if (hasSpark) {
+      const svg = typeof document.createElementNS === 'function' ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : el('svg');
+      svg.setAttribute('class', 'metric-spark'); svg.setAttribute('viewBox', '0 0 120 28'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('aria-hidden', 'true'); svg.id = 'performance-' + id + '-spark';
+      svg.innerHTML = '<line class="metric-spark-baseline" x1="0" y1="24" x2="120" y2="24"></line><path class="metric-spark-area" d=""></path><polyline class="metric-spark-line" points=""></polyline>';
+      group.append(svg);
+    }
+    metrics.append(group);
   }
-  const performanceNotice = el('p', 'field-help'); performanceNotice.id = 'performance-notice'; performance.append(metrics, performanceNotice);
+  const performanceNotice = el('p', 'field-help'); performanceNotice.id = 'performance-notice';
+  const tickRow = el('div', 'tick-health-bar'); tickRow.id = 'tick-health-bar';
+  tickRow.innerHTML = '<div class="tick-health-copy"><span class="subtle-label">TICK HEALTH</span><div class="tick-health-values"><span id="tick-health-badge" class="badge">Offline</span><span id="tick-health-detail" class="field-help">Start the server to measure TPS and tick time.</span></div></div><button id="probe-tps" type="button" class="button button-small" disabled>Check TPS</button>';
+  performance.append(metrics, tickRow, performanceNotice);
   $('operate-panel').querySelector('.page-inner').prepend(performance);
+  // At a glance: the four facts people actually look for before starting or sharing a world.
+  const facts = el('dl', 'overview-facts'); facts.id = 'overview-facts';
+  for (const [id, label] of [['players', 'Players online'], ['address', 'Join address'], ['port', 'Port'], ['mods', 'Server mods']]) {
+    const item = el('div', 'overview-fact'); const dt = el('dt', '', label); dt.id = 'overview-' + id + '-label'; const value = el('dd', '', '—'); value.id = 'overview-' + id; item.append(dt, value); facts.append(item);
+  }
+  performance.before(facts);
+  const crashCard = el('section', 'card dashboard-card crash-diagnosis-card'); crashCard.id = 'crash-diagnosis-card'; crashCard.hidden = true; crashCard.setAttribute('role', 'alert');
+  crashCard.innerHTML = '<div class="compact-heading"><div><span id="crash-category-badge" class="badge is-failed">Crash</span><h2 id="crash-headline">Server crashed unexpectedly</h2></div><div class="page-actions"><button id="crash-open-reports" type="button" class="button button-small">Inspect crash reports</button><button id="crash-dismiss" type="button" class="text-button">Dismiss</button></div></div><p id="crash-suggestion" class="crash-suggestion"></p><p id="crash-meta" class="field-help"></p>';
+  facts.before(crashCard);
+  let dismissedCrashAt = null, liveCrashOverride = null, tickProbeBusy = false;
+  function currentCrash() {
+    const id = selectedId();
+    if (liveCrashOverride && liveCrashOverride.serverId === id) return liveCrashOverride.crash;
+    return dashboard?.lastCrash || state?.server?.lastCrash || null;
+  }
+  function renderCrashCard() {
+    const crash = currentCrash();
+    if (!crash || (dismissedCrashAt && crash.at === dismissedCrashAt)) { crashCard.hidden = true; return; }
+    crashCard.hidden = false;
+    const CRASH_LABELS = { oom: 'Out of memory', 'java-version': 'Wrong Java version', 'mod-conflict': 'Mod problem', 'port-conflict': 'Port in use', 'world-corrupt': 'World damage', watchdog: 'Server froze', unknown: 'Crash' };
+    $('crash-category-badge').textContent = CRASH_LABELS[crash.category] || (crash.category || 'crash').replace(/-/g, ' ');
+    $('crash-headline').textContent = crash.headline || 'Server exited unexpectedly';
+    $('crash-suggestion').textContent = crash.suggestion || 'Inspect Console or Crash reports for details.';
+    const bits = [];
+    if (crash.at) bits.push(new Date(crash.at).toLocaleString());
+    if (Array.isArray(crash.suspectedMods) && crash.suspectedMods.length) bits.push('Suspected: ' + crash.suspectedMods.join(', '));
+    if (crash.filename) bits.push(crash.filename);
+    const restart = dashboard?.crashAutoRestart || state?.server?.crashAutoRestart;
+    if (restart?.paused) bits.push(`Auto-restart paused after ${restart.recentAttempts} crashes in 10 minutes`);
+    else if (restart?.pendingAt && restart.pendingAt > Date.now()) bits.push(`Restarting automatically at ${new Date(restart.pendingAt).toLocaleTimeString()}`);
+    else if (restart?.enabled && restart.recentAttempts > 0 && state?.server?.state === 'running') bits.push('Restarted automatically');
+    $('crash-meta').textContent = bits.join(' · ');
+  }
+  $('crash-dismiss').addEventListener('click', () => { const c = currentCrash(); if (c?.at) dismissedCrashAt = c.at; liveCrashOverride = null; renderCrashCard(); });
+  $('crash-open-reports').addEventListener('click', () => {
+    selectPage('console');
+    const det = $('crash-reports-details');
+    if (det) { det.open = true; void loadCrashReports(); det.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }
+  });
+  function renderTickHealth() {
+    const t = dashboard?.tickHealth;
+    const status = t?.status || (state?.server?.state === 'running' ? 'healthy' : 'offline');
+    const badge = $('tick-health-badge');
+    badge.textContent = status === 'healthy' ? 'Healthy' : status === 'lagging' ? 'Lagging' : status === 'overloaded' ? 'Overloaded' : 'Offline';
+    badge.className = 'badge' + (status === 'healthy' ? ' is-running' : status === 'lagging' ? ' is-working' : status === 'overloaded' ? ' is-failed' : '');
+    const detail = $('tick-health-detail');
+    if (status === 'offline') detail.textContent = 'Start the server to measure TPS and tick time.';
+    else {
+      const parts = [];
+      if (sampled(t?.tps1m)) parts.push(`${t.tps1m.toFixed(1)} TPS` + (sampled(t?.tps5m) ? ` (${t.tps5m.toFixed(1)} 5m)` : ''));
+      if (sampled(t?.mspt)) parts.push(`${t.mspt.toFixed(1)} ms/tick`);
+      if (t?.overloadCount5m > 0) parts.push(`${t.overloadCount5m} overload warning${t.overloadCount5m === 1 ? '' : 's'} (5m)`);
+      detail.textContent = parts.length ? parts.join(' · ') : 'Running smoothly. Click Check TPS to query the server directly.';
+    }
+    $('probe-tps').disabled = tickProbeBusy || !canManagePlayers();
+  }
+  $('probe-tps').addEventListener('click', async () => {
+    const id = selectedId(), generation = selectionGeneration; if (!id || $('probe-tps').disabled) return;
+    tickProbeBusy = true; renderTickHealth();
+    try {
+      const sample = await window.seedhost.call('probeTickHealth', { id });
+      if (selectedId() !== id || generation !== selectionGeneration) return;
+      if (dashboard && dashboard.serverId === id) dashboard.tickHealth = sample;
+      else dashboard = { ...(dashboard || { serverId: id }), tickHealth: sample };
+      renderTickHealth();
+    } catch (error) {
+      window.seedToast?.(`Tick check failed: ${reason(error)}`, 'error');
+    } finally { tickProbeBusy = false; renderTickHealth(); }
+  });
+  const consoleInner = $('console-panel')?.querySelector('.page-inner');
+  if (consoleInner) {
+    const crashDetails = el('details', 'card dashboard-card crash-reports-card'); crashDetails.id = 'crash-reports-details';
+    crashDetails.innerHTML = '<summary class="crash-reports-summary"><strong>Crash reports &amp; plain-English diagnostics</strong><span class="field-help">Reads crash-reports/*.txt from this server folder</span></summary><div class="crash-reports-body"><div class="page-actions"><button id="crash-reports-refresh" type="button" class="button button-small">Refresh reports</button><span id="crash-reports-status" class="field-help" role="status"></span></div><ul id="crash-reports-list" class="dashboard-list compact-list" aria-label="Crash reports"></ul><div id="crash-report-detail" class="crash-report-detail" hidden><div class="compact-heading"><div><h3 id="crash-report-title"></h3><p id="crash-report-diagnosis" class="field-help"></p></div><button id="crash-report-copy" type="button" class="button button-small">Copy report</button></div><pre id="crash-report-text" class="crash-report-text"></pre></div></div>';
+    consoleInner.append(crashDetails);
+  }
+  let crashReportsLoadedFor = null;
+  function resetCrashReports() {
+    crashReportsLoadedFor = null;
+    if ($('crash-reports-list')) $('crash-reports-list').replaceChildren();
+    if ($('crash-reports-status')) $('crash-reports-status').textContent = '';
+    if ($('crash-report-detail')) $('crash-report-detail').hidden = true;
+    if ($('crash-report-text')) $('crash-report-text').textContent = '';
+  }
+  async function loadCrashReports() {
+    const id = selectedId(), generation = selectionGeneration; if (!id || !$('crash-reports-list')) return;
+    $('crash-reports-status').textContent = 'Scanning crash-reports/…';
+    try {
+      const reports = await window.seedhost.call('listCrashReports', { id });
+      if (selectedId() !== id || generation !== selectionGeneration) return;
+      crashReportsLoadedFor = id;
+      const list = Array.isArray(reports) ? reports : [];
+      $('crash-reports-status').textContent = list.length ? `${list.length} report${list.length === 1 ? '' : 's'} found` : 'No crash reports found for this server.';
+      $('crash-reports-list').replaceChildren(...(list.length ? list.map(rep => {
+        const li = el('li', 'dashboard-list-row');
+        const copy = el('div', 'dashboard-row-copy');
+        copy.append(el('strong', '', rep.headline || rep.filename));
+        copy.append(el('span', 'field-help', `${rep.filename} · ${new Date(rep.timestampMs).toLocaleString()} · ${rep.suggestion}`));
+        const open = button('Inspect'); open.dataset.crashFile = rep.filename;
+        li.append(copy, open); return li;
+      }) : [el('li', 'field-help', 'Good news — no crash-reports/*.txt files exist for this server.')]));
+    } catch (error) {
+      if (selectedId() === id && generation === selectionGeneration) $('crash-reports-status').textContent = `Couldn’t read crash reports: ${reason(error)}`;
+    }
+  }
+  $('crash-reports-details')?.addEventListener('toggle', () => { if ($('crash-reports-details').open && crashReportsLoadedFor !== selectedId()) void loadCrashReports(); });
+  $('crash-reports-refresh')?.addEventListener('click', () => void loadCrashReports());
+  $('crash-reports-list')?.addEventListener('click', async event => {
+    const btn = event.target.closest('button[data-crash-file]'); if (!btn) return;
+    const id = selectedId(), generation = selectionGeneration, filename = btn.dataset.crashFile;
+    $('crash-reports-status').textContent = `Loading ${filename}…`;
+    try {
+      const detail = await window.seedhost.call('readCrashReport', { id, filename });
+      if (selectedId() !== id || generation !== selectionGeneration) return;
+      $('crash-report-title').textContent = detail.filename;
+      $('crash-report-diagnosis').textContent = `${detail.summary?.headline || ''} — ${detail.summary?.suggestion || ''}`;
+      $('crash-report-text').textContent = detail.text || '';
+      $('crash-report-detail').hidden = false;
+      $('crash-reports-status').textContent = `Loaded ${detail.filename}`;
+    } catch (error) {
+      if (selectedId() === id && generation === selectionGeneration) $('crash-reports-status').textContent = `Couldn’t open ${filename}: ${reason(error)}`;
+    }
+  });
+  $('crash-report-copy')?.addEventListener('click', async () => {
+    const text = $('crash-report-text')?.textContent || '';
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); window.seedToast?.('Crash report copied', 'success'); }
+    catch { window.seedToast?.('Could not copy crash report', 'error'); }
+  });
+  function renderFacts() {
+    const server = state?.server, entry = state?.servers?.find(s => s.id === server?.id);
+    const players = dashboard?.players;
+    $('overview-players').textContent = sampled(players?.online) ? `${players.online}${sampled(players?.max) ? ' / ' + players.max : ''}` : server?.state === 'running' ? '—' : 'Offline';
+    const record = entry ? joinAddressRecord(entry) : null, address = $('overview-address');
+    if (record) { address.replaceChildren(el('code', 'mono', record.address)); address.title = record.reachability === 'verified' ? 'Reachability verified' : 'Reachability unverified'; }
+    else {
+      const setUp = button('Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels'));
+      address.replaceChildren(setUp); address.title = '';
+    }
+    $('overview-port').textContent = Number.isInteger(server?.playerPort) ? String(server.playerPort) : '—';
+    const isPlugins = server?.mods?.loader === 'paper' || server?.mods?.loader === 'purpur';
+    if ($('overview-mods-label')) $('overview-mods-label').textContent = isPlugins ? 'Server plugins' : 'Server mods';
+    const mods = server?.mods?.server; $('overview-mods').textContent = Array.isArray(mods) ? String(mods.length) : '—';
+  }
+
+  const perfHistory = new Map();
+  function paintSparkline(svgId, values) {
+    const svg = $(svgId); if (!svg) return;
+    const line = svg.querySelector('.metric-spark-line'), area = svg.querySelector('.metric-spark-area');
+    if (!values || values.length < 2) { line.setAttribute('points', ''); area.setAttribute('d', ''); return; }
+    const max = Math.max(...values, 1), min = Math.min(...values, 0), span = Math.max(max - min, 0.01);
+    const pts = values.map((v, i) => {
+      const x = ((i / (values.length - 1)) * 120).toFixed(1);
+      const y = (24 - ((v - min) / span) * 20).toFixed(1);
+      return `${x},${y}`;
+    });
+    line.setAttribute('points', pts.join(' '));
+    area.setAttribute('d', `M0,26 L${pts.join(' L')} L120,26 Z`);
+  }
+  function renderLifecycleStepper() {
+    const server = state?.server; const busy = typeof state?.busy === 'string' ? state.busy : '';
+    const serverState = server?.state || 'offline';
+    const isStarting = serverState === 'starting' || busy.startsWith('startServer') || busy.startsWith('startGroup');
+    const isStopping = serverState === 'stopping' || busy.startsWith('stopServer');
+    if (!server || (!isStarting && !isStopping)) { lifecycleStepper.hidden = true; return; }
+    const logs = logsFor(state);
+    const tail = logs.slice(-25).join('\n');
+    let steps, activeIdx;
+    if (isStarting) {
+      steps = ['Preflight', 'Launch JVM', 'Loading world', 'Ready'];
+      if (serverState === 'running') activeIdx = 4;
+      else if (/Preparing spawn area|Loading|Preparing level|For help/i.test(tail)) activeIdx = 2;
+      else if (serverState === 'starting') activeIdx = 1;
+      else activeIdx = 0;
+    } else {
+      steps = ['Saving world', 'Stopping JVM', 'Snapshotting', 'Saved'];
+      if (busy.startsWith('stopServer') && ['offline', 'failed'].includes(serverState)) activeIdx = 2;
+      else if (/Closing Server|ThreadedAnvilChunkStorage|All dimensions are saved/i.test(tail)) activeIdx = 1;
+      else activeIdx = 0;
+    }
+    const sig = JSON.stringify([isStarting ? 's' : 'x', activeIdx]);
+    if (lifecycleStepper.dataset.signature !== sig) {
+      lifecycleStepper.dataset.signature = sig;
+      const nodes = [];
+      steps.forEach((label, idx) => {
+        if (idx > 0) nodes.push(el('span', 'lifecycle-sep', '→'));
+        const cls = idx < activeIdx ? 'lifecycle-step is-done' : idx === activeIdx ? 'lifecycle-step is-active' : 'lifecycle-step';
+        const pill = el('span', cls); pill.append(el('span', 'lifecycle-step-dot'), textNode(label));
+        nodes.push(pill);
+      });
+      lifecycleStepper.replaceChildren(...nodes);
+    }
+    lifecycleStepper.hidden = false;
+  }
 
   let dashboard = null, dashboardId = null, dashboardRequest = 0, dashboardInFlight = false, requestedAt = 0, dashboardStateLogs = null;
+  let renderedConsoleKey = null;
   const selectedId = () => state?.servers?.find(s => s.active)?.id ?? state?.server?.id ?? null;
   const reason = error => (error?.message || String(error)).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '');
   const sampled = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
   function logsFor(next) { const id = next?.servers?.find(s => s.active)?.id ?? next?.server?.id ?? null; return dashboard && dashboard.serverId === id && Array.isArray(dashboard.logs) && JSON.stringify(next?.logs || []) === dashboardStateLogs ? dashboard.logs : next?.logs || []; }
+  function classifyLog(line) {
+    if (/\/(ERROR|FATAL)\]|Exception|Error:|Caused by:|\tat\s/.test(line)) return 'error';
+    if (/\/WARN\]|\[WARN\]|Warning/i.test(line)) return 'warn';
+    if (/Done \(|joined the game|SeedHost:/.test(line)) return 'success';
+    return 'info';
+  }
+  function buildLogLineNode(line) {
+    const kind = classifyLog(line);
+    const span = el('span', 'log-line log-' + kind);
+    const m = /^(\[\d{2}:\d{2}:\d{2}\])(\s+\[[^\]]+\]:)?(.*)$/.exec(line);
+    if (m) {
+      span.append(el('span', 'log-ts', m[1]));
+      if (m[2]) {
+        const lvlCls = kind === 'error' ? 'log-lvl-err' : kind === 'warn' ? 'log-lvl-warn' : 'log-lvl-info';
+        span.append(el('span', lvlCls, m[2]));
+      }
+      if (m[3]) span.append(textNode(m[3]));
+    } else {
+      span.textContent = line;
+    }
+    return span;
+  }
   function renderConsole() {
-    const logs = logsFor(state); $('console-lines').textContent = logs.join('\n'); $('console-empty').hidden = logs.length > 0;
+    const logs = logsFor(state);
+    const filter = ($('console-filter')?.value || '').trim().toLocaleLowerCase();
+    const visible = filter ? logs.filter(l => l.toLocaleLowerCase().includes(filter)) : logs;
+    const key = filter + '\0' + visible.length + '\0' + (visible[0] || '') + '\0' + (visible.at(-1) || '');
+    if (key !== renderedConsoleKey) {
+      renderedConsoleKey = key;
+      const nodes = [];
+      let warns = 0, errs = 0;
+      for (let i = 0; i < logs.length; i++) { const c = classifyLog(logs[i]); if (c === 'warn') warns++; else if (c === 'error') errs++; }
+      for (let i = 0; i < visible.length; i++) {
+        if (i > 0) nodes.push(textNode('\n'));
+        nodes.push(buildLogLineNode(visible[i]));
+      }
+      $('console-lines').replaceChildren(...nodes);
+      const counts = $('console-counts');
+      if (counts) {
+        const pills = [];
+        if (errs > 0) pills.push(el('span', 'console-pill console-pill-error', `${errs} error${errs === 1 ? '' : 's'}`));
+        if (warns > 0) pills.push(el('span', 'console-pill console-pill-warn', `${warns} warn${warns === 1 ? '' : 's'}`));
+        counts.replaceChildren(...pills);
+        counts.hidden = pills.length === 0;
+      }
+      if ($('follow-logs').checked) $('console-output').scrollTop = $('console-output').scrollHeight;
+    }
+    $('console-empty').hidden = logs.length > 0;
     $('console-peek-line').textContent = logs.at(-1) || 'No process output yet.';
-    if ($('follow-logs').checked) $('console-output').scrollTop = $('console-output').scrollHeight;
+  }
+  function appendLogLine(serverId, line) {
+    if (!state || selectedId() !== serverId) return;
+    if (Array.isArray(state.logs)) {
+      state.logs.push(line);
+      if (state.logs.length > 1000) state.logs.shift();
+    }
+    if (dashboard && dashboard.serverId === serverId && Array.isArray(dashboard.logs)) {
+      dashboard.logs.push(line);
+      if (dashboard.logs.length > 1000) dashboard.logs.shift();
+    }
+    renderConsole();
+    renderLifecycleStepper();
+  }
+  $('console-filter')?.addEventListener('input', () => { renderedConsoleKey = null; renderConsole(); });
+  $('console-copy')?.addEventListener('click', async () => {
+    const text = $('console-lines').textContent || '';
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); window.seedToast?.('Console copied to clipboard', 'success'); }
+    catch { window.seedToast?.('Could not copy console', 'error'); }
+  });
+  function formatUptime(seconds) {
+    const total = Math.max(0, Math.floor(seconds)), d = Math.floor(total / 86400), h = Math.floor(total % 86400 / 3600), m = Math.floor(total % 3600 / 60), sec = total % 60;
+    return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m ${sec}s` : `${sec}s`;
   }
   function renderDashboard() {
-    renderConsole(); renderPlayers(); renderSchedules(); renderProperties();
+    renderFacts(); renderConsole(); renderPlayers(); renderSchedules(); renderProperties(); renderMemoryCard(); renderHostingPrefs(); renderUpgradeCard(); renderTickHealth(); renderCrashCard(); renderLifecycleStepper();
     const p = dashboard?.performance;
+    const id = selectedId();
     $('performance-cpu').textContent = sampled(p?.cpuPercent) ? `${Number(p.cpuPercent.toFixed(2))}%` : 'Unavailable';
     // These samples are MiB, so retain honest binary units when scaling to GiB.
     $('performance-memory').textContent = !sampled(p?.memoryMiB) ? 'Unavailable' : p.memoryMiB >= 1024 ? `${Number((p.memoryMiB / 1024).toFixed(1))} GiB` : `${Number(p.memoryMiB.toFixed(2))} MiB`;
-    $('performance-uptime').textContent = sampled(p?.uptimeSeconds) ? `${Math.floor(p.uptimeSeconds)} s` : 'Unavailable';
+    $('performance-uptime').textContent = sampled(p?.uptimeSeconds) ? formatUptime(p.uptimeSeconds) : 'Unavailable';
     $('performance-pid').textContent = sampled(p?.pid) ? String(p.pid) : 'Unavailable';
     performanceNotice.textContent = p?.error || (p?.sampledAt ? `Sampled ${new Date(p.sampledAt).toLocaleString()}` : 'No process sample is available.');
+    if (id) {
+      let hist = perfHistory.get(id);
+      if (!hist) { hist = { cpu: [], mem: [], lastSampledAt: null }; perfHistory.set(id, hist); }
+      if (p?.sampledAt && p.sampledAt !== hist.lastSampledAt) {
+        hist.lastSampledAt = p.sampledAt;
+        if (sampled(p.cpuPercent)) { hist.cpu.push(p.cpuPercent); if (hist.cpu.length > 30) hist.cpu.shift(); }
+        if (sampled(p.memoryMiB)) { hist.mem.push(p.memoryMiB); if (hist.mem.length > 30) hist.mem.shift(); }
+      }
+      paintSparkline('performance-cpu-spark', hist.cpu);
+      paintSparkline('performance-memory-spark', hist.mem);
+    }
   }
   async function refreshDashboard(force = false) {
     const id = selectedId(); if (!id || !hooks || blocked || (dashboardInFlight && !force)) return false;
@@ -318,16 +863,44 @@
   dashboardRefresh.addEventListener('click', () => void refreshDashboard(true));
   const dashboardPages = new Set(['operate', 'players', 'scheduler', 'server-settings']);
   const DASHBOARD_SAMPLE_INTERVAL = 5000;
+  const railList = $('rail-servers');
+  let railSignature = null;
+  function renderRail() {
+    if (!railList) return;
+    const servers = Array.isArray(state?.servers) ? state.servers : [];
+    const runningServer = Boolean(state?.server && (!['offline', 'failed'].includes(state.server.state) || state.server.ownership?.state === 'hosting'));
+    const inWorkspace = !GLOBAL_PAGES.includes(currentPage) && Boolean(state?.server);
+    const signature = JSON.stringify([servers.map(e => [e.id, e.name, e.state, e.active]), blocked, runningServer, inWorkspace]);
+    if (signature === railSignature) return; railSignature = signature;
+    $('rail-empty').hidden = servers.length > 0;
+    railList.replaceChildren(...servers.map(entry => {
+      const item = el('li'); const open = button('', 'rail-server'); open.dataset.serverId = entry.id;
+      const led = el('span', 'led' + (entry.state === 'running' ? ' is-on' : ['starting', 'stopping'].includes(entry.state) ? ' is-busy' : entry.state === 'failed' ? ' is-failed' : '')); led.setAttribute('aria-hidden', 'true');
+      open.append(led, el('span', 'rail-server-name', entry.name || 'Untitled server'));
+      if (entry.state && entry.state !== 'offline') open.append(el('span', 'rail-server-state', processLabels[entry.state] || ''));
+      const locked = blocked || (runningServer && !entry.active);
+      open.disabled = locked; open.title = runningServer && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name || 'server'}`;
+      if (entry.active && inWorkspace) open.setAttribute('aria-current', 'page');
+      open.addEventListener('click', async () => {
+        if (open.disabled || !hooks) return;
+        if (!state.servers.some(s => s.id === entry.id && s.active)) { if (!await hooks.runAction('selectServer', { id: entry.id })) return; }
+        selectPage('operate');
+      });
+      item.append(open); return item;
+    }));
+  }
+  $('rail-add-server')?.addEventListener('click', () => { if (!$('add-server').disabled) $('add-server').click(); else selectPage('home'); });
   function syncRoute() {
     const serverPage = !['home', 'friends', 'settings'].includes(currentPage);
     // Remembered backend selection is not an opened workspace. Home stays a library;
     // its stop-first control remains available if a server is running.
     const workspaceOpen = serverPage && Boolean(state?.server);
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'peers', 'mods', 'tunnels', 'server-settings', 'server-files']) $(name + '-tab').hidden = !workspaceOpen;
-    for (const name of ['friends', 'settings']) $(name + '-tab').hidden = workspaceOpen;
     serverHeader.hidden = !workspaceOpen;
+    document.body?.classList.toggle('in-workspace', workspaceOpen);
+    renderRail();
     dashboardRefresh.disabled = blocked || !selectedId();
-    renderPlayers(); renderSchedules(); renderProperties(); renderFiles();
+    renderPlayers(); renderSchedules(); renderProperties(); renderMemoryCard(); renderFiles(); renderLifecycleStepper();
 
     if (dashboardPages.has(currentPage) && !dashboard && !dashboardInFlight) void refreshDashboard();
   }
@@ -348,8 +921,14 @@
     if (pageChanged) window.dispatchEvent(new Event('seedhost-page-changed'));
   }
   // One fixed information architecture: the library first, then the selected server's sections.
-  const TAB_ORDER = ['home', 'friends', 'settings', 'operate', 'console', 'players', 'backups', 'scheduler', 'peers', 'mods', 'tunnels', 'server-settings', 'server-files'];
-  document.querySelector('.nav-tabs').append(...TAB_ORDER.map(name => $(name + '-tab')));
+  const TAB_ORDER = ['home', 'friends', 'settings', 'operate', 'console', 'players', 'mods', 'backups', 'peers', 'tunnels', 'scheduler', 'server-settings', 'server-files'];
+  const GLOBAL_PAGES = ['home', 'friends', 'settings'];
+  // Two navigation levels: where you are in the app (sidebar) and which part of THIS server (header tabs).
+  const serverTabs = el('div', 'server-tabs'); serverTabs.id = 'server-tabs'; serverTabs.setAttribute('role', 'tablist'); serverTabs.setAttribute('aria-label', 'Server sections');
+  const tabsRow = el('div', 'server-tabs-row'); tabsRow.append(serverTabs, dashboardBar); serverHeader.append(tabsRow);
+  document.querySelector('.nav-tabs').append(...GLOBAL_PAGES.map(name => $(name + '-tab')));
+  serverTabs.append(...TAB_ORDER.filter(name => !GLOBAL_PAGES.includes(name)).map(name => $(name + '-tab')));
+  for (const name of TAB_ORDER) { const tab = $(name + '-tab'); const sub = tab.querySelector('.nav-sub'); if (sub && !tab.title) tab.title = sub.textContent; }
   document.querySelector('main').append(...TAB_ORDER.map(name => $(name + '-panel')));
 
   function bind(callbacks) {
@@ -359,7 +938,7 @@
       $(p + '-tab').addEventListener('keydown', event => {
         const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
         if (!step && !['Home', 'End'].includes(event.key)) return;
-        event.preventDefault(); const names = TAB_ORDER.filter(n => !$(n + '-tab').hidden && !$(n + '-tab').disabled);
+        event.preventDefault(); const list = $(p + '-tab').parentElement; const names = TAB_ORDER.filter(n => $(n + '-tab').parentElement === list && !$(n + '-tab').hidden && !$(n + '-tab').disabled);
         const index = event.key === 'Home' ? 0 : event.key === 'End' ? names.length - 1 : (names.indexOf(p) + step + names.length) % names.length;
         selectPage(names[index], true);
       });
@@ -443,6 +1022,7 @@
       try { verified = (await navigator.clipboard.readText()) === record.address; } catch { verified = null; }
       if (token !== addressCopyToken) return;
       label(verified === true ? 'Copied and verified against the clipboard.' : verified === false ? 'Copied, but the clipboard could not be verified. Copy again.' : 'Copied to the clipboard.');
+      if (verified !== false) window.seedToast?.('Playit address copied', 'success');
     } catch {
       if (token === addressCopyToken) label('Copy failed. Select the address and copy it manually.');
     } finally {
@@ -457,10 +1037,14 @@
     library.hidden = false; $('add-server').disabled = busy || active;
     selectionHint.textContent = active ? `Stop ${state.server.name} before switching to another server. Home stays available while it runs.` : '';
     stopFirst.hidden = !active; stopFirst.disabled = busy || !['running', 'starting'].includes(state?.server?.state);
+    running.hidden = !active; openRunning.disabled = busy;
+    runningTitle.textContent = active ? `${state.server.name} is ${(processLabels[state.server.state] || 'active').toLowerCase()}` : '';
+    if ($('rail-add-server')) $('rail-add-server').disabled = busy || active;
+    renderRail();
     // Sections that render one selected server are disabled until this PC actually has one.
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'mods', 'tunnels', 'server-settings', 'server-files']) { const tab = $(name + '-tab'); if (tab) tab.disabled = !state?.server; }
     // The signature follows the display record: every visible address/reachability change must redraw the row.
-    const signature = JSON.stringify(servers.map(entry => [entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.configured, joinAddressRecord(entry)]));
+    const signature = JSON.stringify(servers.map(entry => [entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.configured, Boolean(entry.autoStart), joinAddressRecord(entry)]));
     if ($('server-list').dataset.signature === signature) {
       for (const row of $('server-list').querySelectorAll('.server-row')) {
         const entry = servers.find(s => s.id === row.dataset.serverId);
@@ -473,29 +1057,45 @@
     $('server-list').dataset.signature = signature;
     $('server-list').replaceChildren(...servers.map(entry => {
       const row = el('li', entry.active ? 'server-row is-current' : 'server-row'); row.dataset.serverId = entry.id; row.dataset.action = 'open'; row.dataset.id = entry.id;
+      const top = el('div', 'server-card-top');
       const art = el('span', 'server-card-art'); art.setAttribute('aria-hidden', 'true'); art.innerHTML = '<svg class="icon"><use href="#i-cube"/></svg>';
+      const badge = el('span', 'badge' + (entry.state === 'running' ? ' is-running' : ['starting', 'stopping'].includes(entry.state) ? ' is-working' : entry.state === 'failed' ? ' is-failed' : ''), processLabels[entry.state] || 'Unknown');
+      top.append(art, badge);
       const copy = el('div', 'server-card-copy'); copy.append(el('strong', 'server-row-name', entry.name || 'Untitled server'));
-      copy.append(el('span', 'server-card-meta', `${processLabels[entry.state] || 'Unknown state'} · Owner: ${entry.ownerName || 'Unknown'}`));
-      copy.append(el('span', 'field-help', entry.configured === true ? 'Launch profile configured' : entry.configured === false ? 'Launch profile needs setup' : 'Launch configuration unknown'));
+      const port = Number.isInteger(entry.playerPort) ? ` · Port ${entry.playerPort}` : '';
+      copy.append(el('span', 'server-card-meta', `Hosted by ${entry.ownerName || 'unknown'}${port}${entry.group ? ' · Shared group' : ''}${entry.autoStart ? ' · Auto-start' : ''}`));
+      if (entry.configured !== true) copy.append(el('span', 'field-help server-card-warning', entry.configured === false ? 'Launch settings need setup' : 'Launch configuration unknown'));
       copy.append(joinAddressRow(entry));
       const a = el('div', 'server-row-actions');
       row.setAttribute('role', 'button'); row.tabIndex = 0; row.setAttribute('aria-label', `Open ${entry.name || 'Untitled server'}`);
       row.setAttribute('aria-disabled', String(busy || (active && !entry.active)));
       row.title = active && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name}`;
       const remove = button('Delete…', 'button button-small button-danger'); remove.dataset.action = 'delete'; remove.dataset.id = entry.id; remove.disabled = busy || active;
-      a.append(remove); row.append(art, copy, a); return row;
+      a.append(remove); row.append(top, copy, a); return row;
     }));
+  }
+  function notifyCrash(serverId, diagnosis) {
+    if (!serverId || !diagnosis) return;
+    liveCrashOverride = { serverId, crash: { ...diagnosis, at: Date.now() } };
+    dismissedCrashAt = null;
+    if (selectedId() === serverId) {
+      renderCrashCard();
+      if ($('crash-reports-details')?.open) void loadCrashReports();
+    }
   }
   function update(next, busy) {
     state = next; blocked = busy;
     if (selectedId() !== dashboardId) {
       selectionGeneration++;
-      dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; renderDashboard();
+      memoryDirty = false; renderedConsoleKey = null;
+      dismissedCrashAt = null; liveCrashOverride = null;
+      dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; renderDashboard();
     }
     syncRoute();
+    renderFacts();
     renderGroupActions();
     if (dashboardPages.has(currentPage) && !blocked && !dashboardInFlight && Date.now() - requestedAt >= DASHBOARD_SAMPLE_INTERVAL) void refreshDashboard();
     renderConsole();
   }
-  window.seedDashboard = Object.freeze({ bind, update, renderServers, selectPage, logsFor, updateGroupMembership });
+  window.seedDashboard = Object.freeze({ bind, update, renderServers, selectPage, logsFor, updateGroupMembership, renderConsole, appendLogLine, notifyCrash });
 })();

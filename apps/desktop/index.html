@@ -13,6 +13,8 @@
   <script src="renderer.js" defer></script>
   <script src="playit.js" defer></script>
   <link rel="stylesheet" href="accounts.css">
+  <link rel="stylesheet" href="shell.css">
+  <script src="shell.js" defer></script>
   <script src="notifications.js" defer></script>
   <script src="accounts.js" defer></script>
 </head>
@@ -65,8 +67,14 @@
       <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v10.5M7.8 10.6L12 14.8l4.2-4.2"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
       <symbol id="i-broom" viewBox="0 0 24 24"><path d="M14.5 3.5l-4 8M6.5 12h8l1.5 8.5H5z"/><path d="M8.5 16.5v4M11 16.5v4M13.5 16.5v4"/></symbol>
       <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.2l7 3v5.2c0 4.3-2.9 7.7-7 9.4-4.1-1.7-7-5.1-7-9.4V6.2l7-3z"/><path d="M9.2 12l2 2 3.8-3.9"/></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.5 15V9.5a5.5 5.5 0 0 1 11 0V15l1.5 1.5h-14z"/><path d="M10 19.3a2.2 2.2 0 0 0 4 0"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.2 12 4.5l8 6.7"/><path d="M6.5 9.5V19.5h11V9.5"/></symbol>
       <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3.5v8"/><path d="M6.6 7.4a7.6 7.6 0 1 0 10.8 0"/></symbol>
       <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+      <symbol id="i-maximize" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="2"/></symbol>
+      <symbol id="i-restore" viewBox="0 0 24 24"><rect x="5" y="8.5" width="10.5" height="10.5" rx="1.8"/><path d="M8.5 8.5V6.8A1.8 1.8 0 0 1 10.3 5h6.9A1.8 1.8 0 0 1 19 6.8v6.9a1.8 1.8 0 0 1-1.8 1.8h-1.7"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></symbol>
       <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M4.5 9V4.5H9M19.5 9V4.5H15M4.5 15v4.5H9M19.5 15v4.5H15"/></symbol>
       <symbol id="i-borderless" viewBox="0 0 24 24"><path d="M9 4.5V9H4.5M15 4.5V9h4.5M9 19.5V15H4.5M15 19.5V15h4.5"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
@@ -78,7 +86,7 @@
       <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M3.5 10.5h17"/></symbol>
       <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3.5l7.5 4.2v8.6L12 20.5l-7.5-4.2V7.7z"/><path d="M4.8 7.9L12 12l7.2-4.1M12 12v8.3"/></symbol>
       <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M9 4.5h3a1.6 1.6 0 1 1 3 0h3.5v4a1.6 1.6 0 1 1 0 3v4H15a1.6 1.6 0 1 0-3 0H8.5v-3.5a1.6 1.6 0 1 1 0-3V4.5z"/></symbol>
-      <symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/><circle cx="15" cy="9" r="1.1" fill="currentColor"/><circle cx="9" cy="15" r="1.1" fill="currentColor"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15"/><path d="M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.8 11.6c.1 1 .9 1.9 2 1.9h5.4c1.1 0 1.9-.9 2-1.9L17.5 7"/><path d="M10.2 11v5.5M13.8 11v5.5"/></symbol><symbol id="i-external" viewBox="0 0 24 24"><path d="M13.5 4.5h6v6"/><path d="M19.5 4.5l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol><symbol id="i-update" viewBox="0 0 24 24"><path d="M12 16.5v-9"/><path d="M8 11.5l4-4 4 4"/><circle cx="12" cy="12" r="8.5"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.6-4.6"/></symbol><symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/><circle cx="15" cy="9" r="1.1" fill="currentColor"/><circle cx="9" cy="15" r="1.1" fill="currentColor"/></symbol>
     </defs>
   </svg>
 
@@ -99,7 +107,7 @@
   <div class="app-shell">
     <aside class="sidebar" aria-label="Application navigation">
       <div class="sidebar-brand"><svg class="logo brand-logo" aria-hidden="true"><use href="#logo"/></svg><span class="brand-name">Seed Hosting</span><span class="chip">ALPHA</span></div>
-      <p class="nav-heading" id="nav-heading">Pages</p>
+      <p class="nav-heading" id="nav-heading">Navigate</p>
       <div class="nav-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="nav-heading">
         <button id="operate-tab" class="nav-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="operate-panel" tabindex="0"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg></span><span class="nav-copy"><span class="nav-text">My server</span><span class="nav-sub">Start, backups &amp; mods</span></span><span id="nav-server-led" class="led" aria-hidden="true"></span></button>
         <button id="console-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="console-panel" tabindex="-1" hidden><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-console"/></svg></span><span class="nav-copy"><span class="nav-text">Console</span><span class="nav-sub">Live server output</span></span></button>
@@ -107,16 +115,17 @@
         <button id="peers-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="peers-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">Share hosting</span></span><span id="nav-friend-count" class="nav-count" hidden></span></button>
         <button id="settings-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><span class="nav-copy"><span class="nav-text">Settings</span><span class="nav-sub">Look, network &amp; app</span></span></button>
       </div>
+      <section class="rail-section" aria-labelledby="rail-heading">
+        <div class="rail-heading"><h2 id="rail-heading">Servers</h2><button id="rail-add-server" type="button" class="icon-button icon-button-small" aria-label="New server" title="New server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
+        <ul id="rail-servers" class="rail-servers" aria-label="Your servers"></ul>
+        <p id="rail-empty" class="rail-empty">No servers yet. Create one to get started.</p>
+      </section>
       <button class="guide-button" id="nav-setup" type="button"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-guide"/></svg></span><span class="nav-copy"><span class="nav-text">Setup guide</span><span class="nav-sub">Step by step</span></span></button>
       <div class="sidebar-footer">
-        <button id="profile-open" type="button" class="button button-quiet profile-button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg><span>Profile</span><span id="profile-name" class="section-caption"></span></button>
-        <div class="device-card">
-          <span class="device-label"><span id="device-led" class="led" aria-hidden="true"></span>THIS PC</span>
-          <p class="device-note">✕ keeps Seed Hosting running in the tray. Stop your server before quitting.</p>
-          <span id="app-version" class="version">Connecting to app…</span>
-        </div>
-        <button id="notifications-open" type="button" class="button button-small" aria-haspopup="dialog" aria-controls="notifications-dialog"><span aria-hidden="true">🔔</span> Notifications <span id="notifications-count" aria-live="polite">0</span></button>
-        <button id="quit-app" type="button" class="button button-small button-quiet quit-button"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Quit safely</button>
+        <button id="profile-open" type="button" class="profile-button" aria-haspopup="dialog"><span id="profile-avatar" class="avatar" aria-hidden="true"></span><span class="profile-copy"><span class="profile-label">Profile</span><span id="profile-name" class="section-caption"></span></span><span id="device-led" class="led" aria-hidden="true" title="App connection"></span></button>
+        <button id="notifications-open" type="button" class="icon-button" aria-haspopup="dialog" aria-controls="notifications-dialog" aria-label="Notifications" title="Notifications"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span id="notifications-count" class="icon-badge" aria-live="polite">0</span></button>
+        <button id="quit-app" type="button" class="icon-button quit-button" aria-label="Quit safely" title="Quit safely — stops nothing silently; refuses while a server is busy"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg></button>
+        <span id="app-version" class="version">Connecting to app…</span>
       </div>
     </aside>
 
@@ -128,6 +137,7 @@
         <p id="action-loading" class="loading-feedback" role="status" aria-live="polite" aria-atomic="true" hidden><span class="loading-spinner" aria-hidden="true"></span><span class="loading-label"></span></p>
         <div class="window-controls" role="group" aria-label="Window controls">
           <button id="window-minimize" type="button" class="window-button" aria-label="Minimize" title="Minimize"><svg class="icon" aria-hidden="true"><use href="#i-min"/></svg></button>
+          <button id="window-maximize" type="button" class="window-button" data-maximized="false" aria-label="Maximize" title="Maximize"><svg class="icon icon-to-maximize" aria-hidden="true"><use href="#i-maximize"/></svg><svg class="icon icon-to-restore" aria-hidden="true"><use href="#i-restore"/></svg></button>
           <button id="window-mode" type="button" class="window-button" data-mode="borderless" aria-label="Enter fullscreen" title="Enter fullscreen (F11)"><svg class="icon icon-to-fullscreen" aria-hidden="true"><use href="#i-fullscreen"/></svg><svg class="icon icon-to-borderless" aria-hidden="true"><use href="#i-borderless"/></svg></button>
           <button id="window-close" type="button" class="window-button window-close" aria-label="Close to tray" title="Close to tray"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
         </div>
@@ -190,8 +200,10 @@
                 <p class="field-help">The address stays reserved while you keep the tunnel. Playing requires the agent, relay and host online. Disconnecting this app does not close the public tunnel; manage that in your playit account. Use a Minecraft whitelist for private play.</p>
               </details>
               <div id="server-toolbar" class="server-toolbar" aria-label="Server actions">
-                <button id="start-server" type="button" class="button button-primary" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>Start server</button>
-                <button id="stop-server" type="button" class="button button-stop" disabled><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg>Stop server</button>
+                <div id="power-switch" class="power-switch" data-mode="start" data-phase="stopped">
+                  <button id="start-server" type="button" class="button button-primary power-button" disabled><span class="power-glyph" aria-hidden="true"><svg class="icon"><use href="#i-play"/></svg></span><span class="power-label">Start server</span></button>
+                  <button id="stop-server" type="button" class="button button-stop power-button" disabled><span class="power-glyph" aria-hidden="true"><svg class="icon"><use href="#i-stop"/></svg></span><span class="power-label">Stop server</span></button>
+                </div>
                 <button id="force-stop-server" type="button" class="button button-stop" hidden disabled>Force stop…</button>
                 <button id="create-snapshot" type="button" class="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-backup"/></svg>Save backup</button>
                 <button id="recover-ownership" type="button" class="button" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Confirm stopped &amp; recover</button>
@@ -227,31 +239,39 @@
               </dl></details>
             </div>
 
-            <section id="snapshot-history" class="snapshot-history card" aria-labelledby="snapshot-history-title" hidden><div class="compact-heading"><h3 id="snapshot-history-title">Backups</h3><button id="refresh-snapshots" type="button" class="text-button">Refresh</button></div><p class="field-help">Saved copies of your world, kept locally on this PC — not a remote backup. Restoring never deletes anything: your current world is kept and backed up first.</p><p id="snapshot-history-status" class="field-help" role="status"></p><ul id="snapshot-list" class="snapshot-list" aria-label="Backups"></ul></section>
+            <section id="snapshot-history" class="snapshot-history card" aria-labelledby="snapshot-history-title" hidden><div class="compact-heading"><h3 id="snapshot-history-title">Backups</h3><button id="refresh-snapshots" type="button" class="text-button">Refresh</button></div><p class="field-help">Saved copies of your world, kept locally on this PC — not a remote backup unless you choose an off-PC mirror folder below. Restoring never deletes anything: your current world is kept and backed up first.</p><div id="backup-policy-bar" class="backup-policy-bar"><div class="backup-policy-group"><label class="backup-policy-field" for="backup-retention"><span>Keep backups</span><select id="backup-retention" disabled><option value="1">Latest only (1)</option><option value="2">Last 2 backups</option><option value="3">Last 3 backups (max)</option></select></label><span class="field-help backup-policy-note">At most 3 backups per server. Pinned backups count toward that limit.</span></div><div class="backup-mirror-row"><div class="backup-mirror-copy"><span class="subtle-label">OFF-PC MIRROR (USB / CLOUD FOLDER)</span><span id="backup-mirror-path" class="backup-mirror-path">Not configured</span></div><div class="backup-mirror-actions"><button id="pick-backup-mirror" type="button" class="button button-small" disabled>Choose folder…</button><button id="mirror-backup-now" type="button" class="button button-small" hidden disabled>Mirror now</button><button id="clear-backup-mirror" type="button" class="text-button" hidden disabled>Clear</button></div></div></div><p id="backup-policy-feedback" class="field-help" role="status"></p><p id="snapshot-history-status" class="field-help" role="status"></p><ul id="snapshot-list" class="snapshot-list" aria-label="Backups"></ul></section>
 
             <section id="mods-details" class="card mods-workspace" aria-label="Mods discovery and installed files">
-              <header class="mods-workspace-head"><h2>Mods</h2><span id="mods-summary" class="summary-meta">Server &amp; client</span></header>
-              <h2 class="installed-mods-heading">Installed mods <span class="section-caption">Server and player files kept separate</span></h2>
-              <label for="installed-mod-query">Find installed mods</label>
-              <input id="installed-mod-query" type="search" maxlength="200" placeholder="Search installed filenames" autocomplete="off">
+              <div class="installed-mods-bar">
+                <h2 class="installed-mods-heading"><span id="mods-heading-title">Installed mods</span> <span id="mods-summary" class="summary-meta">Server &amp; client</span><span id="mod-updates-pill" class="mod-updates-pill" hidden></span></h2>
+                <label for="installed-mod-query" class="sr-only">Find installed mods</label>
+                <div class="installed-mods-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="installed-mod-query" type="search" maxlength="200" placeholder="Filter installed mods" autocomplete="off"></div>
+              </div>
               <div class="mods-panel">
-                <div class="mods-column well">
-                  <div class="compact-heading"><h3>Server mods <span class="section-caption">mods/</span></h3><button id="add-server-mods" type="button" class="button button-small" disabled>Add .jar…</button></div>
-                  <p class="field-help">Loaded by the server on its next start. Players usually need the same mods too.</p>
-                  <ul id="server-mods" class="mod-list" aria-label="Server mods"></ul>
+                <div class="mods-column" data-kind="server">
+                  <div class="compact-heading mods-section-head">
+                    <span class="mods-section-icon" aria-hidden="true"><svg class="icon"><use href="#i-server"/></svg></span>
+                    <div class="mods-section-copy"><h3><span id="server-mods-title">Server mods</span> <span id="server-mods-count" class="mods-count">0</span></h3><p id="server-mods-help" class="field-help">Loaded by the server on its next start. Players usually need the same mods.</p></div>
+                    <button id="add-server-mods" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add .jar…</button>
+                  </div>
+                  <ul id="server-mods" class="mod-list mod-grid" aria-label="Server mods"></ul>
                 </div>
-                <div class="mods-column well">
-                  <div class="compact-heading"><h3>Client pack <span class="section-caption">players only</span></h3><button id="add-client-mods" type="button" class="button button-small" disabled>Add .jar…</button></div>
-                  <p class="field-help">Never loaded by the server. Export a zip for players: shaders, minimaps, and the client side of your modpack.</p>
-                  <ul id="client-mods" class="mod-list" aria-label="Client mods"></ul>
-                  <button id="export-client-pack" type="button" class="button button-small" disabled>Export client pack (.zip)…</button>
+                <div class="mods-column" data-kind="client">
+                  <div class="compact-heading mods-section-head">
+                    <span class="mods-section-icon" aria-hidden="true"><svg class="icon"><use href="#i-cube"/></svg></span>
+                    <div class="mods-section-copy"><h3>Client pack <span id="client-mods-count" class="mods-count">0</span></h3><p class="field-help">Never loaded by the server — shaders, minimaps and the client side of your pack. Export for friends as .zip or Modrinth .mrpack.</p></div>
+                    <button id="add-client-mods" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add .jar…</button>
+                    <button id="export-client-pack" type="button" class="button button-small" disabled>Export .zip…</button>
+                    <button id="export-client-mrpack" type="button" class="button button-small" disabled>Export .mrpack…</button>
+                  </div>
+                  <ul id="client-mods" class="mod-list mod-grid" aria-label="Client mods"></ul>
                 </div>
               </div>
               <section id="mod-browser" class="mod-browser" aria-labelledby="mod-browser-heading">
-                <div class="compact-heading"><h3 id="mod-browser-heading">Browse Modrinth</h3><span class="subtle-label">COMPATIBLE MODS</span></div>
-                <p class="field-help">Search compatible mods using the loader and Minecraft version below. Installs include required dependencies and verified download hashes; nothing starts automatically.</p>
+                <div class="compact-heading"><h3 id="mod-browser-heading">Browse Modrinth</h3><span id="mod-browser-tag" class="subtle-label">COMPATIBLE MODS</span></div>
+                <p id="mod-browser-help" class="field-help">Search compatible mods or plugins using the loader and Minecraft version below. Installs include required dependencies and verified download hashes; nothing starts automatically.</p>
                 <form id="mod-target-form" class="mod-target-form" novalidate>
-                  <div><label for="mod-loader">Mod loader</label><div class="chip-options mod-choice-options" data-bridge="mod-loader" role="radiogroup" aria-label="Mod loader"></div><select id="mod-loader" class="select-bridge" tabindex="-1" aria-hidden="true" disabled><option value="">Choose loader</option><option value="fabric">Fabric</option><option value="quilt">Quilt</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option></select></div>
+                  <div><label for="mod-loader">Mod / plugin loader</label><div class="chip-options mod-choice-options" data-bridge="mod-loader" role="radiogroup" aria-label="Mod loader"></div><select id="mod-loader" class="select-bridge" tabindex="-1" aria-hidden="true" disabled><option value="">Choose loader</option><option value="fabric">Fabric</option><option value="neoforge">NeoForge</option><option value="forge">Forge</option><option value="quilt">Quilt</option><option value="paper">Paper (plugins)</option><option value="purpur">Purpur (plugins)</option></select></div>
                   <div><label for="mod-game-version">Minecraft version</label><input id="mod-game-version" type="text" maxlength="32" placeholder="e.g. 1.21.1" autocomplete="off" spellcheck="false" disabled></div>
                   <button id="save-mod-target" type="submit" class="button button-small" disabled>Save compatibility</button>
                 </form>
@@ -296,11 +316,17 @@
               <div class="page-actions"><span id="console-state" class="badge">Not running</span><label class="inline-check"><input id="follow-logs" type="checkbox" checked> Follow output</label></div>
             </header>
             <div class="console-bezel">
+              <div class="console-tools">
+                <label class="sr-only" for="console-filter">Filter console output</label>
+                <input id="console-filter" class="console-filter" type="search" placeholder="Filter output…" autocomplete="off" spellcheck="false">
+                <span id="console-counts" class="console-counts" hidden></span>
+                <button id="console-copy" type="button" class="button button-small"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy</button>
+              </div>
               <div id="console-output" class="console-output" tabindex="0" aria-label="Server output" aria-describedby="console-help">
-                <div id="console-empty" class="console-empty"><span class="console-prompt" aria-hidden="true">›_</span><p>No process output yet.<span>Start your server on My server and its output appears here.</span></p></div>
+                <div id="console-empty" class="console-empty"><span class="console-prompt" aria-hidden="true">›_</span><p>No process output yet.<span>Start your server to see live output here.</span></p></div>
                 <pre id="console-lines" class="console-lines"></pre>
               </div>
-              <form id="command-form" class="command-form"><span aria-hidden="true" class="command-prefix">›</span><label class="sr-only" for="server-command">Server console command</label><input id="server-command" type="text" placeholder="Command, e.g. list or say hello" autocomplete="off" spellcheck="false" disabled><button id="send-command" type="submit" class="button button-small" disabled>Send <span aria-hidden="true">↵</span></button></form>
+              <form id="command-form" class="command-form"><span aria-hidden="true" class="command-prefix">›</span><label class="sr-only" for="server-command">Server console command</label><input id="server-command" type="text" placeholder="Command, e.g. list or say hello (↑/↓ history)" autocomplete="off" spellcheck="false" disabled><button id="send-command" type="submit" class="button button-small" disabled>Send <span aria-hidden="true">↵</span></button></form>
             </div>
             <p id="console-help" class="field-help console-help">Commands are available while the server runs. Stop the server before saving a backup.</p>
           </section>
@@ -311,7 +337,7 @@
       <section id="friends-panel" class="page" role="tabpanel" aria-labelledby="friends-tab" hidden>
         <div class="page-inner">
           <header class="page-header">
-            <div><p class="eyebrow">OPTIONAL</p><h1>Friends</h1><p class="page-lead">Find friends by username. A friendship is a name you recognize — sharing a world is separate and invited per server from Multi-host.</p></div>
+            <div><h1>Friends</h1><p class="page-lead">Add people by username. Being friends never shares a world — you invite a friend to host from a server’s Multi-host tab.</p></div>
           </header>
           <section id="account-card" class="card account-card" aria-labelledby="account-heading">
             <div class="compact-heading"><h2 id="account-heading">Your Seed Hosting account</h2><button id="account-open" type="button" class="button button-primary">Create account / sign in</button><button id="account-signout" type="button" class="text-button" hidden>Sign out</button></div>
@@ -320,7 +346,7 @@
             <form id="friend-add-form" class="account-invite-form" hidden>
               <label for="friend-add-username">Add a friend by username</label>
               <div class="account-input-row"><input id="friend-add-username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Their Seed Hosting username" required><button id="friend-add-submit" type="submit" class="button button-primary">Send friend request</button></div>
-              <p class="field-help">They accept it in their app. This cannot be a username you already added or your own. A friendship alone grants no hosting or world-file access.</p>
+              <p class="field-help">They accept it in their app — or, if they already asked you, you’re friends right away. Friendship alone gives no hosting or world-file access.</p>
             </form>
             <div class="compact-heading"><h3>Friend requests <span id="friend-requests-count" class="section-caption"></span></h3><button id="friend-requests-refresh" type="button" class="text-button" hidden>Refresh</button></div>
             <ul id="friend-request-list" class="friend-list" aria-label="Friend requests"></ul>
@@ -330,13 +356,13 @@
           </section>
           <section class="card" aria-labelledby="hosting-groups-heading">
             <h2 id="hosting-groups-heading">Your hosting groups</h2>
-            <p class="field-help">Created and joined groups across your servers. Joining does not download or start a server. Create groups and send invitations from a server’s Multi-host page.</p>
+            <p class="field-help">Groups you created or joined. Joining never downloads or starts anything.</p>
             <ul id="hosting-group-list" class="friend-list" aria-label="Your hosting groups"></ul>
             <p id="hosting-group-feedback" class="field-help" role="status" aria-live="polite"></p>
           </section>
           <section class="card" aria-labelledby="hosting-inbox-heading">
             <div class="compact-heading"><h2 id="hosting-inbox-heading">Hosting invitations</h2><button id="hosting-requests-refresh" type="button" class="text-button" hidden>Refresh</button></div>
-            <p class="field-help">Accepting shares hosting control and world-file access with the inviter’s group — only accept people you trust. A Minecraft player address is never proof that a hosting invitation can connect. Acceptance never replaces your unrelated local servers.</p>
+            <p class="field-help">Accepting lets this group share hosting and world files with you. Only accept people you trust.</p>
             <ul id="hosting-request-list" class="friend-list" aria-label="Hosting invitations"></ul>
             <p id="hosting-request-feedback" class="field-help" role="status" aria-live="polite"></p>
           </section>
@@ -353,8 +379,8 @@
           <section id="hosting-card" class="card account-card" aria-labelledby="hosting-heading">
             <div class="compact-heading"><h2 id="hosting-heading">Hosting with friends</h2><button id="hosting-open-account" type="button" class="button button-small">Sign in</button></div>
             <p id="hosting-status" class="field-help" role="status">Checking account…</p>
-            <p class="field-help">Hosting invitations share hosting control and world-file access through your account directory group. Adding someone as a friend does not share a world: invite each friend explicitly below.</p>
-            <div id="hosting-create-group" hidden><p class="field-help">No hosting group yet. Create one on this PC, or open Friends to view a friend’s hosting invitation. Keep this PC on with Seed Hosting open to store the shared world.</p><button id="hosting-start-group" type="button" class="button">Create my group on this PC</button></div>
+            <p class="field-help">Invite friends to take turns hosting this world. Only people you invite here get access.</p>
+            <div id="hosting-create-group" hidden><p class="field-help">No hosting group yet. Create one on this PC, or open Friends to view a friend’s hosting invitation. Keep this PC on with Seed Hosting open to store the shared world.</p><button id="hosting-start-group" type="button" class="button button-primary">Create my group on this PC</button></div>
             <section id="friends-controls" class="friends-section" aria-label="Group membership">
 
             <div class="card card-tight members-card">
@@ -363,6 +389,7 @@
               <p id="friend-last-checked" class="field-help"></p><p id="friend-holder" class="holder-line" role="status">Current holder: not checked</p><ul id="friend-list" class="friend-list" aria-label="Relay members"></ul>
             </div>
           </section>
+            <div id="hosting-invite-section" class="hosting-invite-section">
             <div class="compact-heading"><h3>Invite a friend to host</h3></div>
             <p class="field-help">Choose one of your friends to invite to host <strong id="hosting-server-name">this server</strong>. They accept in their app.</p>
             <ul id="hosting-friend-list" class="friend-list" aria-label="Friends available to invite to host"></ul>
@@ -371,6 +398,7 @@
               <div class="account-input-row"><input id="hosting-add-username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Their Seed Hosting username" required><button id="hosting-add-submit" type="submit" class="button">Send friend request</button></div>
               <p class="field-help">This sends an ordinary friend request. Hosting access needs an explicit invitation.</p>
             </form>
+            </div>
             <p id="hosting-friend-feedback" class="field-help" role="status" aria-live="polite"></p>
 
           </section>
@@ -466,7 +494,8 @@
                   <label class="segment"><input type="radio" name="close" value="tray"><span>Hide to tray</span></label>
                   <label class="segment"><input type="radio" name="close" value="quit"><span>Quit safely</span></label>
                 </div></fieldset>
-                <label class="setting-row switch-row" for="start-at-login"><span class="setting-label">Start at login<small>Saved preference only in this alpha; this does not configure Windows startup.</small></span><input id="start-at-login" class="switch" type="checkbox" disabled></label>
+                <label class="setting-row switch-row" for="start-at-login"><span class="setting-label">Start at login<small>Launch Seed Hosting automatically when you sign in to Windows.</small></span><input id="start-at-login" class="switch" type="checkbox" disabled></label>
+                <label class="setting-row switch-row" for="start-minimized-to-tray"><span class="setting-label">Start minimized to tray<small>Open quietly in the system tray at login instead of showing the window.</small></span><input id="start-minimized-to-tray" class="switch" type="checkbox" disabled></label>
                 <div class="setting-row setting-row-static"><span class="setting-label">Fullscreen<small>Use the title-bar button or F11. Esc returns to a borderless window.</small></span><kbd class="kbd">F11</kbd></div>
               </div>
               <div class="card settings-card">
@@ -492,6 +521,7 @@
       <p class="setup-rail-title">Get playing in a few steps</p>
       <nav class="setup-steps" aria-label="Setup stages">
         <button type="button" data-setup-step="server"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Your server</span><small>Create, import or join</small></span></button>
+        <button type="button" data-setup-step="address"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Public address</span><small>One sign-in · anyone can join</small></span></button>
         <button type="button" data-setup-step="runtime"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Memory</span><small>Already set up for you</small></span></button>
         <button type="button" data-setup-step="friends"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Friends</span><small>Optional · share hosting</small></span></button>
 
@@ -509,13 +539,14 @@
           <p id="setup-intro" class="setup-lead">Seed Hosting runs a Minecraft Java server on your PC, so you and your friends can play together — and take turns hosting the same world. How would you like to start?</p>
           <p id="setup-existing" class="setup-done-note" hidden></p>
           <div id="setup-choices" class="setup-choices" role="group" aria-label="How do you want to start?">
-            <button id="setup-choose-create" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-sparkle"/></svg></span><span class="choice-tag">Recommended</span><strong>Create a new world</strong><span>Download a fresh Vanilla or Fabric server. Recommended for first-timers.</span><span class="choice-go" aria-hidden="true">Start fresh →</span></button>
+            <button id="setup-choose-create" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-sparkle"/></svg></span><span class="choice-tag">Recommended</span><strong>Create a new world</strong><span>Download Vanilla, Fabric, Paper, Purpur, NeoForge, or Forge. Recommended for first-timers.</span><span class="choice-go" aria-hidden="true">Start fresh →</span></button>
+            <button id="setup-choose-modpack" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-puzzle"/></svg></span><strong>Install a modpack</strong><span>Browse Modrinth modpacks or pick a local .mrpack file. Loader and mods install automatically.</span><span class="choice-go" aria-hidden="true">Browse modpacks →</span></button>
             <button id="setup-import" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-folder"/></svg></span><strong>Use a server I already have</strong><span>Pick an existing server folder. Seed Hosting works on a copy; the original isn’t changed.</span><span class="choice-go" aria-hidden="true">Choose folder →</span></button>
             <button id="setup-choose-join" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-friends"/></svg></span><strong>Join a friend’s world</strong><span>Your friend adds you by username — accept their invitation here.</span><span class="choice-go" aria-hidden="true">Join with a username →</span></button>
           </div>
           <ul class="setup-perks" aria-label="What Seed Hosting does for you">
             <li><svg class="icon" aria-hidden="true"><use href="#i-backup"/></svg><span><strong>Automatic backups</strong>Saved every time you stop the server.</span></li>
-            <li><svg class="icon" aria-hidden="true"><use href="#i-puzzle"/></svg><span><strong>Mods made easy</strong>Browse Modrinth and install with one click.</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-puzzle"/></svg><span><strong>Mods &amp; plugins</strong>Browse Modrinth or install .mrpack modpacks.</span></li>
             <li><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg><span><strong>Take turns hosting</strong>Friends can pick up the same world.</span></li>
           </ul>
           <form id="setup-create-form" class="setup-create-form" novalidate hidden>
@@ -529,12 +560,16 @@
               <div class="name-row"><input id="setup-name" class="input-large" type="text" maxlength="80" autocomplete="off"><button id="setup-random-name" type="button" class="button dice-button" title="Suggest a world name"><svg class="icon" aria-hidden="true"><use href="#i-dice"/></svg>Surprise me</button></div>
             </div>
             <fieldset class="form-section">
-              <legend class="form-section-head"><span class="section-num" aria-hidden="true">2</span><span><span class="section-title">Game type</span><span class="field-help">Not sure? Choose Vanilla.</span></span></legend>
-              <div class="option-tiles" data-bridge="setup-loader">
-                <label class="option-tile"><input type="radio" name="setup-loader-choice" value="vanilla"><span class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#i-cube"/></svg></span><span class="tile-copy"><strong>Vanilla</strong><span>The normal game, exactly as Mojang ships it.</span></span></label>
-                <label class="option-tile"><input type="radio" name="setup-loader-choice" value="fabric"><span class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#i-puzzle"/></svg></span><span class="tile-copy"><strong>Fabric</strong><span>Lets you add mods from the Mods browser.</span></span></label>
+              <legend class="form-section-head"><span class="section-num" aria-hidden="true">2</span><span><span class="section-title">Game type</span><span class="field-help">Not sure? Choose Vanilla for standard play, Paper for fast plugin servers, or Fabric for mods.</span></span></legend>
+              <div class="option-tiles option-tiles-loaders" data-bridge="setup-loader">
+                <label class="option-tile"><input type="radio" name="setup-loader-choice" value="vanilla"><span class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#i-cube"/></svg></span><span class="tile-copy"><strong>Vanilla</strong><span>Standard Minecraft, exactly as Mojang ships it.</span></span></label>
+                <label class="option-tile"><input type="radio" name="setup-loader-choice" value="fabric"><span class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#i-puzzle"/></svg></span><span class="tile-copy"><strong>Fabric</strong><span>Lightweight modern mod loader on Modrinth.</span></span></label>
+                <label class="option-tile"><input type="radio" name="setup-loader-choice" value="paper"><span class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#i-server"/></svg></span><span class="tile-copy"><strong>Paper</strong><span>High-performance server with plugins. Vanilla clients join.</span></span></label>
+                <label class="option-tile"><input type="radio" name="setup-loader-choice" value="purpur"><span class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#i-sparkle"/></svg></span><span class="tile-copy"><strong>Purpur</strong><span>Paper fork with extra gameplay tweaks and plugins.</span></span></label>
+                <label class="option-tile"><input type="radio" name="setup-loader-choice" value="neoforge"><span class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#i-puzzle"/></svg></span><span class="tile-copy"><strong>NeoForge</strong><span>Modern Forge-ecosystem modpacks and mods.</span></span></label>
+                <label class="option-tile"><input type="radio" name="setup-loader-choice" value="forge"><span class="tile-icon" aria-hidden="true"><svg class="icon"><use href="#i-puzzle"/></svg></span><span class="tile-copy"><strong>Forge</strong><span>Classic Minecraft Forge mods and modpacks.</span></span></label>
               </div>
-              <select id="setup-loader" class="select-bridge" tabindex="-1" aria-hidden="true"><option value="vanilla">Vanilla · the normal game</option><option value="fabric">Fabric · lets you add mods</option></select>
+              <select id="setup-loader" class="select-bridge" tabindex="-1" aria-hidden="true"><option value="vanilla">Vanilla · the normal game</option><option value="fabric">Fabric · lightweight mods</option><option value="paper">Paper · fast plugins</option><option value="purpur">Purpur · plugins + tweaks</option><option value="neoforge">NeoForge · modern Forge mods</option><option value="forge">Forge · classic mods</option></select>
             </fieldset>
             <div class="form-section">
               <div class="form-section-head"><span class="section-num" aria-hidden="true">3</span><div><label for="setup-version" class="section-title">Minecraft version</label><p class="field-help">Match the version in your players’ launcher. The right Java is set up for you.</p></div></div>
@@ -543,7 +578,7 @@
             </div>
             <p class="field-help">Starts with 2 GB of memory. You can adjust it on the Memory step next.</p>
             <fieldset id="setup-mods" class="form-section setup-mods" hidden>
-              <legend class="form-section-head"><span class="section-num" aria-hidden="true">4</span><span><span class="section-title">Mods <span class="optional-tag">optional</span></span><span class="field-help">Pick any mods from Modrinth. Only ones that work with your version are shown; required extras (like Fabric API) are added for you.</span></span></legend>
+              <legend class="form-section-head"><span class="section-num" aria-hidden="true">4</span><span><span class="section-title"><span id="setup-mods-title">Mods</span> <span class="optional-tag">optional</span></span><span id="setup-mods-help" class="field-help">Pick any mods from Modrinth. Only ones that work with your version are shown; required extras (like Fabric API) are added for you.</span></span></legend>
               <div class="setup-mods-search"><input id="setup-mod-query" type="search" maxlength="200" placeholder="Search mods — e.g. Sodium, Lithium, Waystones" autocomplete="off" spellcheck="false" aria-label="Search mods"><button id="setup-mod-search" type="button" class="button">Search</button></div>
               <label for="setup-mod-sort">Sort Modrinth results</label><div class="chip-options mod-choice-options" data-bridge="setup-mod-sort" role="radiogroup" aria-label="Sort Modrinth results"></div><select id="setup-mod-sort" class="select-bridge" tabindex="-1" aria-hidden="true" aria-describedby="setup-mod-status"><option value="downloads">Downloads</option><option value="popularity">Popularity (followers)</option><option value="title-asc">A–Z (this page only)</option><option value="title-desc">Z–A (this page only)</option><option value="relevance">Relevance</option><option value="newest">Newest</option><option value="updated">Recently updated</option></select>
               <ul id="setup-mod-list" class="setup-mod-list" aria-label="Mods"></ul>
@@ -556,6 +591,41 @@
              <p id="setup-eula-note" class="field-help eula-note">By creating a world you agree to the <button type="button" data-setup-link="eula" class="text-button inline-link">Minecraft EULA</button>.</p>
             <button type="button" data-setup-link="fabric" class="text-button" hidden>About Fabric ↗</button>
           </form>
+          <form id="setup-modpack-form" class="setup-create-form setup-modpack-form" novalidate hidden>
+            <div class="compact-heading"><div><h3 class="section-title">Install a Modrinth modpack (.mrpack)</h3><p class="field-help">Search Modrinth modpacks or import a .mrpack file from your PC. Seed Hosting sets up the right loader, Java, and mods automatically.</p></div><button id="setup-modpack-back" type="button" class="text-button">← Back</button></div>
+            <div class="setup-modpack-toolbar">
+              <div class="setup-mods-search"><input id="setup-modpack-query" type="search" maxlength="200" placeholder="Search modpacks — e.g. Fabulously Optimized, Better MC, Cobblemon" autocomplete="off" spellcheck="false" aria-label="Search Modrinth modpacks"><button id="setup-modpack-search" type="button" class="button">Search</button></div>
+              <button id="setup-mrpack-pick" type="button" class="button">Pick local .mrpack…</button>
+            </div>
+            <ul id="setup-modpack-list" class="setup-mod-list setup-modpack-list" aria-label="Modrinth modpacks"></ul>
+            <p id="setup-modpack-status" class="field-help" role="status"></p>
+            <div class="mod-pagination"><button id="setup-modpack-previous" type="button" class="button button-small" disabled>Previous</button><span id="setup-modpack-page" class="field-help">No modpacks loaded</span><button id="setup-modpack-next" type="button" class="button button-small" disabled>Next</button></div>
+            <div id="setup-modpack-selected" class="setup-modpack-selected card" hidden>
+              <div class="compact-heading"><div><span class="subtle-label">SELECTED MODPACK</span><h4 id="setup-modpack-selected-title">—</h4><p id="setup-modpack-selected-meta" class="field-help"></p></div><button id="setup-modpack-clear" type="button" class="text-button">Change</button></div>
+              <div class="form-section"><label for="setup-modpack-name" class="section-title">Name your world</label><input id="setup-modpack-name" class="input-large" type="text" maxlength="80" autocomplete="off"></div>
+              <div class="setup-create-actions"><button id="setup-modpack-create" type="submit" class="button button-primary button-large">Install &amp; create world</button><span class="field-help">Downloads verified server files, loader, Java, and pack mods (starts with 4 GB RAM).</span></div>
+              <p class="field-help eula-note">By creating a world you agree to the <button type="button" data-setup-link="eula" class="text-button inline-link">Minecraft EULA</button>.</p>
+            </div>
+          </form>
+        </section>
+        <section id="setup-address" data-setup-panel="address" hidden>
+          <h3>Public address <span class="optional-tag">recommended</span></h3>
+          <p class="setup-lead">Give every world an address anyone can type into Minecraft. No router setup, no VPN, and nothing for your friends to install.</p>
+          <div id="setup-address-card" class="setup-address-card" data-state="off" aria-live="polite">
+            <div class="setup-address-orb" aria-hidden="true"><svg class="icon"><use href="#i-globe"/></svg></div>
+            <div class="setup-address-copy">
+              <h4 id="setup-address-title">Connect playit.gg once</h4>
+              <p id="setup-address-detail" class="setup-address-detail">Seed Hosting uses playit.gg, a free tunnel service. A playit window opens right here: sign in or make a free account, then press Approve. You only do this once on this PC. After that, every world you create gets its own address automatically.</p>
+              <ol id="setup-address-steps" class="setup-address-steps" hidden><li data-step="download">Getting playit ready</li><li data-step="approve">Sign in and press <strong>Approve</strong></li><li data-step="done">Your address</li></ol>
+              <div id="setup-address-result" class="setup-address-result" hidden><span class="subtle-label">YOUR WORLD’S ADDRESS</span><div class="setup-address-row"><code id="setup-address-value"></code><button id="setup-address-copy" type="button" class="button button-small">Copy</button></div><p id="setup-address-note" class="field-help">Friends add it in Minecraft → Multiplayer → Add Server. It answers whenever this world is running.</p></div>
+              <div class="setup-inline-actions">
+                <button id="setup-address-connect" type="button" class="button button-primary"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Sign in with playit.gg</span></button>
+                <button id="setup-address-enable" type="button" class="button button-primary" hidden>Get this world’s address</button>
+                <button id="setup-address-reopen" type="button" class="text-button" hidden>Open the sign-in window again</button>
+              </div>
+            </div>
+          </div>
+          <p class="field-help setup-address-fine">Free playit addresses can be a little slower than a direct connection and have no uptime guarantee. Minecraft’s online-mode stays on, so only real Minecraft accounts can join; add a whitelist any time under Players.</p>
         </section>
         <section id="setup-runtime" data-setup-panel="runtime" hidden><h3>Memory</h3><p class="setup-lead">New worlds start with 2 GB. Adjust memory here, leaving enough for your own game. Existing launch settings stay unchanged until you save.</p>
           <form id="setup-runtime-form" novalidate>
@@ -572,7 +642,14 @@
             <fieldset class="form-section">
               <legend class="form-section-head"><span class="section-num" aria-hidden="true">2</span><span><span class="section-title">Memory (RAM)</span><span class="field-help">More memory helps big worlds and modpacks.</span></span></legend>
               <label for="setup-runtime-memory">Server memory <output id="setup-memory-value" for="setup-runtime-memory">2 GB (2,048 MiB)</output></label>
-              <input id="setup-runtime-memory" type="range" min="512" max="65536" step="512" value="2048" aria-describedby="setup-memory-help">
+              <input id="setup-runtime-memory" class="ram-slider" type="range" min="512" max="65536" step="512" value="2048" aria-describedby="setup-memory-help">
+              <div class="ram-presets" data-ram-target="setup-runtime-memory" role="group" aria-label="Memory presets">
+                <button type="button" class="button button-small ram-preset" data-ram="2048">2 GB</button>
+                <button type="button" class="button button-small ram-preset" data-ram="4096">4 GB</button>
+                <button type="button" class="button button-small ram-preset" data-ram="6144">6 GB</button>
+                <button type="button" class="button button-small ram-preset" data-ram="8192">8 GB</button>
+                <button type="button" class="button button-small ram-preset" data-ram="12288">12 GB</button>
+              </div>
               <p id="setup-memory-help" class="field-help">512 MiB–64 GB · 2–4 GB suits most small groups. Save changes to apply; nothing starts automatically.</p>
             </fieldset>
             <button id="setup-profile-save" type="submit" class="button button-primary">Save changes</button>
@@ -612,9 +689,15 @@
   </dialog>
 
   <dialog id="hosting-route-dialog" class="account-dialog" aria-labelledby="hosting-route-title">
-    <div class="compact-heading"><h2 id="hosting-route-title">Hosting control connection</h2><button id="hosting-route-close" type="button" class="text-button">Close</button></div>
+    <div class="compact-heading"><h2 id="hosting-route-title">Group settings</h2><button id="hosting-route-close" type="button" class="text-button">Close</button></div>
     <p id="hosting-route-listener" class="field-help"></p>
     <p class="warning-copy">Saving an address does not create a tunnel, VPN or router forwarding. Use an existing raw TCP/TLS route that forwards to this group's listener. A Minecraft player address and the account directory do not provide that connection. For different internet connections without a shared VPN, a reachable public control route is required.</p>
+    <section class="group-setting" aria-labelledby="hosting-members-invite-label">
+      <label class="switch-row" for="hosting-members-invite"><span><strong id="hosting-members-invite-label">Members can invite people</strong><span class="field-help">Off: only you invite. On: any member can bring someone in, and that person can host the world.</span></span><input id="hosting-members-invite" type="checkbox" role="switch" disabled></label>
+      <p id="hosting-members-invite-feedback" class="field-help" role="status" aria-live="polite"></p>
+    </section>
+    <h3 class="group-setting-title">Invitation address</h3>
+    <div id="hosting-route-suggestions" class="route-chips" aria-label="Addresses on this PC"></div>
     <form id="hosting-route-form">
       <label for="hosting-route-host">Reachable hosting control host</label><input id="hosting-route-host" type="text" required maxlength="253" placeholder="Your existing control-route hostname" autocomplete="off">
       <label for="hosting-route-port">Control port</label><input id="hosting-route-port" type="number" required min="1" max="65535" step="1">
@@ -629,5 +712,6 @@
     <ul id="notifications-list" class="friend-list" aria-label="Notification history"></ul>
     <p id="notifications-feedback" class="field-help" role="status" aria-live="polite"></p>
   </dialog>
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
 </body>
 </html>

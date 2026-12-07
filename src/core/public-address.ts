@@ -29,7 +29,7 @@ const BINARIES: Record<string, { file: string; sha256: string }> = {
 };
 const DOWNLOAD_HOSTS = new Set(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
 const MAX_BINARY = 32 * 1024 * 1024;
-const PLAYIT_HOST = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|joinmc\.link)$/;
+const PLAYIT_HOST = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
 const uuid = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
 const hexKey = (v: unknown): v is string => typeof v === 'string' && /^[a-fA-F0-9]{32,256}$/.test(v);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -165,6 +165,8 @@ export class PublicAddress {
     return { ...this.progress, state: this.progress.state === 'reachable' && !verified ? 'reserved' : this.progress.state, joinAddress: verified ? this.progress.address : null, reservedAddress: this.progress.address, verifiedAt: verified ? this.progress.verifiedAt : null, readiness: verified ? 'verified' : this.progress.state === 'reachable' ? 'reserved' : this.progress.readiness ?? (this.progress.state === 'off' ? 'off' : 'checking'), repairAction: this.progress.repairAction ?? null };
   }
   async validateSaved(): Promise<void> { await this.read(); }
+  /** True once playit has approved this agent and its key is saved (readable) on this PC. */
+  async hasSaved(): Promise<boolean> { try { return Boolean(await this.read()); } catch { return false; } }
   /** Host session/process/route changed: no cached sample or older check may advertise readiness. */
   invalidateVerification(readiness: PublicReadiness = 'game-failure'): void {
     ++this.checkGeneration;
@@ -271,7 +273,7 @@ export class PublicAddress {
     const approveUrl = `https://playit.gg/claim/${code}`;
     const deadline = Date.now() + (this.deps.claimTimeoutMs ?? 15 * 60_000);
     const poll = this.deps.pollMs ?? 1500;
-    this.progress = { state: 'approve', address: null, detail: 'Approve Seed Hosting on playit.gg (it opened in your browser). Sign in or make a free account if asked.', approveUrl };
+    this.progress = { state: 'approve', address: null, detail: 'Sign in to playit.gg in the window that opened (or make a free account), then press Approve. This is needed once per PC.', approveUrl };
     await this.deps.openBrowser?.(approveUrl).catch(() => undefined);
     for (;;) {
       if (this.cancelled) throw new Error('Cancelled');
@@ -520,6 +522,56 @@ export class PerServerPublicAddresses {
   }
   private agentKey(): Promise<string> {
     return this.key ??= this.owner.approvedKey().catch(error => { this.key = undefined; throw error; });
+  }
+
+  // ---- One approval per PC; every new server then gets its own address with no further steps. ----
+  private connecting?: Promise<void>;
+  private get pendingFile(): string { return path.join(this.root, 'public-pending.json'); }
+  private async readPending(): Promise<string[]> {
+    try {
+      const value = JSON.parse(await readFile(this.pendingFile, 'utf8'));
+      return Array.isArray(value?.ids) ? value.ids.filter((id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,128}$/.test(id)).slice(0, 1000) : [];
+    } catch { return []; }
+  }
+  private async writePending(ids: string[]): Promise<void> {
+    await mkdir(this.root, { recursive: true });
+    const temporary = `${this.pendingFile}.${randomUUID()}.tmp`;
+    try {
+      const handle = await open(temporary, 'wx', 0o600);
+      try { await handle.writeFile(JSON.stringify({ version: 1, ids })); await handle.sync(); } finally { await handle.close(); }
+      await rename(temporary, this.pendingFile);
+    } finally { await rm(temporary, { force: true }); }
+  }
+  /** Whether this PC already has an approved playit agent (no browser or window will be needed). */
+  agentApproved(): Promise<boolean> { return this.owner.hasSaved(); }
+  agentStatus(): PublicStatus { return this.owner.status(); }
+  /** A server created before playit was approved: it gets its address as soon as approval completes. */
+  async markPending(serverId: string): Promise<void> {
+    const ids = await this.readPending();
+    if (!ids.includes(serverId)) await this.writePending([...ids, serverId]);
+  }
+  async pendingServers(): Promise<string[]> { return this.readPending(); }
+  /**
+   * Start the one-time playit approval for this PC (no server needed). Runs in the background; poll agentStatus().
+   * When it completes, every server created while waiting gets its public address.
+   */
+  async connectAgent(): Promise<PublicStatus> {
+    if (this.closed) throw new Error('Public address manager is closed');
+    this.connecting ??= this.agentKey().then(() => this.enablePending()).catch(() => undefined).finally(() => { this.connecting = undefined; });
+    await sleep(0);
+    return this.owner.status();
+  }
+  async connected(): Promise<void> { await this.connecting; }
+  private async enablePending(): Promise<void> {
+    const ids = await this.readPending();
+    if (!ids.length) return;
+    const servers = await this.deps.servers?.() ?? [];
+    for (const id of ids) {
+      const server = servers.find(entry => entry.id === id);
+      if (server) await this.enable(server, servers).catch(() => undefined);
+    }
+    const remaining = (await this.readPending()).filter(id => !ids.includes(id));
+    await this.writePending(remaining);
   }
   invalidateVerification(serverId:string, readiness:PublicReadiness='game-failure'): void {
     this.bindings.get(serverId)?.public.invalidateVerification(readiness);

@@ -122,6 +122,7 @@ async function directoryRequest(t) {
   const bob = new AccountIntegration(path.join(root, 'bob'), bi, vault, {}, endpoint);
   await alice.authenticate('register', { username: 'alice', password: 'abcd' });
   await bob.authenticate('register', { username: 'bob', password: 'efgh' });
+  await bob.socialAccept((await alice.socialSend('bob')).id); // hosting invitations are friends-only
   await alice.send('bob', { fingerprint: ri.fingerprint, serverId: null });
   const [request] = await bob.requests();
   return { directory, bob, request };

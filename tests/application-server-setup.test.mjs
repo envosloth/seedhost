@@ -149,7 +149,7 @@ test('application creation locks preparation and adds a second server without di
   assert.notEqual(library.server.id, before.id);
   assert.notEqual(library.server.playerPort, 25565, 'a newly created world has a distinct port for its own public tunnel');
   // The first server keeps its own lineage entry, folder and revision (group: null = not bound to a hosting group yet).
-  assert.deepEqual(library.servers.find(entry => entry.id === before.id), { id: before.id, name: before.name, active: false, state: 'offline', ownerName: 'this PC', configured: true, playerPort: 25565, group: null });
+  assert.deepEqual(library.servers.find(entry => entry.id === before.id), { id: before.id, name: before.name, active: false, state: 'offline', ownerName: 'this PC', configured: true, playerPort: 25565, autoStart: false, group: null });
   assert.ok((await readdir(before.serverDir)).includes('server.jar'), 'the first server keeps its own managed copy');
   const corrupt = await fixture(t, { tamper: true });
   await assert.rejects(corrupt.app.createServer(corrupt.input), /integrity/);

@@ -5,23 +5,37 @@ import { runInNewContext } from 'node:vm';
 test('sandbox preload exposes only a frozen, allowlisted call bridge',async()=>{
   const source=await readFile(new URL('../apps/desktop/preload.cjs',import.meta.url),'utf8').catch(()=>'');
   const exposed:Record<string,any>={};const invoked:any[]=[];
-  const sandbox={exports:{},require:(name:string)=>{assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(key:string,api:any)=>{exposed[key]=api;}},ipcRenderer:{invoke:(...args:any[])=>{invoked.push(args);return Promise.resolve({ok:true});}}};}};
+  const sandbox={exports:{},require:(name:string)=>{assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(key:string,api:any)=>{exposed[key]=api;}},ipcRenderer:{invoke:(...args:any[])=>{invoked.push(args);return Promise.resolve({ok:true});},on:()=>{},removeListener:()=>{}}};}};
   runInNewContext(source,sandbox);
   assert.equal(typeof exposed.seedhost?.call,'function');
-  assert.deepEqual(Object.keys(exposed.seedhost),['call']);
+  assert.equal(typeof exposed.seedhost?.onEvent,'function');
+  assert.deepEqual(Object.keys(exposed.seedhost),['call','onEvent']);
   assert.equal(Object.isFrozen(exposed.seedhost),true);
   await exposed.seedhost.call('getState');assert.equal(invoked[0][0],'seedhost:call');
   await assert.rejects(exposed.seedhost.call('exec',{command:'unsafe'}),/method/i);
   assert.equal(invoked.length,1);
+  assert.throws(()=>exposed.seedhost.onEvent('not-a-fn'),/listener/i);
 });
 test('preload forwards only the window chrome controls main implements',async()=>{
   const source=await readFile(new URL('../apps/desktop/preload.cjs',import.meta.url),'utf8').catch(()=>'');
   const exposed:Record<string,any>={};const invoked:any[]=[];
-  runInNewContext(source,{exports:{},require:()=>({contextBridge:{exposeInMainWorld:(key:string,api:any)=>{exposed[key]=api;}},ipcRenderer:{invoke:(...args:any[])=>{invoked.push(args);return Promise.resolve(null);}}})});
-  const chrome=['getWindowState','windowMinimize','windowToggleFullscreen','windowClose','quitApp'];
+  runInNewContext(source,{exports:{},require:()=>({contextBridge:{exposeInMainWorld:(key:string,api:any)=>{exposed[key]=api;}},ipcRenderer:{invoke:(...args:any[])=>{invoked.push(args);return Promise.resolve(null);},on:()=>{},removeListener:()=>{}}})});
+  const chrome=['getWindowState','windowMinimize','windowToggleMaximize','windowToggleFullscreen','windowClose','quitApp'];
   for(const method of chrome)await exposed.seedhost.call(method);
   assert.deepEqual(invoked.map(a=>a[1]),chrome);
   await assert.rejects(exposed.seedhost.call('windowSetBounds',{}),/method/i);
+});
+test('preload onEvent binds exclusively to seedhost:event and strips IpcRendererEvent',async()=>{
+  const source=await readFile(new URL('../apps/desktop/preload.cjs',import.meta.url),'utf8');
+  const exposed:Record<string,any>={};const listeners=new Map<string,Set<Function>>();
+  runInNewContext(source,{exports:{},require:()=>({contextBridge:{exposeInMainWorld:(key:string,api:any)=>{exposed[key]=api;}},ipcRenderer:{invoke:()=>Promise.resolve(null),on:(ch:string,fn:Function)=>{if(!listeners.has(ch))listeners.set(ch,new Set());listeners.get(ch)!.add(fn);},removeListener:(ch:string,fn:Function)=>{listeners.get(ch)?.delete(fn);}}})});
+  const received:unknown[]=[];
+  const unsub=exposed.seedhost.onEvent((data:unknown)=>received.push(data));
+  assert.deepEqual([...listeners.keys()],['seedhost:event']);
+  for(const fn of listeners.get('seedhost:event')!)fn({sender:{secret:true}},{type:'log',line:'hi'});
+  assert.deepEqual(received,[{type:'log',line:'hi'}]);
+  unsub();
+  assert.equal(listeners.get('seedhost:event')!.size,0);
 });
 test('preload forwards read-only invitation preview without exposing extra privileges',async()=>{
   const source=await readFile(new URL('../apps/desktop/preload.cjs',import.meta.url),'utf8');

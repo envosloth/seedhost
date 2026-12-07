@@ -17,6 +17,21 @@ test('only private, non-internal IPv4 addresses are offered as LAN join addresse
   assert.deepEqual(privateLanAddresses(interfaces), ['192.168.1.20', '10.8.0.2']);
 });
 
+test('Windows virtual adapters are never advertised as a LAN control route', () => {
+  // A real host: the WSL/Hyper-V vEthernet bridge and VirtualBox host-only adapters carry private
+  // addresses that only this PC can reach. Advertising `172.18.80.1` leaves every friend's
+  // invitation pointed at a route that does not exist on their side.
+  const interfaces = {
+    'Ethernet': [{ address: '192.168.1.57', family: 'IPv4', internal: false }],
+    'vEthernet (WSL (Hyper-V firewall))': [{ address: '172.18.80.1', family: 'IPv4', internal: false }],
+    'VirtualBox Host-Only Network': [{ address: '192.168.56.1', family: 'IPv4', internal: false }],
+    'VMware Network Adapter VMnet8': [{ address: '192.168.220.1', family: 'IPv4', internal: false }],
+    'Loopback Pseudo-Interface 1': [{ address: '10.0.0.1', family: 'IPv4', internal: false }],
+    'Tailscale': [{ address: '100.116.194.120', family: 'IPv4', internal: false }],
+  };
+  assert.deepEqual(privateLanAddresses(interfaces), ['192.168.1.57']);
+});
+
 test('server port comes from server.properties, defaulting to 25565', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'seedhost-port-'));
   assert.equal(await readServerPort(dir), 25565);

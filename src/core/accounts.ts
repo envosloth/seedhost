@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdir, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import type { TLSSocket } from 'node:tls';
-import { connectPeer, listenPeer, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
+import { connectPeer, listenPeer, peerClientAddress, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { decodeInvite } from './invites.js';
 import { fingerprintOK, validAdvertise } from './relay-friends-store.js';
 
@@ -33,7 +33,7 @@ export class AccountService {
   private hashing = 0;
   constructor(readonly root: string, readonly identity: PeerIdentity) {}
   get endpoint() { return this.listener && {host:this.listener.host,port:this.listener.port}; }
-  async listen(options: {host?:string;port?:number} = {}): Promise<void> {
+  async listen(options: {host?:string;port?:number;proxyProtocolFrom?:string[]} = {}): Promise<void> {
     await mkdir(this.root,{recursive:true,mode:0o700});
     this.db = new DatabaseSync(path.join(this.root,'accounts.sqlite'));
     await chmod(path.join(this.root,'accounts.sqlite'),0o600);
@@ -61,10 +61,11 @@ export class AccountService {
   }
   private async handle(socket:TLSSocket,fp:string) {
     try {
-      this.limit('request:'+socket.remoteAddress,120);
+      const client=peerClientAddress(socket);
+      this.limit('request:'+client,120);
       const request=await readFrame(socket,8192,5000) as Record<string,unknown>;
       if (!request || request.type!=='account' || request.version!==1 || typeof request.op!=='string' || !request.payload || typeof request.payload!=='object' || Array.isArray(request.payload) || Object.keys(request).sort().join(',')!=='op,payload,type,version') throw new Error('Invalid account request');
-      const data=await this.perform(request.op,request.payload as Record<string,unknown>,fp,socket.remoteAddress ?? 'unknown');
+      const data=await this.perform(request.op,request.payload as Record<string,unknown>,fp,client);
       await writeFrame(socket,{type:'account-result',data});
     } catch(e) {
       await writeFrame(socket,{type:'account-error',message:e instanceof Error?e.message.slice(0,200):'Account operation failed'}).catch(()=>{});
@@ -124,7 +125,21 @@ export class AccountService {
       if(!db.prepare('SELECT 1 FROM accounts WHERE username=?').get(recipient))throw new Error('That username does not exist');
       db.prepare('DELETE FROM friend_requests WHERE expires<=?').run(Date.now());
       if(db.prepare('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,recipient))throw new Error('Already friends');
-      if(db.prepare('SELECT 1 FROM friend_requests WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)').get(username,recipient,recipient,username))throw new Error('A friend request is already waiting');
+      // Mutual intent: they already asked you, so sending back is acceptance. One atomic step, no second click.
+      const reverse=db.prepare('SELECT id FROM friend_requests WHERE sender=? AND recipient=?').get(recipient,username);
+      if(reverse) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          for(const name of [username,recipient])if(Number(db.prepare('SELECT COUNT(*) AS n FROM account_friends WHERE username=?').get(name)!.n)>=1000)throw new Error('Too many friends');
+          const since=Date.now();
+          db.prepare('INSERT INTO account_friends VALUES(?,?,?)').run(username,recipient,since);
+          db.prepare('INSERT INTO account_friends VALUES(?,?,?)').run(recipient,username,since);
+          db.prepare('DELETE FROM friend_requests WHERE id=?').run(reverse.id as string);
+          db.exec('COMMIT');
+        }catch(e){db.exec('ROLLBACK');throw e;}
+        return {added:true,username:recipient};
+      }
+      if(db.prepare('SELECT 1 FROM friend_requests WHERE sender=? AND recipient=?').get(username,recipient))throw new Error('A friend request is already waiting');
       if(Number(db.prepare('SELECT COUNT(*) AS n FROM friend_requests WHERE sender=?').get(username)!.n)>=30 || Number(db.prepare('SELECT COUNT(*) AS n FROM friend_requests WHERE recipient=?').get(recipient)!.n)>=100)throw new Error('Too many pending friend requests');
       const id=randomUUID();db.prepare('INSERT INTO friend_requests VALUES(?,?,?,?)').run(id,username,recipient,Date.now()+30*DAY);
       return {sent:true,username:recipient,id};
@@ -153,6 +168,9 @@ export class AccountService {
       try {
         if(!db.prepare('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,friend))throw new Error('Friend not found');
         db.prepare('DELETE FROM account_friends WHERE (username=? AND friend=?) OR (username=? AND friend=?)').run(username,friend,friend,username);
+        // A removed friend must not keep a live hosting invitation (or friend request) addressed to or from you.
+        db.prepare('DELETE FROM requests WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)').run(username,friend,friend,username);
+        db.prepare('DELETE FROM friend_requests WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)').run(username,friend,friend,username);
         db.exec('COMMIT');return {removed:true,username:friend};
       }catch(e){db.exec('ROLLBACK');throw e;}
     }
@@ -203,6 +221,9 @@ export class AccountService {
     if(op==='lookup') {
       if(Object.keys(p).sort().join(',')!=='token,username')throw new Error('Invalid account request');
       const recipient=accountUsername(p.username);
+      if(recipient===username)throw new Error('You cannot invite yourself');
+      // Hosting invitations carry a relay address the recipient may trust and join: strangers never get one.
+      if(!db.prepare('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,recipient))throw new Error('Add this person as a friend before inviting them');
       const devices=db.prepare('SELECT DISTINCT fingerprint FROM sessions WHERE username=? AND expires>? ORDER BY expires DESC').all(recipient,Date.now()).map(r=>r.fingerprint);
       if(!devices.length)throw new Error('That username is not available; ask your friend to sign in');
       return {username:recipient,devices};
@@ -212,6 +233,7 @@ export class AccountService {
       if(Object.keys(p).sort().join(',')!=='code,fingerprint,token,username' || !fingerprintOK(p.fingerprint) || typeof p.code!=='string' || p.code.length>1500)throw new Error('Invalid friend request');
       const recipient=accountUsername(p.username);
       if(recipient===username)throw new Error('You cannot invite yourself');
+      if(!db.prepare('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,recipient))throw new Error('Add this person as a friend before inviting them');
       if(!db.prepare('SELECT 1 FROM sessions WHERE username=? AND fingerprint=? AND expires>?').get(recipient,p.fingerprint,Date.now()))throw new Error('Friend must sign in on that PC first');
       const invite=decodeInvite(p.code), expires=invite.expiresAt*1000;
       if(expires<=Date.now() || expires>Date.now()+31*DAY)throw new Error('Invalid invitation expiry');

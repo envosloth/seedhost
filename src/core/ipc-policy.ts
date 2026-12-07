@@ -8,10 +8,14 @@ import { isGameVersion, isModLoader, isProjectKey, validateModSort } from './mod
 import { accountPassword, accountUsername } from './accounts.js';
 import { validateOnboarding } from './onboarding.js';
 import { validateSimpleProfileInput } from './java-arguments.js';
-const NO_PAYLOAD=new Set(['listHostingGroups','accountFriends','accountFriendRequests','accountStartGroup','accountStatus','accountRequests','accountLogout','playitStatus','playitImport','playitCheck','playitCreate','playitDisconnect','playitSetup','getState','importServer','createSnapshot','startServer','stopServer','startPeerListener','cleanUp','parkAtRelay','claimFromRelay','checkRelay','exportClientPack','createInvite','listFriends','listSnapshots','listServerVersions','discoverJava','pickJava','checkGameGateway','alwaysOnStatus','alwaysOnDisable','alwaysOnNewCode','groupRecoveryStatus',
+import { SUPPORTED_SERVER_LOADERS, type ServerLoader } from './server-setup.js';
+import { MIN_BACKUP_RETENTION, MAX_BACKUP_RETENTION } from './hosting-prefs.js';
+import { isCrashReportFilename } from './crash-reports.js';
+import { isMinecraftPlayerName, isOperatorPlayerAction } from './player-admin.js';
+const NO_PAYLOAD=new Set(['pickMrpack','exportClientMrpack','playitAgentStatus','playitAgentConnect','playitAgentOpenApproval','describeInstalledMods','listHostingGroups','accountFriends','accountFriendRequests','accountStartGroup','accountStatus','accountRequests','accountLogout','playitStatus','playitImport','playitCheck','playitCreate','playitDisconnect','playitSetup','getState','importServer','createSnapshot','startServer','stopServer','startPeerListener','cleanUp','parkAtRelay','claimFromRelay','checkRelay','exportClientPack','createInvite','listFriends','listSnapshots','listServerVersions','discoverJava','pickJava','checkGameGateway','alwaysOnStatus','alwaysOnDisable','alwaysOnNewCode','groupRecoveryStatus',
   // Window chrome acts only on the trusted app window.
-  'getWindowState','windowMinimize','windowToggleFullscreen','windowClose','quitApp','updateStatus','updateCheck','updateDownload','updateInstall']);
-const METHODS=new Set(['forceStopServer','respondIncomingHandoff','openServerFolder','getHostingControlRoute','setHostingControlRoute','claimPendingGroup','startGroup',...DASHBOARD_METHODS,...NO_PAYLOAD,'leaveGroup','disbandGroup','publicAddressStatus','publicAddressEnable','publicAddressDisable','publicAddressOpenApproval','accountUpdateProfile','accountRegister','accountLogin','accountSend','accountAccept','accountDecline','accountFriendSend','accountFriendAccept','accountFriendDecline','accountFriendRemove','removeFriend','saveProfile','sendCommand','saveSettings','addPeer','sendSnapshot','handoff','recoverStopped','groupRecoveryStatus','saveRelay','addMods','removeMod','searchMods','installMod','saveModTarget','openModPage','previewInvite','joinWithInvite','saveOnboarding','restoreSnapshot','createServer','configureSimpleProfile','saveGameGateway','openSetupLink','selectServer','deleteServer','alwaysOnEnable','pairAlwaysOn','setupFabricMods','searchSetupMods']);
+  'getWindowState','windowMinimize','windowToggleMaximize','windowToggleFullscreen','windowClose','quitApp','updateStatus','updateCheck','updateDownload','updateInstall']);
+const METHODS=new Set(['saveAppHostingPrefs','saveServerHostingPrefs','pickBackupMirrorDir','mirrorLatestBackup','pinSnapshot','listCrashReports','readCrashReport','manageOperator','probeTickHealth','searchModpacks','createServerFromMrpack','previewServerUpgrade','upgradeServer','forceStopServer','respondIncomingHandoff','openServerFolder','getHostingControlRoute','setHostingControlRoute','setGroupMemberInvites','updateMod','claimPendingGroup','startGroup',...DASHBOARD_METHODS,...NO_PAYLOAD,'leaveGroup','disbandGroup','publicAddressStatus','publicAddressEnable','publicAddressDisable','publicAddressOpenApproval','accountUpdateProfile','accountRegister','accountLogin','accountSend','accountAccept','accountDecline','accountFriendSend','accountFriendAccept','accountFriendDecline','accountFriendRemove','removeFriend','saveProfile','sendCommand','saveSettings','addPeer','sendSnapshot','handoff','recoverStopped','groupRecoveryStatus','saveRelay','addMods','removeMod','searchMods','installMod','saveModTarget','openModPage','previewInvite','joinWithInvite','saveOnboarding','restoreSnapshot','createServer','configureSimpleProfile','saveGameGateway','openSetupLink','selectServer','deleteServer','alwaysOnEnable','pairAlwaysOn','setupFabricMods','searchSetupMods']);
 function boundedString(v:unknown,max:number):v is string{return typeof v==='string'&&v.length<=max&&!v.includes('\0');}
 function fingerprint(v:unknown):v is string{return typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);}
 export interface TrustedIpcContext {senderId:number;expectedSenderId:number;isMainFrame:boolean}
@@ -68,6 +72,9 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'setHostingControlRoute':
       if(Object.keys(p).sort().join(',')!=='fingerprint,host,port'||!fingerprint(p.fingerprint)||!validAdvertise({host:p.host,port:p.port}))throw new Error('Invalid advertised control route');
       return {fingerprint:p.fingerprint,host:p.host,port:p.port};
+    case 'setGroupMemberInvites':
+      if(Object.keys(p).sort().join(',')!=='enabled,fingerprint'||!fingerprint(p.fingerprint)||typeof p.enabled!=='boolean')throw new Error('Invalid group invitation setting');
+      return {fingerprint:p.fingerprint,enabled:p.enabled};
     case 'getHostingControlRoute':
     case 'startGroup':
     case 'claimPendingGroup':
@@ -77,7 +84,7 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'createServer':
       if(Object.keys(p).sort().join(',')!=='eulaAccepted,gameVersion,javaExecutable,loader,memoryMiB,name'||
         !boundedString(p.name,80)||!p.name.trim()||/[\x00-\x1f]/.test(p.name)||
-        (p.loader!=='vanilla'&&p.loader!=='fabric')||!isGameVersion(p.gameVersion)||
+        !(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(String(p.loader))||!isGameVersion(p.gameVersion)||
         // Empty Java = automatic (found or installed by the main process).
         !boundedString(p.javaExecutable,4096)||(p.javaExecutable!==''&&!p.javaExecutable.trim())||/[\r\n]/.test(p.javaExecutable)||
         !Number.isInteger(p.memoryMiB)||Number(p.memoryMiB)<512||Number(p.memoryMiB)>65536||typeof p.eulaAccepted!=='boolean')throw new Error('Invalid new server configuration');
@@ -88,7 +95,7 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
       if(Object.keys(p).sort().join(',')!=='enabled,localPort'||typeof p.enabled!=='boolean'||!Number.isInteger(p.localPort)||Number(p.localPort)<1||Number(p.localPort)>65535)throw new Error('Invalid game gateway configuration');
       return {enabled:p.enabled,localPort:p.localPort};
     case 'openSetupLink':
-      if(Object.keys(p).join(',')!=='page'||!['eula','java','fabric','relay'].includes(p.page as string))throw new Error('Invalid setup link');
+      if(Object.keys(p).join(',')!=='page'||!['eula','java','fabric','paper','purpur','neoforge','forge','modrinth','relay'].includes(p.page as string))throw new Error('Invalid setup link');
       return {page:p.page};
     case 'alwaysOnEnable':
       if(Object.keys(p).join(',')!=='name'||!boundedString(p.name,60)||!p.name.trim()||/[\x00-\x1f\x7f]/.test(p.name))throw new Error('Invalid always-on PC name');
@@ -99,9 +106,62 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'setupFabricMods':
       if(Object.keys(p).join(',')!=='projectIds'||!Array.isArray(p.projectIds)||p.projectIds.length>50||!p.projectIds.every(isProjectKey)||new Set(p.projectIds).size!==p.projectIds.length)throw new Error('Invalid mod selection');
       return {projectIds:[...(p.projectIds as string[])]};
-    case 'searchSetupMods':
-      if(Object.keys(p).sort().join(',')!==('sort' in p?'gameVersion,offset,query,sort':'gameVersion,offset,query')||!boundedString(p.query,200)||!isGameVersion(p.gameVersion)||!Number.isSafeInteger(p.offset)||Number(p.offset)<0||Number(p.offset)>10000)throw new Error('Invalid mod search');
-      return {query:p.query,gameVersion:p.gameVersion,offset:p.offset,...('sort' in p?{sort:validateModSort(p.sort)}:{})};
+    case 'searchSetupMods':{
+      const allowedKeys=new Set(['gameVersion','offset','query','sort','loader']);
+      if(Object.keys(p).some(k=>!allowedKeys.has(k))||!('gameVersion' in p)||!('offset' in p)||!('query' in p)||!boundedString(p.query,200)||!isGameVersion(p.gameVersion)||!Number.isSafeInteger(p.offset)||Number(p.offset)<0||Number(p.offset)>10000||('loader' in p&&!isModLoader(p.loader)))throw new Error('Invalid mod search');
+      return {query:p.query,gameVersion:p.gameVersion,offset:p.offset,...('loader' in p?{loader:p.loader}:{}),...('sort' in p?{sort:validateModSort(p.sort)}:{})};
+    }
+    case 'saveAppHostingPrefs':
+      if(Object.keys(p).join(',')!=='startMinimizedToTray'||typeof p.startMinimizedToTray!=='boolean')throw new Error('Invalid app hosting preferences');
+      return {startMinimizedToTray:p.startMinimizedToTray};
+    case 'saveServerHostingPrefs':{
+      if(!isServerId(p.id))throw new Error('Invalid server id');
+      const allowed=new Set(['id','autoStart','autoRestartOnCrash','backupRetentionCount','clearBackupMirrorDir']);
+      const keys=Object.keys(p);
+      if(keys.length<2||keys.some(k=>!allowed.has(k)))throw new Error('Invalid server hosting preferences');
+      const out:Record<string,unknown>={id:p.id};
+      if('autoStart' in p){if(typeof p.autoStart!=='boolean')throw new Error('Invalid autoStart flag');out.autoStart=p.autoStart;}
+      if('autoRestartOnCrash' in p){if(typeof p.autoRestartOnCrash!=='boolean')throw new Error('Invalid autoRestartOnCrash flag');out.autoRestartOnCrash=p.autoRestartOnCrash;}
+      if('backupRetentionCount' in p){if(typeof p.backupRetentionCount!=='number'||!Number.isInteger(p.backupRetentionCount)||p.backupRetentionCount<MIN_BACKUP_RETENTION||p.backupRetentionCount>MAX_BACKUP_RETENTION)throw new Error('Invalid backup retention count');out.backupRetentionCount=p.backupRetentionCount;}
+      if('clearBackupMirrorDir' in p){if(p.clearBackupMirrorDir!==true)throw new Error('Invalid clearBackupMirrorDir flag');out.clearBackupMirrorDir=true;}
+      return out;
+    }
+    case 'pickBackupMirrorDir':
+    case 'mirrorLatestBackup':
+    case 'listCrashReports':
+    case 'probeTickHealth':
+      if(Object.keys(p).join(',')!=='id'||!isServerId(p.id))throw new Error('Invalid server id');
+      return {id:p.id};
+    case 'pinSnapshot':
+      if(Object.keys(p).sort().join(',')!=='id,pinned,snapshotId'||!isServerId(p.id)||!fingerprint(p.snapshotId)||typeof p.pinned!=='boolean')throw new Error('Invalid snapshot pin request');
+      return {id:p.id,snapshotId:p.snapshotId,pinned:p.pinned};
+    case 'readCrashReport':
+      if(Object.keys(p).sort().join(',')!=='filename,id'||!isServerId(p.id)||!isCrashReportFilename(p.filename))throw new Error('Invalid crash report request');
+      return {id:p.id,filename:p.filename};
+    case 'manageOperator':
+      if(Object.keys(p).sort().join(',')!=='action,id,name'||!isServerId(p.id)||!isOperatorPlayerAction(p.action)||!isMinecraftPlayerName(p.name))throw new Error('Invalid operator action or Minecraft name');
+      return {id:p.id,action:p.action,name:p.name};
+    case 'searchModpacks':{
+      const allowed=new Set(['query','offset','gameVersion','loader','sort']);
+      if(Object.keys(p).some(k=>!allowed.has(k))||!('query' in p)||!('offset' in p)||!boundedString(p.query,200)||!Number.isSafeInteger(p.offset)||Number(p.offset)<0||Number(p.offset)>10000||('gameVersion' in p&&p.gameVersion!==''&&!isGameVersion(p.gameVersion))||('loader' in p&&p.loader!==''&&!isModLoader(p.loader)))throw new Error('Invalid modpack search');
+      return {query:p.query,offset:p.offset,...('gameVersion' in p&&p.gameVersion?{gameVersion:p.gameVersion}:{}),...('loader' in p&&p.loader?{loader:p.loader}:{}),...('sort' in p?{sort:validateModSort(p.sort)}:{})};
+    }
+    case 'createServerFromMrpack':{
+      const isModrinth=p.source==='modrinth'&&Object.keys(p).sort().join(',')==='eulaAccepted,javaExecutable,memoryMiB,name,projectId,source'&&isProjectKey(p.projectId);
+      const isLocal=p.source==='local'&&Object.keys(p).sort().join(',')==='eulaAccepted,javaExecutable,memoryMiB,name,source,token'&&typeof p.token==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(p.token);
+      if((!isModrinth&&!isLocal)||!boundedString(p.name,80)||!p.name.trim()||/[\x00-\x1f]/.test(p.name)||!boundedString(p.javaExecutable,4096)||(p.javaExecutable!==''&&!p.javaExecutable.trim())||/[\r\n]/.test(p.javaExecutable)||!Number.isInteger(p.memoryMiB)||Number(p.memoryMiB)<512||Number(p.memoryMiB)>65536||typeof p.eulaAccepted!=='boolean')throw new Error('Invalid modpack server configuration');
+      return {...p};
+    }
+    case 'previewServerUpgrade':{
+      const allowed=new Set(['id','targetGameVersion','targetLoader']);
+      if(Object.keys(p).some(k=>!allowed.has(k))||!isServerId(p.id)||!isGameVersion(p.targetGameVersion)||('targetLoader' in p&&!(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(String(p.targetLoader))))throw new Error('Invalid server upgrade preview request');
+      return {id:p.id,targetGameVersion:p.targetGameVersion,...('targetLoader' in p?{targetLoader:p.targetLoader as ServerLoader}:{})};
+    }
+    case 'upgradeServer':{
+      const allowed=new Set(['id','targetGameVersion','targetLoader','updateMods']);
+      if(Object.keys(p).some(k=>!allowed.has(k))||!isServerId(p.id)||!isGameVersion(p.targetGameVersion)||typeof p.updateMods!=='boolean'||('targetLoader' in p&&!(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(String(p.targetLoader))))throw new Error('Invalid server upgrade request');
+      return {id:p.id,targetGameVersion:p.targetGameVersion,updateMods:p.updateMods,...('targetLoader' in p?{targetLoader:p.targetLoader as ServerLoader}:{})};
+    }
     case 'publicAddressStatus':case 'publicAddressEnable':case 'publicAddressDisable':case 'publicAddressOpenApproval':
     case 'selectServer':case 'deleteServer':
       if(Object.keys(p).join(',')!=='id'||!isServerId(p.id))throw new Error('Invalid server id');
@@ -155,6 +215,7 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'addMods':
       if(Object.keys(p).join(',')!=='kind'||!isModKind(p.kind))throw new Error('Invalid mod kind');
       return {kind:p.kind};
+    case 'updateMod':
     case 'removeMod':
       if(Object.keys(p).sort().join(',')!=='kind,name'||!isModKind(p.kind)||!isModName(p.name))throw new Error('Invalid mod name');
       return {kind:p.kind,name:p.name};

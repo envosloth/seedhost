@@ -39,13 +39,15 @@ test('creation needs no Java choice or EULA checkbox: Java is automatic and Crea
   assert.equal(await page.locator('#setup-error').isVisible(), true, 'backend refusal is in the modal');
   await page.evaluate(s => { const call = window.seedhost.call; window.seedhost.call = async (method, payload) => { if (method === 'createServer') { window.fixture.calls.push({ method, payload }); window.fixture.state.server = s; window.fixture.state.servers=[{id:s.id,name:s.name,active:true,state:s.state,configured:true}]; return undefined; } return call(method, payload); }; }, { ...server(), profile: { ...server().profile, args: ['-Xmx4096M', '@args.txt', 'nogui'] } });
   await page.locator('#setup-create').click(); await settled(page);
+  await page.waitForFunction(() => !document.querySelector('#setup-address').hidden);
+  await page.locator('#setup-next').click(); await settled(page);
   await page.waitForFunction(() => !document.querySelector('#setup-runtime').hidden);
   assert.equal(await page.locator('#setup-runtime-java').inputValue(), '/fixture/java', 'created Java selection is already in runtime help');
   assert.equal(await page.locator('#setup-runtime-java').isVisible(), false, 'Java maintenance is hidden behind Advanced, not a beginner setup chore');
   assert.equal(await page.locator('#setup-runtime-memory').inputValue(), '4096', 'the chosen RAM is already saved');
   assert.doesNotMatch(await page.locator('#setup-runtime-feedback').textContent(), /Create or import/, 'completed creation must not show the old prerequisite warning');
   assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.method === 'startServer')), false);
-  await page.locator('#setup-back').click(); await settled(page);
+  await page.locator('[data-setup-step="server"]').click(); await settled(page);
   assert.equal(await page.locator('#setup-create').isDisabled(), true, 'revisiting cannot overwrite the created server');
 });
 
@@ -222,7 +224,7 @@ test('modal keeps errors, close and navigation on-screen at both sizes; polling 
   assert.equal(await page.locator('#setup-friend-username').inputValue(), 'keyboard_user', 'polling preserves typed guide username input');
   for (const [width, height] of [[1000, 700], [1240, 860]]) {
     await page.setViewportSize({ width, height });
-    for (const stage of ['server', 'runtime', 'friends', 'ready']) {
+    for (const stage of ['server', 'address', 'runtime', 'friends', 'ready']) {
       await page.locator(`[data-setup-step="${stage}"]`).click(); await settled(page);
       const geometry = await page.evaluate(() => {
         const d = document.querySelector('#setup-dialog');

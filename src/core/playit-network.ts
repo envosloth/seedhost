@@ -24,7 +24,7 @@ export function publicIPv4(ip:string):boolean {
 }
 const vi=(n:number)=>{const out:number[]=[];do{let b=n&127;n>>>=7;if(n)b|=128;out.push(b);}while(n);return Buffer.from(out);};
 function readVi(b:Buffer, offset:number):[number,number]|null {let n=0;for(let i=0;i<5;i++){if(offset+i>=b.length)return null;const v=b[offset+i]!;n|=(v&127)<<(7*i);if(!(v&128))return [n,offset+i+1];}throw Error();}
-const PLAYIT_HOST=/^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|joinmc\.link)$/;
+const PLAYIT_HOST=/^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
 function timeout(ms:number):Promise<never>{return new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('timeout')),ms);t.unref();});}
 export interface MinecraftEndpoint { host:string; port:number; serverName:string }
 export interface MinecraftDns {

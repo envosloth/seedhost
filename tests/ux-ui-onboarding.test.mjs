@@ -16,6 +16,6 @@ test('legacy gateway stage migrates without modifying source metadata or requiri
  const root=await mkdtemp(path.join(process.env.TMPDIR,'ux-ui-migrate-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const file=path.join(root,'onboarding.json'),legacy=JSON.stringify({version:1,...input(),step:'gateway',skipped:['friends','gateway']});await writeFile(file,legacy);
  const p=await readOnboarding(root,true);assert.equal(p.step,'ready');assert.deepEqual(p.skipped,['friends']);assert.equal(await readFile(file,'utf8'),legacy);
- assert.deepEqual(SETUP_STEPS,['server','runtime','friends','ready']);
+ assert.deepEqual(SETUP_STEPS,['server','address','runtime','friends','ready']);
  assert.equal(onboardingChecks({...input(),completed:true,skipped:['friends']},{server:{profile:{executable:'java',args:['nogui']}}}).ready,'complete');
 });

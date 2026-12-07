@@ -169,7 +169,7 @@ test('prepare records EULA only for explicit boolean acceptance and keeps low-me
 });
 test('prepare validates input and trusted staging before any network or filesystem mutation', async t => {
   const f = await fixture(t);
-  for (const patch of [{ name: '../world' }, { name: 'CON' }, { name: 'world.' }, { name: '  ' }, { name: 'a'.repeat(101) }, { name: 'a\n' }, { gameVersion: '../x' }, { loader: 'forge' }, { memoryMiB: 255 }, { memoryMiB: 2048.5 }, { memoryMiB: 1048577 }, { eulaAccepted: 'true' }, { javaExecutable: 'java' }, { javaExecutable: '/tmp/x.cmd' }, { extra: true }]) {
+  for (const patch of [{ name: '../world' }, { name: 'CON' }, { name: 'world.' }, { name: '  ' }, { name: 'a'.repeat(101) }, { name: 'a\n' }, { gameVersion: '../x' }, { loader: 'bukkit' }, { memoryMiB: 255 }, { memoryMiB: 2048.5 }, { memoryMiB: 1048577 }, { eulaAccepted: 'true' }, { javaExecutable: 'java' }, { javaExecutable: '/tmp/x.cmd' }, { extra: true }]) {
     await assert.rejects(f.client.prepare(f.staging, { ...f.input, ...patch }), /Invalid|Choose/);
   }
   const link = path.join(f.dir, 'stage-link'); await symlink(f.staging, link, process.platform === 'win32' ? 'junction' : 'dir');

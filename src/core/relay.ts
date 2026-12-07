@@ -37,6 +37,8 @@ export class RelayNode {
   private listener?: { host: string; port: number; close: () => Promise<void> };
   /** Park and claim run one at a time, in arrival order. Status reads never wait. */
   private queue: Promise<void> = Promise.resolve();
+  /** Live second-route candidates for automatically inferred routes (e.g. LAN when the primary is Tailscale). */
+  private alternateHosts?: () => string[];
   private game?: RelayGameGateway;
   /** Optional one-click public address for this relay's player gateway; any member can turn it on. */
   publicAddress?: PublicAddress;
@@ -307,9 +309,12 @@ export class RelayNode {
       }
       const endpoint = advertise ?? config.advertise ?? this.endpoint;
       if (!validAdvertise(endpoint)) throw new Error('Invite needs a reachable advertised relay address and port (not a wildcard bind address)');
+      // Only automatically chosen routes get a second address: a deliberate route (public ingress, proxy) is exact.
+      const inferred = advertise === undefined && (config.advertise === undefined || (config as RelayNodeConfig).advertiseSource === 'inferred');
+      const alternateHost = inferred ? (this.alternateHosts?.() ?? []).find(candidate => candidate !== endpoint.host && validAdvertise({ host: candidate, port: endpoint.port })) : undefined;
       const token = fixedToken ? Buffer.from(fixedToken) : randomBytes(16);
       const expiresAt = Math.floor(Date.now() / 1000 + hours * 3600) * 1000;
-      const code = encodeInvite({ relayFingerprint: this.identity.fingerprint, ...endpoint, token, expiresAt: expiresAt / 1000, relayName: config.name ?? this.defaultName });
+      const code = encodeInvite({ relayFingerprint: this.identity.fingerprint, host: endpoint.host, port: endpoint.port, token, expiresAt: expiresAt / 1000, relayName: config.name ?? this.defaultName, ...(alternateHost ? { alternateHost } : {}) });
       if (advertise && persistAdvertise) {
         config.advertise = { ...advertise };
         config.advertiseSource = 'explicit';
@@ -382,8 +387,10 @@ export class RelayNode {
   }
 
   /** Loopback by default. Binding a LAN address is an explicit choice of the person running the relay. */
-  async listen({ host = '127.0.0.1', port = 0, advertise, advertiseHost }: { host?: string; port?: number; advertise?: { host: string; port: number }; advertiseHost?: string } = {}): Promise<void> {
+  async listen({ host = '127.0.0.1', port = 0, advertise, advertiseHost, alternateHosts }: { host?: string; port?: number; advertise?: { host: string; port: number }; advertiseHost?: string; alternateHosts?: () => string[] } = {}): Promise<void> {
     if (this.listener) throw new Error('Relay is already listening');
+    if (alternateHosts !== undefined && typeof alternateHosts !== 'function') throw new Error('Invalid alternate relay routes');
+    this.alternateHosts = alternateHosts;
     if (advertise !== undefined && !validAdvertise(advertise)) throw new Error('Invalid advertised relay address');
     if (advertiseHost !== undefined && !validAdvertise({ host: advertiseHost, port: 1 })) throw new Error('Invalid fallback relay address');
     this.listener = await listenPeer(this.identity, [],

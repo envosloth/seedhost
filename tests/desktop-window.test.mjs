@@ -89,17 +89,24 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
     });
     assert.deepEqual(chrome, { sidebarTop: 0, inMain: true, background: 'rgba(0, 0, 0, 0)', border: '0px' });
     const mode = page.locator('#window-mode');
-    assert.equal(await mode.getAttribute('data-mode'), 'fullscreen', 'a fresh launch occupies fullscreen');
+    assert.equal(await mode.getAttribute('data-mode'), 'borderless', 'a fresh launch opens a resizable borderless window');
+    assert.equal((await win(app)).fullScreen, false);
+    assert.match(await mode.getAttribute('aria-label'), /fullscreen/i, 'borderless offers fullscreen');
+    await page.locator('#window-maximize').click();
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.getAttribute('data-maximized') === 'true');
+    await page.locator('#window-maximize').click();
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.getAttribute('data-maximized') === 'false');
+    await mode.click();
+    await page.waitForFunction(() => document.querySelector('#window-mode')?.getAttribute('data-mode') === 'fullscreen');
     assert.equal((await win(app)).fullScreen, true);
     assert.match(await mode.getAttribute('aria-label'), /borderless/i, 'fullscreen offers only borderless');
-    await mode.click();
-    await page.waitForFunction(() => document.querySelector('#window-mode')?.getAttribute('data-mode') === 'borderless');
-    assert.equal((await win(app)).fullScreen, false);
-    assert.match(await mode.getAttribute('aria-label'), /fullscreen/i, 'borderless offers only fullscreen');
-    await page.keyboard.press('F11');
-    await page.waitForFunction(() => document.querySelector('#window-mode')?.getAttribute('data-mode') === 'fullscreen');
     assert.deepEqual(await layoutProblems(page), [], 'fullscreen layout');
     await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.querySelector('#window-mode')?.getAttribute('data-mode') === 'borderless');
+    assert.equal((await win(app)).fullScreen, false);
+    await page.keyboard.press('F11');
+    await page.waitForFunction(() => document.querySelector('#window-mode')?.getAttribute('data-mode') === 'fullscreen');
+    await page.keyboard.press('F11');
     await page.waitForFunction(() => document.querySelector('#window-mode')?.getAttribute('data-mode') === 'borderless');
     assert.equal((await win(app)).fullScreen, false);
 
@@ -144,7 +151,7 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
     await page.locator('#nav-setup').click();
     await page.waitForFunction(() => document.querySelector('#setup-dialog').open);
     assert.equal(await page.locator('.setup-rail').isVisible(), true, 'guide has a side rail with the steps');
-    assert.equal(await page.locator('.setup-rail [data-setup-step]').count(), 4);
+    assert.equal(await page.locator('.setup-rail [data-setup-step]').count(), 5);
     assert.equal(await page.locator('[data-setup-step="gateway"]').count(), 0, 'the optional helper is not a guide prerequisite');
     await page.locator('[data-setup-step="server"]').click();
     await page.waitForFunction(() => !document.querySelector('#setup-server').hidden && document.querySelector('#activity-message').textContent.startsWith('Ready'));
@@ -170,7 +177,7 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
       await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [w, h]);
       await page.waitForFunction((w) => innerWidth <= w, w);
       assert.deepEqual(await layoutProblems(page, '#setup-dialog'), [], 'create form at ' + w);
-      for (const stage of ['runtime', 'friends', 'ready', 'server']) {
+      for (const stage of ['runtime', 'address', 'friends', 'ready', 'server']) {
         requestedStage = stage;
         console.log('WINDOW GUIDE STEP: ' + stage + ' at ' + w);
         await page.bringToFront();

@@ -2,7 +2,7 @@ import { readFile, mkdir, open, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { AccountClient, AccountOperationError, accountUsername, accountPassword, type AccountEndpoint } from './accounts.js';
-import { decodeInvite } from './invites.js';
+import { decodeInvite, inviteRoutes } from './invites.js';
 import { isPrivateEndpointHost } from './endpoints.js';
 import { fingerprintOK } from './relay-friends-store.js';
 import { syncDirectory } from './snapshots.js';
@@ -95,8 +95,11 @@ export class AccountIntegration {
   }
   async socialFriends():Promise<{username:string;since:number}[]> {
     const reply=await this.call('friend-list');this.socialObject(reply,'friends');
+    // The directory's clock is not this PC's clock: a friendship created a moment ago must not make the whole list
+    // (and the acceptance readback that depends on it) unreadable because of a few seconds of skew.
+    const skew=24*60*60*1000;
     if(!Array.isArray(reply.friends)||reply.friends.length>1000)throw new Error('Invalid friendship list');
-    const names=new Set();for(const r of reply.friends){this.socialObject(r,'since,username');if(accountUsername(r.username)!==r.username||!Number.isSafeInteger(r.since)||r.since<=0||r.since>Date.now()||names.has(r.username))throw new Error('Invalid friendship list');names.add(r.username);}
+    const names=new Set();for(const r of reply.friends){this.socialObject(r,'since,username');if(accountUsername(r.username)!==r.username||!Number.isSafeInteger(r.since)||r.since<=0||r.since>Date.now()+skew||names.has(r.username))throw new Error('Invalid friendship list');names.add(r.username);}
     return reply.friends;
   }
   async socialRequests():Promise<{id:string;from:string;expiresAt:number}[]> {return (await this.socialInbox()).requests;}
@@ -110,13 +113,19 @@ export class AccountIntegration {
     }
     try{return await verify(reply);}catch{throw new Error('Friendship may have changed, but authoritative verification failed. Refresh friends and requests before trying again.');}
   }
-  async socialSend(input:string):Promise<{sent:true;username:string;id:string}> {return this.exclusive(async()=>{
+  async socialSend(input:string):Promise<{sent:true;username:string;id:string}|{added:true;username:string}> {return this.exclusive(async()=>{
     const username=accountUsername(input);
     return this.socialMutation('friend-send',{username},async reply=>{
+      // They had already asked: the directory treats sending back as acceptance and answers with the friendship.
+      if(reply&&typeof reply==='object'&&reply.added===true){
+        this.socialObject(reply,'added,username');if(reply.username!==username)throw new Error('Invalid friendship reply');
+        if(!(await this.socialFriends()).some(r=>r.username===username)||(await this.socialRequests()).some(r=>r.from===username))throw new Error('Friend acceptance could not be verified');
+        return {added:true as const,username};
+      }
       this.socialObject(reply,'id,sent,username');this.socialId(reply.id);
       if(reply.sent!==true||reply.username!==username)throw new Error('Invalid friendship reply');
       if(!(await this.socialInbox()).sent.some(r=>r.id===reply.id&&r.username===username))throw new Error('Friend request delivery could not be verified');
-      return {sent:true,username,id:reply.id};
+      return {sent:true as const,username,id:reply.id};
     });
   });}
   async socialAccept(input:string):Promise<{added:true;username:string}> {return this.exclusive(async()=>{
@@ -141,7 +150,21 @@ export class AccountIntegration {
       return {removed:true,username};
     });
   });}
-  async logout(){return this.exclusive(async()=>{await this.call('logout');await rm(this.file,{force:true});return this.status();});}
+  async logout(){return this.exclusive(async()=>{
+    // Signing out must never be impossible: when the directory is unreachable (offline, tailnet down, service
+    // moved) the saved credential is still removed from THIS PC. Only a complete, authenticated refusal other than
+    // "already signed out" (for example a rate limit) stops it, so the user can simply retry.
+    let unreachable=false;
+    try{await this.call('logout');}
+    catch(e){
+      if(e instanceof AccountOperationError){if(e.message!=='Sign in again')throw e;}
+      else if(/^Sign in first$/.test((e as Error)?.message))throw e;
+      else unreachable=true;
+    }
+    await rm(this.file,{force:true});
+    const status=await this.status();
+    return unreachable?{...status,detail:'Signed out on this PC. The account service could not be reached, so this PC’s old session stays valid there until it expires.'}:status;
+  });}
   async send(username:string,group:{fingerprint:string;serverId:string|null}){return this.exclusive(async()=>{
     if(!group||typeof group!=='object'||!fingerprintOK(group.fingerprint)||!(group.serverId===null||typeof group.serverId==='string'))throw new Error('Invalid hosting group');
     const found=await this.call('lookup',{username:accountUsername(username)});
@@ -160,7 +183,7 @@ export class AccountIntegration {
     if(!r||typeof r.id!=='string'||!/^[a-f0-9-]{36}$/.test(r.id)||accountUsername(r.from)!==r.from||typeof r.code!=='string'||r.code.length>1500||!Number.isSafeInteger(r.expiresAt))throw new Error('Invalid friend request reply');
     const invite=decodeInvite(r.code);if(invite.expiresAt*1000!==r.expiresAt)throw new Error('Invalid friend request expiry');
     return {id:r.id,from:r.from,group:invite.relayName,expiresAt:r.expiresAt,
-      controlEndpoint:{host:invite.host,port:invite.port,privateRoute:isPrivateEndpointHost(invite.host),reachability:'unverified' as const}};
+      controlEndpoint:{host:invite.host,port:invite.port,privateRoute:inviteRoutes(invite).every(h=>isPrivateEndpointHost(h)),reachability:'unverified' as const,...(invite.alternateHost?{alternateHost:invite.alternateHost}:{})}};
   }
   async requests(){const reply=await this.call('inbox');if(!Array.isArray(reply.requests)||reply.requests.length>100)throw new Error('Invalid invitation inbox');return reply.requests.map((r:any)=>this.validateRequest(r));}
   async accept(id:string){return this.exclusive(async()=>{
@@ -182,7 +205,7 @@ export class AccountIntegration {
     if(!recorded)throw new Error('Group membership could not be verified');
     // …and the relay itself must independently confirm this device's membership before the invitation is dismissed.
     const relayPeer=state.peers.find((peer:any)=>peer.fingerprint===joined.fingerprint);
-    if(!relayPeer||relayPeer.host!==invitation.host||relayPeer.port!==invitation.port||!(await relayFriends(this.identity,relayPeer)).members.some((m)=>m.you&&m.fingerprint===this.identity.fingerprint))throw new Error('Group membership could not be verified. Any durably saved membership was retained; refresh Friends before retrying.');
+    if(!relayPeer||!inviteRoutes(invitation).includes(relayPeer.host)||relayPeer.port!==invitation.port||!(await relayFriends(this.identity,relayPeer)).members.some((m)=>m.you&&m.fingerprint===this.identity.fingerprint))throw new Error('Group membership could not be verified. Any durably saved membership was retained; refresh Friends before retrying.');
     await this.dismissRequest(id);return {joined:true,group:joined.relayName,fingerprint:joined.fingerprint,serverId:joined.serverId,requestId:id};
   });}
   private async dismissRequest(id:string){

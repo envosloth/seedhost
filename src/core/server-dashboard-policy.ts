@@ -3,6 +3,7 @@ import { validateRelativePath } from './paths.js';
 import { validateServerText } from './server-files.js';
 import { validateServerProperties } from './server-properties.js';
 import { validateScheduleInput } from './server-scheduler.js';
+import { isMinecraftPlayerName, isRoutinePlayerAction, requiresPlayerName } from './player-admin.js';
 
 export const DASHBOARD_METHODS = new Set(['getServerDashboard', 'listServerFiles', 'readServerFile', 'writeServerFile', 'saveServerSettings', 'saveServerSchedule', 'deleteServerSchedule', 'runServerSchedule', 'managePlayer']);
 function keys(input: Record<string, unknown>, expected: string) {
@@ -26,7 +27,12 @@ export function validateDashboardCall(method: string, input: Record<string, unkn
   }
   if (method === 'managePlayer') {
     keys(input, 'action,id,name');
-    if (!['kick', 'whitelist-add', 'whitelist-remove'].includes(String(input.action)) || typeof input.name !== 'string' || !/^[A-Za-z0-9_]{1,16}$/.test(input.name)) throw new Error('Invalid player action or Minecraft name');
+    if (!isRoutinePlayerAction(input.action)) throw new Error('Invalid player action or Minecraft name');
+    if (requiresPlayerName(input.action)) {
+      if (!isMinecraftPlayerName(input.name)) throw new Error('Invalid player action or Minecraft name');
+    } else if (typeof input.name !== 'string' || input.name !== '') {
+      throw new Error('Invalid player action or Minecraft name');
+    }
     return { id, action: input.action, name: input.name };
   }
   throw new Error('Unknown dashboard method');

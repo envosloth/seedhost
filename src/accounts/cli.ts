@@ -5,12 +5,14 @@ import path from 'node:path';
 import { AccountService, accountEndpoint } from '../core/accounts.js';
 import { loadOrCreateRelayIdentity } from '../core/relay.js';
 import { durableJSON } from '../core/relay-friends-store.js';
-const { values }=parseArgs({ options:{ root:{type:'string'},host:{type:'string'},port:{type:'string'},advertise:{type:'string'},'advertise-port':{type:'string'},'client-config':{type:'string'} } });
-if(!values.root)throw new Error('Usage: node dist/src/accounts/cli.js --root <private directory> [--host 127.0.0.1] [--port 47640] [--advertise <reachable host>] [--advertise-port <public proxy port>] [--client-config <json file>]');
+const { values }=parseArgs({ options:{ root:{type:'string'},host:{type:'string'},port:{type:'string'},advertise:{type:'string'},'advertise-port':{type:'string'},'client-config':{type:'string'},'proxy-protocol-from':{type:'string'} } });
+if(!values.root)throw new Error('Usage: node dist/src/accounts/cli.js --root <private directory> [--host 127.0.0.1] [--port 47640] [--advertise <reachable host>] [--advertise-port <public proxy port>] [--client-config <json file>] [--proxy-protocol-from <forwarder IPs, comma separated>]');
 const port=Number(values.port ?? 47640);if(!Number.isInteger(port)||port<0||port>65535)throw new Error('Invalid port');
 const identity=await loadOrCreateRelayIdentity(values.root);
 const service=new AccountService(values.root,identity);
-await service.listen({host:values.host ?? '127.0.0.1',port});
+// Only a local Tailscale Funnel/serve forwarder may report the real client address (PROXY v1), for per-IP limits.
+const proxyProtocolFrom=values['proxy-protocol-from']?.split(',').map(v=>v.trim()).filter(Boolean);
+await service.listen({host:values.host ?? '127.0.0.1',port,...(proxyProtocolFrom?.length?{proxyProtocolFrom}:{})});
 try {
  const host=values.advertise ?? service.endpoint!.host;
  const config=accountEndpoint({host,port:values['advertise-port']===undefined?service.endpoint!.port:Number(values['advertise-port']),fingerprint:identity.fingerprint});

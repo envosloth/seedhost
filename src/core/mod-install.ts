@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { ModrinthClient, assertModTarget, isProjectKey, versionCompatible, type ModProject, type ModSide, type ModVersion } from './modrinth.js';
+import { ModrinthClient, assertModTarget, isPluginLoader, isProjectKey, versionCompatible, type ModProject, type ModSide, type ModVersion } from './modrinth.js';
 import { addModBatch, isModKind, modsDirectory, ordinaryDirectory } from './mods.js';
 import { modTarget, readModIndex, sourceMatches, writeModIndex, type IndexedMod, type ModSource } from './mod-index.js';
 import { assertModInstallComplete } from './mod-transaction.js';
@@ -21,10 +21,11 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
   const projectCache = new Map<string, ModProject>();
   const versionCache = new Map<string, ModVersion>();
   let visits = 0;
+  const expectedProjectType = isPluginLoader(target.loader) ? 'plugin' : 'mod';
   const getProject = async (key: string) => {
     const cached = projectCache.get(key);
     if (cached) return cached;
-    const project = await client.project(key);
+    const project = await client.project(key, expectedProjectType);
     if (project.id !== key && project.slug !== key) throw new Error('Modrinth project identity mismatch');
     projectCache.set(key, project); projectCache.set(project.id, project);
     return project;
@@ -72,7 +73,7 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
 
   const existing = new Map<ModSide, Set<string>>();
   for (const side of ['server', 'client'] as const) {
-    const directory = modsDirectory(serverDir, side);
+    const directory = modsDirectory(serverDir, side, target.loader);
     existing.set(side, new Set(await ordinaryDirectory(directory, false) ? (await readdir(directory)).map((name) => name.toLowerCase()) : []));
   }
   const pending: Array<{ project: ModProject; version: ModVersion; targets: ModSide[] }> = [];
@@ -110,7 +111,7 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
       }
     }
     const replaced = new Set(records.map((record) => `${record.kind}:${record.name.toLowerCase()}`));
-    await addModBatch(serverDir, items, () => writeModIndex(serverDir, { ...index, mods: [...index.mods.filter((record) => !replaced.has(`${record.kind}:${record.name.toLowerCase()}`)), ...records] }));
+    await addModBatch(serverDir, items, () => writeModIndex(serverDir, { ...index, mods: [...index.mods.filter((record) => !replaced.has(`${record.kind}:${record.name.toLowerCase()}`)), ...records] }), target.loader);
     return { installed: pending.map((mod) => ({ projectId: mod.project.id, title: mod.project.title, versionId: mod.version.id, versionNumber: mod.version.versionNumber, filename: mod.version.file.filename, targets: mod.targets })) };
   } finally { await rm(stage, { recursive: true, force: true }); }
 }

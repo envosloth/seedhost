@@ -15,6 +15,8 @@ async function fixture(t){
  const alice=new AccountClient(ai,ep),bob=new AccountClient(bi,ep);
  const a=await alice.call('register',{username:'alice',password:randomBytes(16).toString('hex')});
  const b=await bob.call('register',{username:'bob',password:randomBytes(16).toString('hex')});
+ // Hosting invitations are friends-only: the directory refuses strangers.
+ await alice.call('friend-send',{token:a.token,username:'bob'}).then(({id})=>bob.call('friend-accept',{token:b.token,id}));
  // Synthetic invitation envelopes: these tests verify real directory delivery, not relay redemption.
  const code=(pin,host='127.0.0.1')=>encodeInvite({relayFingerprint:pin,relayName:'Fixture group',host,port:8443,token:randomBytes(16),expiresAt:Math.floor(Date.now()/1000)+3600});
  return {service,alice,bob,a,b,bi,code,send:code=>alice.call('send',{token:a.token,username:'bob',fingerprint:bi.fingerprint,code}),inbox:()=>bob.call('inbox',{token:b.token})};

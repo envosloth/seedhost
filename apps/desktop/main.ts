@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { loadAccountServiceConfig } from '../../src/core/account-service-config.js';
 import { AccountIntegration } from '../../src/core/account-integration.js';
@@ -11,29 +12,90 @@ import { loadIdentity } from '../../src/core/identity-store.js';
 import { validateCall } from '../../src/core/ipc-policy.js';
 import { decodeInvite, previewInvite } from '../../src/core/invites.js';
 import { applicationMenuTemplate } from './menu.js';
-import { ServerSetupClient, discoverJava, probeJava, type CreateServerInput } from '../../src/core/server-setup.js';
+import { ServerSetupClient, discoverJava, probeJava, type CreateServerInput, type ServerLoader } from '../../src/core/server-setup.js';
 import type { SimpleProfileInput } from '../../src/core/java-arguments.js';
-import type { ModSort } from '../../src/core/modrinth.js';
+import type { ModLoader, ModSort } from '../../src/core/modrinth.js';
 import { onboardingChecks } from '../../src/core/onboarding.js';
 import { AlwaysOnHost } from '../../src/core/always-on.js';
 import { Updater } from '../../src/core/updater.js';
 import { GroupHelpers } from './group-helpers.js';
 import { InlineHandoffConsent } from './inline-consent.js';
 import { PerServerPublicAddresses, playitClaim } from '../../src/core/public-address.js';
+import { closeWindowsProbe } from '../../src/core/windows-probe.js';
+import { inspectMrpack } from '../../src/core/mrpack.js';
+import type { ServerHostingPrefsPatch } from '../../src/core/hosting-prefs.js';
 const setupLinks: Record<string,string> = Object.freeze({
   eula:'https://www.minecraft.net/en-us/eula',
   java:'https://adoptium.net/temurin/releases/',
   fabric:'https://fabricmc.net/use/server/',
+  paper:'https://papermc.io/software/paper',
+  purpur:'https://purpurmc.org/',
+  neoforge:'https://neoforged.net/',
+  forge:'https://files.minecraftforge.net/',
+  modrinth:'https://modrinth.com/',
   relay:'https://github.com/envosloth/seedhost/blob/main/docs/relay.md',
 });
+const pickedMrpacks = new Map<string, string>();
 let window:BrowserWindow;let tray:Tray;let backend:SeedHostApplication;let helpers:GroupHelpers;let publicAddress:PerServerPublicAddresses;let quitAllowed=false;let quitting=false;
 let appNotice:string|null=null;const incomingHandoff=new InlineHandoffConsent();
+// playit.gg's one-time approval opens inside Seed Hosting: a sandboxed window with its own cookie jar, no preload and
+// no Node, that closes itself once playit hands over the agent key. Only playit's exact claim URL is ever loaded first.
+const PLAYIT_CLAIM=/^https:\/\/playit\.gg\/claim\/[a-f0-9]{10}$/;
+let playitWindow:BrowserWindow|null=null;let playitWatch:NodeJS.Timeout|null=null;
+function showPlayitApproval(url:string):void{
+  if(!PLAYIT_CLAIM.test(url))return;
+  if(playitWindow&&!playitWindow.isDestroyed()){
+    if(playitWindow.webContents.getURL()!==url&&!playitWindow.webContents.getURL().startsWith('https://playit.gg/'))void playitWindow.loadURL(url);
+    if(playitWindow.isMinimized())playitWindow.restore();playitWindow.focus();return;
+  }
+  const win=new BrowserWindow({width:520,height:760,minWidth:420,minHeight:560,parent:window,title:'Sign in to playit.gg · Seed Hosting',autoHideMenuBar:true,backgroundColor:'#0d1117',show:false,
+    webPreferences:{partition:'persist:playit-approval',sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:false,spellcheck:false}});
+  playitWindow=win;
+  const ses=win.webContents.session;
+  ses.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
+  ses.setPermissionCheckHandler(()=>false);
+  // Sign-in may hop through playit's login providers; anything that isn't https stays out, popups load in place.
+  win.webContents.on('will-navigate',(event,target)=>{if(!/^https:\/\//.test(target))event.preventDefault();});
+  win.webContents.setWindowOpenHandler(({url:target})=>{if(/^https:\/\//.test(target))void win.loadURL(target);return {action:'deny'};});
+  win.webContents.on('will-attach-webview',event=>event.preventDefault());
+  win.once('ready-to-show',()=>win.show());
+  win.on('closed',()=>{if(playitWindow===win)playitWindow=null;if(playitWatch){clearInterval(playitWatch);playitWatch=null;}});
+  void win.loadURL(url);
+  // Close as soon as playit has approved (or the flow ended); the main window shows the result.
+  if(playitWatch)clearInterval(playitWatch);
+  playitWatch=setInterval(()=>{
+    if(!publicAddress||win.isDestroyed())return;
+    if(publicAddress.agentStatus().state!=='approve'){if(!win.isDestroyed())win.close();window?.focus();}
+  },1000);
+}
+async function openPlayitApprovalWhenReady(read:()=>{state:string;approveUrl:string|null},attempts=12):Promise<void>{
+  for(let attempt=0;attempt<attempts;attempt++){
+    const status=read();
+    if(status.state==='approve'&&status.approveUrl){showPlayitApproval(status.approveUrl);return;}
+    if(!['starting','downloading','off'].includes(status.state))return;
+    await new Promise(resolve=>setTimeout(resolve,250));
+  }
+}
 let holderEndpointPublished:{serverId:string;address:string;verifiedAt:number}|null=null;
 // Display name; the profile folder below is SeedHost (or --profile-root).
 app.setName('Seed Hosting');
 const profileArgument=process.argv.find(a=>a.startsWith('--profile-root='));
+const startMinimized=process.argv.includes('--minimized');
 const root=profileArgument?path.resolve(profileArgument.slice('--profile-root='.length)):path.join(app.getPath('appData'),'SeedHost');
 app.setPath('userData',root);
+function syncLoginItem(startAtLogin:boolean,startMinimizedToTray:boolean):void{
+  // Never mutate real OS login items when running an isolated test/preview profile or unpacked dev build.
+  if(profileArgument||!app.isPackaged)return;
+  if(process.platform!=='win32'&&process.platform!=='darwin')return;
+  try{
+    app.setLoginItemSettings({
+      openAtLogin:startAtLogin,
+      ...(process.platform==='win32'?{args:startMinimizedToTray?['--minimized']:[]}:{openAsHidden:startMinimizedToTray}),
+    });
+  }catch(error){
+    console.log('Login item sync skipped: '+String((error as Error)?.message??error).slice(0,200));
+  }
+}
 const html=fileURLToPath(new URL('../../../apps/desktop/index.html',import.meta.url));
 const rendererUrl=pathToFileURL(html).href;
 function show(){if(window&&!window.isDestroyed()){if(window.isMinimized())window.restore();window.show();window.focus();}}
@@ -50,6 +112,7 @@ async function confirmForceStop(serverId:string,attemptId:string):Promise<boolea
 async function quit(){
   if(quitting)return;quitting=true;
   try{
+    if(!backend){incomingHandoff.close();quitAllowed=true;app.quit();return;}
     const state=await backend.getState();
     if(state.busy){show();appNotice='An operation is still in progress. Wait until it completes before quitting.';return;}
     if(state.server?.processAlive)show();
@@ -61,55 +124,32 @@ async function quit(){
 if(!app.requestSingleInstanceLock()){app.quit();}else{
   app.on('second-instance',show);
   app.on('before-quit',event=>{if(!quitAllowed){event.preventDefault();void quit();}});
+  app.on('will-quit',()=>{closeWindowsProbe();});
   app.whenReady().then(async()=>{
     if(!safeStorage.isEncryptionAvailable())throw new Error('OS protected key storage (Windows DPAPI, macOS Keychain, or a Linux Secret Service) is unavailable. Refusing to store an unencrypted identity.');
-    const identity=await loadIdentity(root,{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)});
-    backend=new SeedHostApplication(root,identity,{resolveGroupLaunchProfile:async(serverDir,local)=>{
-      // Discover LOCAL Java only. Shared files choose a bounded relative JAR plan, never an OS executable.
-      const args=await groupJavaLaunchArgs(serverDir,local.args);
-      const runtimes=local.executable?[await probeJava(local.executable)]:await discoverJava(path.join(root,'runtimes'));
-      if(runtimes.length!==1)throw new Error('Choose an approved local Java runtime in this server’s settings, then retry Start. Missing or ambiguous local runtime setup cannot be guessed.');
-      const hasHeap=args.some(arg=>/^-Xm[sx]\d+[MG]$/i.test(arg));
-      return {...local,executable:runtimes[0]!.executable,args:hasHeap?args:['-Xms512M','-Xmx2048M',...args]};
-    },beforeServerStart:async server=>{
-      if(!publicAddress)throw new Error('Public route ownership guard is not ready; server launch refused');
-      await publicAddress.assertCanStart(server);
-    },chooseServerPort:async(id,occupied)=>{
-      if(!publicAddress)throw new Error('Public route ownership guard is not ready; server creation refused');
-      return publicAddress.newServerPort(id,occupied);
-    },confirmIncomingHandoff:async(source,snapshot)=>{
-      show();return incomingHandoff.request(source,snapshot.id);
-    }});await backend.open();
-    const accountConfig=await loadAccountServiceConfig({profileRoot:root,
-      bundledDirectory:fileURLToPath(new URL('../../../apps/desktop/',import.meta.url)),
-      isolated:!!profileArgument,override:process.env.SEEDHOST_ACCOUNT_SERVICE});
-    const accounts=new AccountIntegration(root,identity,{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},backend,accountConfig);
-    // The always-on PC role runs inside this app: no Node.js install, terminal or commands. Each hosting group
-    // gets its own helper (relay store + OS-encrypted identity) under the profile, so two worlds never alias
-    // onto one group identity; the primary helper keeps the historic app-wide role and pairing codes.
-    const vault={encrypt:(v:string)=>safeStorage.encryptString(v),decrypt:(v:Buffer)=>safeStorage.decryptString(v)};
-    helpers=new GroupHelpers(path.join(root,'always-on'),{
-      loadIdentity:helperRoot=>loadIdentity(helperRoot,vault),
-      publishStoppedInitial:(pin,owner)=>backend.publishStoppedInitialGroup(pin,owner),
-      role:async extra=>{
-        const reservedGamePorts=(await backend.getState()).servers.map(server=>server.playerPort);
-        if(profileArgument&&process.env.SEEDHOST_TEST_LOOPBACK==='1')return {host:'127.0.0.1',port:0,gamePorts:[0],discoveryPort:0,reservedGamePorts};
-        return {reservedGamePorts,...(extra?{discoveryPort:0}:{})};
-      }});
-    { const state=await backend.getState();
-      await helpers.restoreAll(fingerprint=>state.servers.some(entry=>entry.group?.fingerprint===fingerprint)||state.pendingGroups.some(entry=>entry.fingerprint===fingerprint)); }
+    let publicSelectionEpoch=0;
+    const selectionEpochNow=()=>publicSelectionEpoch;
+    const image=nativeImage.createFromPath(fileURLToPath(new URL('../../../apps/desktop/icon.png',import.meta.url)));
+    if(image.isEmpty())throw new Error('App icon could not be loaded');
+    // Open the window immediately so the UI paints on frame 1 while backend/relay restore runs in parallel.
+    window=new BrowserWindow({width:1280,height:820,minWidth:960,minHeight:660,title:'Seed Hosting',icon:image,frame:false,fullscreen:false,resizable:true,fullscreenable:true,backgroundColor:'#0c0e12',show:!startMinimized,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+    window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+    window.webContents.on('will-navigate',event=>event.preventDefault());
+    window.on('close',event=>{if(!quitAllowed){event.preventDefault();window.hide();}});
+    if(app.isPackaged)window.webContents.on('devtools-opened',()=>window.webContents.closeDevTools());
+    const pushToRenderer=(payload:unknown)=>{if(window&&!window.isDestroyed()&&!window.webContents.isDestroyed())window.webContents.send('seedhost:event',payload);};
+    const pushWindowState=()=>pushToRenderer({type:'window',state:windowState()});
+    window.on('maximize',pushWindowState);
+    window.on('unmaximize',pushWindowState);
+    window.on('enter-full-screen',pushWindowState);
+    window.on('leave-full-screen',pushWindowState);
+    let accounts!:AccountIntegration;let playit!:PlayitIntegration;let updater!:Updater;let identity!:Awaited<ReturnType<typeof loadIdentity>>;
     async function helperForSelected():Promise<AlwaysOnHost>{
       const state=await backend.getState();
       const entry=helpers.forFingerprint(state.server?.group?.fingerprint??null)??helpers.primary();
       if(!entry)throw new Error('The always-on helper is not ready yet; reopen the app and try again');
       return entry.host;
     }
-    // Independent local-server addresses use one approved agent, not the shared-hosting helper gateway.
-    publicAddress=new PerServerPublicAddresses(root,{vault,
-      api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,openBrowser:url=>shell.openExternal(url),
-      servers:async()=>(await backend.getState()).servers,
-      reservedPorts:async()=>helpers.runningGamePorts()});
-    await publicAddress.restore((await backend.getState()).servers);
     // Join-address telemetry: mirror the ACTIVE running hosted world's verified public address to this group's
     // relay, best-effort, at the same world-captured polling boundary that computes the UI projection. A failed
     // publish is logged quietly: it never pops up, never retries a launch and never undoes a start.
@@ -138,24 +178,99 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
       const state=await backend.getState();const helperPorts=await helpers.runningGamePorts();
       publishHolderEndpoint(activeHostedJoin(state,helperPorts));
     }
-    // In-app updates: checks the official GitHub releases, downloads and verifies the Windows package,
-    // and stages the swap that runs after this app exits. SEEDHOST_UPDATE_ORIGIN redirects it for tests.
-    const updater=new Updater({root:path.join(root,'updates'),currentVersion:app.getVersion(),packaged:app.isPackaged,platform:process.platform,arch:process.arch,apiOrigin:process.env.SEEDHOST_UPDATE_ORIGIN||undefined});
-    let publicSelectionEpoch=0;
-    const selectionEpochNow=()=>publicSelectionEpoch;
-    const image=nativeImage.createFromPath(fileURLToPath(new URL('../../../apps/desktop/icon.png',import.meta.url)));
-    if(image.isEmpty())throw new Error('App icon could not be loaded');
-    window=new BrowserWindow({width:1240,height:860,minWidth:1000,minHeight:700,title:'Seed Hosting',icon:image,frame:false,fullscreen:true,fullscreenable:true,backgroundColor:'#0f1116',show:true,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
-    window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
-    window.webContents.on('will-navigate',event=>event.preventDefault());
-    window.on('close',event=>{if(!quitAllowed){event.preventDefault();window.hide();}});
-    const playit = new PlayitIntegration(root, {vault:{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},api:playitApi,probe:probeMinecraft,gateway:async()=>{
-      const state=await backend.getState();const relay=state.peers.find(p=>p.fingerprint===state.relay?.fingerprint);
-      return {...await backend.checkGameGateway(),fingerprint:relay?.fingerprint??'',controlPort:relay?.port??0};
-    }});
+    const bootReady=(async()=>{
+      identity=await loadIdentity(root,{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)});
+      backend=new SeedHostApplication(root,identity,{resolveGroupLaunchProfile:async(serverDir,local)=>{
+        // Discover LOCAL Java only. Shared files choose a bounded relative JAR plan, never an OS executable.
+        const args=await groupJavaLaunchArgs(serverDir,local.args);
+        const runtimes=local.executable?[await probeJava(local.executable)]:await discoverJava(path.join(root,'runtimes'));
+        if(runtimes.length!==1)throw new Error('Choose an approved local Java runtime in this server’s settings, then retry Start. Missing or ambiguous local runtime setup cannot be guessed.');
+        const hasHeap=args.some(arg=>/^-Xm[sx]\d+[MG]$/i.test(arg));
+        return {...local,executable:runtimes[0]!.executable,args:hasHeap?args:['-Xms512M','-Xmx2048M',...args]};
+      },beforeServerStart:async server=>{
+        if(!publicAddress)throw new Error('Public route ownership guard is not ready; server launch refused');
+        await publicAddress.assertCanStart(server);
+      },chooseServerPort:async(id,occupied)=>{
+        if(!publicAddress)throw new Error('Public route ownership guard is not ready; server creation refused');
+        return publicAddress.newServerPort(id,occupied);
+      },confirmIncomingHandoff:async(source,snapshot)=>{
+        show();return incomingHandoff.request(source,snapshot.id);
+      }});
+      await backend.open();
+      // Micro-batch high-rate console/state push events (~32ms) so the UI renders live without IPC flooding.
+      let pendingEvents:unknown[]=[];let flushTimer:ReturnType<typeof setTimeout>|undefined;
+      backend.onEvent(ev=>{
+        pendingEvents.push(ev);
+        if(!flushTimer){
+          flushTimer=setTimeout(()=>{
+            flushTimer=undefined;const batch=pendingEvents;pendingEvents=[];
+            pushToRenderer({type:'batch',events:batch});
+          },32);
+          flushTimer.unref();
+        }
+      });
+      const accountConfig=await loadAccountServiceConfig({profileRoot:root,
+        bundledDirectory:fileURLToPath(new URL('../../../apps/desktop/',import.meta.url)),
+        isolated:!!profileArgument,override:process.env.SEEDHOST_ACCOUNT_SERVICE});
+      accounts=new AccountIntegration(root,identity,{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},backend,accountConfig);
+      const vault={encrypt:(v:string)=>safeStorage.encryptString(v),decrypt:(v:Buffer)=>safeStorage.decryptString(v)};
+      helpers=new GroupHelpers(path.join(root,'always-on'),{
+        loadIdentity:helperRoot=>loadIdentity(helperRoot,vault),
+        publishStoppedInitial:(pin,owner)=>backend.publishStoppedInitialGroup(pin,owner),
+        role:async extra=>{
+          const reservedGamePorts=(await backend.getState()).servers.map(server=>server.playerPort);
+          if(profileArgument&&process.env.SEEDHOST_TEST_LOOPBACK==='1')return {host:'127.0.0.1',port:0,gamePorts:[0],discoveryPort:0,reservedGamePorts};
+          return {reservedGamePorts,...(extra?{discoveryPort:0}:{})};
+        }});
+      publicAddress=new PerServerPublicAddresses(root,{vault,
+        api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,openBrowser:async url=>showPlayitApproval(url),
+        servers:async()=>(await backend.getState()).servers,
+        reservedPorts:async()=>helpers.runningGamePorts()});
+      const initialState=await backend.getState();
+      await Promise.all([
+        helpers.restoreAll(fingerprint=>initialState.servers.some(entry=>entry.group?.fingerprint===fingerprint)||initialState.pendingGroups.some(entry=>entry.fingerprint===fingerprint)),
+        publicAddress.restore(initialState.servers),
+      ]);
+      // In-app updates: checks the official GitHub releases, downloads and verifies the Windows package,
+      // and stages the swap that runs after this app exits. SEEDHOST_UPDATE_ORIGIN redirects it for tests.
+      updater=new Updater({root:path.join(root,'updates'),currentVersion:app.getVersion(),packaged:app.isPackaged,platform:process.platform,arch:process.arch,apiOrigin:process.env.SEEDHOST_UPDATE_ORIGIN||undefined});
+      playit=new PlayitIntegration(root, {vault:{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},api:playitApi,probe:probeMinecraft,gateway:async()=>{
+        const state=await backend.getState();const relay=state.peers.find(p=>p.fingerprint===state.relay?.fingerprint);
+        return {...await backend.checkGameGateway(),fingerprint:relay?.fingerprint??'',controlPort:relay?.port??0};
+      }});
+      // Quietly check for updates shortly after launch; the Settings card shows the result.
+      setTimeout(()=>{void updater.check().catch(()=>undefined);},4000);
+      syncLoginItem(initialState.settings.startAtLogin,initialState.appPrefs.startMinimizedToTray);
+      // Optional per-server auto-start on app launch (local solo worlds only; never overrides group custody).
+      const autoTarget=initialState.servers.find(entry=>entry.autoStart&&entry.configured&&!entry.group);
+      if(autoTarget&&!initialState.busy){
+        void (async()=>{
+          try{
+            if(initialState.server?.id!==autoTarget.id)await backend.selectServer(autoTarget.id);
+            const helperPorts=await helpers.runningGamePorts();
+            await backend.startServerWithApproval(async approval=>{
+              const minecraftPort=await readServerPort(approval.serverDir);
+              if(helperPorts.includes(minecraftPort))throw new Error('Minecraft port '+minecraftPort+' is used by Seed Hosting’s player gateway.');
+              publicAddress.invalidateVerification(autoTarget.id);
+              return true;
+            });
+            if(process.env.SEEDHOST_TEST_LOOPBACK!=='1'&&await publicAddress.agentApproved()){
+              const latest=await backend.getState();
+              const entry=latest.servers.find(server=>server.id===autoTarget.id);
+              if(entry)await publicAddress.enable(entry,latest.servers).catch(()=>undefined);
+            }
+            void publishHolderEndpointNow();
+          }catch(error){
+            appNotice='Auto-start for “'+autoTarget.name+'” did not complete: '+String((error as Error)?.message??error).slice(0,260);
+            pushToRenderer({type:'state',state:null});
+          }
+        })();
+      }
+    })();
     ipcMain.handle('seedhost:call',async(event,method,payload)=>{
       const sender=new URL(event.senderFrame?.url??'about:blank');sender.hash='';
       const p=validateCall(method,payload,sender.href,rendererUrl,{senderId:event.sender.id,expectedSenderId:window.webContents.id,isMainFrame:event.senderFrame===window.webContents.mainFrame});
+      if(typeof bootReady!=='undefined'&&!['getWindowState','windowMinimize','windowToggleMaximize','windowToggleFullscreen','windowClose','quitApp'].includes(method))await bootReady;
       switch(method){
         case 'accountStartGroup':{
           const a=await accounts.status();if(!a.signedIn||!a.online||!a.username)throw new Error('Sign in first');
@@ -169,10 +284,11 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
           await backend.joinHostingGroup({code:invite.code,name:a.username,serverId:state.server?.id??null,parkOnStop:role.enabled,adoptable:true});
           return {created:true};
         }
-        case 'getHostingControlRoute':case 'setHostingControlRoute':{
+        case 'getHostingControlRoute':case 'setHostingControlRoute':case 'setGroupMemberInvites':{
           const host=helpers.list().map(entry=>entry.host.forGroupFingerprint(p.fingerprint)).find(Boolean);
           if(!host)throw new Error('This group authority is not hosted on this PC. Ask the group owner to configure its control route.');
           if(method==='getHostingControlRoute')return host.controlRoute();
+          if(method==='setGroupMemberInvites')return host.setMemberInvites(p.enabled as boolean);
 
           return host.setControlRoute({host:p.host,port:p.port});
         }
@@ -193,7 +309,8 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
               const entry=latest.servers.find(server=>server.id===world.id)??(latest.server?.id===world.id?latest.server:null);
               if(!entry)throw new Error('The started world is no longer in the library; its public address was not changed.');
               if(latest.server?.id===world.id&&latest.server.serverDir!==world.dir)throw new Error('The selected server changed while starting; its public address was not changed.');
-              await publicAddress.enable(entry,latest.servers);
+              // Never pops playit's sign-in on start; until this PC is approved the world stays LAN/relay-only.
+              if(await publicAddress.agentApproved())await publicAddress.enable(entry,latest.servers);
             }catch(error){
               appNotice='The group start succeeded, but its public address could not be set up: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300);
             }
@@ -279,7 +396,8 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
           const alwaysStatus=await (await helperForSelected()).status();
           const helperPorts=await helpers.runningGamePorts();
           syncHolderEndpoint(state,helperPorts);
-          const checks=onboardingChecks(state.onboarding,{...state,alwaysOn:alwaysStatus});
+          const publicAgent=await publicAddress.agentApproved();
+          const checks=onboardingChecks(state.onboarding,{...state,alwaysOn:alwaysStatus,publicAgent});
           const publicJoin=(entry:typeof state.servers[number])=>{
             const pub=publicAddress.status(entry);
             const collision=state.servers.some(other=>other.id!==entry.id&&other.playerPort===entry.playerPort)||helperPorts.includes(entry.playerPort);
@@ -290,7 +408,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
             const reserved=!verified&&!collision&&typeof pub.reservedAddress==='string'&&pub.reservedAddress?pub.reservedAddress:null;
             return {publicJoinAddress:verified,publicReservedAddress:reserved};
           };
-          return {...state,appNotice,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
+          return {...state,appNotice,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
             onboarding:{...state.onboarding,checks,completed:checks.ready==='complete'}};
         }
         case 'alwaysOnStatus':return (await helperForSelected()).status();
@@ -303,6 +421,22 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
 
           return (await helperForSelected()).disable();
         case 'alwaysOnNewCode':return (await helperForSelected()).newCode();
+        case 'playitAgentStatus':{
+          const status=publicAddress.agentStatus();
+          return {approved:await publicAddress.agentApproved(),state:status.state,detail:status.detail,approveUrl:status.approveUrl};
+        }
+        case 'playitAgentConnect':{
+          if(await publicAddress.agentApproved()){const status=publicAddress.agentStatus();return {approved:true,state:status.state,detail:status.detail,approveUrl:null};}
+          await publicAddress.connectAgent();
+          await openPlayitApprovalWhenReady(()=>publicAddress.agentStatus(),40);
+          const status=publicAddress.agentStatus();
+          return {approved:await publicAddress.agentApproved(),state:status.state,detail:status.detail,approveUrl:status.approveUrl};
+        }
+        case 'playitAgentOpenApproval':{
+          const status=publicAddress.agentStatus();
+          if(status.state==='approve'&&status.approveUrl)showPlayitApproval(status.approveUrl);
+          return {approved:await publicAddress.agentApproved(),state:status.state,detail:status.detail,approveUrl:status.approveUrl};
+        }
         case 'publicAddressStatus':case 'publicAddressEnable':case 'publicAddressDisable':case 'publicAddressOpenApproval':{
           const selectionEpoch=publicSelectionEpoch;
           const state=await backend.getState();
@@ -325,20 +459,59 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
               await new Promise(resolve=>setTimeout(resolve,250));
               status=await publicAddress.refresh(selected,false);
             }
-            if(status.state==='approve'&&status.approveUrl&&/^https:\/\/playit\.gg\/claim\/[a-f0-9]{10}$/.test(status.approveUrl))await shell.openExternal(status.approveUrl);
+            if(status.state==='approve'&&status.approveUrl)showPlayitApproval(status.approveUrl);
             return status;
           }
           if(method==='publicAddressDisable')return publicAddress.disable(selected);
           if(method==='publicAddressStatus'){const status=await publicAddress.refresh(selected);syncHolderEndpoint(latest,helperPorts);return status;}
-          const status=publicAddress.status(selected),url=status.approveUrl;
-          if(url&&/^https:\/\/playit\.gg\/claim\/[a-f0-9]{10}$/.test(url))await shell.openExternal(url);
+          const status=publicAddress.status(selected),url=status.approveUrl??publicAddress.agentStatus().approveUrl;
+          if(url)showPlayitApproval(url);
           return status;
         }
         case 'pairAlwaysOn':
 
           return backend.pairAlwaysOn(p as {code:string;name:string});
-        case 'searchSetupMods':return backend.searchSetupMods(p as {query:string;gameVersion:string;offset:number;sort?:ModSort});
+        case 'searchSetupMods':return backend.searchSetupMods(p as {query:string;gameVersion:string;offset:number;loader?:ModLoader;sort?:ModSort});
         case 'setupFabricMods':return backend.setupFabricMods(p as {projectIds:string[]});
+        case 'searchModpacks':return backend.searchModpacks(p as {query:string;offset:number;gameVersion?:string;loader?:ModLoader;sort?:ModSort});
+        case 'pickMrpack':{
+          const picked=await dialog.showOpenDialog(window,{title:'Choose a Modrinth modpack (.mrpack)',buttonLabel:'Inspect modpack',filters:[{name:'Modrinth modpack',extensions:['mrpack']}],properties:['openFile']});
+          if(picked.canceled||!picked.filePaths[0])return null;
+          const filePath=picked.filePaths[0];
+          const inspection=await inspectMrpack(filePath);
+          const token=randomUUID();
+          if(pickedMrpacks.size>=16){const oldest=pickedMrpacks.keys().next().value;if(oldest)pickedMrpacks.delete(oldest);}
+          pickedMrpacks.set(token,filePath);
+          return {token,filename:path.basename(filePath),inspection};
+        }
+        case 'createServerFromMrpack':{
+          if(p.eulaAccepted!==true)throw new Error('Explicit Minecraft EULA acceptance is required before creating a server');
+          let mrpackPath:string|undefined;
+          if(p.source==='local'){
+            mrpackPath=pickedMrpacks.get(p.token as string);
+            if(!mrpackPath)throw new Error('Choose the local .mrpack file again before creating the server');
+          }
+          const created=await backend.createServerFromMrpack({
+            name:p.name as string,javaExecutable:p.javaExecutable as string,memoryMiB:p.memoryMiB as number,eulaAccepted:true,
+            source:p.source as 'modrinth'|'local',
+            ...(p.source==='modrinth'?{projectId:p.projectId as string}:{mrpackPath}),
+          });
+          if(p.source==='local'&&typeof p.token==='string')pickedMrpacks.delete(p.token);
+          try{
+            const state=await backend.getState(),server=state.servers.find(entry=>entry.id===created.serverId);
+            if(server){
+              if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
+              else await publicAddress.markPending(server.id);
+            }
+          }catch{appNotice='Your modpack server was created. Its public address setup needs attention — open Join address controls to retry.';}
+          return created;
+        }
+        case 'previewServerUpgrade':return backend.previewServerUpgrade(p.id,{targetGameVersion:p.targetGameVersion,...(p.targetLoader?{targetLoader:p.targetLoader as ServerLoader}:{})});
+        case 'upgradeServer':{
+          const state=await backend.getState();
+          if(!state.server||state.server.id!==p.id)throw new Error('The selected server changed. Refresh before continuing.');
+          return backend.upgradeServer(p.id,{targetGameVersion:p.targetGameVersion,updateMods:p.updateMods,...(p.targetLoader?{targetLoader:p.targetLoader as ServerLoader}:{})});
+        }
         case 'listServerVersions':return new ServerSetupClient().listVersions();
         case 'discoverJava':return discoverJava(path.join(root,'runtimes'));
         case 'pickJava':{
@@ -356,7 +529,10 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
           try {
             const state=await backend.getState(),server=state.servers.find(entry=>entry.id===created.serverId);
             if(!server)throw new Error("The created server is no longer in the library");
-            await publicAddress.enable(server,state.servers);
+            // Public by default: with an approved playit agent the address is reserved right away; otherwise the
+            // world waits for the one-time approval (setup guide or its Join address card) and is published then.
+            if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
+            else await publicAddress.markPending(server.id);
           }
           catch { appNotice='Your server was created. Its public address setup needs attention — open the server’s Join address controls to retry or review provider approval/limits.'; }
           return created;
@@ -408,7 +584,8 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
               const entry=latest.servers.find(server=>server.id===world.id)??(latest.server?.id===world.id?latest.server:null);
               if(!entry)throw new Error('The started world is no longer in the library; its public address was not changed.');
               if(latest.server?.id===world.id&&latest.server.serverDir!==world.dir)throw new Error('The selected server changed while starting; its public address was not changed.');
-              await publicAddress.enable(entry,latest.servers);
+              // Never pops playit's sign-in on start; until this PC is approved the world stays LAN/relay-only.
+              if(await publicAddress.agentApproved())await publicAddress.enable(entry,latest.servers);
             }catch(error){
               appNotice='Server started, but its public address could not be set up: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300);
             }
@@ -428,7 +605,39 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
         case 'forceStopServer':return await confirmForceStop(p.serverId,p.attemptId)?true:null;
         case 'createSnapshot':return backend.createSnapshot();
         case 'sendCommand':return backend.sendCommand(p.command);
-        case 'saveSettings':return backend.saveSettings(p as any);
+        case 'saveSettings':{
+          await backend.saveSettings(p as any);
+          const current=await backend.getState();
+          syncLoginItem(current.settings.startAtLogin,current.appPrefs.startMinimizedToTray);
+          return;
+        }
+        case 'saveAppHostingPrefs':{
+          const saved=await backend.saveAppHostingPrefs(p as {startMinimizedToTray:boolean});
+          const current=await backend.getState();
+          syncLoginItem(current.settings.startAtLogin,saved.startMinimizedToTray);
+          return saved;
+        }
+        case 'saveServerHostingPrefs':{
+          const {id,...rest}=p;
+          return backend.saveServerHostingPrefs(id,rest as ServerHostingPrefsPatch & {clearBackupMirrorDir?:boolean});
+        }
+        case 'pickBackupMirrorDir':{
+          const picked=await dialog.showOpenDialog(window,{title:'Choose a backup mirror folder (external drive, OneDrive, Google Drive, or NAS)',buttonLabel:'Mirror backups here',properties:['openDirectory','createDirectory']});
+          if(picked.canceled||!picked.filePaths[0])return null;
+          return backend.setBackupMirrorDir(p.id,picked.filePaths[0]);
+        }
+        case 'mirrorLatestBackup':return backend.mirrorLatestBackup(p.id);
+        case 'pinSnapshot':return backend.pinSnapshot(p.id,p.snapshotId,p.pinned);
+        case 'listCrashReports':return backend.listCrashReports(p.id);
+        case 'readCrashReport':return backend.readCrashReport(p.id,p.filename);
+        case 'probeTickHealth':return backend.probeTickHealth(p.id);
+        case 'manageOperator':{
+          // OP is still its own privileged channel (managePlayer can never grant it); the renderer asks for an
+          // explicit in-app confirmation before calling this, so no native popup is shown here.
+          const state=await backend.getState();
+          if(!state.server||state.server.id!==p.id)throw new Error('The selected server changed. Refresh before continuing.');
+          return backend.manageOperator(p.id,p.action,p.name);
+        }
         case 'addPeer':return backend.addPeer(p as any);
         case 'startPeerListener':return backend.startPeerListener();
         case 'sendSnapshot':return backend.sendSnapshot(p.fingerprint);
@@ -454,17 +663,26 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
         case 'addMods':{
           // Paths come only from the native picker, never from the renderer.
           const client=p.kind==='client';
-          const picked=await dialog.showOpenDialog(window,{title:client?'Add client-only mods (for players)':'Add server mods',buttonLabel:'Add mods',filters:[{name:'Minecraft mods',extensions:['jar']}],properties:['openFile','multiSelections']});
+          const picked=await dialog.showOpenDialog(window,{title:client?'Add client-only mods (for players)':'Add server mods or plugins',buttonLabel:client?'Add mods':'Add files',filters:[{name:'Minecraft mods / plugins',extensions:['jar']}],properties:['openFile','multiSelections']});
           if(picked.canceled||!picked.filePaths.length)return [];
           return backend.addMods(p.kind,picked.filePaths);
         }
         case 'removeMod':return backend.removeMod(p.kind,p.name);
+        case 'describeInstalledMods':return backend.describeInstalledMods();
+        case 'updateMod':return backend.updateMod({kind:p.kind,name:p.name});
         case 'exportClientPack':{
           const state=await backend.getState();
           const saved=await dialog.showSaveDialog(window,{title:'Save the client mod pack',buttonLabel:'Save pack',defaultPath:path.join(app.getPath('downloads'),(state.server?.name||'server').replace(/[^\w .-]+/g,'_')+' client mods.zip'),filters:[{name:'Zip archive',extensions:['zip']}]});
           if(saved.canceled||!saved.filePath)return;
           const destination=/\.zip$/i.test(saved.filePath)?saved.filePath:saved.filePath+'.zip';
           return backend.exportClientPack(destination);
+        }
+        case 'exportClientMrpack':{
+          const state=await backend.getState();
+          const saved=await dialog.showSaveDialog(window,{title:'Export Modrinth client pack (.mrpack)',buttonLabel:'Export .mrpack',defaultPath:path.join(app.getPath('downloads'),(state.server?.name||'server').replace(/[^\w .-]+/g,'_')+'-client.mrpack'),filters:[{name:'Modrinth modpack',extensions:['mrpack']}]});
+          if(saved.canceled||!saved.filePath)return;
+          const destination=/\.mrpack$/i.test(saved.filePath)?saved.filePath:saved.filePath+'.mrpack';
+          return backend.exportClientMrpack(destination);
         }
         case 'saveRelay':return backend.saveRelay(p.relay);
         case 'checkRelay':return backend.checkRelay();
@@ -489,6 +707,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
         }
         // Wayland tiling compositors may ignore native minimize requests; the tray keeps a hidden window recoverable.
         case 'windowMinimize':if(process.platform==='linux' && process.env.WAYLAND_DISPLAY)window.hide();else window.minimize();return windowState();
+        case 'windowToggleMaximize':if(window.isFullScreen())window.setFullScreen(false);else if(window.isMaximized())window.unmaximize();else window.maximize();return windowState();
         case 'windowToggleFullscreen':window.setFullScreen(!window.isFullScreen());return windowState();
         case 'windowClose':window.close();return;
         case 'quitApp':void quit();return;
@@ -505,7 +724,6 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
             else if(Boolean((current.server as unknown as {group?:unknown}).group))throw new Error('This hosting group world requires its captured world id. Refresh before recovering.');
           };
           await confirmRecoveryContext();
-          await confirmRecoveryContext();
           return backend.recoverStopped(p.confirmed as boolean);
         }
         // Read-only, authenticated recovery evidence for the active group world; never mutates custody.
@@ -517,9 +735,6 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     tray.setContextMenu(Menu.buildFromTemplate([{label:'Open Seed Hosting',click:show},{type:'separator'},{label:'Quit safely',click:()=>{void quit();}}]));
     tray.on('double-click',show);
     Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate(app.isPackaged,{show,quit:()=>{void quit();}})));
-    if(app.isPackaged)window.webContents.on('devtools-opened',()=>window.webContents.closeDevTools());
-    await window.loadFile(html);
-    // Quietly check for updates shortly after launch; the Settings card shows the result.
-    setTimeout(()=>{void updater.check().catch(()=>undefined);},4000);
+    await Promise.all([window.loadFile(html), bootReady]);
   }).catch(error=>{console.error('Seed Hosting startup failed',error);quitAllowed=true;app.quit();});
 }

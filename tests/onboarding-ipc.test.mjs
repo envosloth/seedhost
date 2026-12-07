@@ -42,7 +42,8 @@ test('new server and runtime setup IPC refuse URLs, filesystem destinations, she
  assert.deepEqual(call('createServer',input),input);
  for(const extra of [{url:'https://evil.example/server.jar'},{destination:'/etc'},{args:['arbitrary']}])assert.throws(()=>call('createServer',{...input,...extra}),/Invalid/);
  assert.throws(()=>call('createServer',{...input,eulaAccepted:undefined}),/Invalid/);
- assert.throws(()=>call('createServer',{...input,loader:'forge'}),/Invalid/);
+ for(const loader of ['vanilla','fabric','paper','purpur','neoforge','forge'])assert.deepEqual(call('createServer',{...input,loader}),{...input,loader});
+ assert.throws(()=>call('createServer',{...input,loader:'bukkit'}),/Invalid/);
  assert.throws(()=>call('createServer',{...input,memoryMiB:12}),/Invalid/);
  assert.throws(()=>call('createServer',{...input,javaExecutable:'java\nrm -rf anything'}),/Invalid/);
  for(const method of ['listServerVersions','discoverJava','pickJava','checkGameGateway']){

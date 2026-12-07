@@ -1,5 +1,6 @@
-import { crc32, deflateRawSync } from 'node:zlib';
-import { open, rename, rm, stat } from 'node:fs/promises';
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
+import { constants } from 'node:fs';
+import { lstat, open, rename, rm, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 
 export interface ZipEntry {
@@ -123,4 +124,119 @@ export async function writeZip(destination: string, entries: ZipEntry[]): Promis
   try { await rename(temporary, destination); }
   finally { await rm(temporary, { force: true }); }
   return { bytes: offset };
+}
+
+export interface ReadZipEntry {
+  name: string;
+  data: Buffer;
+}
+
+export interface ReadZipOptions {
+  maxEntries?: number;
+  maxEntryBytes?: number;
+  maxTotalBytes?: number;
+  maxArchiveBytes?: number;
+}
+
+/**
+ * Read a standard ZIP archive safely into memory with strict entry-count, size, path-traversal, and CRC-32 checks.
+ * Supports stored (0) and deflate (8) entries; rejects encrypted, Zip64, and unsafe relative names.
+ */
+export async function readZip(archivePath: string, options: ReadZipOptions = {}): Promise<ReadZipEntry[]> {
+  const maxEntries = options.maxEntries ?? 4096;
+  const maxEntryBytes = options.maxEntryBytes ?? 64 * 1024 * 1024;
+  const maxTotalBytes = options.maxTotalBytes ?? 256 * 1024 * 1024;
+  const maxArchiveBytes = options.maxArchiveBytes ?? 256 * 1024 * 1024;
+  const st = await lstat(archivePath);
+  if (!st.isFile() || st.isSymbolicLink()) throw new Error('Archive must be an ordinary file, not a symlink');
+  if (st.size < 22 || st.size > maxArchiveBytes) throw new Error('Archive size is outside supported bounds');
+  const handle = await open(archivePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  let buf: Buffer;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size !== st.size) throw new Error('Archive changed while opening');
+    buf = Buffer.alloc(info.size);
+    let readTotal = 0;
+    while (readTotal < info.size) {
+      const { bytesRead } = await handle.read(buf, readTotal, info.size - readTotal, readTotal);
+      if (!bytesRead) break;
+      readTotal += bytesRead;
+    }
+    if (readTotal !== info.size) throw new Error('Archive read was truncated');
+  } finally {
+    await handle.close();
+  }
+  // Locate End of Central Directory (EOCD) signature 0x06054b50 from the end (max 64 KiB comment).
+  const minEocd = Math.max(0, buf.length - 22 - 65535);
+  let eocdOffset = -1;
+  for (let i = buf.length - 22; i >= minEocd; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = buf.readUInt16LE(i + 20);
+      if (i + 22 + commentLen === buf.length) { eocdOffset = i; break; }
+    }
+  }
+  if (eocdOffset < 0) throw new Error('Not a valid ZIP archive (missing end of central directory)');
+  const entryCount = buf.readUInt16LE(eocdOffset + 10);
+  const cdSize = buf.readUInt32LE(eocdOffset + 12);
+  const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) throw new Error('Zip64 archives are not supported');
+  if (entryCount > maxEntries) throw new Error(`Archive contains too many entries (limit ${maxEntries})`);
+  if (cdOffset + cdSize > eocdOffset) throw new Error('Corrupt ZIP central directory bounds');
+
+  const entries: ReadZipEntry[] = [];
+  const seen = new Set<string>();
+  let cursor = cdOffset;
+  let totalUncompressed = 0;
+  for (let index = 0; index < entryCount; index++) {
+    if (cursor + 46 > cdOffset + cdSize || buf.readUInt32LE(cursor) !== 0x02014b50) {
+      throw new Error('Corrupt ZIP central directory record');
+    }
+    const flags = buf.readUInt16LE(cursor + 8);
+    if ((flags & 0x1) !== 0) throw new Error('Encrypted ZIP entries are not supported');
+    const method = buf.readUInt16LE(cursor + 10);
+    const expectedCrc = buf.readUInt32LE(cursor + 16);
+    const compressedSize = buf.readUInt32LE(cursor + 20);
+    const uncompressedSize = buf.readUInt32LE(cursor + 24);
+    const nameLen = buf.readUInt16LE(cursor + 28);
+    const extraLen = buf.readUInt16LE(cursor + 30);
+    const commentLen = buf.readUInt16LE(cursor + 32);
+    const localHeaderOffset = buf.readUInt32LE(cursor + 42);
+    if (cursor + 46 + nameLen + extraLen + commentLen > cdOffset + cdSize) throw new Error('Truncated ZIP central directory entry');
+    const rawName = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
+    cursor += 46 + nameLen + extraLen + commentLen;
+
+    // Directory entries end with '/'.
+    if (rawName.endsWith('/')) continue;
+    if (!rawName || rawName.startsWith('/') || rawName.includes('\\') || rawName.includes('\0') || rawName.split('/').some(part => !part || part === '.' || part === '..')) {
+      throw new Error(`Unsafe ZIP entry path: ${JSON.stringify(rawName)}`);
+    }
+    const lower = rawName.toLowerCase();
+    if (seen.has(lower)) throw new Error(`Duplicate ZIP entry: ${rawName}`);
+    seen.add(lower);
+    if (uncompressedSize > maxEntryBytes) throw new Error(`ZIP entry ${rawName} exceeds size limit`);
+    totalUncompressed += uncompressedSize;
+    if (totalUncompressed > maxTotalBytes) throw new Error('Archive exceeds uncompressed size limit');
+
+    if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error(`Corrupt local header for ${rawName}`);
+    }
+    const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > buf.length) throw new Error(`Truncated data for ${rawName}`);
+    const compressed = buf.subarray(dataStart, dataEnd);
+    let data: Buffer;
+    if (method === 0) {
+      data = Buffer.from(compressed);
+    } else if (method === 8) {
+      data = inflateRawSync(compressed, { maxOutputLength: maxEntryBytes });
+    } else {
+      throw new Error(`Unsupported ZIP compression method ${method} for ${rawName}`);
+    }
+    if (data.length !== uncompressedSize) throw new Error(`Size mismatch for ZIP entry ${rawName}`);
+    if ((crc32(data) >>> 0) !== expectedCrc) throw new Error(`CRC-32 integrity check failed for ZIP entry ${rawName}`);
+    entries.push({ name: rawName, data });
+  }
+  return entries;
 }

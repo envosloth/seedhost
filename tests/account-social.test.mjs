@@ -85,7 +85,7 @@ test('self, duplicates, stolen-device tokens, wrong recipients and expired reque
  }
  await assert.rejects(alice.socialSend('alice'),/yourself/);await assert.rejects(alice.socialSend('missing'),/does not exist/);
  const sent=await alice.socialSend('bob');
- await assert.rejects(alice.socialSend('bob'),/already waiting/);await assert.rejects(bob.socialSend('alice'),/already waiting/);
+ await assert.rejects(alice.socialSend('bob'),/already waiting/);// the reverse direction is mutual acceptance (covered below)
  const ct=JSON.parse(await readFile(path.join(f.root,'profile2','account.enc'),'utf8')).token;
  for(const op of ['friend-accept','friend-decline'])await assert.rejects(wrong.call(op,{token:ct,id:sent.id}),/not found/);
  f.db.prepare('UPDATE friend_requests SET expires=? WHERE id=?').run(Date.now()-1,sent.id);
@@ -132,6 +132,8 @@ test('legacy SQLite migration retains all existing account, session and hosting 
  const f=await fixture(t);
  const token=JSON.parse(await readFile(path.join(f.root,'profile0','account.enc'),'utf8')).token;
  const code=encodeInvite({relayFingerprint:f.identities[0].fingerprint,host:'127.0.0.1',port:4567,token:randomBytes(16),expiresAt:Math.floor(Date.now()/1000)+3600,relayName:'Legacy fixture group'});
+ // Hosting invitations are friends-only now, so the legacy rows are seeded between accepted friends.
+ const [seedAlice,seedBob]=f.integrations;await seedBob.socialAccept((await seedAlice.socialSend('bob')).id);
  await new AccountClient(f.identities[1],f.endpoint()).call('send',{token,username:'bob',fingerprint:f.identities[2].fingerprint,code});
  const before=['accounts','sessions','requests'].map(table=>f.db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all());
  f.db.exec('DROP TABLE account_friends; DROP TABLE friend_requests;');
@@ -153,4 +155,27 @@ test('friends and pending requests are account-level across independently authen
  await alice.updateProfile({username:'alice_new',currentPassword:password});
  assert.deepEqual(await second.socialFriends(),await alice.socialFriends());
  assert.deepEqual(await readFile(path.join(root,'account.enc')),before,'reads never overwrite a cached session after remote rename');
+});
+test('hosting invitations are friends-only and removing a friend revokes their pending invitations',async t=>{
+ const f=await fixture(t),[alice,bob,carol]=f.integrations;
+ const token=JSON.parse(await readFile(path.join(f.root,'profile0','account.enc'),'utf8')).token;
+ const code=encodeInvite({relayFingerprint:f.identities[0].fingerprint,host:'127.0.0.1',port:4567,token:randomBytes(16),expiresAt:Math.floor(Date.now()/1000)+3600,relayName:'Friends only group'});
+ const client=new AccountClient(f.identities[1],f.endpoint());
+ // A stranger neither learns the device list nor can deliver an invitation, and no row is created.
+ await assert.rejects(client.call('lookup',{token,username:'bob'}),/friend/i);
+ await assert.rejects(client.call('send',{token,username:'bob',fingerprint:f.identities[2].fingerprint,code}),/friend/i);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM requests').get().n,0);
+ await bob.socialAccept((await alice.socialSend('bob')).id);
+ assert.deepEqual((await client.call('lookup',{token,username:'bob'})).devices,[f.identities[2].fingerprint]);
+ await client.call('send',{token,username:'bob',fingerprint:f.identities[2].fingerprint,code});
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM requests').get().n,1);
+ // Mutual intent: sending back to someone who already asked is acceptance, atomically and without a second click.
+ await carol.socialSend('alice');
+ assert.deepEqual(await alice.socialSend('carol'),{added:true,username:'carol'});
+ assert.deepEqual((await carol.socialFriends()).map(r=>r.username),['alice']);
+ assert.deepEqual(await alice.socialRequests(),[]);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM friend_requests').get().n,0);
+ await alice.socialRemove('bob');
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM requests').get().n,0,'a removed friend keeps no live invitation');
+ await assert.rejects(client.call('send',{token,username:'bob',fingerprint:f.identities[2].fingerprint,code}),/friend/i);
 });

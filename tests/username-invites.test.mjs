@@ -16,6 +16,9 @@ test('username invitation is delivered privately, accepted by its intended devic
  const ep={...directory.endpoint,fingerprint:di.fingerprint}, rp={...relay.endpoint,fingerprint:ri.fingerprint};
  const alice=new AccountClient(ai,ep),bob=new AccountClient(bi,ep),charlie=new AccountClient(ci,ep);
  const a=await alice.call('register',{username:'alice',password:'alice-fixture-secret-123'}),b=await bob.call('register',{username:'bob',password:'bob-fixture-secret-123'}),c=await charlie.call('register',{username:'charlie',password:'charlie-fixture-secret-123'});
+ // Hosting invitations are friends-only; a stranger gets neither the device list nor a delivered invitation.
+ await assert.rejects(alice.call('lookup',{token:a.token,username:'BOB'}),/friend/i);
+ await bob.call('friend-accept',{token:b.token,id:(await alice.call('friend-send',{token:a.token,username:'bob'})).id});
  const found=await alice.call('lookup',{token:a.token,username:'BOB'});
  assert.deepEqual(found.devices,[bi.fingerprint]);
  assert.equal(typeof relayClient.relayInviteFor,'function','targeted invitations must exist');

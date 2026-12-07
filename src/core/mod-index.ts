@@ -77,8 +77,8 @@ export type ModVerificationCache = Map<string, { stamp: string; matches: boolean
 const fileStamp = (stat: BigIntStats) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
 
 /** Cache is for UI status only. Mutations omit it and always verify the complete file. */
-export async function sourceMatches(serverDir: string, mod: IndexedMod, cache?: ModVerificationCache): Promise<boolean> {
-  const directory = modsDirectory(serverDir, mod.kind);
+export async function sourceMatches(serverDir: string, mod: IndexedMod, cache?: ModVerificationCache, loader?: ModLoader | null): Promise<boolean> {
+  const directory = modsDirectory(serverDir, mod.kind, loader ?? mod.source.loader);
   const folder = await lstat(directory).catch(() => null);
   if (!folder?.isDirectory() || folder.isSymbolicLink()) return false;
   let handle;
@@ -111,11 +111,12 @@ export async function sourceMatches(serverDir: string, mod: IndexedMod, cache?: 
   } finally { await handle.close(); }
 }
 
-export async function indexedMods(serverDir: string, kind: ModKind, index: ModIndex, cache?: ModVerificationCache): Promise<ModEntry[]> {
-  const entries = await listMods(serverDir, kind);
+export async function indexedMods(serverDir: string, kind: ModKind, index: ModIndex, cache?: ModVerificationCache, loader?: ModLoader | null): Promise<ModEntry[]> {
+  const effectiveLoader = loader ?? index.target?.loader ?? null;
+  const entries = await listMods(serverDir, kind, effectiveLoader);
   for (const entry of entries) {
     const indexed = index.mods.find((mod) => mod.kind === kind && mod.name === entry.name);
-    if (indexed && await sourceMatches(serverDir, indexed, cache)) entry.source = { ...indexed.source };
+    if (indexed && await sourceMatches(serverDir, indexed, cache, effectiveLoader)) entry.source = { ...indexed.source };
   }
   return entries;
 }

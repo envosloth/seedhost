@@ -45,4 +45,21 @@
     try { return await work(); } finally { finish(); }
   }
   window.seedLoading = Object.freeze({begin, run});
+
+  function showToast(message, kind = 'info', durationMs = 3000) {
+    const text = typeof message === 'string' ? message.trim() : '';
+    const stack = document.getElementById('toast-stack');
+    if (!text || !stack) return;
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${kind}`;
+    toast.textContent = text;
+    stack.append(toast);
+    while (stack.children.length > 4) stack.firstElementChild?.remove();
+    const reduced = document.documentElement.dataset.motion === 'reduced' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => {
+      toast.classList.add('is-leaving');
+      setTimeout(() => toast.remove(), reduced ? 0 : 200);
+    }, Math.max(1200, durationMs));
+  }
+  window.seedToast = showToast;
 })();

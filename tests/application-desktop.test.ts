@@ -77,9 +77,9 @@ test('real desktop IPC holds start preflight lock without a Run popup and reject
     console.log('DESKTOP STEP 4: Release preflight and verify captured fixture arguments and execution directory.');
     await app.evaluate(()=>(globalThis as any).__reviewDecision());
     assert.deepEqual(await page.evaluate(()=>(window as any).__reviewStart),{ok:true});
-    await page.waitForFunction(async()=>{const state=await (window as any).seedhost.call('getState');return state.logs.some((line:string)=>line.startsWith('fixture '));});
+    await page.waitForFunction(async()=>{const state=await (window as any).seedhost.call('getState');return state.logs.some((line:string)=>line.startsWith('fixture {'));});
     const state=await page.evaluate(()=>(window as any).seedhost.call('getState'));
-    const launch=JSON.parse(state.logs.find((line:string)=>line.startsWith('fixture ')).slice('fixture '.length));
+    const launch=JSON.parse(state.logs.find((line:string)=>line.startsWith('fixture {')).slice('fixture '.length));
     assert.deepEqual(launch.args,profile.args.slice(1));assert.equal(launch.cwd,waiting.server.serverDir);assert.equal(state.server.id,waiting.server.id);assert.equal(state.server.state,'running');
     assert.equal((await app.evaluate(()=>(globalThis as any).__reviewDialogs)).some((d:any)=>d.message==='Run this server on this PC?'),false);
     await page.screenshot({path:path.join(root,'started-fixture.png')});

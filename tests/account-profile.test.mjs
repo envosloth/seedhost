@@ -105,11 +105,14 @@ test('malformed raw TLS acknowledgments after commit are uncertain, never safe-t
   });
 });
 
+// Hosting invitations are friends-only, so fixtures befriend the pair through the real directory first.
+const befriend=async(from,fromSession,to,toSession,toName='bob')=>{const {id}=await from.call('friend-send',{token:fromSession.token,username:toName});await to.call('friend-accept',{token:toSession.token,id});};
 test('rename atomically migrates sessions and both invitation directions without changing device authority or credentials',async t=>{
   const f=await fixture(t),[alice,second,bob]=f.clients;
   const a=await alice.call('register',{username:'alice',password});
   const s=await second.call('login',{username:'alice',password});
   const b=await bob.call('register',{username:'bob',password});
+  await befriend(alice,a,bob,b);
   await alice.call('send',{token:a.token,username:'bob',fingerprint:f.identities[3].fingerprint,code:invite(f)});
   await bob.call('send',{token:b.token,username:'alice',fingerprint:f.identities[1].fingerprint,code:invite(f)});
   const before=snapshot(f.db);
@@ -192,7 +195,8 @@ test('four-character password is accepted for password-only changes',async t=>{
 test('transaction rolls back all renamed rows and credentials when pending-request migration fails',async t=>{
   const f=await fixture(t),[alice,,bob]=f.clients;
   const a=await alice.call('register',{username:'alice',password});
-  await bob.call('register',{username:'bob',password});
+  const b=await bob.call('register',{username:'bob',password});
+  await befriend(alice,a,bob,b);
   await alice.call('send',{token:a.token,username:'bob',fingerprint:f.identities[3].fingerprint,code:invite(f)});
   const before=snapshot(f.db);
   f.db.exec("CREATE TRIGGER fail_rename BEFORE UPDATE OF sender ON requests BEGIN SELECT RAISE(ABORT,'fixture migration refusal'); END;");
@@ -261,6 +265,7 @@ test('request previews expose only unverified decoded endpoints, never invitatio
   const f=await fixture(t),{app}=await integration(f),bob=f.clients[2];
   const b=await bob.call('register',{username:'bob',password});
   const code=invite(f,'100.100.1.2');
+  await app.socialAccept((await bob.call('friend-send',{token:b.token,username:'alice'})).id); // invitations are friends-only
   await bob.call('send',{token:b.token,username:'alice',fingerprint:f.identities[1].fingerprint,code});
   const [preview]=await app.requests();
   assert.deepEqual(preview.controlEndpoint,{host:'100.100.1.2',port:4567,privateRoute:true,reachability:'unverified'});
@@ -300,4 +305,14 @@ test('malformed acknowledgment after a committed mutation reports uncertainty wi
   await assert.rejects(app.updateProfile({username:'alice_new',currentPassword:password}),/may have changed.*sign in/i);
   assert.equal(mutations,1);assert.deepEqual(await readFile(path.join(root,'account.enc')),before);
   assert.equal(snapshot(f.db)[0][0].username,'alice_new');
+});
+
+test('sign-out still removes the saved session when the account directory is unreachable',async t=>{
+  const f=await fixture(t),{app,root}=await integration(f);
+  assert.equal((await app.status()).signedIn,true);
+  await f.service.close();
+  const result=await app.logout();
+  assert.equal(result.signedIn,false);
+  assert.match(result.detail,/could not be reached/i);
+  await assert.rejects(readFile(path.join(root,'account.enc')),{code:'ENOENT'});
 });

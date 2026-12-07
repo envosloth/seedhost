@@ -35,7 +35,7 @@ test('ordinary Start enables the public address for the world captured under app
   const backend={getState:async()=>{reads++;return reads===1?{server:world,servers:[world,other]}:{server:other,servers:[world,other]};},
     startServerWithApproval:async confirm=>{assert.equal(await confirm({serverDir:world.serverDir}),true);}};
   const helpers={runningGamePorts:async()=>[]};
-  const publicAddress={invalidateVerification:id=>calls.push(['invalidate',id]),
+  const publicAddress={agentApproved:async()=>true,invalidateVerification:id=>calls.push(['invalidate',id]),
     enable:async(server,servers)=>calls.push(['enable',server.id,server.serverDir,servers.length])};
   const run=new AsyncFunction('backend','helpers','publicAddress','readServerPort','appNotice',`const publishHolderEndpointNow=async()=>{};switch('startServer'){${block}}`);
   await run(backend,helpers,publicAddress,async()=>25565,null);
@@ -50,7 +50,7 @@ test('a failed public enable leaves the successful local start running and repor
   let starts=0,invalidations=0;
   const backend={getState:async()=>({server:world,servers:[world]}),
     startServerWithApproval:async confirm=>{starts++;await confirm({serverDir:world.serverDir});}};
-  const publicAddress={invalidateVerification:()=>{invalidations++;},enable:async()=>{throw new Error('provider unreachable')}};
+  const publicAddress={agentApproved:async()=>true,invalidateVerification:()=>{invalidations++;},enable:async()=>{throw new Error('provider unreachable')}};
   const run=new AsyncFunction('backend','helpers','publicAddress','readServerPort','appNotice',`const publishHolderEndpointNow=async()=>{};switch('startServer'){${block}}`);
   await run(backend,{runningGamePorts:async()=>[]},publicAddress,async()=>25565,null);
   assert.equal(starts,1,'the local start is not undone or repeated when public setup fails');
@@ -62,12 +62,12 @@ test('the start path never enables the always-on gateway or any helper role on i
   const world={id:id32('a'),serverDir:'C:/worlds/a',playerPort:25565,state:'running'};
   const helperAccess=[],publicAccess=[];
   const helpers=new Proxy({runningGamePorts:async()=>[]},{get(target,key){helperAccess.push(String(key));return target[key];}});
-  const publicAddress=new Proxy({invalidateVerification(){},enable:async()=>{}},{get(target,key){publicAccess.push(String(key));return target[key];}});
+  const publicAddress=new Proxy({agentApproved:async()=>true,invalidateVerification(){},enable:async()=>{}},{get(target,key){publicAccess.push(String(key));return target[key];}});
   const backend={getState:async()=>({server:world,servers:[world]}),startServerWithApproval:async confirm=>{await confirm({serverDir:world.serverDir});}};
   const run=new AsyncFunction('backend','helpers','publicAddress','readServerPort','appNotice',`const publishHolderEndpointNow=async()=>{};switch('startServer'){${block}}`);
   await run(backend,helpers,publicAddress,async()=>25565,null);
   assert.deepEqual(helperAccess,['runningGamePorts'],'only the port-collision read may touch the helper layer');
-  assert.deepEqual([...new Set(publicAccess)].sort(),['enable','invalidateVerification']);
+  assert.deepEqual([...new Set(publicAccess)].sort(),['agentApproved','enable','invalidateVerification']);
 });
 
 test('isolated test-loopback harnesses never initiate real provider setup on Start',async()=>{
@@ -75,7 +75,7 @@ test('isolated test-loopback harnesses never initiate real provider setup on Sta
   const world={id:id32('a'),serverDir:'C:/worlds/a',playerPort:25565,state:'running'};
   const events=[];
   const backend={getState:async()=>({server:world,servers:[world]}),startServerWithApproval:async confirm=>{await confirm({serverDir:world.serverDir});}};
-  const publicAddress={invalidateVerification:()=>events.push('invalidate'),enable:async()=>events.push('enable')};
+  const publicAddress={agentApproved:async()=>true,invalidateVerification:()=>events.push('invalidate'),enable:async()=>events.push('enable')};
   const run=new AsyncFunction('backend','helpers','publicAddress','readServerPort','appNotice',`const publishHolderEndpointNow=async()=>{};switch('startServer'){${block}}`);
   process.env.SEEDHOST_TEST_LOOPBACK='1';
   try{ await run(backend,{runningGamePorts:async()=>[]},publicAddress,async()=>25565,null); }
@@ -89,7 +89,7 @@ test('group Start enables the public address for the exact claimed world capture
   const calls=[];
   const backend={getState:async()=>({server:world,servers:[world]}),
     startGroupWithApproval:async(fingerprint,confirm)=>{assert.equal(fingerprint,'f'.repeat(64));await confirm({serverDir:world.serverDir});}};
-  const publicAddress={invalidateVerification:id=>calls.push(['invalidate',id]),enable:async server=>calls.push(['enable',server.id,server.serverDir])};
+  const publicAddress={agentApproved:async()=>true,invalidateVerification:id=>calls.push(['invalidate',id]),enable:async server=>calls.push(['enable',server.id,server.serverDir])};
   const run=new AsyncFunction('p','backend','helpers','publicAddress','readServerPort','appNotice',`const publishHolderEndpointNow=async()=>{};switch('startGroup'){${block}}`);
   await run({fingerprint:'f'.repeat(64)},backend,{runningGamePorts:async()=>[]},publicAddress,async()=>25570,null);
   assert.deepEqual(calls,[['invalidate',world.id],['enable',world.id,world.serverDir]]);
@@ -171,21 +171,21 @@ test('first-use provider approval opens inline inside the same enable action',as
   const source=await mainSource();
   const begin=source.indexOf("case 'publicAddressStatus'"),end=source.indexOf("case 'pairAlwaysOn':",begin);
   assert.ok(begin>=0&&end>begin,'public address case markers');
-  const run=new AsyncFunction('method','p','backend','helpers','publicAddress','shell',`let publicSelectionEpoch=0;switch(method){${source.slice(begin,end)}}`);
+  const run=new AsyncFunction('method','p','backend','helpers','publicAddress','showPlayitApproval',`let publicSelectionEpoch=0;switch(method){${source.slice(begin,end)}}`);
   const world={id:id32('a'),serverDir:'C:/w',playerPort:25565,state:'running'};
   const opened=[];let refreshes=0;
   const backend={getState:async()=>({server:world,servers:[world]})};
   const helpers={runningGamePorts:async()=>[]};
   const publicAddress={enable:async()=>({state:'starting',address:null,detail:'',approveUrl:null}),
     refresh:async()=>{refreshes++;return {state:'approve',address:null,detail:'',approveUrl:'https://playit.gg/claim/0123456789'};}};
-  const shell={openExternal:async url=>{opened.push(url);}};
-  const status=await run('publicAddressEnable',{id:world.id},backend,helpers,publicAddress,shell);
+  const showPlayitApproval=url=>{opened.push(url);};
+  const status=await run('publicAddressEnable',{id:world.id},backend,helpers,publicAddress,showPlayitApproval);
   assert.deepEqual(opened,['https://playit.gg/claim/0123456789'],'the approval page opens without a second click');
   assert.equal(status.state,'approve');
   assert.ok(refreshes>=1&&refreshes<=10,'the approval wait is bounded');
 
   opened.length=0;
-  const disabled=await run('publicAddressDisable',{id:world.id},backend,helpers,{disable:async()=>({state:'off',address:null,detail:'',approveUrl:null})},shell);
+  const disabled=await run('publicAddressDisable',{id:world.id},backend,helpers,{disable:async()=>({state:'off',address:null,detail:'',approveUrl:null})},showPlayitApproval);
   assert.deepEqual(opened,[],'disconnect never opens an approval page');
   assert.equal(disabled.state,'off');
 });

@@ -5,12 +5,19 @@ import { effectiveServerPort } from './server-properties.js';
 
 type Interfaces = Record<string, Array<{ address: string; family: string | number; internal: boolean }> | undefined>;
 
+// Adapter names that only exist inside virtualization: WSL/Hyper-V (`vEthernet`), VirtualBox,
+// VMware, containers, and host-only/tunnel helpers. A friend's PC cannot reach those routes, so
+// advertising one sends every invitation to a dead address even though this PC also has a real
+// LAN or tailnet address.
+const VIRTUAL_ADAPTER = /^(?:docker|br-|veth|virbr|vEthernet|VirtualBox|VMware|VMnet|Hyper-V|Loopback|ZeroTier|Npcap|Teredo|isatap|Bluetooth)/i;
+const LOOPBACK_ADAPTER = /^lo\d*$/i;
+
 // Addresses other PCs on the same home network can usually reach. Container/VM bridges and
 // public, CGNAT/Tailscale (100.64/10) and loopback addresses are excluded.
 export function privateLanAddresses(interfaces: Interfaces = networkInterfaces() as Interfaces): string[] {
   const result: string[] = [];
   for (const [name, entries] of Object.entries(interfaces)) {
-    if (/^(docker|br-|veth|virbr|lo)/.test(name)) continue;
+    if (LOOPBACK_ADAPTER.test(name) || VIRTUAL_ADAPTER.test(name)) continue;
     for (const entry of entries ?? []) {
       if (entry.internal || (entry.family !== 'IPv4' && entry.family !== 4)) continue;
       const [a = -1, b = -1] = entry.address.split('.').map(Number);

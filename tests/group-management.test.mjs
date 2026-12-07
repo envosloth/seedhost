@@ -11,7 +11,7 @@ test('only the explicitly appointed group owner can revoke membership over real 
   const [ri, owner, friend, outsider] = await Promise.all(Array.from({length:4},()=>createIdentity()));
   const relay = new RelayNode(root, ri, { log:()=>{} });
   t.after(async()=>{await relay.close();await rm(root,{recursive:true,force:true});});
-  await relay.open(); await relay.trust('Owner',owner.fingerprint); await relay.trust('Friend',friend.fingerprint);
+  await relay.open(); await relay.setMemberInvites(true); await relay.trust('Owner',owner.fingerprint); await relay.trust('Friend',friend.fingerprint);
   assert.equal(typeof relay.setOwner,'function','explicit owner configuration is required');
   await relay.setOwner(owner.fingerprint);
   await relay.listen();

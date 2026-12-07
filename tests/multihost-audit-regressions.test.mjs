@@ -84,6 +84,7 @@ test('a hosting invitation stays bound to the approved group while the selection
   const bobI = new AccountIntegration(bob.root, bob.identity, v, bob, endpoint);
   await aliceI.authenticate('register', { username: 'alice', password: 'fixture-alice-password' });
   await bobI.authenticate('register', { username: 'bob', password: 'fixture-bob-password' });
+  await bobI.socialAccept((await aliceI.socialSend('bob')).id); // invitations are friends-only
 
   // Pause the real directory lookup, switch the selected world, then let the lookup finish.
   let entered;

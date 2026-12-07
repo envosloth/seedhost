@@ -20,7 +20,15 @@ playit agent must both be online, and a server must be running, for the address 
 If no always-on PC is configured, set one up first — **Setup guide → Always-on PC** — and make sure
 the player gateway is enabled on it.
 
-## One click (recommended)
+## Automatic public address per server (recommended)
+
+In the **Setup guide → Public address** step (shown right after creating a world), press **Sign in with playit.gg**:
+
+1. Seed Hosting downloads playit.gg's official agent (`v1.0.10`, SHA-256 checked) into its own profile folder.
+2. A sandboxed playit.gg sign-in window opens inside Seed Hosting. Sign in (or make a free account) and press **Approve**. The window closes automatically once approved.
+3. You only do this once per PC. Every world you create from then on automatically gets its own playit tunnel and public address (`*.tun.ply.gg`, `*.joinmc.link`, or `*.gl.joinmc.link`) with no extra steps. Minecraft's `online-mode` stays on.
+
+## One click for an always-on PC
 
 On the always-on PC: **Setup guide → Always-on PC** (turn on **This PC stays on** first) → **Get a public address**.
 

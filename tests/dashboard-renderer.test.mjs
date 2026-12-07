@@ -276,9 +276,11 @@ test('global Friends and Settings sit below Home, outside server-only navigation
   assert.equal(await page.locator('#settings-panel').isVisible(), true);
   await page.locator('#settings-tab').press('Home');
   await click('#server-list [data-action="open"][data-id="alpha"]');
-  assert.equal(await page.locator('#settings-tab').isVisible(), false, 'app settings do not appear inside server workspace');
-  assert.equal(await page.locator('#friends-tab').isVisible(), false);
-  assert.equal(await page.locator('#server-settings-tab').isVisible(), true);
+  // Two navigation levels: the sidebar keeps app destinations; the server's own sections are header tabs.
+  assert.equal(await page.locator('.sidebar #settings-tab').isVisible(), true, 'app settings stay one click away in the sidebar');
+  assert.equal(await page.locator('.sidebar #friends-tab').isVisible(), true);
+  assert.equal(await page.locator('#server-tabs #server-settings-tab').isVisible(), true, 'server settings live in the server header tabs');
+  assert.equal(await page.locator('.sidebar #server-settings-tab').count(), 0, 'server sections never mix into app navigation');
   assert.equal(await page.locator('#peers-tab .nav-text').textContent(), 'Multi-host');
   assert.equal(await page.locator('#peers-panel #account-card').count(), 0);
   await click('#home-tab');
@@ -430,7 +432,7 @@ test('running server can be stopped from Home without opening its workspace or s
 
 test('Performance renders authoritative samples, never invented zeros, with selected-server dashboard request', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
-  assert.equal(await page.locator('#operate-tab .nav-text').textContent(), 'Performance');
+  assert.equal(await page.locator('#operate-tab .nav-text').textContent(), 'Overview');
   assert.equal(await page.locator('#performance-cpu').count(), 1, 'performance metrics exist');
   await page.waitForFunction(() => document.querySelector('#dashboard-status')?.textContent.includes('Updated'));
   assert.equal(await page.locator('#performance-cpu').textContent(), 'Unavailable');
@@ -438,7 +440,7 @@ test('Performance renders authoritative samples, never invented zeros, with sele
   await set({ dashboard: f.dashboard }); await click('#dashboard-refresh');
   await page.waitForFunction(() => document.querySelector('#performance-cpu').textContent === '12.5%');
   assert.equal(await page.locator('#performance-memory').textContent(), '512 MiB');
-  assert.equal(await page.locator('#performance-uptime').textContent(), '61 s');
+  assert.equal(await page.locator('#performance-uptime').textContent(), '1m 1s');
   assert.equal(await page.locator('#performance-pid').textContent(), '123');
   // A dashboard response that lands after the user switches worlds must never render into the new one.
   const g = await fixture();
@@ -515,6 +517,42 @@ test('Players shows sampled names and sends guarded kick/whitelist actions to th
   await page.bringToFront(); await page.locator('#player-name').fill('Steve'); await click('#player-submit'); await settle();
   const calls = (await fixture()).calls.filter(c => c.method === 'managePlayer');
   assert.deepEqual(calls.map(c => c.payload), [{ id: 'alpha', action: 'kick', name: 'Alex' }, { id: 'alpha', action: 'whitelist-add', name: 'Steve' }]);
+});
+
+test('Granting or removing OP asks inside the app first: Cancel/Escape send nothing, the confirm button sends exactly one operator call', async () => {
+  await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#players-tab');
+  const f = await fixture(); f.state.server.state = 'running'; f.state.server.ownership.state = 'hosting';
+  f.dashboard.alpha.playerLists = { whitelist: [], ops: [{ name: 'OldAdmin', level: 4 }], banned: [] };
+  await set({ state: f.state, dashboard: f.dashboard }); await click('#dashboard-refresh');
+  await page.waitForFunction(() => document.querySelector('#ops-entries').textContent.includes('OldAdmin'));
+  const opCalls = async () => (await fixture()).calls.filter(c => c.method === 'manageOperator').map(c => c.payload);
+  assert.equal(await page.locator('#operator-confirm').isVisible(), false);
+  await page.bringToFront(); await page.locator('#operator-name').fill('Steve'); await page.locator('#operator-action').selectOption('op');
+  await click('#operator-submit');
+  assert.equal(await page.locator('#operator-confirm').isVisible(), true, 'OP needs an explicit in-app confirmation');
+  assert.match(await page.locator('#operator-confirm').textContent(), /Steve.*operator/is);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'operator-confirm-yes', 'confirmation takes keyboard focus');
+  await click('#operator-confirm-cancel'); await settle();
+  assert.equal(await page.locator('#operator-confirm').isVisible(), false);
+  assert.deepEqual(await opCalls(), [], 'Cancel sends nothing');
+  await click('#operator-submit'); await page.keyboard.press('Escape'); await settle();
+  assert.deepEqual(await opCalls(), [], 'Escape sends nothing');
+  await click('#operator-submit'); await click('#operator-confirm-yes'); await settle();
+  await click('#ops-entries button[data-op-action="deop"][data-list-name="OldAdmin"]');
+  assert.match(await page.locator('#operator-confirm-yes').textContent(), /Remove OP from OldAdmin/);
+  await click('#operator-confirm-yes'); await settle();
+  assert.deepEqual(await opCalls(), [{ id: 'alpha', action: 'op', name: 'Steve' }, { id: 'alpha', action: 'deop', name: 'OldAdmin' }]);
+  assert.equal((await fixture()).calls.some(c => c.method === 'managePlayer' && /op/.test(c.payload.action)), false, 'OP never goes through routine player actions');
+});
+
+test('Backups offers at most 3 kept backups and saves the real backupRetentionCount key', async () => {
+  await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#backups-tab');
+  assert.deepEqual(await page.locator('#backup-retention option').evaluateAll(o => o.map(x => x.value)), ['1', '2', '3']);
+  assert.equal(await page.locator('#backup-protect-manual').count(), 0, 'manual-protection option is retired under the 3-backup cap');
+  await page.waitForFunction(() => !document.querySelector('#backup-retention').disabled);
+  await page.locator('#backup-retention').selectOption('3'); await settle();
+  const saves = (await fixture()).calls.filter(c => c.method === 'saveServerHostingPrefs').map(c => c.payload);
+  assert.deepEqual(saves.at(-1), { id: 'alpha', backupRetentionCount: 3 });
 });
 
 test('Backups relocates the real history/actions and follows the selected world after switching', async () => {

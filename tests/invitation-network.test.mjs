@@ -207,6 +207,7 @@ test('accepting a username invitation retries one transient peer handshake timeo
   const bob = new AccountIntegration(path.join(root, 'bob'), bi, vault(), b, endpoint);
   await alice.authenticate('register', { username: 'alice', password: 'abcd' });
   await bob.authenticate('register', { username: 'bob', password: 'efgh' });
+  await bob.socialAccept((await alice.socialSend('bob')).id); // hosting invitations are friends-only
   await alice.send('bob', { fingerprint: relay.identity.fingerprint, serverId: null });
   const [request] = await bob.requests();
   assert.equal(request.from, 'alice', 'delivery via account directory works before relay acceptance');
@@ -335,6 +336,7 @@ test('accept verifies the exact inbox after a committed dismissal response is lo
   const bob = new AccountIntegration(path.join(root, 'bob'), bi, vault(), b, endpoint);
   await alice.authenticate('register', { username: 'alice', password: 'abcd' });
   await bob.authenticate('register', { username: 'bob', password: 'efgh' });
+  await bob.socialAccept((await alice.socialSend('bob')).id); // hosting invitations are friends-only
   await alice.send('bob', { fingerprint: relay.identity.fingerprint, serverId: null }); const [request] = await bob.requests();
   assert.deepEqual(await bob.accept(request.id), { joined: true, group: relay.name, fingerprint: relay.identity.fingerprint, serverId: null, requestId: request.id });
   assert.equal(dismissRepliesDropped, 1);
@@ -372,6 +374,7 @@ test('accept reconciles a committed directory dismissal after a truncated pinned
   const bob = new AccountIntegration(path.join(root, 'bob'), bi, vault(), b, endpoint);
   await alice.authenticate('register', { username: 'alice', password: 'abcd' });
   await bob.authenticate('register', { username: 'bob', password: 'efgh' });
+  await bob.socialAccept((await alice.socialSend('bob')).id); // hosting invitations are friends-only
   await alice.send('bob', { fingerprint: relay.identity.fingerprint, serverId: null }); const [request] = await bob.requests();
   assert.deepEqual(await bob.accept(request.id), { joined: true, group: relay.name, fingerprint: relay.identity.fingerprint, serverId: null, requestId: request.id });
   assert.equal(truncated, 1);

@@ -7,10 +7,16 @@ import { writeZip } from './zip.js';
 import type { ModSource } from './mod-index.js';
 import { assertModInstallComplete, beginModInstall, finishModInstall, modIndexFingerprint, syncModDirectory, syncOpenFlags } from './mod-transaction.js';
 
+import type { ModLoader } from './modrinth.js';
+
 export type ModKind = 'server' | 'client';
 /** Client-only mods live here inside the managed server, so they travel with snapshots but are never loaded. */
 export const CLIENT_PACK_DIR = 'seedhost-client-mods';
 export interface ModEntry { name: string; size: number; source?: ModSource }
+
+export function serverExtensionsDirName(loader?: ModLoader | null): 'mods' | 'plugins' {
+  return loader === 'paper' || loader === 'purpur' ? 'plugins' : 'mods';
+}
 
 const MAX_MOD_BYTES = 512 * 1024 ** 2;
 const MAX_BATCH = 200;
@@ -24,8 +30,8 @@ export function isModName(value: unknown): value is string {
   try { return validateRelativePath(value) === value; } catch { return false; }
 }
 
-export function modsDirectory(serverDir: string, kind: ModKind): string {
-  return path.join(serverDir, kind === 'server' ? 'mods' : CLIENT_PACK_DIR);
+export function modsDirectory(serverDir: string, kind: ModKind, loader?: ModLoader | null): string {
+  return path.join(serverDir, kind === 'server' ? serverExtensionsDirName(loader) : CLIENT_PACK_DIR);
 }
 
 export async function ordinaryDirectory(directory: string, create: boolean): Promise<boolean> {
@@ -42,8 +48,8 @@ export async function ordinaryDirectory(directory: string, create: boolean): Pro
 }
 
 /** `.jar` files in the folder, sorted by name. Other files (configs, disabled jars) are left alone and not listed. */
-export async function listMods(serverDir: string, kind: ModKind): Promise<ModEntry[]> {
-  const directory = modsDirectory(serverDir, kind);
+export async function listMods(serverDir: string, kind: ModKind, loader?: ModLoader | null): Promise<ModEntry[]> {
+  const directory = modsDirectory(serverDir, kind, loader);
   if (!await ordinaryDirectory(directory, false)) return [];
   const mods: ModEntry[] = [];
   for (const name of await readdir(directory)) {
@@ -76,19 +82,19 @@ async function inspectSource(source: string, name = path.basename(source)): Prom
  * copied; each copy goes to a temporary name and is published by hard link, so a name is never overwritten and an
  * interrupted copy never leaves a half-written `.jar` for the server to load.
  */
-export async function addMods(serverDir: string, kind: ModKind, sources: string[]): Promise<string[]> {
+export async function addMods(serverDir: string, kind: ModKind, sources: string[], loader?: ModLoader | null): Promise<string[]> {
   if (!Array.isArray(sources)) throw new Error('Choose at least one .jar file');
-  return addModBatch(serverDir, sources.map((source) => ({ kind, source })));
+  return addModBatch(serverDir, sources.map((source) => ({ kind, source })), undefined, loader);
 }
 
 /** Fenced transaction across both folders. Proven ordinary failures roll back; uncertainty requires explicit repair. */
-export async function addModBatch(serverDir: string, items: Array<{ kind: ModKind; source: string }>, commit?: () => Promise<void>): Promise<string[]> {
+export async function addModBatch(serverDir: string, items: Array<{ kind: ModKind; source: string }>, commit?: () => Promise<void>, loader?: ModLoader | null): Promise<string[]> {
   await assertModInstallComplete(serverDir);
   if (!Array.isArray(items) || !items.length) throw new Error('Choose at least one .jar file');
   if (items.length > MAX_BATCH) throw new Error(`Add at most ${MAX_BATCH} mods at a time`);
   const existing = new Set<string>();
   for (const kind of ['server', 'client'] as const) {
-    const directory = modsDirectory(serverDir, kind);
+    const directory = modsDirectory(serverDir, kind, loader);
     if (await ordinaryDirectory(directory, false)) {
       for (const name of await readdir(directory)) existing.add(`${kind}:${name.toLowerCase()}`);
     }
@@ -115,7 +121,7 @@ export async function addModBatch(serverDir: string, items: Array<{ kind: ModKin
   let publishUncertain = false;
   try {
     for (const mod of inspected) {
-      const directory = modsDirectory(serverDir, mod.kind);
+      const directory = modsDirectory(serverDir, mod.kind, loader);
       if (!await ordinaryDirectory(directory, false)) { await ordinaryDirectory(directory, true); created.push(directory); }
       const temporary = path.join(directory, `.seedhost-adding-${randomUUID()}.tmp`);
       const entry: (typeof staged)[number] = { temporary, destination: path.join(directory, mod.name), name: mod.name };
@@ -171,10 +177,10 @@ export async function addModBatch(serverDir: string, items: Array<{ kind: ModKin
   return added;
 }
 
-export async function removeMod(serverDir: string, kind: ModKind, name: string): Promise<void> {
+export async function removeMod(serverDir: string, kind: ModKind, name: string, loader?: ModLoader | null): Promise<void> {
   if (!isModKind(kind) || !isModName(name)) throw new Error('Unsafe mod name');
-  if (!(await listMods(serverDir, kind)).some((mod) => mod.name === name)) throw new Error(`${name} is not installed`);
-  await rm(path.join(modsDirectory(serverDir, kind), name));
+  if (!(await listMods(serverDir, kind, loader)).some((mod) => mod.name === name)) throw new Error(`${name} is not installed`);
+  await rm(path.join(modsDirectory(serverDir, kind, loader), name));
 }
 
 const README = `Client mods for this server

@@ -22,6 +22,7 @@ test('the app signs up once, adds by username, accepts a group, and removes a me
  const ep={...service.endpoint,fingerprint:di.fingerprint},v=vault();
  const alice=new AccountIntegration(path.join(root,'a'),ai,v,a,ep),bob=new AccountIntegration(path.join(root,'b'),bi,v,b,ep);
  await alice.authenticate('register',{username:'alice',password:'fixture-alice-password'});await bob.authenticate('register',{username:'bob',password:'fixture-bob-password'});
+ await bob.socialAccept((await alice.socialSend('bob')).id);// invitations are friends-only
  assert.equal('token' in await alice.status(),false);
  const restored=new AccountIntegration(path.join(root,'a'),ai,v,a,ep);assert.equal((await restored.status()).username,'alice');
  const moved=new AccountIntegration(path.join(root,'a'),ai,v,a,{...ep,host:'localhost'});

@@ -13,11 +13,15 @@ test('new server asks for a destination before creation and binds automatic Play
  const invoke=new AsyncFunction('p','dialog','window','backend','publicAddress','appNotice',await body('createServer','configureSimpleProfile'));
  const input={name:'World',eulaAccepted:true};let called=0;
  const backend={createServer:async(p,folder)=>{called++;assert.deepEqual(p,input);assert.equal(folder,'C:/fixture/downloads');return {serverId:'created-world'};},getState:async()=>({server:{id:'another-world'},servers:[{id:'created-world',playerPort:25565,state:'offline'},{id:'another-world',playerPort:25566,state:'offline'}]})};
- const enabled=[];const publicAddress={enable:async (server,all)=>{assert.equal(all.length,2);enabled.push(server.id);}};
+ const enabled=[],pending=[];let approved=true;
+ const publicAddress={agentApproved:async()=>approved,markPending:async id=>{pending.push(id);},enable:async (server,all)=>{assert.equal(all.length,2);enabled.push(server.id);}};
  const cancelled=await invoke(input,{showOpenDialog:async()=>({canceled:true,filePaths:[]})},{},backend,publicAddress,null);
- assert.equal(cancelled,null);assert.equal(called,0);assert.deepEqual(enabled,[]);
+ assert.equal(cancelled,null);assert.equal(called,0);assert.deepEqual(enabled,[]);assert.deepEqual(pending,[]);
  const result=await invoke(input,{showOpenDialog:async()=>({canceled:false,filePaths:['C:/fixture/downloads']})},{},backend,publicAddress,null);
- assert.deepEqual(result,{serverId:'created-world'});assert.deepEqual(enabled,['created-world']);
+ assert.deepEqual(result,{serverId:'created-world'});assert.deepEqual(enabled,['created-world']);assert.deepEqual(pending,[]);
+ approved=false;
+ const unapproved=await invoke(input,{showOpenDialog:async()=>({canceled:false,filePaths:['C:/fixture/downloads']})},{},backend,publicAddress,null);
+ assert.deepEqual(unapproved,{serverId:'created-world'});assert.deepEqual(enabled,['created-world']);assert.deepEqual(pending,['created-world']);
 });
 test('folder open validates the exact selected managed server and propagates shell failure',async()=>{
  const invoke=new AsyncFunction('p','backend','shell',await body('openServerFolder','listServerFiles'));
@@ -28,11 +32,15 @@ test('folder open validates the exact selected managed server and propagates she
  selected='bravo';await assert.rejects(invoke({id:'alpha'},backend,{openPath:async()=>{throw Error('must not open');}}),/changed/);
  selected='alpha';await assert.rejects(invoke({id:'alpha'},backend,{openPath:async()=> 'Windows could not open this folder'}),/could not open/);
 });
-test('only server deletion retains a native confirmation call',async()=>{
+test('only server deletion and force-stopping a hung JVM retain a native confirmation call',async()=>{
  const main=await readFile(new URL('../dist/apps/desktop/main.js',import.meta.url),'utf8');
+ // Both are irreversible: deletion removes the managed copy, Force stop kills Java and discards unsaved changes.
+ // Everything else (including granting/removing OP, which is confirmed inside the app) uses explicit controls or inline consent.
  const calls=[...main.matchAll(/await confirm\(/g)];
- assert.equal(calls.length,1,'all other actions use explicit controls or inline consent, not warning popups');
+ assert.equal(calls.length,2,'all other actions use explicit controls or inline consent, not warning popups');
  const deletion=await body('deleteServer','getServerDashboard');assert.match(deletion,/await confirm\(/);
+ const force=main.slice(main.indexOf('async function confirmForceStop('),main.indexOf('async function confirmForceStop(')+400);assert.match(force,/await confirm\(/);
+ const operator=main.slice(main.indexOf("case 'manageOperator':"),main.indexOf("case 'addPeer':"));assert.ok(operator.length>0);assert.doesNotMatch(operator,/confirm\(/);
 });
 test('quit refuses a busy operation inline without closing services or showing a popup',async()=>{
  const main=await readFile(new URL('../dist/apps/desktop/main.js',import.meta.url),'utf8');const code=main.slice(main.indexOf('async function quit()'),main.indexOf('if (!app.requestSingleInstanceLock()'));

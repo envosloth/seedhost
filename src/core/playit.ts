@@ -83,7 +83,7 @@ export class PlayitIntegration {
       if (!Array.isArray(data?.tunnels) || data.tunnels.length > 1000) throw Error();
       const t = data.tunnels.find((v: any) => this.matches(v, s.agentId, gateway));
       if (!t) return {connected:true,state:'missing',detail:'No Minecraft tunnel points to this always-on player gateway. Create one below.'};
-      const address = Array.isArray(t.connect_addresses) ? t.connect_addresses.map((v: any) => v?.value?.address).find((v: unknown) => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|joinmc\.link)$/.test(v)) : undefined;
+      const address = Array.isArray(t.connect_addresses) ? t.connect_addresses.map((v: any) => v?.value?.address).find((v: unknown) => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/.test(v)) : undefined;
       if (!t.user_enabled || t.disabled_by_admin || (t.offline_reasons != null && (!Array.isArray(t.offline_reasons) || t.offline_reasons.length))) return {connected:true,state:'offline',detail:'The playit tunnel is offline. Check the agent on your always-on PC.'};
       if (!address) return {connected:true,state:'pending',detail:'Waiting for playit to allocate a supported public Minecraft address.'};
       if (!gateway.ready) return {connected:true,state:'offline',address,detail:'Address reserved. Start a server with a ready always-on gateway to accept players.'};

@@ -19,7 +19,7 @@ async function workspace(t, prefix) {
 }
 async function relayIn(t, dir, name) {
   const relay = new RelayNode(dir, await createIdentity(), { log() {}, name });
-  await relay.open();
+  await relay.open(); await relay.setMemberInvites(true); // member-issued invitations are opt-in for new groups; these fixtures exercise them
   await relay.listen();
   t.after(() => relay.close());
   return relay;

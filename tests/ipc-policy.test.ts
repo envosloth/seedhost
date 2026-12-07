@@ -58,7 +58,7 @@ test('desktop accepts only its exact local renderer and bounded known commands',
   for(const method of ['parkAtRelay','claimFromRelay','checkRelay'])assert.deepEqual(mod.validateCall(method,undefined,renderer,renderer,trusted),{});
 });
 test('window chrome controls take no payload and still require the trusted renderer',()=>{
-  for(const method of ['getWindowState','windowMinimize','windowToggleFullscreen','windowClose','quitApp']){
+  for(const method of ['getWindowState','windowMinimize','windowToggleMaximize','windowToggleFullscreen','windowClose','quitApp']){
     assert.deepEqual(mod.validateCall(method,undefined,renderer,renderer,trusted),{},method);
     assert.throws(()=>mod.validateCall(method,{},renderer,renderer,trusted),/payload/i,method+' rejects arguments');
     assert.throws(()=>mod.validateCall(method,undefined,'https://attacker.invalid',renderer,trusted),/sender/i);

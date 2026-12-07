@@ -4,7 +4,7 @@ import { link, lstat, mkdir, open, readdir, rm } from 'node:fs/promises';
 import { isModName } from './mods.js';
 import path from 'node:path';
 
-export type ModLoader = 'fabric' | 'quilt' | 'forge' | 'neoforge';
+export type ModLoader = 'fabric' | 'quilt' | 'forge' | 'neoforge' | 'paper' | 'purpur';
 export type ModSide = 'server' | 'client';
 // Modrinth v2 supports these upstream indexes, not global alphabetical sorting.
 // https://docs.modrinth.com/api/operations/searchprojects/
@@ -14,10 +14,17 @@ export function validateModSort(value: unknown): ModSort {
   if (typeof value !== 'string' || !(MOD_SORTS as readonly string[]).includes(value)) throw new Error('Invalid Modrinth sort');
   return value as ModSort;
 }
-export const MOD_LOADERS: readonly ModLoader[] = ['fabric', 'quilt', 'forge', 'neoforge'];
+export const MOD_LOADERS: readonly ModLoader[] = ['fabric', 'quilt', 'forge', 'neoforge', 'paper', 'purpur'];
 export interface ModTarget { loader: ModLoader | null; gameVersion: string | null }
 
 export const isModLoader = (value: unknown): value is ModLoader => typeof value === 'string' && (MOD_LOADERS as readonly string[]).includes(value);
+export const isPluginLoader = (value: unknown): value is 'paper' | 'purpur' => value === 'paper' || value === 'purpur';
+export function compatibleModrinthLoaders(loader: ModLoader): string[] {
+  if (loader === 'quilt') return ['quilt', 'fabric'];
+  if (loader === 'paper') return ['paper', 'spigot', 'bukkit'];
+  if (loader === 'purpur') return ['purpur', 'paper', 'spigot', 'bukkit'];
+  return [loader];
+}
 export const isGameVersion = (value: unknown): value is string => typeof value === 'string' && value.length <= 32 && /^\d+(?:\.\d+){1,2}(?:-[0-9A-Za-z.]+)?$/.test(value);
 /** Modrinth project ids are base62; slugs are short url-safe names. Both are accepted as a project key. */
 export const isProjectKey = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{2,64}$/.test(value);
@@ -45,12 +52,13 @@ async function exists(file: string): Promise<boolean> {
 const newest = (versions: string[]) => versions.filter(isGameVersion)
   .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0] ?? null;
 
-/** NeoForge numbers releases after the Minecraft version: 21.1.x is 1.21.1, 21.0.x is 1.21. */
+/** NeoForge numbers releases after the Minecraft version: 21.1.x is 1.21.1, 21.0.x is 1.21, 26.x.y is 26.x. */
 function neoforgeGameVersion(version: string): string | null {
   const match = /^(\d+)\.(\d+)\./.exec(version);
   if (!match) return null;
   const major = Number(match[1]), minor = Number(match[2]);
-  if (major < 20 || major >= 26) return null;
+  if (major >= 26) return `${major}.${minor}`;
+  if (major < 20) return null;
   return minor === 0 ? `1.${major}` : `1.${major}.${minor}`;
 }
 
@@ -62,11 +70,20 @@ export async function detectModTarget(serverDir: string): Promise<ModTarget> {
   if (neoforge) return { loader: 'neoforge', gameVersion: neoforgeGameVersion(neoforge) };
   const forge = (await names(path.join(libraries, 'net', 'minecraftforge', 'forge'))).map((v) => v.split('-')[0]!);
   if (forge.length) return { loader: 'forge', gameVersion: newest(forge) };
+  const cacheJars = await readdir(path.join(serverDir, 'cache')).catch(() => [] as string[]);
+  const cacheVersions = cacheJars.map((f) => /^mojang_([0-9]+\.[0-9]+(?:\.[0-9]+)?)\.jar$/i.exec(f)?.[1]).filter((v): v is string => Boolean(v));
   const vanilla = newest([
     ...await names(path.join(serverDir, '.fabric', 'server')),
     ...await names(path.join(serverDir, 'versions')),
     ...await names(path.join(libraries, 'net', 'minecraft', 'server')),
+    ...cacheVersions,
   ]);
+  if (await exists(path.join(serverDir, 'purpur-server.jar')) || await exists(path.join(serverDir, 'purpur.yml'))) {
+    return { loader: 'purpur', gameVersion: vanilla };
+  }
+  if (await exists(path.join(serverDir, 'paper-server.jar')) || await exists(path.join(serverDir, 'config', 'paper-global.yml')) || await exists(path.join(serverDir, 'paper.yml')) || await exists(path.join(serverDir, '.paper-remapped'))) {
+    return { loader: 'paper', gameVersion: vanilla };
+  }
   if (await exists(path.join(serverDir, 'quilt-server-launcher.properties')) || await exists(path.join(serverDir, '.quilt'))) {
     return { loader: 'quilt', gameVersion: vanilla };
   }
@@ -90,13 +107,15 @@ export function assertModTarget(target: ModTarget): asserts target is { loader: 
   if (!isModLoader(target.loader) || !isGameVersion(target.gameVersion)) throw new Error('Set the mod loader and Minecraft version before browsing mods');
 }
 export function versionCompatible(version: ModVersion, target: { loader: ModLoader; gameVersion: string }): boolean {
-  return version.gameVersions.includes(target.gameVersion) && version.loaders.some((loader) => loader === target.loader || target.loader === 'quilt' && loader === 'fabric');
+  const allowed = compatibleModrinthLoaders(target.loader);
+  return version.gameVersions.includes(target.gameVersion) && version.loaders.some((loader) => allowed.includes(loader));
 }
 
 const MAX_DOWNLOAD_BYTES = 512 * 1024 ** 2;
 const MAX_JSON_BYTES = 8 * 1024 ** 2;
 const ICON_HOSTS = new Set(['cdn.modrinth.com']);
 const str = (value: unknown, max: number) => typeof value === 'string' ? value.slice(0, max) : '';
+const isSha512 = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{128}$/.test(value);
 
 /**
  * Minimal Modrinth v2 client. Only HTTPS to api.modrinth.com and downloads from Modrinth's CDN are allowed by
@@ -121,10 +140,12 @@ export class ModrinthClient {
     this.timeoutMs = timeoutMs;
   }
 
-  private async request(url: string): Promise<Response> {
+  private async request(url: string, body?: unknown): Promise<Response> {
     let response: Response;
     try {
-      response = await fetch(url, { headers: { 'user-agent': this.userAgent, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs) });
+      response = await fetch(url, body === undefined
+        ? { headers: { 'user-agent': this.userAgent, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs) }
+        : { method: 'POST', body: JSON.stringify(body), headers: { 'user-agent': this.userAgent, accept: 'application/json', 'content-type': 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs) });
     } catch (error) {
       throw new Error(`Modrinth is unreachable (${(error as Error).message}). Check your internet connection.`, { cause: error });
     }
@@ -137,8 +158,8 @@ export class ModrinthClient {
     return response;
   }
 
-  private async json(pathAndQuery: string): Promise<unknown> {
-    const response = await this.request(this.apiBase + pathAndQuery);
+  private async json(pathAndQuery: string, body?: unknown): Promise<unknown> {
+    const response = await this.request(this.apiBase + pathAndQuery, body);
     if (!response.body) throw new Error('Modrinth returned no JSON');
     const chunks: Buffer[] = [];
     let size = 0;
@@ -152,9 +173,10 @@ export class ModrinthClient {
   }
 
   private static facets(target: Required<{ loader: ModLoader; gameVersion: string }>): string[][] {
-    // Quilt runs Fabric mods, so a Quilt server can use either.
-    const loaders = target.loader === 'quilt' ? ['categories:quilt', 'categories:fabric'] : [`categories:${target.loader}`];
-    return [loaders, [`versions:${target.gameVersion}`], ['project_type:mod']];
+    // Quilt runs Fabric mods; Paper/Purpur run server plugins (paper/spigot/bukkit).
+    const loaders = compatibleModrinthLoaders(target.loader).map((loader) => `categories:${loader}`);
+    const projectType = isPluginLoader(target.loader) ? 'project_type:plugin' : 'project_type:mod';
+    return [loaders, [`versions:${target.gameVersion}`], [projectType]];
   }
 
   async search(query: string, offset: number, target: { loader: ModLoader; gameVersion: string }, limit = 20, sort: ModSort = query ? 'relevance' : 'downloads'): Promise<{ hits: ModSearchHit[]; total: number; sort: ModSort; sortScope: 'page' | 'catalogue' }> {
@@ -187,11 +209,16 @@ export class ModrinthClient {
     return { hits, total: Number.isSafeInteger(value.total_hits) ? value.total_hits as number : hits.length, sort, sortScope: sort.startsWith('title-') ? 'page' : 'catalogue' };
   }
 
-  async project(key: string): Promise<ModProject> {
+  async project(key: string, expectedType: 'mod' | 'plugin' = 'mod'): Promise<ModProject> {
     if (!isProjectKey(key)) throw new Error('Invalid Modrinth project id');
     const value = await this.json(`/project/${encodeURIComponent(key)}`) as Record<string, unknown>;
     if (!isProjectKey(value?.id) || !isProjectKey(value.slug)) throw new Error('Modrinth returned an unexpected project');
-    if (value.project_type !== undefined && value.project_type !== 'mod') throw new Error(`${str(value.title, 80)} is not a mod`);
+    if (value.project_type !== undefined && value.project_type !== expectedType && !(expectedType === 'plugin' && value.project_type === 'mod')) {
+      throw new Error(`${str(value.title, 80)} is not a ${expectedType}`);
+    }
+    if (expectedType === 'plugin') {
+      return { id: value.id, slug: value.slug, title: str(value.title, 120) || value.slug, placement: ['server'], supportedSides: ['server'] };
+    }
     const supportedSides: ModSide[] = [];
     if (value.server_side !== 'unsupported') supportedSides.push('server');
     if (value.client_side !== 'unsupported') supportedSides.push('client');
@@ -203,21 +230,197 @@ export class ModrinthClient {
   async compatibleVersion(key: string, target: { loader: ModLoader; gameVersion: string }, title = key): Promise<ModVersion> {
     assertModTarget(target);
     if (!isProjectKey(key)) throw new Error('Invalid Modrinth project id');
-    const loaders = target.loader === 'quilt' ? ['quilt', 'fabric'] : [target.loader];
+    const loaders = compatibleModrinthLoaders(target.loader);
     const params = new URLSearchParams({ loaders: JSON.stringify(loaders), game_versions: JSON.stringify([target.gameVersion]) });
     const versions = await this.json(`/project/${encodeURIComponent(key)}/version?${params}`);
     if (!Array.isArray(versions)) throw new Error('Modrinth returned an unexpected version list');
     const rank = (type: unknown) => type === 'release' ? 0 : type === 'beta' ? 1 : 2;
     const chosen = versions.map((v) => v as Record<string, unknown>)
-      .filter((v) => v && Array.isArray(v.files) && v.files.length && Array.isArray(v.game_versions) && v.game_versions.includes(target.gameVersion) && Array.isArray(v.loaders) && v.loaders.some((loader) => loaders.includes(loader as ModLoader)))
+      .filter((v) => v && Array.isArray(v.files) && v.files.length && Array.isArray(v.game_versions) && v.game_versions.includes(target.gameVersion) && Array.isArray(v.loaders) && v.loaders.some((loader) => typeof loader === 'string' && loaders.includes(loader)))
       .sort((a, b) => rank(a.version_type) - rank(b.version_type) || str(b.date_published, 40).localeCompare(str(a.date_published, 40)))[0];
     if (!chosen) throw new Error(`${title} has no version for ${target.loader} ${target.gameVersion}`);
     return parseVersion(chosen);
   }
 
+  /** Identify files by SHA-512: which Modrinth version (and project) each installed jar is. Unknown hashes are absent. */
+  async versionsFromHashes(hashes: string[]): Promise<Record<string, { id: string; projectId: string; versionNumber: string }>> {
+    const wanted = [...new Set(hashes)].filter(isSha512);
+    if (!wanted.length) return {};
+    const out: Record<string, { id: string; projectId: string; versionNumber: string }> = {};
+    for (let i = 0; i < wanted.length; i += 100) {
+      const chunk = wanted.slice(i, i + 100);
+      const value = await this.json('/version_files', { hashes: chunk, algorithm: 'sha512' }) as Record<string, Record<string, unknown>>;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Modrinth returned an unexpected hash lookup');
+      for (const hash of chunk) {
+        const version = value[hash];
+        if (version && isProjectKey(version.id) && isProjectKey(version.project_id)) out[hash] = { id: version.id, projectId: version.project_id, versionNumber: str(version.version_number, 64) };
+      }
+    }
+    return out;
+  }
+
+  /** Newest version for each installed file that matches the server's loader and Minecraft version. */
+  async latestFromHashes(hashes: string[], target: { loader: ModLoader; gameVersion: string }): Promise<Record<string, { id: string; versionNumber: string }>> {
+    const wanted = [...new Set(hashes)].filter(isSha512);
+    if (!wanted.length || !isModLoader(target.loader) || !isGameVersion(target.gameVersion)) return {};
+    const loaders = compatibleModrinthLoaders(target.loader);
+    const out: Record<string, { id: string; versionNumber: string }> = {};
+    for (let i = 0; i < wanted.length; i += 100) {
+      const chunk = wanted.slice(i, i + 100);
+      const value = await this.json('/version_files/update', { hashes: chunk, algorithm: 'sha512', loaders, game_versions: [target.gameVersion] }) as Record<string, Record<string, unknown>>;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Modrinth returned an unexpected update lookup');
+      for (const hash of chunk) {
+        const version = value[hash];
+        if (version && isProjectKey(version.id)) out[hash] = { id: version.id, versionNumber: str(version.version_number, 64) };
+      }
+    }
+    return out;
+  }
+
+  /** Display metadata for installed mods: title, summary and Modrinth-hosted icon only. */
+  async projects(ids: string[]): Promise<Array<{ id: string; slug: string; title: string; description: string; iconUrl: string | null; downloads: number }>> {
+    const wanted = [...new Set(ids)].filter(isProjectKey);
+    const out: Array<{ id: string; slug: string; title: string; description: string; iconUrl: string | null; downloads: number }> = [];
+    for (let i = 0; i < wanted.length; i += 100) {
+      const chunk = wanted.slice(i, i + 100);
+      const value = await this.json(`/projects?ids=${encodeURIComponent(JSON.stringify(chunk))}`);
+      if (!Array.isArray(value)) throw new Error('Modrinth returned an unexpected project list');
+      for (const project of value as Record<string, unknown>[]) {
+        if (!project || !isProjectKey(project.id) || !isProjectKey(project.slug) || !chunk.includes(project.id)) continue;
+        let iconUrl: string | null = null;
+        try {
+          const icon = new URL(String(project.icon_url));
+          if (icon.protocol === 'https:' && !icon.username && !icon.password && ICON_HOSTS.has(icon.host)) iconUrl = icon.href;
+        } catch { /* no icon */ }
+        out.push({ id: project.id, slug: project.slug, title: str(project.title, 120) || project.slug, description: str(project.description, 300),
+          iconUrl, downloads: Number.isSafeInteger(project.downloads) ? project.downloads as number : 0 });
+      }
+    }
+    return out;
+  }
+
   async version(id: string): Promise<ModVersion> {
     if (!isProjectKey(id)) throw new Error('Invalid Modrinth version id');
     return parseVersion(await this.json(`/version/${encodeURIComponent(id)}`) as Record<string, unknown>);
+  }
+
+  /** Search Modrinth modpacks (project_type:modpack). */
+  async searchModpacks(query: string, offset: number, options: { gameVersion?: string; loader?: ModLoader; limit?: number; sort?: ModSort } = {}): Promise<{ hits: Array<ModSearchHit & { gameVersions: string[]; loaders: string[] }>; total: number; sort: ModSort }> {
+    const limit = options.limit ?? 20;
+    const sort = validateModSort(options.sort ?? (query ? 'relevance' : 'downloads'));
+    if (typeof query !== 'string' || query.length > 200 || !Number.isSafeInteger(offset) || offset < 0 || offset > 100000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new Error('Invalid modpack query or offset');
+    }
+    const facets: string[][] = [['project_type:modpack']];
+    if (options.gameVersion) {
+      if (!isGameVersion(options.gameVersion)) throw new Error('Invalid Minecraft version filter');
+      facets.push([`versions:${options.gameVersion}`]);
+    }
+    if (options.loader) {
+      if (!isModLoader(options.loader)) throw new Error('Invalid loader filter');
+      facets.push([`categories:${options.loader}`]);
+    }
+    const index = sort === 'popularity' ? 'follows' : sort.startsWith('title-') ? 'downloads' : sort;
+    const params = new URLSearchParams({ query, offset: String(offset), limit: String(limit), index, facets: JSON.stringify(facets) });
+    const value = await this.json(`/search?${params}`) as { hits?: unknown[]; total_hits?: unknown };
+    if (!value || !Array.isArray(value.hits)) throw new Error('Modrinth returned an unexpected modpack search response');
+    const hits: Array<ModSearchHit & { gameVersions: string[]; loaders: string[] }> = [];
+    for (const raw of value.hits) {
+      if (!raw || typeof raw !== 'object') continue;
+      const hit = raw as Record<string, unknown>;
+      if (!isProjectKey(hit.project_id) || !isProjectKey(hit.slug)) continue;
+      if (hit.server_side === 'unsupported') continue;
+      let iconUrl: string | null = null;
+      try {
+        const icon = new URL(String(hit.icon_url));
+        if (icon.protocol === 'https:' && !icon.username && !icon.password && ICON_HOSTS.has(icon.host)) iconUrl = icon.href;
+      } catch { /* no icon */ }
+      const categories = Array.isArray(hit.categories) ? hit.categories.filter((c): c is string => typeof c === 'string') : [];
+      const loaders = categories.filter((c) => ['fabric', 'neoforge', 'forge', 'quilt'].includes(c));
+      const gameVersions = Array.isArray(hit.versions) ? hit.versions.filter(isGameVersion).slice(-8) : [];
+      hits.push({
+        projectId: hit.project_id, slug: hit.slug, title: str(hit.title, 120) || hit.slug, author: str(hit.author, 80),
+        description: str(hit.description, 300), downloads: Number.isSafeInteger(hit.downloads) ? hit.downloads as number : 0,
+        iconUrl, placement: ['server', 'client'], gameVersions, loaders,
+      });
+    }
+    return { hits, total: Number.isSafeInteger(value.total_hits) ? value.total_hits as number : hits.length, sort };
+  }
+
+  /** Fetch the newest .mrpack version metadata for a Modrinth modpack project. */
+  async latestModpackVersion(projectId: string, gameVersion?: string): Promise<{ id: string; projectId: string; versionNumber: string; gameVersions: string[]; loaders: string[]; file: ModVersionFile }> {
+    if (!isProjectKey(projectId)) throw new Error('Invalid Modrinth modpack id');
+    const query = gameVersion ? `?game_versions=${encodeURIComponent(JSON.stringify([gameVersion]))}` : '';
+    const versions = await this.json(`/project/${encodeURIComponent(projectId)}/version${query}`);
+    if (!Array.isArray(versions)) throw new Error('Modrinth returned an unexpected modpack version list');
+    const rank = (type: unknown) => type === 'release' ? 0 : type === 'beta' ? 1 : 2;
+    const chosen = versions.map((v) => v as Record<string, unknown>)
+      .filter((v) => v && Array.isArray(v.files) && v.files.some((f) => f && typeof f === 'object' && /\.mrpack$/i.test(String((f as Record<string, unknown>).filename))))
+      .sort((a, b) => rank(a.version_type) - rank(b.version_type) || str(b.date_published, 40).localeCompare(str(a.date_published, 40)))[0];
+    if (!chosen) throw new Error('No verifiable .mrpack file is available for this modpack');
+    const files = (chosen.files as Record<string, unknown>[]).filter((f) => /\.mrpack$/i.test(String(f.filename)));
+    const raw = files.find((f) => f.primary === true) ?? files[0]!;
+    const hashes = raw.hashes as Record<string, unknown> | undefined;
+    const filename = String(raw.filename);
+    if (!/^[A-Za-z0-9._+-]{1,180}\.mrpack$/i.test(filename) || filename.includes('..') || typeof raw.url !== 'string' || !isSha512(hashes?.sha512) || !Number.isSafeInteger(raw.size) || (raw.size as number) < 22 || (raw.size as number) > MAX_DOWNLOAD_BYTES) {
+      throw new Error('Modrinth returned a modpack without a verifiable .mrpack file');
+    }
+    return {
+      id: String(chosen.id), projectId: String(chosen.project_id), versionNumber: str(chosen.version_number, 64),
+      gameVersions: Array.isArray(chosen.game_versions) ? chosen.game_versions.filter((v): v is string => typeof v === 'string') : [],
+      loaders: Array.isArray(chosen.loaders) ? chosen.loaders.filter((v): v is string => typeof v === 'string') : [],
+      file: { url: raw.url, filename, size: raw.size as number, sha512: hashes!.sha512 },
+    };
+  }
+
+  /** Download a verified .mrpack from Modrinth CDN into `directory`. */
+  async downloadMrpack(file: ModVersionFile, directory: string): Promise<string> {
+    if (!file || !/^[A-Za-z0-9._+-]{1,180}\.mrpack$/i.test(file.filename) || file.filename.includes('..')) throw new Error('Unsafe .mrpack filename');
+    if (typeof file.url !== 'string' || file.url.length > 4096 || !isSha512(file.sha512) || !Number.isSafeInteger(file.size) || file.size < 22 || file.size > MAX_DOWNLOAD_BYTES) {
+      throw new Error('Invalid .mrpack file metadata');
+    }
+    let url: URL;
+    try { url = new URL(file.url); } catch { throw new Error('Invalid .mrpack download URL'); }
+    if (url.username || url.password || !this.downloadHosts.has(url.host)) throw new Error(`${url.host} is not an allowed download host; only Modrinth's CDN is trusted`);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname))) {
+      throw new Error('Modpack downloads must use HTTPS');
+    }
+    await mkdir(directory, { recursive: true });
+    const st = await lstat(directory);
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new Error('Download folder must be an ordinary directory');
+    const response = await this.request(url.href);
+    if (!response.body) throw new Error('Modpack download returned no data');
+    const temporary = path.join(directory, `${randomUUID()}.mrpack.download`);
+    const handle = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o644);
+    const hash = createHash('sha512');
+    let size = 0;
+    try {
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        size += chunk.length;
+        if (size > file.size || size > MAX_DOWNLOAD_BYTES) throw new Error(`${file.filename} exceeded declared size`);
+        hash.update(chunk);
+        let offset = 0;
+        while (offset < chunk.length) {
+          const { bytesWritten } = await handle.write(chunk, offset, chunk.length - offset);
+          if (!bytesWritten) throw new Error('Download write made no progress');
+          offset += bytesWritten;
+        }
+      }
+      await handle.sync();
+    } catch (error) {
+      await handle.close();
+      await rm(temporary, { force: true });
+      throw error;
+    }
+    await handle.close();
+    if (size !== file.size || hash.digest('hex') !== file.sha512) {
+      await rm(temporary, { force: true });
+      throw new Error(`${file.filename} failed its SHA-512 integrity check and was discarded`);
+    }
+    const verified = path.join(directory, file.filename);
+    try { await link(temporary, verified); }
+    finally { await rm(temporary, { force: true }); }
+    return verified;
   }
 
   /** Download into `directory` under a temporary name, verify size and SHA-512, and return the verified path. */

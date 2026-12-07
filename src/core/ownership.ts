@@ -56,13 +56,30 @@ export class OwnershipLedger {
       throw error;
     }
   }
+  private openReadDatabase():DatabaseSync{
+    const db=new DatabaseSync(this.file,{readOnly:true,timeout:0});
+    try{
+      // Force header validation on read so legacy JSON or corrupted files fail closed immediately.
+      db.prepare("SELECT name FROM sqlite_master WHERE type='table' LIMIT 1").get();
+      return db;
+    }catch(error){
+      db.close();
+      if((error as {errcode?:number}).errcode===26)throw new Error('Unsupported ownership metadata format: legacy JSON requires explicit migration; original file is preserved',{cause:error});
+      throw error;
+    }
+  }
   private readState(db:DatabaseSync):OwnershipState|undefined{
-    const row=db.prepare('SELECT data FROM ownership WHERE id = ?').get(1);
-    return row?JSON.parse(row.data as string):undefined;
+    try{
+      const row=db.prepare('SELECT data FROM ownership WHERE id = ?').get(1);
+      return row?JSON.parse(row.data as string):undefined;
+    }catch(error){
+      if(error instanceof Error&&/no such table/i.test(error.message))return undefined;
+      throw error;
+    }
   }
   async status():Promise<OwnershipState>{
     await access(this.file);
-    const db=this.openDatabase();
+    const db=this.openReadDatabase();
     try{
       const state=this.readState(db);
       if(!state)throw Object.assign(new Error('Ownership is not initialized'),{code:'ENOENT'});
@@ -76,7 +93,7 @@ export class OwnershipLedger {
    */
   async statusOrNull():Promise<OwnershipState|undefined>{
     try{await access(this.file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;}
-    const db=this.openDatabase();
+    const db=this.openReadDatabase();
     try{return this.readState(db);}
     finally{db.close();}
   }
@@ -86,9 +103,10 @@ export class OwnershipLedger {
    */
   async hasAccepted(offerId:string):Promise<boolean>{
     try{await access(this.file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error;}
-    const db=this.openDatabase();
+    const db=this.openReadDatabase();
     try{
-      if(db.prepare('SELECT 1 AS found FROM accepted_offers WHERE id = ?').get(offerId))return true;
+      try{if(db.prepare('SELECT 1 AS found FROM accepted_offers WHERE id = ?').get(offerId))return true;}
+      catch(error){if(!(error instanceof Error&&/no such table/i.test(error.message)))throw error;}
       return this.readState(db)?.acceptedOfferId===offerId;
     }finally{db.close();}
   }
@@ -99,9 +117,11 @@ export class OwnershipLedger {
    */
   async acceptedOfferDetails(offerId:string):Promise<{offer:TransferOffer;durable:boolean;custody:{lineage?:string;generation:number}}|null>{
     try{await access(this.file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}
-    const db=this.openDatabase();
+    const db=this.openReadDatabase();
     try{
-      const detail=db.prepare('SELECT data FROM accepted_offer_details WHERE id = ?').get(offerId);
+      let detail:Record<string,unknown>|undefined;
+      try{detail=db.prepare('SELECT data FROM accepted_offer_details WHERE id = ?').get(offerId) as Record<string,unknown>|undefined;}
+      catch(error){if(!(error instanceof Error&&/no such table/i.test(error.message)))throw error;}
       if(detail){
         // Detail rows without an ownership row are not replayable evidence: fail closed with the typed null.
         const state=this.readState(db);
@@ -115,8 +135,11 @@ export class OwnershipLedger {
   }
   async hasWithdrawn(offerId:string):Promise<boolean>{
     try{await access(this.file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error;}
-    const db=this.openDatabase();
-    try{return !!db.prepare('SELECT 1 FROM withdrawn_offers WHERE id = ?').get(offerId);}finally{db.close();}
+    const db=this.openReadDatabase();
+    try{
+      try{return !!db.prepare('SELECT 1 FROM withdrawn_offers WHERE id = ?').get(offerId);}
+      catch(error){if(error instanceof Error&&/no such table/i.test(error.message))return false;throw error;}
+    }finally{db.close();}
   }
   /** Must also run under the relay's cross-process admission/acceptance lock. Never restore source authority here. */
   async withdrawIncoming(offer:TransferOffer,authenticatedSource:string):Promise<{disposition:'accepted'|'withdrawn';custody:OwnershipState}>{

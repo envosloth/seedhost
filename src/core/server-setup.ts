@@ -6,9 +6,12 @@ import { writeZip } from './zip.js';
 import { createHash } from 'node:crypto';
 import { validateLaunchProfile, type LaunchProfile } from './saved-state.js';
 
+export type ServerLoader = 'vanilla' | 'fabric' | 'paper' | 'purpur' | 'neoforge' | 'forge';
+export const SUPPORTED_SERVER_LOADERS: readonly ServerLoader[] = ['vanilla', 'fabric', 'paper', 'purpur', 'neoforge', 'forge'];
+
 export interface CreateServerInput {
   name: string;
-  loader: 'vanilla' | 'fabric';
+  loader: ServerLoader;
   gameVersion: string;
   javaExecutable: string;
   memoryMiB: number;
@@ -19,7 +22,7 @@ export interface PreparedServer {
   /** Captured download-directory identities stay valid through adoption awaits. */
   assertSource: () => Promise<void>;
   profile: LaunchProfile;
-  loader: 'vanilla' | 'fabric';
+  loader: ServerLoader;
   gameVersion: string;
 }
 
@@ -44,7 +47,7 @@ function validateCreateInput(input: CreateServerInput): void {
   object(input);
   if (Object.keys(input).sort().join(',') !== 'eulaAccepted,gameVersion,javaExecutable,loader,memoryMiB,name' ||
       typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\x00-\x1f\x7f<>:"/\\|?*]/.test(input.name) || /[ .]$/.test(input.name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(input.name) ||
-      !versionId(input.gameVersion) || !['vanilla', 'fabric'].includes(input.loader) || !Number.isInteger(input.memoryMiB) || input.memoryMiB < 256 || input.memoryMiB > 1048576 || typeof input.eulaAccepted !== 'boolean') throw new Error('Invalid new-server input');
+      !versionId(input.gameVersion) || !(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(input.loader) || !Number.isInteger(input.memoryMiB) || input.memoryMiB < 256 || input.memoryMiB > 1048576 || typeof input.eulaAccepted !== 'boolean') throw new Error('Invalid new-server input');
   // An empty Java choice means "automatic": Seed Hosting finds or installs a matching official runtime.
   if (input.javaExecutable !== '') validateJavaExecutable(input.javaExecutable);
 }
@@ -122,7 +125,7 @@ export class ServerSetupClient {
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
       const signal = operation ? AbortSignal.any([controller.signal, operation]) : controller.signal;
-      const response = await fetch(url, { redirect: 'manual', signal });
+      const response = await fetch(url, { redirect: 'manual', signal, headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/envosloth/seedhost)' } });
       if (!response.ok) { await response.body?.cancel(); throw new Error('Official metadata request failed (redirects are refused)'); }
       const length = response.headers.get('content-length');
       if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxBytes)) { await response.body?.cancel(); throw new Error('Official response is too large'); }
@@ -213,6 +216,133 @@ export class ServerSetupClient {
       { name: 'fabric-server-launch.properties', data: Buffer.from(`launch.mainClass=${profile.mainClass}\n`) },
     ]);
   }
+
+  private async preparePaper(sourceDir: string, gameVersion: string, operation: AbortSignal, assertDestination: () => Promise<void>): Promise<void> {
+    const apiBase = this.testOrigin ?? 'https://fill.papermc.io';
+    const raw = JSON.parse((await this.bytes(`${apiBase}/v3/projects/paper/versions/${encodeURIComponent(gameVersion)}/builds`, ['fill.papermc.io'], this.maxMetadataBytes, operation)).toString('utf8')) as unknown;
+    if (!Array.isArray(raw) || !raw.length) throw new Error(`Paper has no builds available for Minecraft ${gameVersion}`);
+    const builds = raw.map(object);
+    const chosen = builds.find((b) => b.channel === 'STABLE') ?? builds[0]!;
+    const downloads = object(chosen.downloads);
+    const serverDl = object(downloads['server:default']);
+    const checksums = object(serverDl.checksums);
+    const sha256 = checksums.sha256;
+    const size = serverDl.size;
+    if (!isHash(sha256, 64) || !Number.isSafeInteger(size) || (size as number) < 1 || (size as number) > this.maxArtifactBytes) {
+      throw new Error('Paper build metadata is missing a verifiable SHA-256 checksum or size');
+    }
+    const jarBytes = await this.bytes(serverDl.url, ['fill-data.papermc.io', 'fill.papermc.io'], size as number, operation);
+    if (jarBytes.length !== size || createHash('sha256').update(jarBytes).digest('hex') !== sha256) {
+      throw new Error('Paper server jar integrity check failed (SHA-256 mismatch)');
+    }
+    await assertDestination();
+    await writeFile(path.join(sourceDir, 'paper-server.jar'), jarBytes, { flag: 'wx', mode: 0o600 });
+  }
+
+  private async preparePurpur(sourceDir: string, gameVersion: string, operation: AbortSignal, assertDestination: () => Promise<void>): Promise<void> {
+    const apiBase = this.testOrigin ?? 'https://api.purpurmc.org';
+    const buildMeta = object(JSON.parse((await this.bytes(`${apiBase}/v2/purpur/${encodeURIComponent(gameVersion)}/latest`, ['api.purpurmc.org'], this.maxMetadataBytes, operation)).toString('utf8')));
+    const build = typeof buildMeta.build === 'string' && /^[0-9]{1,12}$/.test(buildMeta.build) ? buildMeta.build : null;
+    const md5 = buildMeta.md5;
+    if (!build || !isHash(md5, 32)) throw new Error(`Purpur build metadata for Minecraft ${gameVersion} is missing a verifiable checksum`);
+    const jarBytes = await this.bytes(`${apiBase}/v2/purpur/${encodeURIComponent(gameVersion)}/${build}/download`, ['api.purpurmc.org'], this.maxArtifactBytes, operation);
+    if (!jarBytes.length || createHash('md5').update(jarBytes).digest('hex') !== md5) {
+      throw new Error('Purpur server jar integrity check failed (MD5 mismatch)');
+    }
+    await assertDestination();
+    await writeFile(path.join(sourceDir, 'purpur-server.jar'), jarBytes, { flag: 'wx', mode: 0o600 });
+  }
+
+  private runInstaller(javaExecutable: string, installerJar: string, cwd: string, operation: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const env = { ...process.env };
+      delete env.JAVA_TOOL_OPTIONS; delete env.JDK_JAVA_OPTIONS; delete env._JAVA_OPTIONS;
+      const child = execFile(javaExecutable, ['-jar', installerJar, '--installServer'], {
+        cwd, shell: false, windowsHide: true, timeout: 300_000, maxBuffer: 4 * 1024 * 1024, env,
+      }, (error, _stdout, stderr) => {
+        if (error) {
+          const tail = String(stderr || '').trim().split(/\r?\n/).slice(-6).join(' ');
+          reject(new Error(`Mod loader installer failed: ${tail || error.message}`, { cause: error }));
+        } else resolve();
+      });
+      const onAbort = () => { child.kill('SIGKILL'); };
+      operation.addEventListener('abort', onAbort, { once: true });
+      child.once('exit', () => operation.removeEventListener('abort', onAbort));
+    });
+  }
+
+  private async prepareNeoForge(sourceDir: string, gameVersion: string, javaExecutable: string, memoryMiB: number, operation: AbortSignal, assertDestination: () => Promise<void>): Promise<string[]> {
+    const mavenBase = this.testOrigin ?? 'https://maven.neoforged.net';
+    const listObj = object(JSON.parse((await this.bytes(`${mavenBase}/api/maven/versions/releases/net/neoforged/neoforge`, ['maven.neoforged.net'], this.maxMetadataBytes, operation)).toString('utf8')));
+    if (!Array.isArray(listObj.versions)) throw new Error('Invalid NeoForge release list');
+    const prefixes: string[] = [];
+    const legacy = /^1\.(\d+)(?:\.(\d+))?$/.exec(gameVersion);
+    if (legacy) prefixes.push(`${legacy[1]}.${legacy[2] ?? '0'}.`);
+    else prefixes.push(`${gameVersion}.`);
+    const matching = listObj.versions.filter((v): v is string => typeof v === 'string' && versionId(v) && prefixes.some((p) => v.startsWith(p)));
+    if (!matching.length) throw new Error(`NeoForge has no release for Minecraft ${gameVersion}`);
+    const stable = matching.filter((v) => !v.includes('-beta') && !v.includes('-alpha'));
+    const nfVersion = (stable.length ? stable : matching).at(-1)!;
+    const installerUrl = `${mavenBase}/releases/net/neoforged/neoforge/${encodeURIComponent(nfVersion)}/neoforge-${encodeURIComponent(nfVersion)}-installer.jar`;
+    const sha256 = (await this.bytes(installerUrl + '.sha256', ['maven.neoforged.net'], 256, operation)).toString('utf8').trim().split(/\s+/)[0];
+    if (!isHash(sha256, 64)) throw new Error('NeoForge installer SHA-256 checksum is missing or invalid');
+    const bytes = await this.bytes(installerUrl, ['maven.neoforged.net'], this.maxArtifactBytes, operation);
+    if (!bytes.length || createHash('sha256').update(bytes).digest('hex') !== sha256) {
+      throw new Error('NeoForge installer integrity check failed (SHA-256 mismatch)');
+    }
+    await assertDestination();
+    const installerPath = path.join(sourceDir, `neoforge-${nfVersion}-installer.jar`);
+    await writeFile(installerPath, bytes, { flag: 'wx', mode: 0o600 });
+    try {
+      await this.runInstaller(javaExecutable, installerPath, sourceDir, operation);
+    } finally {
+      await rm(installerPath, { force: true }).catch(() => undefined);
+      await rm(`${installerPath}.log`, { force: true }).catch(() => undefined);
+    }
+    await assertDestination();
+    const argsFile = `libraries/net/neoforged/neoforge/${nfVersion}/${process.platform === 'win32' ? 'win_args.txt' : 'unix_args.txt'}`;
+    const argsStat = await stat(path.join(sourceDir, ...argsFile.split('/'))).catch(() => null);
+    if (!argsStat?.isFile()) throw new Error('NeoForge installer did not produce its expected launch arguments file');
+    return [`-Xms${Math.min(512, memoryMiB)}M`, `-Xmx${memoryMiB}M`, `@${argsFile}`, 'nogui'];
+  }
+
+  private async prepareForge(sourceDir: string, gameVersion: string, javaExecutable: string, memoryMiB: number, operation: AbortSignal, assertDestination: () => Promise<void>): Promise<string[]> {
+    const promosBase = this.testOrigin ?? 'https://files.minecraftforge.net';
+    const mavenBase = this.testOrigin ?? 'https://maven.minecraftforge.net';
+    const promosObj = object(JSON.parse((await this.bytes(`${promosBase}/net/minecraftforge/forge/promotions_slim.json`, ['files.minecraftforge.net'], this.maxMetadataBytes, operation)).toString('utf8')));
+    const promos = object(promosObj.promos);
+    const forgeVer = promos[`${gameVersion}-recommended`] ?? promos[`${gameVersion}-latest`];
+    if (typeof forgeVer !== 'string' || !versionId(forgeVer)) throw new Error(`Forge has no release for Minecraft ${gameVersion}`);
+    const fullVer = `${gameVersion}-${forgeVer}`;
+    const installerUrl = `${mavenBase}/net/minecraftforge/forge/${encodeURIComponent(fullVer)}/forge-${encodeURIComponent(fullVer)}-installer.jar`;
+    const sha1 = (await this.bytes(installerUrl + '.sha1', ['maven.minecraftforge.net'], 256, operation)).toString('utf8').trim().split(/\s+/)[0];
+    if (!isHash(sha1, 40)) throw new Error('Forge installer SHA-1 checksum is missing or invalid');
+    const bytes = await this.bytes(installerUrl, ['maven.minecraftforge.net'], this.maxArtifactBytes, operation);
+    if (!bytes.length || createHash('sha1').update(bytes).digest('hex') !== sha1) {
+      throw new Error('Forge installer integrity check failed (SHA-1 mismatch)');
+    }
+    await assertDestination();
+    const installerPath = path.join(sourceDir, `forge-${fullVer}-installer.jar`);
+    await writeFile(installerPath, bytes, { flag: 'wx', mode: 0o600 });
+    try {
+      await this.runInstaller(javaExecutable, installerPath, sourceDir, operation);
+    } finally {
+      await rm(installerPath, { force: true }).catch(() => undefined);
+      await rm(`${installerPath}.log`, { force: true }).catch(() => undefined);
+    }
+    await assertDestination();
+    const argsFile = `libraries/net/minecraftforge/forge/${fullVer}/${process.platform === 'win32' ? 'win_args.txt' : 'unix_args.txt'}`;
+    const argsStat = await stat(path.join(sourceDir, ...argsFile.split('/'))).catch(() => null);
+    if (argsStat?.isFile()) {
+      return [`-Xms${Math.min(512, memoryMiB)}M`, `-Xmx${memoryMiB}M`, `@${argsFile}`, 'nogui'];
+    }
+    const legacyJar = `forge-${fullVer}.jar`;
+    const legacyStat = await stat(path.join(sourceDir, legacyJar)).catch(() => null);
+    if (legacyStat?.isFile()) {
+      return [`-Xms${Math.min(512, memoryMiB)}M`, `-Xmx${memoryMiB}M`, '-jar', legacyJar, 'nogui'];
+    }
+    throw new Error('Forge installer did not produce its expected server launcher files');
+  }
   async prepare(stagingParent: string, input: CreateServerInput, options: { runtimeRoot?: string } = {}): Promise<PreparedServer> {
     validateCreateInput(input);
     input = { ...input }; // Consent and selected runtime/version cannot change while downloads await.
@@ -245,10 +375,14 @@ export class ServerSetupClient {
       java = await probeJava(input.javaExecutable);
       if (java.major < required) throw new Error(`Minecraft ${input.gameVersion} requires Java ${required} or newer; selected Java is ${java.major}`);
     } else java = await this.ensureJava(runtimeRoot!, required, component, operation);
-    const download = object(object(metadata.downloads).server);
-    if (!Number.isSafeInteger(download.size) || (download.size as number) < 1 || (download.size as number) > this.maxArtifactBytes || !isHash(download.sha1, 40)) throw new Error('Missing verifiable official server download');
-    const bytes = await this.bytes(download.url, ['piston-data.mojang.com', 'launcher.mojang.com'], download.size as number, operation);
-    if (bytes.length !== download.size || createHash('sha1').update(bytes).digest('hex') !== download.sha1) throw new Error('Server download integrity check failed');
+    const needsMojangJar = input.loader === 'vanilla' || input.loader === 'fabric';
+    let bytes: Buffer = Buffer.alloc(0);
+    if (needsMojangJar) {
+      const download = object(object(metadata.downloads).server);
+      if (!Number.isSafeInteger(download.size) || (download.size as number) < 1 || (download.size as number) > this.maxArtifactBytes || !isHash(download.sha1, 40)) throw new Error('Missing verifiable official server download');
+      bytes = await this.bytes(download.url, ['piston-data.mojang.com', 'launcher.mojang.com'], download.size as number, operation);
+      if (bytes.length !== download.size || createHash('sha1').update(bytes).digest('hex') !== download.sha1) throw new Error('Server download integrity check failed');
+    }
     // Official metadata/runtime/artifact reads can take minutes. Revalidate the
     // captured directory identity at publication, not only before those awaits.
     await assertStage();
@@ -261,13 +395,29 @@ export class ServerSetupClient {
     };
     try {
       await assertSource();
-      await writeFile(path.join(sourceDir, 'server.jar'), bytes, { flag: 'wx', mode: 0o600 });
-      if (input.loader === 'fabric') await this.prepareFabric(sourceDir, input.gameVersion, java.major, this.maxArtifactBytes - bytes.length, operation, assertSource);
+      let launchArgs: string[];
+      if (needsMojangJar) {
+        await writeFile(path.join(sourceDir, 'server.jar'), bytes, { flag: 'wx', mode: 0o600 });
+        if (input.loader === 'fabric') await this.prepareFabric(sourceDir, input.gameVersion, java.major, this.maxArtifactBytes - bytes.length, operation, assertSource);
+        const jarName = input.loader === 'fabric' ? 'fabric-server-launch.jar' : 'server.jar';
+        launchArgs = [`-Xms${Math.min(512, input.memoryMiB)}M`, `-Xmx${input.memoryMiB}M`, '-jar', jarName, 'nogui'];
+      } else if (input.loader === 'paper') {
+        await this.preparePaper(sourceDir, input.gameVersion, operation, assertSource);
+        launchArgs = [`-Xms${Math.min(512, input.memoryMiB)}M`, `-Xmx${input.memoryMiB}M`, '-jar', 'paper-server.jar', 'nogui'];
+      } else if (input.loader === 'purpur') {
+        await this.preparePurpur(sourceDir, input.gameVersion, operation, assertSource);
+        launchArgs = [`-Xms${Math.min(512, input.memoryMiB)}M`, `-Xmx${input.memoryMiB}M`, '-jar', 'purpur-server.jar', 'nogui'];
+      } else if (input.loader === 'neoforge') {
+        launchArgs = await this.prepareNeoForge(sourceDir, input.gameVersion, java.executable, input.memoryMiB, operation, assertSource);
+      } else if (input.loader === 'forge') {
+        launchArgs = await this.prepareForge(sourceDir, input.gameVersion, java.executable, input.memoryMiB, operation, assertSource);
+      } else {
+        throw new Error('Unsupported server loader');
+      }
       operation.throwIfAborted();
       await assertSource();
       if (input.eulaAccepted === true) await writeFile(path.join(sourceDir, 'eula.txt'), 'eula=true\n', { flag: 'wx', mode: 0o600 });
-      const jarName = input.loader === 'fabric' ? 'fabric-server-launch.jar' : 'server.jar';
-      return { sourceDir, assertSource, loader: input.loader, gameVersion: input.gameVersion, profile: validateLaunchProfile({ executable: java.executable, args: [`-Xms${Math.min(512, input.memoryMiB)}M`, `-Xmx${input.memoryMiB}M`, '-jar', jarName, 'nogui'] }) };
+      return { sourceDir, assertSource, loader: input.loader, gameVersion: input.gameVersion, profile: validateLaunchProfile({ executable: java.executable, args: launchArgs }) };
     } catch (error) {
       // Never remove a directory reached through a replaced ancestor on failure.
       try { await assertSource(); await rm(sourceDir, { recursive: true, force: true }); } catch { /* preserve uncertain evidence */ }

@@ -39,6 +39,7 @@
     }
   }
   function failure(method,serverId){if(!['startServer','stopServer'].includes(method))return;add(`failure:${method}:${Date.now()}`,method==='startServer'?'Server could not start. Open it to check the error.':'Server could not stop. Open it to check the error.','server',serverId);}
+  function crash(serverId,diagnosis){const headline=typeof diagnosis?.headline==='string'&&diagnosis.headline.trim()?diagnosis.headline.trim():'Server crashed unexpectedly';add(`crash:${serverId||'server'}:${Date.now()}`,headline.slice(0,155),'server',serverId);}
   function render(){
     const unread=history.filter(n=>!n.read).length;
     $('notifications-count').textContent=String(unread);
@@ -60,5 +61,5 @@
   // Retain the bounded event IDs: clearing history must not rediscover the same waiting requests next poll.
   $('notifications-clear').addEventListener('click',()=>{history=[];save();render();});
   function captureFailure(){const generation=accountGeneration;return (method,serverId)=>{if(accountGeneration===generation)failure(method,serverId);};}
-  window.seedNotifications=Object.freeze({setAccount,requests,servers,failure,captureFailure});render();
+  window.seedNotifications=Object.freeze({setAccount,requests,servers,failure,crash,captureFailure});render();
 })();

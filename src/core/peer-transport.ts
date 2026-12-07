@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual, X509Certificate } from "node:crypto";
 import { createServer, connect, type TLSSocket } from "node:tls";
-import { isIP, type Socket } from "node:net";
+import { isIP, createServer as createTcpServer, type Socket } from "node:net";
 import { generate } from "selfsigned";
 
 export interface PeerIdentity {
@@ -64,12 +64,52 @@ function pinBytes(fingerprint: string): Buffer {
   return Buffer.from(fingerprint, "hex");
 }
 
+/** The connecting client's address. Behind a trusted PROXY-protocol forwarder (Tailscale Funnel) this is the
+ *  real remote client the forwarder reported, never a value an arbitrary peer could claim. */
+export function peerClientAddress(socket: TLSSocket): string {
+  return (socket as TLSSocket & { seedhostClientAddress?: string }).seedhostClientAddress ?? socket.remoteAddress ?? 'unknown';
+}
+const PROXY_V1_MAX = 107;
+const normalizeAddress = (address: string | undefined) => (address ?? '').replace(/^::ffff:/, '');
+/** Reads an optional PROXY protocol v1 line. Bytes that are not a PROXY header are pushed back untouched. */
+function readProxyHeader(raw: Socket, timeoutMs = 5000): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    let buffered = Buffer.alloc(0);
+    const timer = setTimeout(() => finish(new Error('PROXY header timed out')), timeoutMs);
+    const finish = (error: Error | null, client: string | null = null, rest = Buffer.alloc(0)) => {
+      clearTimeout(timer); raw.removeListener('data', onData); raw.removeListener('end', onEnd);
+      if (error) { reject(error); return; }
+      raw.pause();
+      if (rest.length) raw.unshift(rest);
+      resolve(client);
+    };
+    const onEnd = () => finish(new Error('Connection closed before the PROXY header'));
+    const onData = (chunk: Buffer) => {
+      buffered = Buffer.concat([buffered, chunk]);
+      const prefix = Buffer.from('PROXY ');
+      if (!buffered.subarray(0, Math.min(prefix.length, buffered.length)).equals(prefix.subarray(0, Math.min(prefix.length, buffered.length)))) {
+        finish(null, null, buffered); return; // Direct TLS from a trusted local source: no header.
+      }
+      const end = buffered.indexOf('\r\n');
+      if (end === -1) { if (buffered.length > PROXY_V1_MAX) finish(new Error('Invalid PROXY header')); return; }
+      const parts = buffered.subarray(0, end).toString('ascii').split(' ');
+      const rest = buffered.subarray(end + 2);
+      if (parts[1] === 'UNKNOWN') { finish(null, null, rest); return; }
+      if (parts.length !== 6 || !['TCP4', 'TCP6'].includes(parts[1]!) || isIP(parts[2]!) === 0) { finish(new Error('Invalid PROXY header')); return; }
+      finish(null, parts[2]!, rest);
+    };
+    raw.on('data', onData); raw.once('end', onEnd);
+  });
+}
+
 export async function listenPeer(
   identity: PeerIdentity,
   trustedFingerprints: string[],
   onConnection: (socket: TLSSocket, fingerprint: string) => void,
-  { host = "127.0.0.1", port = 0, authorizeCertificate, maxConnections }: {
+  { host = "127.0.0.1", port = 0, authorizeCertificate, maxConnections, proxyProtocolFrom }: {
     host?: string; port?: number;
+    /** Accept a PROXY v1 header ONLY from these source addresses (a local Tailscale Funnel forwarder). */
+    proxyProtocolFrom?: string[];
     /** Optional pre-TLS socket cap for publicly reachable account services. */
     maxConnections?: number;
     /** Checked anew per connection. 'invite' permits only invite framing, not ordinary transfers. */
@@ -78,6 +118,10 @@ export async function listenPeer(
 ): Promise<{ host: string; port: number; close: () => Promise<void> }> {
   if (maxConnections !== undefined && (!Number.isInteger(maxConnections) || maxConnections < 1 || maxConnections > 10000)) throw new Error('Invalid connection limit');
   const trustedPins = trustedFingerprints.map(pinBytes);
+  if (proxyProtocolFrom !== undefined && (!Array.isArray(proxyProtocolFrom) || proxyProtocolFrom.some(address => isIP(normalizeAddress(address)) === 0))) throw new Error('Invalid PROXY protocol source list');
+  const proxySources = new Set((proxyProtocolFrom ?? []).map(normalizeAddress));
+  const clientAddresses = new Map<string, string>();
+  const connectionKey = (socket: Socket) => `${normalizeAddress(socket.remoteAddress)}|${socket.remotePort}`;
   const sockets = new Set<Socket>();
   let stopping = false;
   let closing: Promise<void> | undefined;
@@ -98,6 +142,8 @@ export async function listenPeer(
     track(socket);
     if (stopping) return;
     socket.on("error", () => {});
+    const forwarded = clientAddresses.get(connectionKey(socket));
+    if (forwarded !== undefined) { clientAddresses.delete(connectionKey(socket)); (socket as TLSSocket & { seedhostClientAddress?: string }).seedhostClientAddress = forwarded; }
     // Certificate possession is authenticated by TLS; capability is decided before the callback.
     const raw = socket.getPeerCertificate().raw;
     if (!raw) { socket.destroy(); return; }
@@ -115,17 +161,31 @@ export async function listenPeer(
       onConnection(socket, fingerprint);
     })().catch(() => socket.destroy());
   });
-  if (maxConnections !== undefined) server.maxConnections = maxConnections;
   server.on("connection", track);
   server.on("tlsClientError", (_error, socket) => socket.destroy());
+  // With PROXY support a plain TCP front accepts, strips the forwarder's header, then hands the socket to TLS.
+  const front = proxySources.size ? createTcpServer((raw) => {
+    track(raw); raw.on("error", () => {});
+    if (stopping) { raw.destroy(); return; }
+    if (!proxySources.has(normalizeAddress(raw.remoteAddress))) { server.emit("connection", raw); return; }
+    readProxyHeader(raw).then((client) => {
+      if (stopping || raw.destroyed) { raw.destroy(); return; }
+      if (client) {
+        clientAddresses.set(connectionKey(raw), normalizeAddress(client));
+        raw.once("close", () => clientAddresses.delete(connectionKey(raw)));
+      }
+      server.emit("connection", raw); raw.resume();
+    }, () => raw.destroy());
+  }) : server;
+  if (maxConnections !== undefined) front.maxConnections = maxConnections;
   await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, host, () => {
-      server.removeListener("error", reject);
+    front.once("error", reject);
+    front.listen(port, host, () => {
+      front.removeListener("error", reject);
       resolve();
     });
   });
-  const address = server.address();
+  const address = front.address();
   if (!address || typeof address === "string") throw new Error("Peer listener has no TCP address");
   return {
     host: address.address,
@@ -134,7 +194,7 @@ export async function listenPeer(
       if (!closing) {
         stopping = true;
         closing = new Promise<void>((resolve, reject) => {
-          server.close((error) => error ? reject(error) : resolve());
+          front.close((error) => error ? reject(error) : resolve());
           for (const socket of sockets) socket.destroy();
         });
       }

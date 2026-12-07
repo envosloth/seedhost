@@ -20,6 +20,7 @@ async function fixture(t){
  const endpoint={...directory.endpoint,fingerprint:di.fingerprint};
  const alice=new AccountIntegration(path.join(root,'a'),ai,vault,a,endpoint),bob=new AccountIntegration(path.join(root,'b'),bi,vault,b,endpoint);
  await alice.authenticate('register',{username:'alice',password:'fixture-alice-password'});await bob.authenticate('register',{username:'bob',password:'fixture-bob-password'});
+ await bob.socialAccept((await alice.socialSend('bob')).id); // hosting invitations are friends-only
  await alice.send('bob',{fingerprint:ri.fingerprint,serverId:null});const request=(await bob.requests())[0];
  return {root,a,b,bob,relay,request,ri,bi,di};
 }

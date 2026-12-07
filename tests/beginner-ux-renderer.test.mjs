@@ -110,6 +110,9 @@ test('new-server creation binds runtime progress to the created world and leaves
   const page=await renderer(t,appState(existing,{onboarding:finished,newServerOnboarding:progress()}));
   await page.locator('#add-server').click();await page.locator('#setup-name').fill('A second world');
   await page.waitForFunction(()=>document.querySelector('#setup-version').value==='1.21.15');await page.locator('#setup-create').click();
+  await page.waitForFunction(()=>!document.querySelector('#setup-address').hidden&&document.querySelector('#setup-status').textContent==='Progress is saved automatically.');
+  assert.equal(await page.evaluate(()=>window.fixture.calls.find(c=>c.method==='saveOnboarding'&&c.payload.step==='address').payload.serverId),'new-world-fixture');
+  await page.locator('#setup-next').click();
   await page.waitForFunction(()=>!document.querySelector('#setup-runtime').hidden&&document.querySelector('#setup-status').textContent==='Progress is saved automatically.');
   assert.equal(await page.locator('#setup-profile-save').isEnabled(),true);
   assert.equal(await page.evaluate(()=>window.fixture.state.onboarding.draft.name),'A second world');
@@ -146,7 +149,7 @@ test('cancelled creation never advances the new guide using an existing server',
   await page.locator('#setup-create').click();await settled(page);
   assert.equal(await page.locator('#setup-create-form').isVisible(),true);
   assert.equal(await page.locator('#setup-name').inputValue(),'Keep this draft');
-  assert.equal(await page.evaluate(()=>window.fixture.calls.some(c=>c.method==='saveOnboarding'&&c.payload.step==='runtime')),false);
+  assert.equal(await page.evaluate(()=>window.fixture.calls.some(c=>c.method==='saveOnboarding'&&(c.payload.step==='address'||c.payload.step==='runtime'))),false);
   assert.equal(await page.evaluate(()=>window.fixture.state.servers.length),1);
 });
 

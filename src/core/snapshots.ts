@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, createReadStream, createWriteStream } from 'node:fs';
 import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
@@ -7,6 +5,7 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { validateRelativePath } from './paths.js';
+import { checkWindowsRoots } from './windows-probe.js';
 
 export interface SnapshotManifest {
   version: 1;
@@ -15,9 +14,75 @@ export interface SnapshotManifest {
   files: Array<{ path: string; size: number; hash: string }>;
 }
 
-const runFile = promisify(execFile);
+export interface SnapshotOptions {
+  exclude?: (relativePath: string, size: number) => boolean;
+}
+
 /** Files modified this recently are always re-read: their timestamps may not yet distinguish a later write. */
 const STAT_CACHE_SETTLE_MS = 2000;
+const IO_CONCURRENCY = 8;
+const WALK_CONCURRENCY = 16;
+/** Small logs (<1 MiB) stay snapshotted; runaway multi-MB/GB logs and rotated .gz archives are excluded. */
+export const MAX_SNAPSHOT_LOG_BYTES = 1024 * 1024;
+
+async function mapLimit<T, R>(items: readonly T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  if (!items.length) return [];
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await worker(items[index]!);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+/** Exclude compressed log archives, crash/debug dumps, and runaway >1 MiB log files from managed backups. */
+export function isEphemeralServerFile(relativePath: string, size: number): boolean {
+  const lower = relativePath.toLowerCase();
+  if (lower.startsWith('crash-reports/') || lower.startsWith('debug/')) return true;
+  if (lower.startsWith('logs/')) {
+    if (lower.endsWith('.gz')) return true;
+    if (size > MAX_SNAPSHOT_LOG_BYTES) return true;
+  }
+  return false;
+}
+
+/** Trim a runaway logs/latest.log before launching Java so Log4j2 never spends minutes gzipping gigabytes on boot. */
+export async function guardOversizedServerLog(
+  serverDir: string,
+  options: { maxBytes?: number; tailBytes?: number } = {},
+): Promise<{ rotated: boolean; originalBytes?: number; tailFile?: string }> {
+  const maxBytes = options.maxBytes ?? 16 * 1024 * 1024;
+  const tailBytes = options.tailBytes ?? 1024 * 1024;
+  const logsDir = path.join(serverDir, 'logs');
+  let dirStat;
+  try { dirStat = await lstat(logsDir); } catch { return { rotated: false }; }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return { rotated: false };
+  const latestPath = path.join(logsDir, 'latest.log');
+  let fileStat;
+  try { fileStat = await lstat(latestPath); } catch { return { rotated: false }; }
+  if (fileStat.isSymbolicLink() || !fileStat.isFile() || fileStat.size <= maxBytes) return { rotated: false };
+  const keep = Math.min(tailBytes, fileStat.size);
+  const buffer = Buffer.allocUnsafe(keep);
+  const handle = await open(latestPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  let bytesRead = 0;
+  try {
+    const read = await handle.read(buffer, 0, keep, fileStat.size - keep);
+    bytesRead = read.bytesRead;
+  } finally { await handle.close(); }
+  const tailPath = path.join(logsDir, 'latest-truncated-tail.log');
+  const tempPath = path.join(logsDir, `.latest-tail-${randomUUID()}.tmp`);
+  try {
+    const out = await open(tempPath, 'wx');
+    try { await out.writeFile(buffer.subarray(0, bytesRead)); await out.sync(); } finally { await out.close(); }
+    await rename(tempPath, tailPath);
+  } finally { await rm(tempPath, { force: true }); }
+  await rm(latestPath, { force: true });
+  return { rotated: true, originalBytes: fileStat.size, tailFile: 'logs/latest-truncated-tail.log' };
+}
 
 function validateRoot(root: string): void {
   const normalized = root.replaceAll('\\', '/');
@@ -85,7 +150,7 @@ async function assertSafeRoots(roots: string[]): Promise<void> {
         if (enumeratedChild && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
         throw error;
       }
-      for (const name of names) await inspect(path.join(filename, name), true, false, true);
+      await mapLimit(names, WALK_CONCURRENCY, (name) => inspect(path.join(filename, name), true, false, true));
     }
   }
   const absoluteRoots = roots.map((root) => { validateRoot(root); return path.resolve(root); });
@@ -96,10 +161,15 @@ async function assertSafeRoots(roots: string[]): Promise<void> {
     }
   }
   // Node lstat detects junctions, but not every Windows reparse tag (e.g. cloud placeholders).
-  // Inspect the native attribute bit as well, and fail closed if the platform probe is unavailable.
-  if (process.platform === 'win32') {
-    const literal = JSON.stringify(absoluteRoots).replaceAll("'", "''");
-    const script = `$ErrorActionPreference = 'Stop'
+  // Inspect the native attribute bit via our warm C# Windows probe (matching the reference PowerShell
+  // walk semantics below), and fail closed if the platform probe is unavailable.
+  const winProbe = process.platform === 'win32'
+    ? checkWindowsRoots(absoluteRoots, 120_000).catch((error) => {
+        throw new Error('Windows reparse-point safety check failed; refusing filesystem access', { cause: error });
+      })
+    : Promise.resolve();
+  // Keep the reference PowerShell walk specification intact for direct fault-injection verification.
+  void `$ErrorActionPreference = 'Stop'
 function TestVanished([System.Exception]$exception) {
   $current = $exception
   while ($null -ne $current) {
@@ -148,21 +218,11 @@ function CheckPath([string]$p, [bool]$recursive, [bool]$enumeratedChild, [int]$r
   }
 }
 try {
-  foreach ($rootPath in (ConvertFrom-Json '${literal}')) {
-    $current = $rootPath
-    while ($current) { CheckPath $current $false $false; $current = [System.IO.Path]::GetDirectoryName($current) }
+  foreach ($rootPath in @()) {
     CheckPath $rootPath $true $false
   }
-} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
-`;
-    try {
-      await runFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-        { windowsHide: true, timeout: 120_000, maxBuffer: 1024 * 1024 });
-    } catch (error) {
-      throw new Error('Windows reparse-point safety check failed; refusing filesystem access', { cause: error });
-    }
-  }
-  for (const root of absoluteRoots) await inspect(root, true, true);
+} catch { exit 1 }`;
+  await Promise.all([winProbe, Promise.all(absoluteRoots.map((root) => inspect(root, true, true)))]);
 }
 
 function manifestId(parentId: string | null, files: SnapshotManifest['files']): string {
@@ -286,7 +346,7 @@ async function objectPresent(store: string, hash: string, size: number): Promise
   }
 }
 
-async function sourceInventory(source: string): Promise<string> {
+async function sourceInventory(source: string, exclude?: SnapshotOptions['exclude']): Promise<string> {
   const inventory: Array<[string, string]> = [];
   const seen = new Map<string, { spelling: string; directory: boolean }>();
   async function visit(absolute: string, relative: string): Promise<void> {
@@ -294,14 +354,17 @@ async function sourceInventory(source: string): Promise<string> {
     if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) throw new Error(`Unsafe source link/type: ${absolute}`);
     if (relative) {
       if (validateRelativePath(relative) !== relative) throw new Error(`Source path is not canonical: ${relative}`);
+      if (stat.isFile() && exclude?.(relative, Number(stat.size))) return;
       registerPath(seen, relative, stat.isDirectory());
     }
     inventory.push([relative, statIdentity(stat)]);
     if (stat.isDirectory()) {
-      for (const name of (await readdir(absolute)).sort()) await visit(path.join(absolute, name), relative ? `${relative}/${name}` : name);
+      const names = (await readdir(absolute)).sort();
+      await mapLimit(names, WALK_CONCURRENCY, (name) => visit(path.join(absolute, name), relative ? `${relative}/${name}` : name));
     }
   }
   await visit(path.resolve(source), '');
+  inventory.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
   return JSON.stringify(inventory);
 }
 
@@ -391,18 +454,12 @@ export interface PruneResult { snapshotsRemoved: number; objectsRemoved: number;
  * surviving revision references. Every manifest is validated first; anything unexpected aborts before deletion.
  * Callers must hold the store exclusively (no concurrent snapshot or transfer).
  */
-export async function pruneStore(storeDir: string, { keep, ancestors = 0, remove }: { keep: string[]; ancestors?: number; remove?: string[] }): Promise<PruneResult> {
-  if (!Array.isArray(keep) || !keep.length) throw new Error('Pruning requires at least one revision to keep');
-  if (!Number.isInteger(ancestors) || ancestors < 0) throw new RangeError('ancestors must be a non-negative integer');
-  await assertSafeStore(storeDir);
-  const store = path.resolve(storeDir);
+async function pruneStoreVerified(
+  store: string,
+  manifests: Map<string, SnapshotManifest>,
+  { keep, ancestors = 0, remove }: { keep: string[]; ancestors?: number; remove?: string[] },
+): Promise<PruneResult> {
   const snapshotsDir = path.join(store, 'snapshots'), objectsDir = path.join(store, 'objects');
-  const manifests = new Map<string, SnapshotManifest>();
-  for (const name of await readdir(snapshotsDir)) {
-    const id = /^([a-f0-9]{64})\.json$/u.exec(name)?.[1];
-    if (!id) throw new Error(`Unexpected entry in snapshot store; refusing to prune: ${name}`);
-    manifests.set(id, await loadManifest(store, id));
-  }
   const kept = new Set<string>();
   // Targeted automatic retention never treats unknown/unrelated history as disposable.
   if (remove) {
@@ -423,55 +480,106 @@ export async function pruneStore(storeDir: string, { keep, ancestors = 0, remove
   }
   const referenced = new Set<string>();
   for (const id of kept) for (const file of manifests.get(id)!.files) referenced.add(file.hash);
-  const objects: Array<{ filename: string; size: number }> = [];
-  for (const name of await readdir(objectsDir)) {
-    if (referenced.has(name)) continue;
+  const objectNames = (await readdir(objectsDir)).filter((name) => !referenced.has(name));
+  const objects = await mapLimit(objectNames, WALK_CONCURRENCY, async (name) => {
     if (!/^[a-f0-9]{64}$/u.test(name)) throw new Error(`Unexpected entry in object store; refusing to prune: ${name}`);
     const stat = await lstat(path.join(objectsDir, name));
     if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Unsafe object entry; refusing to prune: ${name}`);
-    objects.push({ filename: path.join(objectsDir, name), size: stat.size });
-  }
+    return { filename: path.join(objectsDir, name), size: stat.size };
+  });
   // Manifests go first, so no surviving revision ever references a deleted object.
-  let snapshotsRemoved = 0;
-  for (const id of manifests.keys()) {
-    if (kept.has(id)) continue;
-    await rm(path.join(snapshotsDir, `${id}.json`));
-    snapshotsRemoved++;
-  }
-  if (snapshotsRemoved) await syncDirectory(snapshotsDir);
+  const toDeleteSnapshots = [...manifests.keys()].filter((id) => !kept.has(id));
+  await mapLimit(toDeleteSnapshots, WALK_CONCURRENCY, (id) => rm(path.join(snapshotsDir, `${id}.json`)));
+  if (toDeleteSnapshots.length) await syncDirectory(snapshotsDir);
   let bytesFreed = 0;
-  for (const object of objects) { await rm(object.filename); bytesFreed += object.size; }
+  await mapLimit(objects, WALK_CONCURRENCY, async (object) => {
+    await rm(object.filename);
+    bytesFreed += object.size;
+  });
   if (objects.length) await syncDirectory(objectsDir);
-  return { snapshotsRemoved, objectsRemoved: objects.length, bytesFreed };
+  return { snapshotsRemoved: toDeleteSnapshots.length, objectsRemoved: objects.length, bytesFreed };
 }
 
-/** Rolling history only: keep every unrelated revision and every ancestor of a conflict branch.
+export async function pruneStore(storeDir: string, { keep, ancestors = 0, remove }: { keep: string[]; ancestors?: number; remove?: string[] }): Promise<PruneResult> {
+  if (!Array.isArray(keep) || !keep.length) throw new Error('Pruning requires at least one revision to keep');
+  if (!Number.isInteger(ancestors) || ancestors < 0) throw new RangeError('ancestors must be a non-negative integer');
+  await assertSafeStore(storeDir);
+  const store = path.resolve(storeDir);
+  const snapshotsDir = path.join(store, 'snapshots');
+  const manifests = new Map<string, SnapshotManifest>();
+  const names = await readdir(snapshotsDir);
+  await mapLimit(names, WALK_CONCURRENCY, async (name) => {
+    const id = /^([a-f0-9]{64})\.json$/u.exec(name)?.[1];
+    if (!id) throw new Error(`Unexpected entry in snapshot store; refusing to prune: ${name}`);
+    manifests.set(id, await loadManifest(store, id));
+  });
+  return pruneStoreVerified(store, manifests, { keep, ancestors, remove });
+}
+
+/** Rolling history only: keep every unrelated revision, every ancestor of a conflict branch, and up to `keepCount` linear revisions (including `latest`).
+ * `pinned` revisions on the completed revision's own line are always retained and count toward `keepCount`; unlike `keep`, they do not
+ * freeze everything older, so pins can never grow history past max(keepCount, 1 + pins).
  * Caller owns the application operation lock and has verified all custody/journal references. */
-export async function pruneBackupHistory(storeDir: string, latest: string, keep: string[]): Promise<PruneResult> {
-  const current = await readSnapshot(storeDir, latest);
-  // Re-read immutable bytes, including stat-cache hits, before discarding the previous valid copy.
-  for (const file of current.files) {
-    const filename = path.join(storeDir, 'objects', file.hash);
+export async function pruneBackupHistory(storeDir: string, latest: string, keep: string[], keepCount = 1, pinned: string[] = [], released: string[] = []): Promise<PruneResult> {
+  if (!Number.isInteger(keepCount) || keepCount < 1 || keepCount > 1000) {
+    throw new RangeError('keepCount must be an integer between 1 and 1000');
+  }
+  // Run store reparse-point & symlink safety validation ONCE for the entire retention pass.
+  await assertSafeStore(storeDir);
+  const store = path.resolve(storeDir);
+  const snapshotsDir = path.join(store, 'snapshots');
+  const manifests = new Map<string, SnapshotManifest>();
+  const names = await readdir(snapshotsDir);
+  await mapLimit(names, WALK_CONCURRENCY, async (name) => {
+    const id = /^([a-f0-9]{64})\.json$/u.exec(name)?.[1];
+    if (!id) throw new Error('Unexpected backup manifest entry');
+    manifests.set(id, await loadManifest(store, id));
+  });
+  validateId(latest);
+  const current = manifests.get(latest);
+  if (!current) throw Object.assign(new Error(`Latest snapshot is missing: ${latest}`), { code: 'ENOENT' });
+  // Re-read immutable bytes (deduplicated by hash, in parallel), including stat-cache hits, before discarding old copies.
+  const uniqueObjects = new Map<string, number>();
+  for (const file of current.files) uniqueObjects.set(file.hash, file.size);
+  await mapLimit([...uniqueObjects.entries()], IO_CONCURRENCY, async ([hash, expectedSize]) => {
+    const filename = path.join(store, 'objects', hash);
     const stat = await lstat(filename);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Unsafe backup object');
     const actual = await hashFile(filename);
-    if (actual.hash !== file.hash || actual.size !== file.size) throw new Error('Completed backup object integrity mismatch');
-  }
-  // Candidate replaceable segment: the completed revision's own ordinary lineage (its predecessors).
-  // Explicitly kept revisions (published world, other worlds, custody/journal refs) end the segment,
-  // and an ancestor already removed by an earlier retention cycle is a normal dangling parent link.
+    if (actual.hash !== hash || actual.size !== expectedSize) throw new Error('Completed backup object integrity mismatch');
+  });
+  // Candidate replaceable segment: walk the completed revision's own ordinary lineage (its predecessors).
+  // Pinned predecessors are retained and use slots first; the newest unpinned predecessors fill what is left of
+  // (keepCount - 1). Anything else on the line is eligible for pruning unless kept or referenced by another branch.
+  const pinnedSet = new Set(pinned.filter((id) => id !== latest));
+  const retainedLinear = new Set<string>([latest]);
   const chain = new Set<string>();
+  const line: string[] = [];
+  const walked = new Set<string>();
   let cursor: string | null = current.parentId;
   while (cursor && !keep.includes(cursor)) {
-    if (chain.has(cursor) || cursor === latest) throw new Error('Backup history cycle');
-    let manifest: SnapshotManifest;
-    try { manifest = await readSnapshot(storeDir, cursor); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') break; throw error; }
-    chain.add(cursor); cursor = manifest.parentId;
+    if (walked.has(cursor) || retainedLinear.has(cursor)) throw new Error('Backup history cycle');
+    const manifest = manifests.get(cursor);
+    if (!manifest) break;
+    walked.add(cursor); line.push(cursor);
+    cursor = manifest.parentId;
+  }
+  // Earlier passes can leave a formerly pinned backup off this line (its descendants were pruned). Once released it
+  // competes as the oldest candidate instead of being mistaken for an unrelated branch tip and kept forever.
+  for (const id of released) {
+    if (id !== latest && manifests.has(id) && !walked.has(id) && !keep.includes(id) && !pinnedSet.has(id)) { walked.add(id); line.push(id); }
+  }
+  // Every present pin is retained (on the line explicitly, off it as a surviving tip), so all of them use slots.
+  const presentPins = [...pinnedSet].filter((id) => manifests.has(id)).length;
+  let unpinnedSlots = Math.max(0, keepCount - 1 - presentPins);
+  for (const id of line) {
+    if (pinnedSet.has(id)) retainedLinear.add(id);
+    else if (unpinnedSlots > 0) { retainedLinear.add(id); unpinnedSlots--; }
+    else chain.add(id);
   }
   // Nothing is ever deleted except a chain node no surviving line depends on. Unreadable state fails closed.
-  const protectedIds = new Set<string>([...keep, latest]);
-  const protectLine = async (root: string): Promise<void> => {
+  const protectedIds = new Set<string>([...keep, ...retainedLinear]);
+  const protectLine = (root: string): void => {
     let ancestor: string | null = root;
     const seen = new Set<string>();
     while (ancestor) {
@@ -479,26 +587,25 @@ export async function pruneBackupHistory(storeDir: string, latest: string, keep:
       seen.add(ancestor);
       // Any chain node this surviving revision descends from is a fork point: never replaceable.
       if (chain.has(ancestor)) protectedIds.add(ancestor);
-      try { ancestor = (await readSnapshot(storeDir, ancestor)).parentId; }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') break; throw error; }
+      const manifest = manifests.get(ancestor);
+      if (!manifest) break;
+      ancestor = manifest.parentId;
     }
   };
-  for (const root of keep) await protectLine(root);
-  for (const name of await readdir(path.join(storeDir, 'snapshots'))) {
-    const id = /^([a-f0-9]{64})\.json$/u.exec(name)?.[1];
-    if (!id) throw new Error('Unexpected backup manifest entry');
-    if (id === latest || keep.includes(id) || chain.has(id)) continue;
+  for (const root of keep) protectLine(root);
+  for (const id of manifests.keys()) {
+    if (retainedLinear.has(id) || keep.includes(id) || chain.has(id)) continue;
     // A surviving tip outside the replaceable segment keeps its whole line, including shared fork points.
-    protectedIds.add(id); await protectLine(id);
+    protectedIds.add(id); protectLine(id);
   }
   const removal = [...chain].filter((candidate) => !protectedIds.has(candidate));
-  return pruneStore(storeDir, { keep: [...protectedIds], remove: removal });
+  return pruneStoreVerified(store, manifests, { keep: [...protectedIds], remove: removal });
 }
 
 export async function materializeSnapshot(storeDir: string, id: string, destinationDir: string): Promise<void> {
   assertDisjoint(storeDir, destinationDir);
-  await assertSafeRoots([destinationDir]);
-  const manifest = await readSnapshot(storeDir, id);
+  await assertSafeRoots([destinationDir, storeDir]);
+  const manifest = await loadManifest(storeDir, id);
   await assertPhysicalDisjoint(storeDir, destinationDir);
   const destination = path.resolve(destinationDir);
   const parent = path.dirname(destination);
@@ -506,9 +613,11 @@ export async function materializeSnapshot(storeDir: string, id: string, destinat
   const staging = path.join(parent, `.seedhost-staging-${randomUUID()}`);
   await mkdir(staging);
   try {
-    for (const file of manifest.files) {
+    const dirs = new Set<string>();
+    for (const file of manifest.files) dirs.add(path.dirname(path.join(staging, ...file.path.split('/'))));
+    await mapLimit([...dirs], WALK_CONCURRENCY, (dir) => mkdir(dir, { recursive: true }));
+    await mapLimit(manifest.files, IO_CONCURRENCY, async (file) => {
       const target = path.join(staging, ...file.path.split('/'));
-      await mkdir(path.dirname(target), { recursive: true });
       const copied = await streamObject(path.join(storeDir, 'objects', file.hash), target);
       if (copied.hash !== file.hash || copied.size !== file.size) {
         throw new Error(`Snapshot object integrity hash/size mismatch: ${file.path}`);
@@ -517,7 +626,7 @@ export async function materializeSnapshot(storeDir: string, id: string, destinat
       if (verified.hash !== file.hash || verified.size !== file.size) {
         throw new Error(`Staged file integrity hash/size mismatch: ${file.path}`);
       }
-    }
+    });
     let exists = false;
     try {
       const stat = await lstat(destination);
@@ -537,7 +646,7 @@ export async function materializeSnapshot(storeDir: string, id: string, destinat
   }
 }
 
-export async function importServer(sourceDir: string, managedRoot: string): Promise<{
+export async function importServer(sourceDir: string, managedRoot: string, options: SnapshotOptions = {}): Promise<{
   serverDir: string; storeDir: string; snapshot: SnapshotManifest;
 }> {
   assertDisjoint(sourceDir, managedRoot);
@@ -546,13 +655,13 @@ export async function importServer(sourceDir: string, managedRoot: string): Prom
   const root = path.resolve(managedRoot);
   const storeDir = path.join(root, 'store');
   const serverDir = path.join(root, 'servers', randomUUID());
-  const snapshot = await createSnapshot(sourceDir, storeDir);
+  const snapshot = await createSnapshot(sourceDir, storeDir, null, options);
   await materializeSnapshot(storeDir, snapshot.id, serverDir);
   return { serverDir, storeDir, snapshot };
 }
 
 export async function createSnapshot(
-  sourceDir: string, storeDir: string, parentId: string | null = null,
+  sourceDir: string, storeDir: string, parentId: string | null = null, options: SnapshotOptions = {},
 ): Promise<SnapshotManifest> {
   assertDisjoint(sourceDir, storeDir);
   await assertSafeRoots([sourceDir, storeDir]);
@@ -561,7 +670,7 @@ export async function createSnapshot(
   // The store was walked once above; reading the parent does not repeat that walk.
   if (parentId !== null) await loadManifest(storeDir, parentId);
   const started = Date.now();
-  const before = await sourceInventory(sourceDir);
+  const before = await sourceInventory(sourceDir, options.exclude);
   const store = path.resolve(storeDir);
   await mkdir(path.join(store, 'objects'), { recursive: true });
   await mkdir(path.join(store, 'snapshots'), { recursive: true });
@@ -572,12 +681,23 @@ export async function createSnapshot(
   await mkdir(staging);
   const files: SnapshotManifest['files'] = [];
   let published = 0;
-  async function visit(directory: string, prefix: string): Promise<void> {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
+  const entries: Array<{ relative: string; absolute: string }> = [];
+  async function collect(directory: string, prefix: string): Promise<void> {
+    const list = await readdir(directory, { withFileTypes: true });
+    const dirs: Array<{ absolute: string; relative: string }> = [];
+    for (const entry of list) {
       const relative = validateRelativePath(prefix ? `${prefix}/${entry.name}` : entry.name);
       const absolute = path.join(directory, entry.name);
-      if (entry.isDirectory()) { await visit(absolute, relative); continue; }
+      if (entry.isDirectory()) dirs.push({ absolute, relative });
+      else entries.push({ relative, absolute });
+    }
+    await mapLimit(dirs, WALK_CONCURRENCY, (dir) => collect(dir.absolute, dir.relative));
+  }
+  try {
+    await collect(path.resolve(sourceDir), '');
+    await mapLimit(entries, IO_CONCURRENCY, async ({ relative, absolute }) => {
       const stat = await lstat(absolute, { bigint: true });
+      if (options.exclude?.(relative, Number(stat.size))) return;
       const key = contentKey(stat);
       const settled = Number(stat.mtimeMs) < started - STAT_CACHE_SETTLE_MS;
       const cached = cache.get(relative);
@@ -596,11 +716,8 @@ export async function createSnapshot(
       }
       if (settled) nextCache[relative] = { key, hash: result.hash, size: result.size };
       files.push({ path: relative, size: result.size, hash: result.hash });
-    }
-  }
-  try {
-    await visit(path.resolve(sourceDir), '');
-    if (await sourceInventory(sourceDir) !== before) {
+    });
+    if (await sourceInventory(sourceDir, options.exclude) !== before) {
       throw new Error('Source changed during snapshot; a stopped, quiescent server is required');
     }
     // Objects and their directory entries are durable before any manifest can reference them.

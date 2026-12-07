@@ -8,7 +8,7 @@ test('cancelled download picker resolves null before backend or provider mutatio
  const invoke=new AsyncFunction('p','dialog','window','backend','publicAddress','appNotice',await handlerBody('createServer','configureSimpleProfile'));
  let calls=0;const input={name:'Fixture world',loader:'vanilla',eulaAccepted:true};
  const backend={createServer:async p=>{calls++;return {serverId:'created'};},getState:async()=>({servers:[{id:'created',playerPort:25565,state:'offline'}]})};
- const provider={enable:async()=>{calls++;}};
+ const provider={agentApproved:async()=>true,enable:async()=>{calls++;}};
  assert.equal(await invoke(input,{showOpenDialog:async()=>({canceled:true,filePaths:[]})},{},backend,provider,null),null);assert.equal(calls,0);
  assert.deepEqual(await invoke(input,{showOpenDialog:async()=>({canceled:false,filePaths:['C:/fixture-downloads']})},{},backend,provider,null),{serverId:'created'});assert.equal(calls,2);
  await assert.rejects(invoke({...input,eulaAccepted:false},{showOpenDialog:async()=>{throw Error('must not open');}},{},backend,provider,null),/EULA/);
