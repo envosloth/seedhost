@@ -3,6 +3,16 @@ import path from 'node:path';
 import { createHash, createPrivateKey, randomUUID, X509Certificate } from 'node:crypto';
 import { createIdentity, type PeerIdentity } from './peer-transport.js';
 export interface IdentityVault {encrypt:(value:string)=>Buffer;decrypt:(value:Buffer)=>string}
+/** Read-only: the certificate fingerprint stored in `root`, or null when that root has no identity. Never decrypts the
+ *  key and never creates an identity (unlike loadIdentity). */
+export async function readIdentityFingerprint(root:string):Promise<string|null>{
+  let data:any;
+  try{data=JSON.parse(await readFile(path.join(root,'identity.json'),'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return null;throw e;}
+  if(data?.version!==1||typeof data.certPem!=='string'||typeof data.fingerprint!=='string')throw new Error('Invalid stored peer identity');
+  const fingerprint=createHash('sha256').update(new X509Certificate(data.certPem).raw).digest('hex');
+  if(fingerprint!==data.fingerprint)throw new Error('Invalid stored peer identity');
+  return fingerprint;
+}
 export async function loadIdentity(root:string,vault:IdentityVault):Promise<PeerIdentity>{
   await mkdir(root,{recursive:true});const file=path.join(root,'identity.json');
   const read=async()=>{

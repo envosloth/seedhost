@@ -13,6 +13,9 @@ export interface Invite {
   alternateHost?: string;
 }
 export interface CreatedInvite { code: string; expiresAt: number }
+/** Lifetime of every username invitation a group relay issues (`invite-for`). The code carries only its expiry, so
+ *  an inbox shows when one was sent as expiry minus this lifetime. */
+export const USERNAME_INVITE_HOURS = 24;
 const PREFIX = 'SEEDHOST-';
 const CHECKSUM_BYTES = 6;
 const HEADER_BYTES = 57;

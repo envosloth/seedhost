@@ -79,6 +79,26 @@ port refresh applies to newly recorded inferred endpoints, not guessed migration
 Existing legacy inferred routes require deliberate local migration; pins and explicit proxy ports
 must not be silently rewritten.
 
+## Follow-up: invitations for closed groups
+
+Reported: a friend saw two invitations named “<owner>’s group”, the older (for a disbanded group) listed
+first, and Accept only said the always-on PC refused it. The disbanded relay refuses everyone but its
+former owner, and nothing withdrew invitations already delivered through the directory.
+
+- The directory `inbox` lists newest first and the app sorts newest first regardless of directory version;
+  each card says when it was sent and, for several from one friend, which is newest.
+- New sender-authenticated directory op `retract { token, relayFingerprint }` deletes only that sender's
+  requests for that relay; the app calls it best effort after disband, after creating a replacement group
+  and once per app start for groups disbanded on this PC. An older directory (`Unsupported account
+  operation`) or an unreachable one never blocks or undoes a disband.
+- A `PEER_AUTHORIZATION_DENIED` refusal on Accept dismisses exactly that invitation, verifies the removal by
+  inbox readback, and tells the friend to accept the newer invitation or ask for a new one.
+
+Coverage: `tests/stale-invitations.test.mjs` (in-process directory, real applications, real always-on
+helper, with and without `retract`) and `tests/stale-invitations-renderer.test.mjs` (in-place card update).
+Before the fix those 15 tests failed (15 fail, 0 pass at 7728c82); after it they pass. These are loopback
+fixtures, not WAN proof. The deployed account directory must be rebuilt for `retract` (not done here).
+
 ## Remaining limitations
 
 - Loopback fixtures are not WAN proof; a real two-network check needs a second PC and an approved

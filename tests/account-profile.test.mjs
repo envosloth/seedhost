@@ -269,7 +269,8 @@ test('request previews expose only unverified decoded endpoints, never invitatio
   await bob.call('send',{token:b.token,username:'alice',fingerprint:f.identities[1].fingerprint,code});
   const [preview]=await app.requests();
   assert.deepEqual(preview.controlEndpoint,{host:'100.100.1.2',port:4567,privateRoute:true,reachability:'unverified'});
-  assert.deepEqual(Object.keys(preview).sort(),['controlEndpoint','expiresAt','from','group','id']);
+  assert.deepEqual(Object.keys(preview).sort(),['controlEndpoint','expiresAt','from','group','id','sentAt']);
+  assert.equal(preview.sentAt,preview.expiresAt-24*3600000,'when it was sent derives from the expiry alone (fixed username-invitation lifetime)');
   const serialized=JSON.stringify(preview);
   assert.ok(!serialized.includes(code));assert.ok(!serialized.includes(b.token));
   await app.decline(preview.id);
