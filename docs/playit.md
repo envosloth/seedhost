@@ -12,10 +12,13 @@ agent you already run. Seed Hosting never changes your router, firewall or start
 
 ## Why the address points at the always-on PC
 
-The public address always forwards to the relay's player gateway, not to whichever PC currently
-hosts. That is what keeps one address stable: when hosting moves between PCs, players keep using the
-same address, and the relay keeps forwarding to the current confirmed holder. The relay and the
-playit agent must both be online, and a server must be running, for the address to answer.
+Outside a hosting group, the public address forwards to the relay's player gateway, not to whichever
+PC currently hosts. That is what keeps one address stable: when hosting moves between PCs, players
+keep using the same address, and the relay keeps forwarding to the current confirmed holder. The relay
+and the playit agent must both be online, and a server must be running, for the address to answer.
+
+A **hosting group** works differently and is described below: its one address follows whoever holds the
+hosting lease, so players connect straight to the PC that is hosting.
 
 If no always-on PC is configured, set one up first — **Setup guide → Always-on PC** — and make sure
 the player gateway is enabled on it.
@@ -46,6 +49,36 @@ On the always-on PC: **Setup guide → Always-on PC** (turn on **This PC stays o
 The agent restarts with the app (and after a crash, up to five times in ten minutes). **Turn off** stops the
 agent; turning it back on reuses the approved agent and the same address, with no browser step. The plain
 agent key is on disk only for the first seconds of each agent start, in an owner-only file, then deleted.
+
+## One address for a whole hosting group
+
+A world shared in a hosting group has exactly **one** public address, and every member sees the same
+one. It is not a per-PC address, and it does not change when hosting moves.
+
+1. **The group owner sets it up once.** On the group world's server page, **Set up the group's address**
+   approves one dedicated playit agent for the group. This is one extra claim at playit.gg, deliberately
+   separate from the owner's own agent: only this agent's key ever leaves the owner's PC.
+2. **Whoever hosts publishes it.** When a PC takes the hosting lease and starts the world, it asks the
+   relay for the group's agent key, runs that agent itself, and confirms at playit that the group's
+   tunnel still points at the group's Minecraft port. Players connect straight to that PC.
+3. **Stop, and it stops.** Stopping the world stops the group's agent on that PC before the world is
+   handed to the relay, so two PCs never run it at the same time — including the owner's PC while a
+   member hosts.
+
+What makes this safe:
+
+- **The key travels only over the group's pinned TLS channel**, and only to the PC that currently holds
+  the hosting lease. A member that is merely in the group never receives it.
+- **On every PC the key is stored OS-encrypted** through the same vault as every other credential, in
+  the app's own group folder — never in the server folder, so it cannot reach a snapshot, a zip, a
+  relay transfer, or a log line. The relay also keeps only the encrypted form.
+- **Leaving or being removed from the group deletes the key on that PC.**
+- **Members never need a playit account.** Only the owner approves the group's agent; everyone else just
+  gets the address.
+- **The address is never rebound.** Every copy of the group's world keeps the same `server-port`, so the
+  tunnel target is the same on every PC. If a copy listens on a different port, Seed Hosting refuses to
+  run the group's agent and explains why instead of advertising an address that leads nowhere.
+- Worlds that are **not** in a hosting group keep their current per-server automatic playit address.
 
 ## Advanced: use your own playit agent
 
@@ -111,6 +144,8 @@ playit account on your behalf beyond creating the one Minecraft Java tunnel desc
 | *Address reserved, but Minecraft did not answer* | The tunnel and gateway agree, but the public ping failed: the server may be stopped, the relay down, or the tunnel still warming up. |
 | *Could not verify playit* | A network or approval problem. Local hosting is unaffected; nothing else changes. |
 | *Configure the always-on player gateway first* | The relay endpoint is missing, or the player port is the relay's control port. Fix **Setup guide → Always-on PC**. |
+| *Only the PC that holds the hosting lease can run the group's public address* | Normal: the group's address answers from whoever hosts. Start the world on this PC to publish it from here. |
+| *The group's public address is set up for Minecraft port N* | This copy listens on a different port. Give the group's world the same `server-port`, or ask the owner to set the address up again. |
 
 This feature is new in the alpha and is verified only against one playit agent and one always-on PC
 on Tailscale. It has not been tested across regions, with a paid allocation, or with a dedicated IP.

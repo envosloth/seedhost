@@ -90,6 +90,28 @@ friends take turns, and it happens even when the relay is the only PC that stays
 
 `node dist/src/relay/cli.js status --root ~/seedhost-relay` shows what the relay holds and whom it trusts.
 
+## One public address for the group
+
+A group's world has **one** playit.gg address, not one per PC. The group owner approves a dedicated agent
+for the group once (**Set up the group's address** on the world's server page), and the relay stores that
+agent's binding — tunnel id, address, Minecraft port — plus the key in encrypted form.
+
+From then on:
+
+- Whoever holds the hosting lease starts the group's playit agent on their own PC, so players connect
+  directly to the PC that is hosting. The owner's PC does not relay their traffic.
+- The relay gives the agent key to **only** the device named by the current custody record. Every other
+  member, and any PC that merely belongs to the group, is refused. That single rule is what makes "two
+  PCs never run the shared agent" hold even while custody is moving.
+- Stopping the world stops the group's agent before the world is parked, so a handoff never leaves two
+  agents running.
+- Every member's server page shows the same address, whether or not that PC is the one hosting, and no
+  member needs a playit.gg account.
+- Leaving, being removed, or disbanding deletes that PC's copy of the key.
+
+The key never appears in a snapshot, a relay transfer, a world folder or a log; see
+[public addresses](playit.md#one-address-for-a-whole-hosting-group).
+
 ## Day to day
 
 - **Done playing:** **Stop**. SeedHost saves the world and hands it to the always-on PC. If that hand-off cannot

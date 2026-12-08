@@ -218,7 +218,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         return publicAddress.newServerPort(id,occupied);
       },confirmIncomingHandoff:async(source,snapshot)=>{
         show();return incomingHandoff.request(source,snapshot.id);
-      }});
+      },groupAddress:{vault:{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},
+        api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,openBrowser:async url=>showPlayitApproval(url)}});
       await backend.open();
       // Micro-batch high-rate console/state push events (~32ms) so the UI renders live without IPC flooding.
       let pendingEvents:unknown[]=[];let flushTimer:ReturnType<typeof setTimeout>|undefined;
@@ -441,7 +442,16 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           syncHolderEndpoint(state,helperPorts);
           const publicAgent=await publicAddress.agentApproved();
           const checks=onboardingChecks(state.onboarding,{...state,alwaysOn:alwaysStatus,publicAgent});
+          const sharedAddresses=new Map<string,{address:string|null;hosting:boolean}>();
+          // Only the selected world's page needs the address; a group status read is a real connection to the group's host PC.
+          if(state.servers.some(entry=>entry.group&&entry.active))await Promise.all(state.servers.filter(entry=>entry.group&&entry.active).map(async entry=>{
+            const shared=await backend.groupAddressStatus(entry.id).catch(()=>null);
+            if(shared?.configured&&shared.address)sharedAddresses.set(entry.id,{address:shared.address,hosting:shared.hosting});
+          }));
           const publicJoin=(entry:typeof state.servers[number])=>{
+            // A group world has ONE address for every member, published by whoever hosts right now.
+            const shared=sharedAddresses.get(entry.id);
+            if(shared)return {publicJoinAddress:{address:shared.address,reachability:shared.hosting?'verified':'unverified',source:'playit',targetServerId:entry.id,numericAddress:null,nameReady:null} as const,publicReservedAddress:null};
             const pub=publicAddress.status(entry);
             const collision=state.servers.some(other=>other.id!==entry.id&&other.playerPort===entry.playerPort)||helperPorts.includes(entry.playerPort);
             const ownership=(entry as any).ownership;
@@ -460,6 +470,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           return {...state,appNotice,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
             onboarding:{...state.onboarding,checks,completed:checks.ready==='complete'}};
         }
+        case 'groupAddressSetup':return backend.setUpGroupAddress(null);
         case 'alwaysOnStatus':return (await helperForSelected()).status();
         case 'alwaysOnEnable':{
           const host=await helperForSelected();

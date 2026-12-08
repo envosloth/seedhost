@@ -8,7 +8,7 @@ import { friendName, validateServerMetadata } from './relay-friends-store.js';
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'recover-host' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'shared-address' | 'shared-address-set' | 'shared-address-key';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** The only hostnames this app's public addresses take; shared by the relay store and its clients. */
@@ -349,4 +349,35 @@ export async function relayPublic(identity: PeerIdentity, relay: RelayPeer, op: 
   const address = typeof reply.address === 'string' && /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/.test(reply.address) ? reply.address : null;
   const approveUrl = typeof reply.approveUrl === 'string' && /^https:\/\/playit\.gg\/claim\/[a-f0-9]{10}$/.test(reply.approveUrl) ? reply.approveUrl : null;
   return { state: reply.state as string, address, detail: reply.detail.slice(0, 300), approveUrl };
+}
+
+/** The group's one public playit address: identical on every PC, whether or not this PC is the one hosting. */
+export interface RelaySharedAddressView { configured: boolean; address: string | null; port: number | null; hosting: boolean; holder: string | null }
+const playitHostname = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
+/** Anyone in the group may read the address; it is never a secret, only the agent key is. */
+export async function relaySharedAddress(identity: PeerIdentity, relay: RelayPeer): Promise<RelaySharedAddressView> {
+  const reply = await friendRequest(identity, relay, relayRequest('shared-address'));
+  if (reply.type !== 'relay-shared-address' || typeof reply.configured !== 'boolean' || typeof reply.hosting !== 'boolean') throw new Error('Invalid group public address reply');
+  const address = reply.configured === true && typeof reply.address === 'string' && playitHostname.test(reply.address) ? reply.address : null;
+  const port = reply.configured === true && Number.isInteger(reply.port) && (reply.port as number) >= 1 && (reply.port as number) <= 65535 ? reply.port as number : null;
+  if (reply.configured === true && (address === null || port === null)) throw new Error('Invalid group public address');
+  const holder = typeof reply.holder === 'string' && /^[a-f0-9]{64}$/.test(reply.holder) ? reply.holder : null;
+  return { configured: reply.configured === true, address, port, hosting: reply.hosting === true, holder };
+}
+/** Appointed owner only: publish the group's dedicated agent and the one tunnel every member will use. */
+export async function relaySetSharedAddress(identity: PeerIdentity, relay: RelayPeer, record: { agentId: string; tunnelId: string; tunnelName: string; address: string; port: number }, key: string): Promise<void> {
+  const reply = await friendRequest(identity, relay, { ...relayRequest('shared-address-set'), record: { version: 1, agentId: record.agentId, tunnelId: record.tunnelId, tunnelName: record.tunnelName, address: record.address, port: record.port, key } });
+  if (Object.keys(reply).join(',') !== 'type' || reply.type !== 'relay-shared-address-saved') throw new Error('Invalid group public address acknowledgment');
+  const readback = await relaySharedAddress(identity, relay);
+  if (!readback.configured || readback.address !== record.address || readback.port !== record.port) throw new Error('The group public address could not be verified');
+}
+/** Lease holder only. The relay refuses this to every other member of the group. */
+export async function relaySharedAddressKey(identity: PeerIdentity, relay: RelayPeer): Promise<{ record: { version: 1; agentId: string; tunnelId: string; tunnelName: string; address: string; port: number }; key: string }> {
+  const reply = await friendRequest(identity, relay, relayRequest('shared-address-key'));
+  if (reply.type !== 'relay-shared-key' || typeof reply.key !== 'string' || !/^[a-fA-F0-9]{32,256}$/.test(reply.key)) throw new Error('Invalid group agent key reply');
+  const record = reply.record as Record<string, unknown> | undefined;
+  if (!record || record.version !== 1 || typeof record.agentId !== 'string' || typeof record.tunnelId !== 'string' ||
+      typeof record.tunnelName !== 'string' || typeof record.address !== 'string' || !playitHostname.test(record.address) ||
+      !Number.isInteger(record.port) || (record.port as number) < 1 || (record.port as number) > 65535) throw new Error('Invalid group public address reply');
+  return { record: { version: 1, agentId: record.agentId, tunnelId: record.tunnelId, tunnelName: record.tunnelName, address: record.address, port: record.port as number }, key: reply.key };
 }

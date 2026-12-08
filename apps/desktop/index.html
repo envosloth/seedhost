@@ -208,6 +208,13 @@
                 <div class="playit-actions"><button id="playit-setup" type="button" class="button">Get playit agent</button><button id="playit-connect" type="button" class="button">Connect existing agent…</button><button id="playit-create" type="button" class="button" disabled>Create public address</button><button id="playit-check" type="button" class="button">Check address</button></div>
                 <p id="playit-status" class="field-help" role="status">Not connected.</p>
                 <p id="playit-address"></p>
+                <div id="group-address">
+                  <hr class="rule">
+                  <p class="field-help" id="group-address-status" role="status">This world is not part of a hosting group.</p>
+                  <p id="group-address-value"></p>
+                  <div class="playit-actions"><button id="group-address-setup" type="button" class="button">Set up the group’s address…</button></div>
+                  <p class="field-help">One address for the whole hosting group, shown to every member. Whoever hosts publishes it from their own PC with the group’s own playit agent; your personal agent and key are never shared. Everyone in the group can use the address; they never need a playit account.</p>
+                </div>
                 <div class="playit-actions"><button id="playit-copy" type="button" class="button" disabled>Copy address</button><button id="playit-disconnect" type="button" class="button" disabled>Disconnect from app</button></div>
                 <p class="field-help">The address stays reserved while you keep the tunnel. Playing requires the agent, relay and host online. Disconnecting this app does not close the public tunnel; manage that in your playit account. Use a Minecraft whitelist for private play.</p>
               </details>
