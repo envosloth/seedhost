@@ -664,7 +664,8 @@
             <fieldset class="form-section">
               <legend class="form-section-head"><span class="section-num" aria-hidden="true">2</span><span><span class="section-title">Memory (RAM)</span><span class="field-help">More memory helps big worlds and modpacks.</span></span></legend>
               <label for="setup-runtime-memory">Server memory <output id="setup-memory-value" for="setup-runtime-memory">2 GB (2,048 MiB)</output></label>
-              <input id="setup-runtime-memory" class="ram-slider" type="range" min="512" max="65536" step="512" value="2048" aria-describedby="setup-memory-help">
+              <input id="setup-runtime-memory" class="ram-slider" type="range" min="512" max="65536" step="512" value="2048" aria-describedby="setup-memory-help setup-memory-zone">
+              <p id="setup-memory-zone" class="ram-zone" hidden></p>
               <div class="ram-presets" data-ram-target="setup-runtime-memory" role="group" aria-label="Memory presets">
                 <button type="button" class="button button-small ram-preset" data-ram="2048">2 GB</button>
                 <button type="button" class="button button-small ram-preset" data-ram="4096">4 GB</button>

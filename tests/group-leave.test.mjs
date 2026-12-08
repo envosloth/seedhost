@@ -14,7 +14,7 @@ test('leave IPC admits exact group-scoped payloads and exposes the narrow backen
  assert.deepEqual(validateCall('leaveGroup',{id:null,fingerprint},url,url,ctx),{id:null,fingerprint});
  assert.throws(()=>validateCall('leaveGroup',{id:null,fingerprint,force:true},url,url,ctx));
  const preload=await readFile('apps/desktop/preload.cts','utf8'),main=await readFile('apps/desktop/main.ts','utf8');
- assert.match(preload,/'leaveGroup'/);assert.match(main,/case 'leaveGroup':return backend.leaveGroup\(p.id,p.fingerprint\)/);
+ assert.match(preload,/'leaveGroup'/);assert.match(main,/case 'leaveGroup':\{\s*const left=await backend.leaveGroup\(p.id,p.fingerprint\);/);
 });
 test('pending membership leave fails closed offline and preserves unrelated world, peers and account bytes on verified retry',async t=>{
  const {root,member,relay,peer}=await setup(t);const source=path.join(root,'source');await mkdir(source);await writeFile(path.join(source,'world.dat'),'keep');

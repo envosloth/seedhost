@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Setup and settings
+
+- **The memory slider stops at this PC's memory.** In the setup guide's Memory step and in a server's Settings, the
+  slider now ends at the memory this PC actually has instead of 64 GB, and presets larger than that are unavailable.
+  Seed Hosting also refuses to save or create a server with more memory than the PC has.
+- **Colour zones show how much memory to give.** The slider track is amber below 2 GB (too little), green up to about
+  half of this PC's memory (recommended, leaving the rest for the PC and your own game) and red above that (too
+  much). A label under the slider and the help text name the recommended range for this PC.
+
+### Multi-host
+
+- **Leaving a group removes your copy of its world from this PC.** Leave now asks first, inside the app, and names
+  the world that will be deleted. The group keeps the world with every change you handed back; the relay still
+  refuses a leave while this PC holds the newest copy, so nothing is lost. The copy's SeedHost backups and its playit
+  address are removed too, exactly as with Delete. A copy this PC still records as its own is never deleted.
+
 ## 0.7.2-alpha
 
 Unsigned portable Windows alpha. A Multi-host fix: friends on other networks can accept hosting invitations.

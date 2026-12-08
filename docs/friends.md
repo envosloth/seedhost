@@ -49,6 +49,16 @@ Editing the code or display name requires another check. Closing the setup guide
 
 A relay group currently shares one server lineage. Membership authorizes access to its world/configuration files and the ability to claim hosting. There are no read-only roles. Enrollment cannot silently replace a different configured relay; clear that relay explicitly in Settings first.
 
+## Leaving a group
+
+A member leaves from **Multi-host → Leave group…** on the group's server. Leaving removes that member's copy of the world from their PC: Seed Hosting asks first, inside the app, naming the world that will be deleted. **Leave and delete from this PC** then:
+
+- asks the relay to remove this PC's membership. The relay refuses while this PC holds the newest world, is hosting, or has a handoff in progress, so stop the world (it is handed back to the group) first. The group keeps the world with every change you handed back.
+- after the relay confirms, deletes this PC's copy: its managed folder, its ownership record, its SeedHost backups that no other server uses, and its playit address (as **Delete** does). The app returns to **Home**.
+- keeps your account, friendships and other servers. An offline relay changes nothing; retry when it is reachable.
+
+A copy this PC still records as its own (`owned`) is kept even after a verified leave: Seed Hosting fails closed when its own record and the relay disagree. The group owner cannot leave; hand the world back and disband instead.
+
 ## Owner controls
 
 These commands operate on the relay PC and take effect without restarting its listener:

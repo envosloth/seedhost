@@ -6,7 +6,7 @@ function reset() {
   const deviceId = 'a'.repeat(64);
   const make = (id, name, ownerName) => ({ id, name, state: 'offline', ownerName, serverDir: '/fixture/' + id, storeDir: '/fixture/store/' + id, snapshotId: id + '-backup', ownership: { state: 'owned', owner: deviceId }, profile: { executable: 'fixture-java', args: ['-Xmx2048M', '-jar', 'server.jar', 'nogui'] }, mods: { server: [], client: [] }, modTarget: { loader: 'fabric', gameVersion: '1.21.1' } });
   const alpha = make('alpha', 'Mossy Hollow', 'This PC'), bravo = make('bravo', 'Sky Islands', null);
-  fixture = { calls: [], serverMap: { alpha, bravo }, state: { version: 'renderer-fixture', deviceId, server: alpha, servers: [{ id: 'alpha', name: alpha.name, active: true, state: 'offline', ownerName: 'This PC', configured: true, autoStart: false, publicJoinAddress: { address: 'mossy-hollow.playit.gg:25565', reachability: 'unverified', source: 'playit', targetServerId: 'alpha' } }, { id: 'bravo', name: bravo.name, active: false, state: 'offline', ownerName: null, configured: true, autoStart: false, publicJoinAddress: null }], peers: [], settings: {}, appPrefs: { startMinimizedToTray: false }, relay: null, logs: [], onboarding: { version: 1, step: 'ready', dismissed: true, completed: false, skipped: [], draft: { name: '', loader: 'vanilla', gameVersion: '', memoryMiB: 2048 }, error: null }, gateway: { enabled: false, localPort: 25565, state: 'off', detail: '' } }, dashboard: {}, files: {}, held: null, heldFriend: null, fail: null };
+  fixture = { calls: [], serverMap: { alpha, bravo }, state: { version: 'renderer-fixture', deviceId, system: { totalMemoryMiB: 16384 }, server: alpha, servers: [{ id: 'alpha', name: alpha.name, active: true, state: 'offline', ownerName: 'This PC', configured: true, autoStart: false, publicJoinAddress: { address: 'mossy-hollow.playit.gg:25565', reachability: 'unverified', source: 'playit', targetServerId: 'alpha' } }, { id: 'bravo', name: bravo.name, active: false, state: 'offline', ownerName: null, configured: true, autoStart: false, publicJoinAddress: null }], peers: [], settings: {}, appPrefs: { startMinimizedToTray: false }, relay: null, logs: [], onboarding: { version: 1, step: 'ready', dismissed: true, completed: false, skipped: [], draft: { name: '', loader: 'vanilla', gameVersion: '', memoryMiB: 2048 }, error: null }, gateway: { enabled: false, localPort: 25565, state: 'off', detail: '' } }, dashboard: {}, files: {}, held: null, heldFriend: null, fail: null };
   for (const id of ['alpha', 'bravo']) fixture.dashboard[id] = { serverId: id, state: 'offline', performance: { pid: null, cpuPercent: null, memoryMiB: null, uptimeSeconds: null, sampledAt: null, error: null }, players: { online: null, max: null, sample: [], error: null }, playerLists: { whitelist: [], ops: [], banned: [] }, hostingPrefs: { autoStart: false, autoRestartOnCrash: true, backupRetentionCount: 1, protectManualBackups: false, backupMirrorDir: null, pinnedSnapshots: [], manualSnapshots: [] }, crashAutoRestart: { paused: false, recentAttempts: 0, maxAttempts: 3, pendingAt: null }, lastCrash: null, tickHealth: { status: 'offline', tps: null, mspt: null, lastSampledAt: null, overloadCount: 0, lastOverloadMs: null, source: null }, settings: { motd: id + ' world', 'max-players': 20, difficulty: 'normal', gamemode: 'survival', pvp: true, 'white-list': false, 'view-distance': 10, 'simulation-distance': 10, 'server-port': 25565 }, schedules: [], logs: [id + ' log'] };
 }
 reset();
@@ -156,13 +156,22 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
   }
   if (method === 'managePlayer') { const d = fixture.dashboard[payload.id]; if (payload.action === 'kick') { d.players.sample = d.players.sample.filter(p => p.name !== payload.name); d.players.online = d.players.sample.length; } }
   if (method === 'leaveGroup') {
+    const deleted = fixture.state.server?.id === payload.id && fixture.state.server?.ownership?.state === 'transferred';
     if (!fixture.leaveReadbackMismatch) {
-      fixture.state.server.group = null;
       fixture.state.relay = null;
       fixture.state.pendingGroups = (fixture.state.pendingGroups ?? []).filter(group=>group.fingerprint!==payload.fingerprint);
-      for (const entry of fixture.state.servers) if(entry.id===payload.id) entry.group = null;
+      if (deleted) {
+        fixture.state.servers = fixture.state.servers.filter(entry=>entry.id!==payload.id);
+        delete fixture.serverMap[payload.id];
+        const next = fixture.state.servers[0];
+        if (next) next.active = true;
+        fixture.state.server = next ? fixture.serverMap[next.id] ?? null : null;
+      } else {
+        fixture.state.server.group = null;
+        for (const entry of fixture.state.servers) if(entry.id===payload.id) entry.group = null;
+      }
     }
-    return {left:true,serverId:payload.id,fingerprint:payload.fingerprint};
+    return {left:true,serverId:payload.id,fingerprint:payload.fingerprint,deleted};
   }
   if (method === 'disbandGroup') {
     const target=fixture.state;

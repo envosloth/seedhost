@@ -793,6 +793,24 @@ dialog::backdrop { background: var(--backdrop); }
 .ram-slider:disabled { opacity: .45; cursor: not-allowed; }
 .ram-presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
 .ram-preset.is-selected { border-color: var(--a1); background: var(--tint); color: var(--accent-text); }
+/* Memory zones: a slider ends at this PC's memory and its track shows too little / recommended / too much.
+   Right of the thumb the zones are dimmed, so the chosen amount still reads as a fill. */
+#setup-runtime-memory.has-zones, .ram-slider.has-zones {
+  background:
+    linear-gradient(90deg, transparent var(--range-pct, 8%), color-mix(in srgb, var(--well) 68%, transparent) var(--range-pct, 8%)),
+    linear-gradient(90deg, var(--warning) var(--ram-low-end, 0%), var(--success) var(--ram-low-end, 0%) var(--ram-high-start, 100%), var(--danger) var(--ram-high-start, 100%));
+}
+.ram-slider.has-zones[data-zone="low"]::-webkit-slider-thumb { border-color: var(--warning); }
+.ram-slider.has-zones[data-zone="good"]::-webkit-slider-thumb { border-color: var(--success); }
+.ram-slider.has-zones[data-zone="high"]::-webkit-slider-thumb { border-color: var(--danger); }
+.ram-zone { display: flex; align-items: center; gap: 7px; margin: 2px 0 0; font-size: 11.5px; font-weight: 600; line-height: 1.5; }
+.ram-zone[hidden] { display: none; }
+.ram-zone::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.ram-zone[data-zone="low"], .ram-preset[data-zone="low"] { --zone: var(--warning); }
+.ram-zone[data-zone="good"], .ram-preset[data-zone="good"] { --zone: var(--success); }
+.ram-zone[data-zone="high"], .ram-preset[data-zone="high"] { --zone: var(--danger); }
+.ram-zone[data-zone] { color: var(--zone, var(--muted)); }
+.ram-preset[data-zone="low"]::before, .ram-preset[data-zone="good"]::before, .ram-preset[data-zone="high"]::before { content: ""; flex: none; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--zone); }
 #setup-memory-value, .ram-value-readout { float: right; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent-text); }
 
 /* Optional stages */
