@@ -46,10 +46,13 @@
   }
   window.seedLoading = Object.freeze({begin, run});
 
-  function showToast(message, kind = 'info', durationMs = 3000) {
+  function showToast(message, kind = 'info', durationMs = 3000, sound) {
     const text = typeof message === 'string' ? message.trim() : '';
     const stack = document.getElementById('toast-stack');
     if (!text || !stack) return;
+    // A shown result is also heard: success and error cues by default, an explicit cue or null from the caller.
+    const cue = sound === undefined ? (kind === 'error' ? 'error' : kind === 'success' ? 'success' : null) : sound;
+    if (cue) window.seedSounds?.play(cue);
     const toast = document.createElement('div');
     toast.className = `toast toast-${kind}`;
     toast.textContent = text;

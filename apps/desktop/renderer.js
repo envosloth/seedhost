@@ -153,11 +153,15 @@
     for (let n = node.parentElement; n; n = n.parentElement) if (n.tagName === 'DETAILS' && !n.open) n.open = true;
   }
 
+  let errorCue = '';
   function showError(message, kind = 'action') {
     errorKind = kind;
     $('error-text').textContent = message;
+    // A poll that keeps failing is one event, not one per second: only a new message re-sounds.
+    const repeated = !$('error-banner').hidden && message === errorCue;
     $('error-banner').hidden = false;
     if ($('setup-dialog').open) { $('setup-error').textContent = message; $('setup-error').hidden = false; }
+    if (!repeated) { errorCue = message; window.seedSounds?.play('error'); }
   }
 
   const setupSteps = ['server', 'address', 'runtime', 'friends', 'ready'];
@@ -1515,8 +1519,24 @@
     if (state?.incomingHandoff?.id === id) $('incoming-handoff-feedback').textContent = ok ? 'Response sent; waiting for the pending handoff state to clear.' : 'Could not confirm your response. Check the error and retry.';
     else $('incoming-handoff-feedback').textContent = '';
   });
+  // Lifecycle cues follow the user's own Start / Stop only. The first state read, a server switch, a background
+  // poll and another member starting the world stay silent, and one transition never repeats its cue.
+  let lastProcessCue = null;
+  let processCueIntent = null;
+  function playProcessCue(server) {
+    const current = server ? { id: server.id, state: server.state } : null;
+    const previous = lastProcessCue;
+    lastProcessCue = current;
+    if (!previous || !current || previous.id !== current.id || previous.state === current.state) return;
+    const intent = processCueIntent;
+    if (!intent || Date.now() - intent.at > 30000) return;
+    processCueIntent = null;
+    if (current.state === 'starting') window.seedSounds?.play('start');
+    else if (current.state === 'stopping') window.seedSounds?.play('stop');
+  }
   function render() {
     const server = state?.server;
+    playProcessCue(server);
     const blocked = !bridgeReady || isBusy();
     if (publicStatus) renderPublicCard();
     renderGroupRecovery();
@@ -2331,6 +2351,8 @@
     };
     const responding = method === 'respondIncomingHandoff' && payload?.id === state?.incomingHandoff?.id;
     if (!bridgeReady || pendingMethod || (state?.busy && !responding)) return false;
+    // A Start / Stop the user asked for is the only thing allowed to sound the lifecycle cue.
+    if (['startServer', 'startGroup', 'stopServer'].includes(method)) processCueIntent = { method, at: Date.now() };
     const actionServerId = state?.server?.id;
     const notifyFailure = window.seedNotifications?.captureFailure();
     pendingMethod = method;
@@ -2346,7 +2368,9 @@
       if (!verified || result === null) return false;
       if (onVerified) await onVerified(result);
       if (state?.relay) void refreshFriends();
-      if (actionToasts[method]) window.seedToast?.(actionToasts[method], 'success');
+      const cue = window.seedSounds ? window.seedSounds.actionSound(method) : 'success';
+      if (actionToasts[method]) window.seedToast?.(actionToasts[method], 'success', 3000, cue);
+      else if (cue) window.seedSounds?.play(cue);
       return true;
     } catch (error) {
       const reason = errorMessage(error);

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="playit.css">
   <link rel="stylesheet" href="dashboard.css">
   <script src="loading.js" defer></script>
+  <script src="sounds.js" defer></script>
   <script src="dashboard.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="playit.js" defer></script>
@@ -492,6 +493,11 @@
                 <label class="segment"><input type="radio" name="motion" value="full"><span>Animated</span></label>
                 <label class="segment"><input type="radio" name="motion" value="reduced"><span>Reduced</span></label>
               </div></fieldset>
+            </div>
+            <div class="card settings-card">
+              <div class="settings-card-head"><div><h2>Sound</h2><p class="field-help">Short cues for your own actions. Nothing plays on load or while the app refreshes in the background.</p></div></div>
+              <label class="setting-row switch-row" for="sound-enabled"><span class="setting-label">Interface sounds<small>Remembered on this PC. Off silences every cue.</small></span><input id="sound-enabled" class="switch" type="checkbox" checked></label>
+              <div class="setting-block"><label for="sound-volume">Volume<span id="sound-volume-value" class="ram-value-readout">40%</span></label><input id="sound-volume" class="ram-slider" type="range" min="0" max="100" step="5" value="40" aria-describedby="sound-help"><p id="sound-help" class="field-help">The app generates every cue itself, so no audio files are downloaded. Quiet by default; the volume applies to the next cue.</p></div>
             </div>
           </div>
 

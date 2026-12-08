@@ -17,6 +17,9 @@
     if(!scope||!text(id)||!text(title)||seen.includes(id))return;
     if(id.startsWith('friend:')||id.startsWith('hosting:'))seen=[...seen,id].slice(-SEEN_MAX);
     history=[{id,title,destination,read:false,at:Date.now(),...(text(serverId)?{serverId}:{})},...history].slice(0,MAX);save();render();
+    // One cue per new event, keyed by the same ids that keep it out of the list twice.
+    if(id.startsWith('friend:')||id.startsWith('hosting:'))window.seedSounds?.play('receive');
+    else if(id.startsWith('crash:')||id.startsWith('failure:'))window.seedSounds?.play('error');
   }
   function requests(friendRequests,hostingRequests){
     for(const r of friendRequests||[])if(text(r.id)&&username(r.from))add('friend:'+r.id,`@${r.from} sent a friend request`,'friends');
