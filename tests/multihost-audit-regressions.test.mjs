@@ -374,7 +374,7 @@ test('only the group owner establishes the first world lineage; a member park ca
   // A member's world arriving before any lineage exists must never become the group's world.
   await bob.importExisting(await world(root, 'bob-source', 'bob world'), true);
   await bob.saveRelay({ fingerprint: relay.identity.fingerprint, parkOnStop: false });
-  await assert.rejects(bob.parkAtRelay(), /relay declined/i);
+  await assert.rejects(bob.parkAtRelay(), /declined|only its owner.*publish/i);
   assert.equal(await relay.custody(), null, 'nothing was accepted');
   assert.equal((await bob.getState()).server.ownership.state, 'owned', 'the member keeps their world, unfenced');
 

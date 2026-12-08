@@ -202,7 +202,8 @@ test('Friends hosting inbox explains the route and consent, keeps the endpoint g
 test('server cards show only the playit address attributed to that card; missing stays "not set"; copy is verified and never selects', async () => {
   await reset();
   assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /mossy-hollow\.playit\.gg:25565/);
-  assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /Reachability unverified/);
+  assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /Start the server so friends can join|Checking that friends can reach it/);
+  assert.doesNotMatch(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /Friends can join now/);
   assert.match(await page.locator('#server-list [data-address-for="bravo"]').textContent(), /Playit address not set/);
   assert.doesNotMatch(await page.locator('#server-list [data-address-for="bravo"]').textContent(), /localhost|127\.0\.0\.1|192\.168/);
   // A record for another world, a foreign source, or a blank address never renders on this card.
@@ -221,9 +222,10 @@ test('server cards show only the playit address attributed to that card; missing
   f.state.servers[0].publicJoinAddress = { address: 'mossy-hollow.playit.gg:25565', reachability: 'verified', source: 'playit', targetServerId: 'alpha' };
   f.state.servers[1].publicJoinAddress = { address: 'sky-islands.playit.gg:25566', reachability: 'unverified', source: 'playit', targetServerId: 'bravo' };
   await set({ state: f.state });
-  assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /Reachability verified/);
-  assert.match(await page.locator('#server-list [data-address-for="bravo"]').textContent(), /Reachability unverified/);
-  assert.equal(await page.locator('#server-list [data-copy-address="bravo"]').count(), 0, 'an unverified address renders no copy control');
+  assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /Friends can join now/);
+  assert.doesNotMatch(await page.locator('#server-list [data-address-for="bravo"]').textContent(), /Friends can join now/);
+  // 2026-12-07 decision: a server's own (unverified) address is still copyable, with an honest status next to it.
+  assert.equal(await page.locator('#server-list [data-copy-address="bravo"]').count(), 1);
   await click('#server-list [data-copy-address="alpha"]');
   await page.waitForFunction(() => document.querySelector('[data-address-for="alpha"] .server-address-status').textContent.includes('Copied'));
   assert.match(await page.locator('[data-address-for="alpha"] .server-address-status').textContent(), /Copied and verified/);
@@ -231,9 +233,7 @@ test('server cards show only the playit address attributed to that card; missing
   const afterCopy = await fixture();
   assert.equal(afterCopy.calls.some(c => c.method === 'selectServer'), false, 'copy never selects or switches a server');
   assert.equal(afterCopy.state.servers.find(s => s.active).id, 'alpha');
-  // A verified bravo address copies without changing the active server either.
-  f.state.servers[1].publicJoinAddress.reachability = 'verified';
-  await set({ state: f.state });
+  // The bravo address copies without changing the active server either.
   await click('#server-list [data-copy-address="bravo"]');
   await page.waitForFunction(() => document.querySelector('[data-address-for="bravo"] .server-address-status').textContent.includes('Copied'));
   assert.equal(await page.evaluate(() => window.dashboardFixture.clipboardText()), 'sky-islands.playit.gg:25566');

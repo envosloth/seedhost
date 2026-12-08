@@ -54,3 +54,46 @@ test('a check that is already running settles the badge by itself once the opera
   assert.equal(await page.locator('#update-check').isDisabled(), false, 'the button is usable again after settling');
   assert.deepEqual(errors, []);
 });
+
+test('an available update surfaces prominently on Home, sidebar, and Settings, and restarts in one click once downloaded', async () => {
+  await reset();
+  const latest = { version: '0.7.1-alpha', tag: 'v0.7.1-alpha', notes: 'Reliable restart and prominent update alerts.', publishedAt: '2026-12-07T00:00:00Z', asset: { name: 'SeedHost-0.7.1-alpha-win32-x64.zip', url: 'https://example.invalid/z.zip', size: 1024 }, checksum: null };
+  // Simulate the background launch check discovering an update while the user is still on Home.
+  await page.evaluate((u) => window.dashboardFixture.set({ updateState: { current: '0.7.0-alpha', packaged: true, checkedAt: '2026-12-07T00:00:00Z', latest: u, upToDate: false } }), latest);
+  await page.waitForFunction(() => !document.querySelector('#update-banner').hidden, undefined, { timeout: 7500 });
+  assert.equal(await page.locator('#home-panel').isVisible(), true, 'user never had to open Settings to see the update');
+  assert.equal(await page.locator('#update-banner-pill').textContent(), 'Update available');
+  assert.match(await page.locator('#update-banner-title').textContent(), /0\.7\.1-alpha/);
+  assert.equal(await page.locator('#update-banner-action').textContent(), 'Download update');
+  assert.equal(await page.locator('#nav-update-badge').isVisible(), true);
+  assert.equal(await page.locator('#nav-update-badge').textContent(), 'NEW');
+  assert.equal(await page.locator('#sidebar-update-pill').isVisible(), true);
+  assert.match(await page.locator('#sidebar-update-pill').textContent(), /0\.7\.1-alpha/);
+
+  // Dismissing the banner hides it for this version while keeping sidebar cues visible.
+  await page.locator('#update-banner-dismiss').click();
+  assert.equal(await page.locator('#update-banner').isHidden(), true);
+  assert.equal(await page.locator('#nav-update-badge').isVisible(), true);
+  assert.equal(await page.locator('#sidebar-update-pill').isVisible(), true);
+
+  // Clicking the sidebar pill jumps straight to Settings -> App and restores the banner.
+  await page.locator('#sidebar-update-pill').click();
+  assert.equal(await page.locator('#settings-app').isVisible(), true);
+  assert.equal(await page.locator('#settings-app-update-dot').isVisible(), true);
+  assert.equal(await page.locator('#update-banner').isVisible(), true);
+
+  // Downloading from the banner stages the update and flips to Restart & update.
+  await page.locator('#update-banner-action').click();
+  await page.waitForFunction(() => document.querySelector('#update-banner-action').textContent === 'Restart & update');
+  assert.equal(await page.locator('#update-banner').getAttribute('data-state'), 'ready');
+  assert.equal(await page.locator('#nav-update-badge').textContent(), 'READY');
+
+  // Clicking Restart & update invokes updateInstall and shows restarting feedback.
+  await page.locator('#update-banner-action').click();
+  await page.waitForFunction(() => document.querySelector('#update-banner-action').textContent === 'Restarting…');
+  assert.equal(await page.locator('#update-banner-action').isDisabled(), true);
+  const calls = await page.evaluate(() => window.dashboardFixture.read().calls.map((c) => c.method));
+  assert.ok(calls.includes('updateDownload'), 'banner triggered updateDownload');
+  assert.ok(calls.includes('updateInstall'), 'banner triggered updateInstall');
+  assert.deepEqual(errors, []);
+});

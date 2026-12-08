@@ -218,7 +218,9 @@ test('the multi-host page holds an honest unknown and never copies an address th
     peers: [],
     server: { id: 'world-1', group: { fingerprint: 'g'.repeat(64) }, ownership: { state: 'transferred', owner: 'b'.repeat(64) } },
   };
-  const none = await relayHarness({ status: { state: 'transferred', owner: 'b'.repeat(64), ownerName: 'B', holderEndpoint: null }, state: remoteState });
+  // hosting:true is what makes the holder a live host session; the join-address note only applies then
+  // (a merely checked-out holder is reported as NOT HOSTING and gets no address prompt).
+  const none = await relayHarness({ status: { state: 'transferred', owner: 'b'.repeat(64), ownerName: 'B', hosting: true, holderEndpoint: null }, state: remoteState });
   assert.equal(none.get('relay-join').hidden, true, 'no address row without a published endpoint');
   assert.equal(none.get('relay-join-note').hidden, false);
   assert.match(none.get('relay-join-note').textContent, /has not published a join address yet/);

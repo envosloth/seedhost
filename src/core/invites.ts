@@ -73,14 +73,18 @@ export function decodeInvite(code: string): Invite {
       ...(v2 ? { alternateHost: utf8.decode(body.subarray(nameEnd)) } : {}) };
     validate(invite);
   } catch { throw damaged(); }
-  if (invite.expiresAt <= Math.floor(Date.now() / 1000)) throw new Error('SeedHost invite has expired');
+  // Expiry is the RELAY's decision: it owns the clock that issued the code and it is the only side that can
+  // redeem it (relay.ts redeemInvite answers "Invite has expired"). A joining PC with a skewed clock must not
+  // refuse a valid invitation locally; previewInvite reports the local suspicion instead.
   return invite;
 }
 
-/** Local parsing only: does not authenticate/reach the relay or redeem the invitation. Never exposes its token. */
-export function previewInvite(code: string): { relayName: string; host: string; port: number; relayFingerprint: string; expiresAt: number; alternateHost?: string } {
+/** Local parsing only: does not authenticate/reach the relay or redeem the invitation. Never exposes its token.
+ *  `expired` is advisory: true when THIS PC's clock is past the invitation's expiry, which may mean a wrong clock. */
+export function previewInvite(code: string): { relayName: string; host: string; port: number; relayFingerprint: string; expiresAt: number; expired: boolean; alternateHost?: string } {
   const invite = decodeInvite(code);
   return { relayName: invite.relayName, host: invite.host, port: invite.port,
     relayFingerprint: invite.relayFingerprint, expiresAt: invite.expiresAt * 1000,
+    expired: invite.expiresAt <= Math.floor(Date.now() / 1000),
     ...(invite.alternateHost ? { alternateHost: invite.alternateHost } : {}) };
 }

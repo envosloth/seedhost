@@ -126,9 +126,7 @@ try {
   await click(b.page, '#stop-server'); await b.page.waitForFunction(() => document.querySelector('#server-status').textContent === 'Stopped'); await idle(b.page);
   await b.page.screenshot({ path: path.join(root, 'B-claimed.png') });
 
-  console.log('STEP 5: B enables park-on-stop, hosts again, and a clean stop parks the server automatically. Then B closes.');
-  await click(b.page, '#settings-tab'); await reveal(b.page, '#park-on-stop'); await b.page.locator('#park-on-stop').check(); await click(b.page, '#save-settings'); await idle(b.page);
-  await until(b.page, (s) => s.relay?.parkOnStop === true, 'park-on-stop setting');
+  console.log('STEP 5: B hosts again, and a clean stop hands the world back to the always-on PC automatically. Then B closes.');
   await click(b.page, '#peers-tab');
   await click(b.page, '#start-server'); await b.page.waitForFunction(() => document.querySelector('#server-status').textContent === 'Hosting');
   await click(b.page, '#stop-server'); await idle(b.page);

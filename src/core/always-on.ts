@@ -6,7 +6,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { RelayNode, DEFAULT_RELAY_PORT } from './relay.js';
 import { encodeInvite } from './invites.js';
-import { privateLanAddresses, tailnetAddresses } from './network-info.js';
+import { privateLanAddresses, tailnetAddresses, tailscaleAdapterAddresses } from './network-info.js';
 import type { PeerIdentity } from './peer-transport.js';
 import { isPrivateEndpointHost } from './endpoints.js';
 import { readRelayConfig, validAdvertise } from './relay-friends-store.js';
@@ -312,13 +312,15 @@ export class AlwaysOnHost {
   private alternateHosts(): string[] {
     if (this.options.host && this.options.host !== '0.0.0.0') return [];
     const primary = this.advertiseHost();
-    return [...tailnetAddresses(), ...privateLanAddresses()].filter(address => address !== primary).slice(0, 1);
+    // Keep every remaining candidate so a wrong primary never removes the only usable second route.
+    return [...tailnetAddresses(), ...privateLanAddresses()].filter(address => address !== primary);
   }
 
-  /** Labeled routes for the UI: which address works for whom. */
+  /** Labeled routes for the UI: which address works for whom. Only Tailscale's own adapter is labeled Tailscale;
+   *  a bare 100.64/10 fallback may be a carrier-grade NAT WAN address and is never presented as a tailnet. */
   private routes(): { kind: 'tailscale' | 'lan'; host: string }[] {
     if (this.options.host && this.options.host !== '0.0.0.0') return [];
-    return [...tailnetAddresses().map(host => ({ kind: 'tailscale' as const, host })), ...privateLanAddresses().map(host => ({ kind: 'lan' as const, host }))];
+    return [...tailscaleAdapterAddresses().map(host => ({ kind: 'tailscale' as const, host })), ...privateLanAddresses().map(host => ({ kind: 'lan' as const, host }))];
   }
 
   private async start(name?: string, alwaysRole = true): Promise<void> {

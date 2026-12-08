@@ -12,6 +12,8 @@
   let settingsDirty = false;
   let serverKey = null;
   let renderedPeers = null;
+  /** Peer fingerprint whose "take the world back" control is waiting for its confirming second click. */
+  let pendingWithdraw = null;
 
   let errorKind = null;
   let relayDirty = false;
@@ -64,6 +66,26 @@
     }
     return context;
   }
+  // The holder/join projection is only as fresh as the last read: a take-over on another PC changes nothing in
+  // this PC's state, so the cached read would keep saying "waiting on the always-on PC" (and hide the live join
+  // address) until someone pressed Check status. Re-read it quietly while the Multi-host card, or a card that
+  // reports another member's holder, is on screen. Hidden windows, busy mutations and groupless worlds never poll.
+  const RELAY_POLL_MS = 8000;
+  let relayPoll = null;
+  function relayStatusVisible() {
+    if (document.hidden || !state?.relay) return false;
+    if ($('peers-panel') && !$('peers-panel').hidden) return true;
+    const ownership = state?.server?.ownership;
+    return Boolean(state?.server?.group && ownership && ownership.owner && ownership.owner !== state.deviceId && !['owned', 'hosting'].includes(ownership.state));
+  }
+  function startRelayPoll() {
+    if (relayPoll) return;
+    relayPoll = setInterval(() => {
+      if (!bridgeReady || document.hidden || !state?.relay || isBusy()) return;
+      if (!relayStatusVisible()) return;
+      void checkRelay(false);
+    }, RELAY_POLL_MS);
+  }
   const TIMEOUT_MIN = 5, TIMEOUT_MAX = 3600;
   const isBusy = () => Boolean(pendingMethod || state?.busy);
   const isStopped = () => !state?.server || (!state.server.processAlive && ['offline', 'failed'].includes(state.server.state));
@@ -101,7 +123,15 @@
     probeTickHealth: 'Couldn’t check server tick health', searchModpacks: 'Couldn’t search modpacks', pickMrpack: 'Couldn’t inspect the .mrpack file',
     createServerFromMrpack: 'Couldn’t install the modpack', exportClientMrpack: 'Couldn’t export the .mrpack',
     previewServerUpgrade: 'Couldn’t check upgrade compatibility', upgradeServer: 'Couldn’t upgrade the server',
+    startGroup: 'Couldn’t start the shared world', leaveGroup: 'Couldn’t leave the group',
+    disbandGroup: 'Couldn’t disband the group', checkRelay: 'Couldn’t check the always-on PC',
+    recoverStuckHosting: 'Couldn’t recover the shared world', withdrawDirectHandoff: 'Couldn’t withdraw the hand-off',
   };
+  // Stop is the one action that both stops the process and hands the world to the always-on PC. When the hand-off
+  // step fails after the world was already stopped and saved, the app must say exactly that and keep a retry within
+  // reach, instead of reporting a failed stop that "changed nothing".
+  const PUBLISH_PENDING = /Press Stop again to retry the hand-off|GROUP_PUBLISH_PENDING/i;
+  let publishPending = null;
   const element = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -384,13 +414,7 @@
     renderAlwaysOn(blocked);
     renderSetupMods(blocked, server);
     renderSetupModpack(blocked, server);
-    for (const id of ['setup-gateway-enabled', 'setup-gateway-port', 'setup-gateway-save', 'setup-gateway-check']) $(id).disabled = blocked;
-    $('setup-storage-check').disabled = blocked || !state.relay;
-    if (!state.relay && !$('setup-storage-status').dataset.checked) $('setup-storage-status').textContent = 'Join the always-on PC’s group first (Friends step).';
-    if (!setupGatewayDirty) { $('setup-gateway-enabled').checked = state.gateway?.enabled === true; $('setup-gateway-port').value = state.gateway?.localPort ?? 25565; }
-    const gatewayContext = JSON.stringify([state.relay?.fingerprint, state.gateway, state.server?.state, state.server?.ownership]);
-    if (gatewayContext !== setupGatewayContext) { setupGatewayContext = gatewayContext; setupGatewayCheck = null; }
-    $('setup-gateway-status').textContent = setupGatewayCheck || `Not checked yet · player address is ${state.gateway?.enabled ? 'on' : 'off'}${state.gateway?.detail ? ` (${state.gateway.detail})` : ''}.`;
+    renderGatewayCheck(blocked);
     $('setup-status').textContent = blocked ? busyLabels[pendingMethod || state?.busy] || 'Saving…' : 'Progress is saved automatically.';
     // Ready stage.
     $('setup-ready-title').textContent = setupProgress()?.completed && setupChecks().ready === 'complete' ? 'You’re all set' : 'Almost there';
@@ -750,9 +774,17 @@
   });
   $('setup-gateway-check').addEventListener('click', async () => {
     setupGatewayCheck = null;
+    // The always-on PC's advertised routes tell us what a friend can actually type, so load them before checking.
+    if (!alwaysOnStatus) await refreshAlwaysOn();
     const checked = await runAction('checkGameGateway', undefined, result => {
       if (!result || typeof result.ready !== 'boolean' || typeof result.enabled !== 'boolean') throw new Error('Gateway returned an invalid check result.');
-      setupGatewayCheck = result.ready ? `Verified · players can use ${formatEndpoint(result.host, result.port)} (${result.detail}). Try joining from a friend’s network to be sure it’s reachable from the internet.` : `Not ready · ${result.detail || 'this PC isn’t hosting through the always-on PC yet'}. It turns on automatically while you host.`;
+      // The tunnel reports the address it bound (often 0.0.0.0 on the always-on PC); sharing that would be useless.
+      const shareable = !unshareableHost(result.host) ? { host: result.host, port: result.port } : shareableGatewayRoute();
+      setupGatewayCheck = result.ready
+        ? shareable
+          ? `Verified · friends can join at ${formatEndpoint(shareable.host, shareable.port)} (${result.detail}). Try joining from a friend’s network to be sure it’s reachable from the internet.`
+          : 'Verified · the tunnel works from this PC, but it only reports a local binding address (not something a friend can type). Open the Always-on PC card to copy the address players should use.'
+        : `Not ready · ${result.detail || 'this PC isn’t hosting through the always-on PC yet'}. It turns on automatically while you host.`;
     });
     if (!checked) setupGatewayCheck = `Unreachable · ${$('setup-error').textContent}`;
     renderSetup();
@@ -1088,8 +1120,9 @@
     syncPublicContext();
     const status = publicStatus;
     const running = state?.server?.state === 'running';
-    // A fresh verified join address is the only copyable value. The reserved address is explicit
-    // secondary data; an unverified, route-changed or stopped address is never offered for copying.
+    // The server's own playit address is shown (and copyable) as soon as playit created it, with an honest status
+    // line. "Verified" still means Minecraft answered through it recently. A broken or changed route, an error, or
+    // a group world hosted by another member never shows this PC's address.
     const join = typeof status?.joinAddress === 'string' && status.joinAddress ? status.joinAddress : null;
     const reserved = (typeof status?.reservedAddress === 'string' && status.reservedAddress) || status?.address || null;
     const stopped = status?.state === 'reachable' && !running;
@@ -1097,51 +1130,69 @@
     const live = join && running ? join : null;
     const ownership = state?.server?.ownership;
     const remote = Boolean(state?.server?.group && ownership && ownership.owner && ownership.owner !== state?.deviceId && !['owned', 'hosting'].includes(ownership.state));
+    // A group world resting on the always-on PC is not "hosted on another PC": whoever presses Start hosts it next.
+    const parked = remote && Boolean(state?.relay?.fingerprint) && ownership.owner === state.relay.fingerprint;
     // Cheap plumbing: when the relay already told us this world's exact remote holder published a verified join
     // address (same world-and-relay context as the multi-host card), show it instead of an unknown. Never fall
     // back to this PC's old reserved address, which does not belong to the current host.
     const remoteJoin = remote && typeof relayStatus !== 'undefined' && relayStatus && relayStatus.state === 'transferred' && relayStatus.owner !== state?.deviceId && relayStatus.holderEndpoint && Number.isSafeInteger(relayStatus.holderEndpoint.verifiedAt) && relayStatus.holderEndpoint.verifiedAt > 0 && typeof relayStatus.holderEndpoint.address === 'string' && relayStatus.holderEndpoint.address ? relayStatus.holderEndpoint.address : null;
-    const shownAddress = live ?? remoteJoin ?? (st === 'reserved' && !remote ? reserved : null);
+    const PROBLEM = ['missing-binding', 'route-changed', 'agent-failure'];
+    const own = !remote && reserved && ['reserved', 'reachable', 'pending'].includes(st) && !PROBLEM.includes(status?.readiness) ? reserved : null;
+    const shownAddress = live ?? remoteJoin ?? own;
+    const numeric = own && typeof status?.numericAddress === 'string' && status.numericAddress ? status.numericAddress : null;
     const READINESS_DETAIL = {
-      'dns-failure': 'The address is reserved, but its DNS record is not answering yet. Recheck in a minute; nothing needs to be recreated.',
-      'game-failure': 'The address is reserved, but Minecraft did not answer through it. Start Minecraft on this PC and recheck.',
-      'provider-failure': 'Couldn’t reach playit to check the address. Reachability is not verified; a recheck retries.',
+      'dns-failure': 'This address is brand new: its name can take a few minutes to appear in DNS. Seed Hosting checks again automatically; nothing needs to be recreated.',
+      'game-failure': 'playit didn’t reach Minecraft through this address yet. If the server just started, give it a moment; Seed Hosting checks again automatically.',
+      'provider-failure': 'Couldn’t reach playit to check the address right now. It retries automatically; the address itself is unchanged.',
       'agent-failure': 'playit reports the approved agent is missing. Approve a new agent explicitly; the world and its old route reservations stay protected.',
       'missing-binding': 'The saved playit tunnel is missing. Repair needs provider review; nothing was recreated or rebound.',
       'route-changed': 'The saved tunnel’s route changed. Review the provider binding before trusting any address.',
     };
+    const ownDetail = () => {
+      if (!running) return 'This is your server’s own address, and it stays the same every time. Start the server so friends can join.';
+      if (st === 'pending') return 'playit is finishing your address (usually under a minute). You can already share it.';
+      const readiness = status?.readiness;
+      if (readiness === 'dns-failure' || readiness === 'game-failure' || readiness === 'provider-failure') return READINESS_DETAIL[readiness];
+      return 'Checking that friends can reach your server through this address…';
+    };
     card.dataset.state = st;
     card.hidden = st === 'unsupported';
-    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : remote && !working ? 'Hosted on another PC' : shownAddress ? 'Address reserved — joining is not verified' : working ? 'Setting up your address…' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
-    $('public-detail').textContent = live ? 'Verified on this PC. Friends put this in Minecraft → Multiplayer → Add Server. This local address does not follow multi-host handoffs.'
+    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : parked && !remoteJoin ? 'Resting on the always-on PC' : remote && !working ? 'Hosted on another PC' : own ? 'Your server’s address' : working ? 'Setting up your address…' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
+    $('public-detail').textContent = live ? (status?.nameReady === false && numeric
+        ? 'Verified: friends can join now (Minecraft → Multiplayer → Add Server). The name is brand new; if it doesn’t connect for someone yet, they can use the number address below.'
+        : 'Verified on this PC. Friends put this in Minecraft → Multiplayer → Add Server. This local address does not follow multi-host handoffs.')
       : remoteJoin ? `Join at ${remoteJoin} — the address the current host published through the group. It changes when hosting moves to another PC.`
-      : stopped ? 'Address reserved. No running Minecraft process is tracked for this server on this PC.'
+      : own ? ownDetail()
       : st === 'approve' ? 'Sign in to playit.gg in the window that opened (or make a free account), then press Approve. You only do this once on this PC; every new world gets its address automatically after that.'
       : working ? 'This takes about a minute. You don’t need to do anything.'
       : st === 'error' ? `${status.detail} Press the button to try again.`
-      : remote && !shownAddress ? 'This world is hosted on another PC. Its current public endpoint is not available to this PC yet; any address saved on this PC is a reserved local route, not this PC’s join address.'
+      : parked && !shownAddress ? 'Nobody is hosting this shared world right now. Press Start server to host it from this PC; its address is set up automatically when it starts.'
+      : remote && !shownAddress ? 'This world is hosted on another PC. Its current public endpoint is not available to this PC yet; ask the host for their address. Any address saved on this PC is a reserved local route, not a join address.'
       : READINESS_DETAIL[status?.readiness] ?? status?.detail ?? 'Get an address for this server on this PC. No hosting group or helper is required. Each server needs a distinct Minecraft port.';
-    $('public-steps').hidden = !working;
+    $('public-steps').hidden = !working || Boolean(own);
     const order = ['download', 'approve', 'address'], now = st === 'approve' ? 'approve' : ['downloading', 'starting'].includes(st) && !status?.approveUrl ? 'download' : 'address';
     for (const li of $('public-steps').querySelectorAll('li')) {
       li.classList.toggle('is-now', li.dataset.step === now);
       li.classList.toggle('is-done', order.indexOf(li.dataset.step) < order.indexOf(now));
     }
     $('public-live').hidden = !shownAddress;
-    $('public-value').textContent = live ?? remoteJoin ?? '';
-    $('public-reserved').hidden = !(st === 'reserved' && reserved && reserved !== live);
-    $('public-reserved-value').textContent = st === 'reserved' && reserved ? reserved : '';
-    $('public-go').hidden = working || Boolean(shownAddress);
+    $('public-value').textContent = shownAddress ?? '';
+    // Second line: playit's number address works even while a brand-new name is still spreading through DNS.
+    const showNumeric = Boolean(numeric && status?.nameReady !== true);
+    $('public-reserved').hidden = !showNumeric;
+    $('public-reserved-value').textContent = showNumeric ? numeric : '';
+    // A shared world held elsewhere gets its address from whoever hosts it: never reserve a second one from here.
+    $('public-go').hidden = working || Boolean(shownAddress) || remote;
     $('public-go').textContent = st === 'error' ? 'Try again' : 'Get my address';
     $('public-approve').hidden = st !== 'approve';
     $('public-port-settings').hidden = st !== 'error' || !/port/i.test(status?.detail ?? '');
-    $('public-off').hidden = !shownAddress && st !== 'error';
+    $('public-off').hidden = remote || (!own && st !== 'error');
     $('public-off').textContent = 'Disconnect locally';
     const blocked = !bridgeReady || isBusy() || publicBusy || !publicSelection;
     for (const id of ['public-go', 'public-approve', 'public-off', 'public-copy', 'public-port-settings']) $(id).disabled = blocked;
-    $('public-copy').disabled = blocked || !(live || remoteJoin);
-    // Poll quickly while something is happening, slowly otherwise.
-    const wanted = working ? 2000 : 30000;
+    $('public-copy').disabled = blocked || !shownAddress;
+    // Poll quickly while something is happening or a running server is not verified yet, slowly otherwise.
+    const wanted = working ? 2000 : own && running && !live ? 5000 : 30000;
     if (publicTimer?.ms !== wanted) { clearInterval(publicTimer?.id); publicTimer = { ms: wanted, id: setInterval(() => void refreshPublicAddress(), wanted) }; }
   }
 
@@ -1174,9 +1225,8 @@
   $('public-copy').addEventListener('click', async () => {
     if ($('public-copy').disabled) return;
     const value = $('public-value').textContent; if (!value) return;
-    // A local address is copyable only while this PC runs the server; a remote address only while the live relay
-    // read still vouches for the exact remote holder — never across a world or relay switch.
-    if (state?.server?.state !== 'running' && value !== (typeof currentRemoteJoin === 'function' ? currentRemoteJoin() : null)) return;
+    // The shown value is this server's own playit address (or the live remote holder's verified one); the card
+    // never renders a stale, broken or other world's address, so what is shown is what is copied.
     try { await navigator.clipboard.writeText(value); $('public-copy').textContent = 'Copied ✓'; setTimeout(() => { $('public-copy').textContent = 'Copy'; }, 2000); } catch { /* text is selectable */ }
   });
 
@@ -1217,10 +1267,22 @@
       const members = alwaysOnStatus?.members ?? [];
       $('always-on-members').textContent = members.length ? members.map(m => m.name).join(', ') : 'None yet';
     }
+    renderGatewayCheck(blocked);
     // Keep the code and the paired list fresh while the host panel is visible.
     const live = $('setup-dialog').open && setupDraft?.step === 'gateway' && running;
     if (live && !alwaysOnTimer) alwaysOnTimer = setInterval(() => void refreshAlwaysOn(), 4000);
     if (!live && alwaysOnTimer) { clearInterval(alwaysOnTimer); alwaysOnTimer = null; }
+  }
+  // The player-address form and its check result live on the Multi-host page, outside the setup dialog: keep them
+  // current on every render so a check never writes a result nothing displays.
+  function renderGatewayCheck(blocked) {
+    for (const id of ['setup-gateway-enabled', 'setup-gateway-port', 'setup-gateway-save', 'setup-gateway-check']) $(id).disabled = blocked;
+    $('setup-storage-check').disabled = blocked || !state?.relay;
+    if (!state?.relay && !$('setup-storage-status').dataset.checked) $('setup-storage-status').textContent = 'Join the always-on PC’s group first (Friends step).';
+    if (!setupGatewayDirty) { $('setup-gateway-enabled').checked = state?.gateway?.enabled === true; $('setup-gateway-port').value = state?.gateway?.localPort ?? 25565; }
+    const gatewayContext = JSON.stringify([state?.relay?.fingerprint, state?.gateway, state?.server?.state, state?.server?.ownership]);
+    if (gatewayContext !== setupGatewayContext) { setupGatewayContext = gatewayContext; setupGatewayCheck = null; }
+    $('setup-gateway-status').textContent = setupGatewayCheck || `Not checked yet · player address is ${state?.gateway?.enabled ? 'on' : 'off'}${state?.gateway?.detail ? ` (${state.gateway.detail})` : ''}.`;
   }
   $('multi-always-on-enable').addEventListener('click', async () => {
     if ($('multi-always-on-enable').disabled) return;
@@ -1375,6 +1437,16 @@
     await loadSnapshots();
   });
 
+  // Binding addresses (0.0.0.0, 127.x, localhost, ::1) describe this machine, not something a friend can type.
+  const unshareableHost = host => typeof host !== 'string' || !host || /^(?:0\.0\.0\.0|127(?:\.\d{1,3}){3}|localhost|::1|\[::1\])$/i.test(host.trim());
+  // What the always-on PC advertises for players (Tailscale/LAN), used when the tunnel only reports a wildcard bind.
+  function shareableGatewayRoute() {
+    const routes = Array.isArray(alwaysOnStatus?.routes) ? alwaysOnStatus.routes : [];
+    const route = routes.find(item => item && !unshareableHost(item.host));
+    if (!route) return null;
+    const port = Number.isInteger(alwaysOnStatus?.gamePort) ? alwaysOnStatus.gamePort : Number.isInteger(route.port) ? route.port : null;
+    return port ? { host: route.host, port } : null;
+  }
   function gatewayStatusText(label) {
     const detail = state?.gateway?.detail || '';
     if (/Park and Claim once/.test(detail)) return 'One-time step: Stop server (it hands the world to your always-on PC), then press Start server again. After that, the always-on PC address works every time you host.';
@@ -1387,13 +1459,49 @@
     const checks = { server: Boolean(state?.server), start: state?.server?.state === 'running', friends: Boolean(state?.relay), relay: state?.gateway?.enabled === true };
     for (const item of $('getting-started').querySelectorAll('li')) item.classList.toggle('is-done', checks[item.dataset.check] === true);
   }
+  // The consent gate declines an unanswered offer after two minutes. Say so, count it down, and keep an
+  // explicit record when it expires instead of letting the banner silently vanish.
+  const HANDOFF_TIMEOUT_MS = 120000;
+  let handoffSeen = null;        // { id, expiresAt, exact } for the offer currently on screen
+  let handoffAnsweredId = null;  // the user already chose Accept or Decline for this offer
+  let handoffExpiredNotice = '';
+  function handoffDeadline(offer) {
+    if (typeof offer?.expiresAt === 'number' && Number.isFinite(offer.expiresAt) && offer.expiresAt > 0) {
+      if (!handoffSeen || handoffSeen.id !== offer.id) handoffSeen = { id: offer.id, expiresAt: offer.expiresAt, exact: true };
+      return handoffSeen.expiresAt;
+    }
+    if (!handoffSeen || handoffSeen.id !== offer?.id) handoffSeen = { id: offer?.id, expiresAt: Date.now() + HANDOFF_TIMEOUT_MS, exact: false };
+    return handoffSeen.expiresAt;
+  }
+  function handoffCountdown(ms) {
+    const seconds = Math.max(0, Math.ceil(ms / 1000));
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  }
   function renderAppNotices(blocked) {
-    const notice = typeof state?.appNotice === 'string' ? state.appNotice : '';
-    $('app-notice').hidden = !notice; $('app-notice').textContent = notice;
     const offer = state?.incomingHandoff;
-    const valid = offer && typeof offer.id === 'string' && offer.id && typeof offer.source === 'string' && typeof offer.snapshotId === 'string';
+    const valid = Boolean(offer && typeof offer.id === 'string' && offer.id && typeof offer.source === 'string' && typeof offer.snapshotId === 'string');
+    const now = Date.now();
+    if (valid && handoffSeen?.id !== offer.id) { handoffExpiredNotice = ''; handoffAnsweredId = null; handoffDeadline(offer); }
+    if (!valid && handoffSeen) {
+      // The offer left getState: it either expired (the consent gate declines after two minutes) or the sender
+      // withdrew it. Only an expiry this PC actually watched run out is reported, and never after an answer.
+      const exact = handoffSeen.exact;
+      if (handoffAnsweredId !== handoffSeen.id && now >= handoffSeen.expiresAt - (exact ? 0 : 3000)) handoffExpiredNotice = 'The hand-off offer expired; nothing was transferred.';
+      handoffSeen = null;
+    }
+    // Stopping from Home or Friends (the running strip) still has to report a pending hand-off: the workspace
+    // notice with its Retry button is out of sight there, so the same sentence goes to the app-wide notice area.
+    const publishNotice = publishPending && !document.body.classList.contains('in-workspace') ? publishPending.message : '';
+    const notice = (typeof state?.appNotice === 'string' && state.appNotice) || handoffExpiredNotice || publishNotice;
+    $('app-notice').hidden = !notice; $('app-notice').textContent = notice;
     $('incoming-handoff').hidden = !valid;
-    if (valid) $('incoming-handoff-copy').textContent = `${offer.source} offers world revision ${offer.snapshotId}. Choose Accept or Decline here; no response is sent until you choose.`;
+    if (valid) {
+      const remaining = handoffDeadline(offer) - now;
+      $('incoming-handoff-copy').textContent = `${offer.source} offers world revision ${offer.snapshotId}. Choose Accept or Decline here; no response is sent until you choose, and an unanswered offer is declined automatically after 2 minutes.`;
+      $('incoming-handoff-expiry').textContent = remaining > 0
+        ? `Declined automatically in ${handoffCountdown(remaining)} · nothing is transferred until you accept.`
+        : 'Expiring now…';
+    } else $('incoming-handoff-expiry').textContent = '';
     // The receiver holds the mutation lock while awaiting this response. Only
     // another foreground action blocks consent; ordinary mutations stay fenced.
     for (const id of ['incoming-handoff-accept', 'incoming-handoff-decline']) $(id).disabled = !bridgeReady || Boolean(pendingMethod) || !valid;
@@ -1401,6 +1509,7 @@
   for (const accepted of [false, true]) $('incoming-handoff-' + (accepted ? 'accept' : 'decline')).addEventListener('click', async () => {
     const button = $('incoming-handoff-' + (accepted ? 'accept' : 'decline'));
     const id = state?.incomingHandoff?.id; if (button.disabled || !id) return;
+    handoffAnsweredId = id;
     $('incoming-handoff-feedback').textContent = 'Sending your response…';
     const ok = await runAction('respondIncomingHandoff', { id, accepted });
     if (state?.incomingHandoff?.id === id) $('incoming-handoff-feedback').textContent = ok ? 'Response sent; waiting for the pending handoff state to clear.' : 'Could not confirm your response. Check the error and retry.';
@@ -1413,6 +1522,7 @@
     renderGroupRecovery();
     renderAppNotices(blocked);
     renderAlwaysOn(blocked);
+    if (updateInfo?.staged) renderUpdates();
     const active = !isStopped() || isHosting();
     const profileEditable = !blocked && Boolean(server) && !active;
     const nextServerKey = server ? `${server.serverDir}\n${server.storeDir}` : null;
@@ -1472,6 +1582,7 @@
     const hint = !server ? '' : !bridgeReady ? 'Seed Hosting can’t reach its background service; buttons are paused.' : isBusy() ? '' : active ? '' : server.modInstallError ? `${server.modInstallError}. Repair the mod files before starting.` : pendingOffer() ? 'Your world is being handed to another PC. Use Retry on that PC if it didn’t finish; if they decline, it comes back here.' : !ownsServer() ? ownership?.state === 'uncertain' && ownership.owner === state.deviceId ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership before starting.' : server.group ? 'Press Start server to sync the latest world from the group and host it here.' : 'This PC does not hold the latest copy of this world. Check the hand-over status before starting.' : profileDirty ? 'Save your launch settings before starting.' : '';
     const needsJava = Boolean(server) && !hint && !active && (!server.profile?.executable || !server.profile?.args?.length);
     $('server-action-hint').textContent = needsJava ? 'Choose Java before starting: open the Setup guide → Memory → Advanced: change Java.' : hint; $('server-action-hint').hidden = !needsJava && !hint;
+    renderPublishPending(blocked);
     $('server-toolbar').hidden = !server;
     for (const id of ['mods-details', 'profile-details', 'console-section', 'server-status']) $(id).hidden = !server;
     $('console-tab').hidden = !server;
@@ -1533,6 +1644,27 @@
     $('settings-savebar').hidden = settingsCategory === 'appearance' && !settingsDirty;
     window.seedDashboard.update(state, blocked);
   }
+
+  // The stopped-but-not-published state: the world is saved on this PC, only the hand-off is outstanding. Show the
+  // backend's own sentence and keep "Retry hand-off" reachable even while the power switch is back in start mode.
+  function renderPublishPending(blocked) {
+    const card = $('publish-pending');
+    if (!card) return;
+    const server = state?.server, ownership = server?.ownership;
+    const applicable = Boolean(publishPending && server && publishPending.serverId === server.id && isStopped()
+      && ownership?.state === 'owned' && ownership.owner === state.deviceId);
+    if (!applicable) { publishPending = null; card.hidden = true; return; }
+    $('publish-pending-copy').textContent = publishPending.message;
+    card.hidden = false;
+    $('retry-publish').disabled = Boolean(blocked);
+  }
+  $('retry-publish').addEventListener('click', async () => {
+    if ($('retry-publish').disabled) return;
+    // Same method the Stop button uses: with no process running the core retries publication only.
+    const ok = await runAction('stopServer', undefined, null, null);
+    if (ok) publishPending = null;
+    void checkRelay(false);
+  });
 
   // Start and Stop share one slot: the button shows the one action that applies now, and morphs through
   // Starting… / Stopping… while the process changes state. Both keep their ids, rules and click handlers.
@@ -1971,17 +2103,32 @@
     if (!group || !/^[a-f0-9]{64}$/.test(group.fingerprint) || isBusy()) return;
     if (group.pending) {
       $('hosting-group-feedback').textContent = 'Syncing the latest stopped server, acquiring hosting authority and starting…';
+      let failure = '';
       const ok = await runAction('startGroup', { fingerprint: group.fingerprint }, () => {
         const server = state?.servers?.find(s => s.group?.fingerprint === group.fingerprint);
         if (!server || state?.pendingGroups?.some(g => g.fingerprint === group.fingerprint)) throw new Error('The group server was not confirmed in the library.');
-      });
-      $('hosting-group-feedback').textContent = ok ? 'Group Start completed.' : 'Start needs attention. Your unrelated servers are unchanged. If local Java setup is required, open the received server’s settings, configure its local launch profile and retry Start.';
+      }, reason => { failure = reason; });
+      $('hosting-group-feedback').textContent = ok ? 'Group Start completed.' : startGroupFeedback(failure);
       window.dispatchEvent(new Event('seedhost-account-changed'));
     } else if (typeof group.serverId === 'string') {
       if (!await runAction('selectServer', { id: group.serverId })) return;
       window.seedDashboard.selectPage('peers', true);
     }
   });
+  // A failed group Start has very different causes; send the user to the right fix instead of always blaming Java.
+  function startGroupFeedback(reason) {
+    const text = String(reason || '').trim();
+    if (/unreachable|timed out|ETIMEDOUT|ECONN|EHOST|no relay|not configured/i.test(text)) {
+      return 'Start needs attention: the always-on PC could not be reached, so nothing was started. Check that it is on and open, then retry. Your unrelated servers are unchanged.';
+    }
+    if (/hosting this group|checked out by|nobody else may start|pending checkout|takes it over/i.test(text)) {
+      return `Start needs attention: ${text}`;
+    }
+    if (/Java|runtime|launch profile|executable/i.test(text)) {
+      return 'Start needs attention. This PC needs its local Java for the received world: open the server’s Settings → Java & memory, choose a runtime, then retry Start. Your unrelated servers are unchanged.';
+    }
+    return `Start needs attention: ${text || 'check the message above, then retry.'}`;
+  }
   window.addEventListener('seedhost-account-changed', () => { void refresh(); void refreshFriends(); });
   async function refreshFriends(foreground = false) {
     if (!bridgeReady || !friendContext || friendsLoading) return;
@@ -1994,7 +2141,10 @@
       if (token !== friendRequest || context !== friendContext) return;
       if (!Array.isArray(result?.members) || !['unknown', 'parked', 'pending', 'held'].includes(result.custody) ||
           (result.custody === 'held' ? typeof result.holder !== 'string' || !result.holder.trim() : result.holder !== null)) throw new Error('Relay returned invalid members.');
+      const previousCustody = friends ? `${friends.custody}:${friends.holder ?? ''}` : null;
       friends = result;
+      // Who holds the world is exactly what the Multi-host card reports; a change here means its cached read is stale.
+      if (previousCustody !== null && previousCustody !== `${result.custody}:${result.holder ?? ''}` && state?.relay) void checkRelay(false);
     } catch (error) {
       if (token !== friendRequest || context !== friendContext) return;
       friends = null;
@@ -2008,6 +2158,15 @@
   }
   $('refresh-friends').addEventListener('click', () => { if (!$('refresh-friends').disabled) void refreshFriends(true); });
 
+  /** Short, human age for the stuck-host note ("4 minutes", "2 hours"). */
+  function stuckAge(ms) {
+    const seconds = Math.max(0, Math.round(Number(ms) / 1000) || 0);
+    if (seconds < 90) return `${seconds} seconds`;
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 90) return `${minutes} minutes`;
+    return `${Math.round(minutes / 60)} hours`;
+  }
+
   function renderRelay() {
     syncRelayContext();
     const relay = state?.relay;
@@ -2020,25 +2179,44 @@
       $('relay-name').textContent = relay.name;
       const atRelay = ownership?.owner === relay.fingerprint;
       const here = ownership?.owner === state.deviceId;
+      // "Checked out" is not "hosting": only a live host session makes the world joinable, so say which it is.
+      const holderName = String(relayStatus?.ownerName || 'ANOTHER PC').replace(/\s+/g, ' ').trim() || 'ANOTHER PC';
+      const remoteHold = Boolean(relayStatus && relayStatus.state === 'transferred' && relayStatus.owner && relayStatus.owner !== state.deviceId && relayStatus.owner !== relay.fingerprint);
       $('relay-holder').textContent = relayStatusError ? 'UNREACHABLE' : relayStatus === undefined ? 'EMPTY'
-        : relayStatus ? (relayStatus.state === 'transferred' ? `WITH ${String(relayStatus.ownerName || 'ANOTHER PC').toUpperCase()}` : relayStatus.state === 'offered' ? 'HAND-OVER IN PROGRESS' : 'WAITING ON ALWAYS-ON PC')
+        : relayStatus ? (relayStatus.state === 'transferred'
+          ? `WITH ${holderName.toUpperCase()} · ${relayStatus.hosting === true ? 'HOSTING' : 'NOT HOSTING'}`
+          : relayStatus.state === 'offered' ? 'HAND-OVER IN PROGRESS' : 'WAITING ON ALWAYS-ON PC')
         : 'NOT CHECKED';
       const pendingPark = ownership?.state === 'offered' && ownership.offer?.target === relay.fingerprint;
       $('park-relay').textContent = pendingPark ? 'Retry hand-off' : 'Hand off to always-on PC';
       $('park-relay').disabled = blocked || !server || !isStopped() || !(ownsServer() || pendingPark);
 
       $('check-relay').disabled = blocked;
+      // Owner-only escape from a host PC that vanished mid-start or mid-session. The relay decides when this is
+      // allowed (ten minutes of silence, no live session, owner only); this control only reflects that verdict.
+      const stuck = relayStatus && typeof relayStatus === 'object' ? relayStatus.stuckHosting : null;
+      const confirmOpen = !$('recover-stuck-confirm').hidden;
+      $('recover-stuck').hidden = !(stuck && stuck.recoverable) || confirmOpen;
+      $('recover-stuck').disabled = blocked || !isStopped();
+      $('relay-stuck-note').hidden = !stuck;
+      $('relay-stuck-note').textContent = !stuck ? '' : stuck.connected
+        ? `${stuck.name || 'Another PC'} is still connected as the host, so the world cannot be taken back yet.`
+        : `${stuck.name || 'Another PC'} has not finished hosting or handed the world back. ${stuck.recoverable ? 'This PC can take the world back from the always-on PC’s last save.' : `Recovery unlocks after ten minutes without contact (last seen ${stuckAge(stuck.silentForMs)} ago).`}`;
+      if (!stuck || !stuck.recoverable) $('recover-stuck-confirm').hidden = true;
       $('relay-help').textContent = relayStatusError ? `Couldn’t reach the always-on PC: ${relayStatusError}`
         : !server ? 'No world on this PC yet. Use the group’s Start server action in Friends to sync it and host here.'
         : atRelay ? 'The world is waiting on the always-on PC. Press Start server to sync it and host here safely.'
         : here && ownership?.state === 'uncertain' ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership on Performance before starting.'
         : ownership?.state === 'offered' ? 'A hand-over is pending. Hosting has not been confirmed; check its status before retrying.'
         : here && ['owned', 'hosting'].includes(ownership?.state) ? server.state === 'running' ? 'This PC is running the server. Stop it before handing the world off.' : 'This PC owns the stopped world. Start it here, or hand it off to the always-on PC.'
+        : remoteHold && relayStatus.hosting !== true ? `Ask ${holderName} to press Start server — ${holderName} has the world but is not hosting it yet.`
         : 'Hosting is not observed here. Check the group’s world status before requesting a hand-over.';
       // The verified join address published by the ACTIVE host session on another PC: shown only while the
       // relay’s live status vouches for that exact holder; otherwise an honest unknown, never this PC’s old data.
       const joinAddress = currentRemoteJoin();
-      const hostedElsewhere = Boolean(relayStatus && relayStatus.state === 'transferred' && relayStatus.owner && relayStatus.owner !== state.deviceId && relayStatus.owner !== relay.fingerprint);
+      // The join-address note only applies while that other PC is really hosting; a checked-out idle holder has
+      // no host session, so there is no address to wait for.
+      const hostedElsewhere = Boolean(remoteHold && relayStatus.hosting === true);
       $('relay-join').hidden = !joinAddress;
       $('relay-join-value').textContent = joinAddress || '';
       $('relay-join-copy').hidden = !joinAddress;
@@ -2052,12 +2230,8 @@
       select.dataset.signature = JSON.stringify(options);
       select.replaceChildren(...options.map(([value, label]) => { const option = element('option', '', label); option.value = value; return option; }));
     }
-    if (!relayDirty) {
-      select.value = relay?.fingerprint || '';
-      $('park-on-stop').checked = relay?.parkOnStop === true;
-    }
+    if (!relayDirty) select.value = relay?.fingerprint || '';
     select.disabled = blocked;
-    $('park-on-stop').disabled = blocked || !select.value;
   }
 
   // The verified join address the current remote holder published through the relay. Null unless the exact
@@ -2084,7 +2258,9 @@
 
   function renderPeerList() {
     const peers = state?.peers || [];
-    const signature = JSON.stringify([peers, state?.relay?.fingerprint ?? null]);
+    const offer = pendingOffer();
+    if (!offer) pendingWithdraw = null;
+    const signature = JSON.stringify([peers, state?.relay?.fingerprint ?? null, offer?.target ?? null, pendingWithdraw]);
     $('peers-empty').hidden = peers.length > 0;
     $('peer-count').textContent = peers.length ? `${peers.length} SAVED` : 'NONE ADDED';
     if (signature !== renderedPeers) {
@@ -2108,8 +2284,15 @@
         handoff.dataset.fingerprint = peer.fingerprint;
         handoff.dataset.method = 'handoff';
         handoff.setAttribute('aria-label', `Hand off hosting to ${peer.name}`);
-        if (peer.fingerprint === state?.relay?.fingerprint) actions.append(element('span', 'subtle-label', 'RELAY · USE HAND OFF / TAKE OVER ON MY SERVER'));
-        else actions.append(button, handoff);
+        // Confirming release of a direct hand-off the peer never answered; hidden unless this peer is that target.
+        const takeBack = element('button', 'button button-small button-stop', 'Take the world back');
+        takeBack.type = 'button';
+        takeBack.dataset.fingerprint = peer.fingerprint;
+        takeBack.dataset.method = 'withdraw';
+        takeBack.setAttribute('aria-label', `Take the world back from ${peer.name}`);
+        takeBack.hidden = true;
+        if (peer.fingerprint === state?.relay?.fingerprint) actions.append(element('span', 'subtle-label', 'RELAY · MANAGED FROM THE MULTI-HOST CARD'));
+        else actions.append(button, handoff, takeBack);
         const pin = element('details', 'peer-pin');
         pin.append(element('summary', '', 'Verified fingerprint'), element('code', 'peer-fingerprint', peer.fingerprint));
         item.append(heading, actions, pin);
@@ -2117,16 +2300,28 @@
       });
       $('peer-list').replaceChildren(...nodes);
     }
-    const offer = pendingOffer();
     const idleStopped = bridgeReady && !isBusy() && isStopped();
     for (const button of $('peer-list').querySelectorAll('button')) {
       const retry = Boolean(offer) && button.dataset.method === 'handoff' && button.dataset.fingerprint === offer.target;
       if (button.dataset.method === 'handoff') button.textContent = retry ? 'Retry handoff' : 'Hand off';
+      if (button.dataset.method === 'withdraw') {
+        // Only a DIRECT offer that this PC sent can be released here; a relay hand-off uses its own recovery.
+        const releasable = Boolean(offer) && offer.target !== state?.relay?.fingerprint && button.dataset.fingerprint === offer.target;
+        button.hidden = !releasable;
+        button.textContent = pendingWithdraw === offer?.target ? 'Confirm: take the world back' : 'Take the world back';
+        button.disabled = !idleStopped;
+        continue;
+      }
       button.disabled = retry ? !idleStopped : !canSnapshot() || !state.server?.snapshotId;
     }
+    const withdrawing = Boolean(offer) && pendingWithdraw === offer.target;
+    $('peer-offer-note').hidden = !withdrawing;
+    $('peer-offer-note').textContent = withdrawing
+      ? 'That PC has not answered this hand-off. Taking the world back releases this PC’s pending offer; nothing is granted to the other PC. You will still use Confirm stopped & recover before hosting here again, and anything it may have received is not verified.'
+      : '';
   }
 
-  async function runAction(method, payload, onVerified) {
+  async function runAction(method, payload, onVerified, onFailure) {
     const actionToasts = {
       startServer: 'Server started', stopServer: 'Server stopped and saved', createSnapshot: 'Backup saved',
       restoreSnapshot: 'Backup restored', saveProfile: 'Launch settings saved', saveSettings: 'Preferences saved',
@@ -2155,11 +2350,17 @@
       return true;
     } catch (error) {
       const reason = errorMessage(error);
-      const message = `${ACTION_FAILURES[method] || `${method} failed`}: ${reason}`;
       if (refreshInFlight) await refreshInFlight;
       await refresh(); // Failed operations can still alter process / ownership state.
-      showError(message);
-      notifyFailure?.(method, actionServerId);
+      if (method === 'stopServer' && PUBLISH_PENDING.test(reason)) {
+        // The world stopped and was saved; only the hand-off to the always-on PC is outstanding. That is a next
+        // step, not a failed stop: keep it out of the red banner and the failure notification.
+        publishPending = { serverId: actionServerId, message: reason };
+      } else {
+        showError(`${ACTION_FAILURES[method] || `${method} failed`}: ${reason}`);
+        notifyFailure?.(method, actionServerId);
+      }
+      onFailure?.(reason);
       return false;
     } finally {
       pendingMethod = null;
@@ -2217,6 +2418,20 @@
     }
   }
   $('check-relay').addEventListener('click', () => { if (!$('check-relay').disabled) void checkRelay(); });
+  $('recover-stuck').addEventListener('click', () => {
+    if ($('recover-stuck').disabled) return;
+    $('recover-stuck').hidden = true;
+    $('recover-stuck-confirm').hidden = false;
+    $('recover-stuck-go').focus();
+  });
+  $('recover-stuck-cancel').addEventListener('click', () => { $('recover-stuck-confirm').hidden = true; render(); });
+  $('recover-stuck-go').addEventListener('click', async () => {
+    if ($('recover-stuck-go').disabled) return;
+    const ok = await runAction('recoverStuckHosting', { confirmed: true });
+    $('recover-stuck-confirm').hidden = true;
+    if (ok) { await checkRelay(false); void refreshGroupRecovery(); }
+    render();
+  });
   $('relay-join-copy').addEventListener('click', () => { void copyRelayJoin(); });
   for (const [id, method] of [['park-relay', 'parkAtRelay']]) {
     $(id).addEventListener('click', async () => {
@@ -2225,9 +2440,7 @@
       await checkRelay();
     });
   }
-  for (const id of ['relay-peer', 'park-on-stop']) {
-    $(id).addEventListener('change', () => { relayDirty = true; settingsDirty = true; render(); });
-  }
+  $('relay-peer').addEventListener('change', () => { relayDirty = true; settingsDirty = true; render(); });
   for (const kind of ['server', 'client']) {
     $(`add-${kind}-mods`).addEventListener('click', () => {
       if ($(`add-${kind}-mods`).disabled) return;
@@ -2374,39 +2587,131 @@
     return select;
   }
   // In-app updates: the main process owns every network and filesystem step; this only renders and polls.
-  let updateInfo = null, updatePoll = null;
+  let updateInfo = null, updatePoll = null, dismissedUpdateKey = null, notifiedUpdateVersion = null, updateRestarting = false;
   function stopUpdatePoll() { if (updatePoll) { clearInterval(updatePoll); updatePoll = null; } }
+  function anyServerRunningForUpdate() {
+    return Boolean(state?.busy || state?.server?.processAlive || state?.server?.stopRecovery || (state?.servers || []).some((entry) => ['running', 'starting', 'stopping'].includes(entry.state)));
+  }
+  function openUpdatesSettings() {
+    selectPage('settings');
+    selectCategory('app');
+    void refreshUpdates();
+  }
   function renderUpdates() {
     const busy = updateInfo?.busy ?? null;
     const downloading = updateInfo?.downloading ?? null;
     const staged = updateInfo?.staged ?? null;
     const latest = updateInfo?.latest ?? null;
+    const hasUpdate = Boolean(staged || latest);
+    const targetVersion = staged?.version || latest?.version || '';
     $('update-version').textContent = updateInfo ? `Current version: ${updateInfo.current}${updateInfo.packaged ? '' : ' · development build — updates install in the packaged app'}` : 'Current version: —';
     const badge = $('update-badge');
-    if (updateInfo?.error) badge.textContent = 'Check failed';
-    else if (busy === 'checking') badge.textContent = 'Checking…';
-    else if (downloading) badge.textContent = 'Downloading…';
-    else if (staged) badge.textContent = 'Ready to install';
-    else if (latest) badge.textContent = 'Update available';
-    else if (updateInfo?.upToDate) badge.textContent = 'Up to date';
+    badge.className = 'badge badge-neutral';
+    if (updateRestarting) { badge.textContent = 'Restarting…'; badge.className = 'badge is-working'; }
+    else if (updateInfo?.error) { badge.textContent = 'Check failed'; badge.className = 'badge is-failed'; }
+    else if (busy === 'checking') { badge.textContent = 'Checking…'; badge.className = 'badge is-working'; }
+    else if (downloading) { badge.textContent = 'Downloading…'; badge.className = 'badge is-working'; }
+    else if (staged) { badge.textContent = 'Ready to install'; badge.className = 'badge is-running'; }
+    else if (latest) { badge.textContent = 'Update available'; badge.className = 'badge is-working'; }
+    else if (updateInfo?.upToDate) { badge.textContent = 'Up to date'; badge.className = 'badge is-running'; }
     else badge.textContent = 'Not checked';
     $('update-notes').hidden = !latest?.notes;
     if (latest?.notes) $('update-notes').textContent = String(latest.notes).replace(/\s+/g, ' ').slice(0, 320);
-    $('update-check').hidden = Boolean(downloading || staged);
-    $('update-check').disabled = Boolean(busy);
-    $('update-download').hidden = !latest || Boolean(downloading || staged);
-    $('update-download').disabled = Boolean(busy || staged);
-    $('update-restart').hidden = !staged;
+    $('update-check').hidden = Boolean(downloading || staged || updateRestarting);
+    $('update-check').disabled = Boolean(busy || updateRestarting);
+    $('update-download').hidden = !latest || Boolean(downloading || staged || updateRestarting);
+    $('update-download').disabled = Boolean(busy || staged || updateRestarting);
+    $('update-restart').hidden = !staged && !updateRestarting;
+    $('update-restart').disabled = Boolean(busy || updateRestarting);
+    $('update-restart').textContent = updateRestarting ? 'Restarting…' : 'Restart & update';
     const feedback = $('update-feedback');
-    if (downloading) feedback.textContent = `Downloading and verifying ${latest ? latest.version : 'the update'}… ${Math.floor(downloading.received / 1048576)} of ${Math.max(1, Math.floor(downloading.total / 1048576))} MB. The file is checked against its published SHA-256 before anything is installed.`;
+    if (updateRestarting) feedback.textContent = `Restarting Seed Hosting to install ${targetVersion || 'the update'}… The app will close, apply the update, and reopen automatically.`;
+    else if (downloading) feedback.textContent = `Downloading and verifying ${latest ? latest.version : 'the update'}… ${Math.floor(downloading.received / 1048576)} of ${Math.max(1, Math.floor(downloading.total / 1048576))} MB. The file is checked against its published SHA-256 before anything is installed.`;
     else if (staged) feedback.textContent = `${staged.version} is downloaded and verified. “Restart & update” closes the app, replaces its files and opens it again.`;
     else if (busy === 'checking') feedback.textContent = 'Checking the official releases…';
     else if (updateInfo?.error) feedback.textContent = updateInfo.error;
     else if (latest) feedback.textContent = `A newer version (${latest.version}) is available.`;
     else if (updateInfo?.upToDate) feedback.textContent = 'This is the newest published version.';
     else feedback.textContent = 'Nothing checked yet.';
-    // Keep polling while any operation runs (including the quiet launch check and a re-check that
-    // reported "already running"), so the card settles on its own instead of staying stale.
+
+    // Persistent sidebar + Settings indicators so an available update is obvious on every page.
+    const navBadge = $('nav-update-badge');
+    if (navBadge) {
+      navBadge.hidden = !hasUpdate;
+      navBadge.textContent = staged ? 'READY' : 'NEW';
+      navBadge.classList.toggle('is-ready', Boolean(staged));
+    }
+    const appDot = $('settings-app-update-dot');
+    if (appDot) {
+      appDot.hidden = !hasUpdate;
+      appDot.classList.toggle('is-ready', Boolean(staged));
+    }
+    const sidebarPill = $('sidebar-update-pill');
+    if (sidebarPill) {
+      sidebarPill.hidden = !hasUpdate && !updateRestarting;
+      sidebarPill.classList.toggle('is-ready', Boolean(staged));
+      sidebarPill.disabled = updateRestarting;
+      sidebarPill.textContent = updateRestarting ? `Restarting for v${targetVersion}…`
+        : staged ? `Restart to update · v${staged.version}`
+        : downloading ? `Downloading v${targetVersion}…`
+        : latest ? `Update available · v${latest.version}` : '';
+    }
+
+    // Prominent top-of-workspace banner (reappears automatically when ready to install).
+    const banner = $('update-banner');
+    if (banner) {
+      const stateKey = updateRestarting ? `restarting:${targetVersion}`
+        : staged ? `ready:${staged.version}`
+        : downloading ? `downloading:${targetVersion}`
+        : latest ? `available:${latest.version}` : null;
+      const showBanner = Boolean(stateKey) && (updateRestarting || Boolean(downloading) || dismissedUpdateKey !== stateKey);
+      banner.hidden = !showBanner;
+      if (showBanner) {
+        const mode = updateRestarting ? 'ready' : staged ? 'ready' : downloading ? 'downloading' : 'available';
+        banner.dataset.state = mode;
+        const pill = $('update-banner-pill');
+        const title = $('update-banner-title');
+        const detail = $('update-banner-detail');
+        const action = $('update-banner-action');
+        const detailsBtn = $('update-banner-details');
+        const dismissBtn = $('update-banner-dismiss');
+        if (updateRestarting) {
+          pill.textContent = 'Restarting';
+          title.textContent = `Restarting Seed Hosting to install v${targetVersion}…`;
+          detail.textContent = 'Closing safely, applying the verified update, and reopening automatically.';
+          action.hidden = false; action.disabled = true; action.textContent = 'Restarting…';
+          detailsBtn.hidden = true; dismissBtn.hidden = true;
+        } else if (staged) {
+          const running = anyServerRunningForUpdate();
+          pill.textContent = 'Ready to install';
+          title.textContent = `Seed Hosting v${staged.version} is ready to install`;
+          detail.textContent = running
+            ? 'Stop your running server first, then click Restart & update.'
+            : 'Verified with SHA-256. Closes Seed Hosting, applies the update, and reopens automatically.';
+          action.hidden = false; action.disabled = Boolean(busy); action.textContent = 'Restart & update';
+          detailsBtn.hidden = false; dismissBtn.hidden = false;
+        } else if (downloading) {
+          pill.textContent = 'Downloading';
+          title.textContent = `Downloading Seed Hosting v${targetVersion}…`;
+          detail.textContent = `${Math.floor(downloading.received / 1048576)} of ${Math.max(1, Math.floor(downloading.total / 1048576))} MB · verifying SHA-256 before install.`;
+          action.hidden = false; action.disabled = true; action.textContent = 'Downloading…';
+          detailsBtn.hidden = false; dismissBtn.hidden = true;
+        } else if (latest) {
+          const snippet = latest.notes ? String(latest.notes).replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+          pill.textContent = 'Update available';
+          title.textContent = `Seed Hosting v${latest.version} is available`;
+          detail.textContent = snippet || `You’re running v${updateInfo.current}. Download and verify in one click.`;
+          action.hidden = false; action.disabled = Boolean(busy); action.textContent = 'Download update';
+          detailsBtn.hidden = false; dismissBtn.hidden = false;
+        }
+      }
+    }
+    if (latest?.version && !staged && notifiedUpdateVersion !== latest.version) {
+      notifiedUpdateVersion = latest.version;
+      window.seedToast?.(`Update available: Seed Hosting v${latest.version}`, 'info');
+    }
+    // Keep polling while any operation runs (including the quiet launch check, downloads started from the banner,
+    // and a re-check that reported "already running"), so every indicator settles on its own.
     if (downloading || busy) { if (!updatePoll) updatePoll = setInterval(() => void refreshUpdates(), 1300); }
     else stopUpdatePoll();
   }
@@ -2414,26 +2719,54 @@
     try { updateInfo = await window.seedhost.call('updateStatus'); } catch { updateInfo = null; }
     renderUpdates();
   }
+  async function downloadAvailableUpdate() {
+    if (!updateInfo?.latest || updateInfo.busy || updateInfo.staged || updateRestarting) return;
+    if (!updatePoll) updatePoll = setInterval(() => void refreshUpdates(), 1300);
+    try { updateInfo = await trackedCall('updateDownload'); } catch (error) { showError(errorMessage(error)); await refreshUpdates(); return; }
+    renderUpdates();
+  }
+  async function installStagedUpdate() {
+    if (!updateInfo?.staged || updateInfo.busy || updateRestarting) return;
+    updateRestarting = true;
+    renderUpdates();
+    try {
+      await trackedCall('updateInstall');
+    } catch (error) {
+      updateRestarting = false;
+      showError(errorMessage(error));
+      renderUpdates();
+    }
+  }
   $('update-check').addEventListener('click', async () => {
     if ($('update-check').disabled) return;
     try { updateInfo = await trackedCall('updateCheck'); } catch (error) { $('update-feedback').textContent = errorMessage(error); await refreshUpdates(); return; }
     renderUpdates();
   });
-  $('update-download').addEventListener('click', async () => {
-    if ($('update-download').disabled) return;
-    try { updateInfo = await trackedCall('updateDownload'); } catch { await refreshUpdates(); return; }
+  $('update-download').addEventListener('click', () => { void downloadAvailableUpdate(); });
+  $('update-restart').addEventListener('click', () => { void installStagedUpdate(); });
+  $('update-banner-action')?.addEventListener('click', () => {
+    if (updateInfo?.staged) void installStagedUpdate();
+    else if (updateInfo?.latest) void downloadAvailableUpdate();
+  });
+  $('update-banner-details')?.addEventListener('click', () => { openUpdatesSettings(); });
+  $('update-banner-dismiss')?.addEventListener('click', () => {
+    const ver = updateInfo?.staged?.version || updateInfo?.latest?.version;
+    if (ver) dismissedUpdateKey = `${updateInfo?.staged ? 'ready' : 'available'}:${ver}`;
     renderUpdates();
   });
-  $('update-restart').addEventListener('click', async () => {
-    if ($('update-restart').disabled) return;
-    try { await trackedCall('updateInstall'); } catch (error) { showError(errorMessage(error)); }
+  $('sidebar-update-pill')?.addEventListener('click', () => {
+    dismissedUpdateKey = null;
+    openUpdatesSettings();
   });
   void refreshUpdates();
+  // Re-check status shortly after boot so the launch check's result surfaces even without push events.
+  setTimeout(() => { if (!updateInfo?.checkedAt && !updateInfo?.busy) void refreshUpdates(); }, 4500);
   selectPage = window.seedDashboard.bind({ runAction, refresh, showError });
   selectCategory = tabGroup(['appearance', 'network', 'app'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
     settingsCategory = name;
     $('settings-savebar').hidden = name === 'appearance' && !settingsDirty;
-    if (name === 'app') void refreshUpdates(); else stopUpdatePoll();
+    if (name === 'app') void refreshUpdates();
+    else if (!updateInfo?.downloading && !updateInfo?.busy) stopUpdatePoll();
   });
   $('open-console').addEventListener('click', () => selectPage('console'));
   $('start-listener').addEventListener('click', () => {
@@ -2485,6 +2818,12 @@
     if (!button || button.disabled || !state.server?.snapshotId) return;
     const peer = state.peers.find((entry) => entry.fingerprint === button.dataset.fingerprint);
     if (!peer) return;
+    if (button.dataset.method === 'withdraw') {
+      // Two-step, in-app: the first click explains the consequence, the second executes it.
+      if (pendingWithdraw !== peer.fingerprint) { pendingWithdraw = peer.fingerprint; renderPeerList(); return; }
+      pendingWithdraw = null;
+      return runAction('withdrawDirectHandoff', { confirmed: true });
+    }
     const method = button.dataset.method === 'handoff' ? 'handoff' : 'sendSnapshot';
     const retry = method === 'handoff' && pendingOffer()?.target === peer.fingerprint;
     if (!retry && !canSnapshot()) return;
@@ -2514,8 +2853,10 @@
       if (!match || port < 1 || port > 65535 || match[1].startsWith('.') || match[1].endsWith('.') || match[1].includes('..')) return invalid('gateway-address', 'Enter the mini-PC gateway as hostname:port, with a port from 1 to 65535. No protocol or path.');
     }
     const relayFingerprint = $('relay-peer').value;
-    const relay = relayFingerprint ? { fingerprint: relayFingerprint, parkOnStop: $('park-on-stop').checked } : null;
-    const relayChanged = JSON.stringify(relay) !== JSON.stringify(state.relay ? { fingerprint: state.relay.fingerprint, parkOnStop: state.relay.parkOnStop } : null);
+    // The UI no longer offers a park-on-stop switch: every clean Stop hands a group world to the always-on PC, so the
+    // stored relay always carries parkOnStop: true. Only a change of relay is worth re-saving.
+    const relay = relayFingerprint ? { fingerprint: relayFingerprint, parkOnStop: true } : null;
+    const relayChanged = (relay?.fingerprint ?? null) !== (state.relay?.fingerprint ?? null);
     return runAction('saveSettings', { persistentAddress, gatewayAddress, startAtLogin }, () => {
       if (state.settings.persistentAddress !== persistentAddress || state.settings.gatewayAddress !== gatewayAddress || state.settings.startAtLogin !== startAtLogin) throw new Error('The saved preferences could not be confirmed. Your edits have been kept.');
     }).then(async (saved) => {
@@ -2582,6 +2923,8 @@
     window.seedhost.onEvent((msg) => {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'window' && msg.state) { renderWindowState(msg.state); return; }
+      if (msg.type === 'update' && msg.status) { updateInfo = msg.status; renderUpdates(); return; }
+      if (msg.type === 'updated' && typeof msg.version === 'string' && msg.version) { window.seedToast?.(`Updated to Seed Hosting v${msg.version}`, 'success'); return; }
       if (msg.type === 'batch' && Array.isArray(msg.events)) {
         let needsState = false;
         for (const ev of msg.events) {
@@ -2727,5 +3070,8 @@
     schedulePoll();
     void checkRelay(false);
   });
+  startRelayPoll();
+  // Keep the incoming hand-off countdown ticking; nothing else re-renders that sentence.
+  setInterval(() => { if (state?.incomingHandoff) renderAppNotices(!bridgeReady || Boolean(pendingMethod)); }, 1000);
   if (hasBridge()) void windowCall('getWindowState');
 })();

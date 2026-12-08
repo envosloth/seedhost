@@ -224,7 +224,9 @@ export class OwnershipLedger {
       return {state:{...rest,state:'owned'},value:true};
     });
   }
-  async acceptTransfer(offer:TransferOffer,authenticatedSource:string,verifiedSnapshotId:string):Promise<void>{
+  /** `adoptNewerFrom` lets a stopped device that still believes it owns a group world accept that group relay's
+   *  newer revision (same lineage, higher generation). It is never granted to an arbitrary peer. */
+  async acceptTransfer(offer:TransferOffer,authenticatedSource:string,verifiedSnapshotId:string,options?:{adoptNewerFrom?:string}):Promise<void>{
     if(!offer || offer.source!==authenticatedSource)throw new Error('Authenticated source does not match offer');
     if(offer.source===offer.target)throw new Error('Self-transfer is not allowed');
     if(offer.target!==this.deviceId)throw new Error('Ownership offer is for another device');
@@ -232,7 +234,11 @@ export class OwnershipLedger {
     if(!Number.isSafeInteger(offer.generation)||offer.generation<1||typeof offer.id!=='string'||offer.id.length>128||typeof offer.lineage!=='string'||!offer.lineage||offer.lineage.length>128)throw new Error('Invalid ownership offer');
     await this.transaction(async (s,db)=>{
       if(db.prepare('SELECT 1 FROM withdrawn_offers WHERE id = ?').get(offer.id)) throw new Error('Ownership offer was durably withdrawn');
-      if(!canAcceptOffer(s,offer,authenticatedSource,this.deviceId))throw new Error('Stale or conflicting ownership offer');
+      if(!canAcceptOffer(s,offer,authenticatedSource,this.deviceId)){
+        const adopt=options?.adoptNewerFrom!==undefined&&authenticatedSource===options.adoptNewerFrom&&s!==undefined&&
+          s.state==='owned'&&s.owner===this.deviceId&&!s.offer&&typeof s.lineage==='string'&&s.lineage===offer.lineage&&offer.generation>s.generation;
+        if(!adopt)throw new Error('Stale or conflicting ownership offer');
+      }
       db.prepare('INSERT OR IGNORE INTO accepted_offers (id) VALUES (?)').run(offer.id);
       db.prepare('INSERT OR IGNORE INTO accepted_offer_details (id,data) VALUES (?,?)').run(offer.id,JSON.stringify(offer));
       return {state:{version:1,lineage:offer.lineage,owner:this.deviceId,generation:offer.generation,snapshotId:offer.snapshotId,state:'owned',acceptedOfferId:offer.id},value:undefined};
@@ -247,6 +253,30 @@ export class OwnershipLedger {
       if(!s||s.owner!==this.deviceId||s.state!=='offered'||s.offer?.id!==offerId||s.offer.target!==authenticatedTarget)throw new Error('Ownership cancellation mismatch');
       const {offer:_withdrawn,...rest}=s;
       return {state:{...rest,state:'owned'},value:undefined};
+    });
+  }
+  /**
+   * Owner-confirmed release of a DIRECT offer whose target never answered. Nothing is granted to anybody: the device
+   * becomes 'uncertain' with no pending offer, which is exactly the state the existing "Confirm stopped & recover"
+   * path is allowed to restore. Never used for an offer to the relay.
+   */
+  async abandonUnansweredOffer(offerId:string,authenticatedTarget:string):Promise<void>{
+    await this.transaction(async s=>{
+      if(!s||s.owner!==this.deviceId||s.state!=='offered'||s.offer?.id!==offerId||s.offer.target!==authenticatedTarget)throw new Error('Ownership cancellation mismatch');
+      const {offer:_withdrawn,...rest}=s;
+      return {state:{...rest,state:'uncertain' as const},value:undefined};
+    });
+  }
+  /**
+   * Relay-only recovery: take custody of the revision it last published back from a holder that stopped answering,
+   * bumping the generation so that holder can never overwrite the recovered revision with its own copy. The holder's
+   * local authority is untouched; its next park is refused by `canAcceptOffer` (the relay owns the world again).
+   */
+  async recoverCustodyToRelay(fromDevice:string,expectedGeneration:number):Promise<number>{
+    return this.transaction(async s=>{
+      if(!s||s.state!=='transferred'||s.owner!==fromDevice||s.offer||s.generation!==expectedGeneration||fromDevice===this.deviceId)throw new Error('Stuck-host recovery requires exact checked-out custody');
+      const generation=s.generation+1;
+      return {state:{version:1 as const,lineage:s.lineage,owner:this.deviceId,generation,snapshotId:s.snapshotId,state:'owned' as const},value:generation};
     });
   }
   async reconcileRecoveryOffer(offer:TransferOffer,authenticatedTarget:string,disposition:'accepted'|'withdrawn'):Promise<void>{

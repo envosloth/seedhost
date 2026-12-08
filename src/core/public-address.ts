@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { chmod, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { IdentityVault } from './identity-store.js';
-import { PlayitApiRefusal } from './playit-network.js';
+import { PlayitApiRefusal, safeDirectEndpoint, type DirectEndpoint } from './playit-network.js';
 
 /*
  * One-click public address.
@@ -37,7 +37,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export type PublicState = 'off' | 'unsupported' | 'downloading' | 'approve' | 'starting' | 'creating' | 'pending' | 'reserved' | 'reachable' | 'error';
 export type PublicReadiness = 'off' | 'checking' | 'reserved' | 'verified' | 'missing-binding' | 'route-changed' | 'dns-failure' | 'provider-failure' | 'agent-failure' | 'game-failure';
 export type PublicRepairAction = 'review-provider-binding' | 'approve-new-agent' | 'provider-api-required';
-export interface PublicStatus { state: PublicState; /** Legacy secondary reservation, not join readiness. */ address: string | null; detail: string; approveUrl: string | null; joinAddress?: string | null; reservedAddress?: string | null; verifiedAt?: number | null; readiness?: PublicReadiness; repairAction?: PublicRepairAction | null }
+export interface PublicStatus { state: PublicState; /** The server's own playit name (shown with a status, even before it is verified). */ address: string | null; detail: string; approveUrl: string | null; joinAddress?: string | null; reservedAddress?: string | null; verifiedAt?: number | null; readiness?: PublicReadiness; repairAction?: PublicRepairAction | null;
+  /** The tunnel's numeric endpoint (ip:port) from playit; works before the name's DNS record has spread. */ numericAddress?: string | null;
+  /** Whether playit's DNS already answers for the name (null = not checked yet). */ nameReady?: boolean | null }
 class BindingFailure extends Error { constructor(message:string, readonly readiness:PublicReadiness, readonly repairAction:PublicRepairAction) { super(message); } }
 const missingAgent = (error:unknown) => error instanceof PlayitApiRefusal && ['AgentNotFound','AgentDeleted'].includes(error.code ?? '');
 export interface PublicAddressDeps {
@@ -52,7 +54,7 @@ export interface PublicAddressDeps {
   api: (key: string, route: string, payload?: unknown) => Promise<any>;
   /** Unauthenticated claim API; returns the raw {status, data} envelope. */
   claim: (route: '/claim/setup' | '/claim/exchange', payload: unknown) => Promise<{ status: string; data: unknown }>;
-  probe: (endpoint: { host: string; port: number; serverName: string }) => Promise<boolean | {ok:boolean;failure?:'dns-failure'|'game-failure'}>;
+  probe: (endpoint: { host: string; port: number; serverName: string; direct?: DirectEndpoint | null }) => Promise<boolean | {ok:boolean;failure?:'dns-failure'|'game-failure';nameReady?:boolean}>;
   /** Opens playit's approval page. Optional: a headless always-on PC hands the URL to the gaming PC instead. */
   openBrowser?: (url: string) => Promise<void>;
   /** An agent key the owner already approved (e.g. an existing playit install). Skips the browser step. */
@@ -66,8 +68,27 @@ export interface PublicAddressDeps {
   fetchBinary?: (url: string) => Promise<Buffer>;
   claimTimeoutMs?: number;
   pollMs?: number;
+  /** How long a newly created tunnel may take to appear in playit's list (it lags a few seconds). */
+  createVisibleMs?: number;
 }
-interface Saved { version: 1; enabled: boolean; agentId: string; encryptedKey: string; serverId?: string; tunnelId?: string; tunnelName?: string; target?: { host: string; port: number } }
+interface Saved { version: 1; enabled: boolean; agentId: string; encryptedKey: string; serverId?: string; tunnelId?: string; tunnelName?: string; target?: { host: string; port: number }; /** When the tunnelName reservation was made (ms). */ reservedAt?: number }
+/** A reservation whose exact name is still absent from playit's list after this long was never created. */
+const RESERVATION_SETTLE_MS = 120_000;
+/** Both parts of a tunnel's public address: the name players type and its numeric endpoint. */
+export function tunnelEndpoints(tunnel: any): { hostname: string | null; direct: DirectEndpoint | null } {
+  const entries = Array.isArray(tunnel?.connect_addresses) ? tunnel.connect_addresses.slice(0, 32) : [];
+  const hostname = entries.map((a: any) => a?.value?.address).find((a: unknown) => typeof a === 'string' && PLAYIT_HOST.test(a)) ?? null;
+  let direct: DirectEndpoint | null = null;
+  for (const entry of entries) {
+    const value = entry?.value;
+    if (entry?.type === 'addr4' && typeof value?.address === 'string') {
+      const match = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/.exec(value.address);
+      direct = match ? safeDirectEndpoint({ host: match[1], port: Number(match[2]) }) : null;
+    } else if (entry?.type === 'ip4' && typeof value?.address === 'string') direct = safeDirectEndpoint({ host: value.address, port: value.default_port });
+    if (direct) break;
+  }
+  return { hostname, direct };
+}
 
 /** Official binaries only: pinned URL, allowlisted redirect hosts, bounded size. Checked against SHA-256 by the caller. */
 export async function fetchPlayitBinary(url: string): Promise<Buffer> {
@@ -123,7 +144,8 @@ export class PublicAddress {
       if (this.deps.serverId !== undefined && value?.serverId !== this.deps.serverId) throw new Error('Saved binding belongs to another server');
       if (value?.version !== 1 || typeof value.enabled !== 'boolean' || !uuid(value.agentId) || typeof value.encryptedKey !== 'string' || !value.encryptedKey || value.encryptedKey.length > 8192 || (value.tunnelId !== undefined && !uuid(value.tunnelId)) ||
         (value.tunnelName !== undefined && (typeof value.tunnelName !== 'string' || !/^Seed Hosting [a-f0-9-]{36}$/.test(value.tunnelName))) ||
-        (value.target !== undefined && (value.target?.host !== '127.0.0.1' || !Number.isInteger(value.target?.port) || value.target.port < 1 || value.target.port > 65535))) throw new Error('Invalid saved binding');
+        (value.target !== undefined && (value.target?.host !== '127.0.0.1' || !Number.isInteger(value.target?.port) || value.target.port < 1 || value.target.port > 65535)) ||
+        (value.reservedAt !== undefined && !Number.isSafeInteger(value.reservedAt))) throw new Error('Invalid saved binding');
       return value;
     } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw new Error('The saved playit binding cannot be read or is damaged. No new tunnel was created.'); }
   }
@@ -212,8 +234,12 @@ export class PublicAddress {
     return this.status();
   }
 
+  /** Whether the last background failure is transient (network, a lagging provider list) rather than a refusal. */
+  retryableFailure = false;
   private fail(error: unknown): void {
     if (this.cancelled) return;
+    const message = String((error as Error)?.message ?? error);
+    this.retryableFailure = !(error instanceof PlayitApiRefusal) && !(error instanceof BindingFailure) && !/port|conflict|changed|damaged|declined|timed out|reserv/i.test(message);
     if (missingAgent(error)) { this.progress = {...this.progress,state:'error',verifiedAt:null,readiness:'agent-failure',repairAction:'approve-new-agent',approveUrl:null,detail:'playit reports the approved agent is missing. Approve a new agent explicitly; existing world and old route reservations remain protected. No replacement was created.'}; return; }
     this.progress = { state: 'error', address: this.progress.address, detail: String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300), approveUrl: null, verifiedAt: null, readiness: error instanceof BindingFailure ? error.readiness : 'provider-failure', repairAction: error instanceof BindingFailure ? error.repairAction : null };
   }
@@ -350,47 +376,76 @@ export class PublicAddress {
     return ip.length === 1 && lp.length === 1 && ip[0].value === target.host && lp[0].value === String(target.port);
   }
 
+  private async listTunnels(key: string): Promise<any[]> {
+    const list = await this.deps.api(key, '/v1/tunnels/list');
+    if (!Array.isArray(list?.tunnels) || list.tunnels.length > 1000) throw new Error('Unexpected playit tunnel list');
+    return list.tunnels;
+  }
+
+  /** playit lists a freshly created tunnel a few seconds after acknowledging it; wait for exactly that tunnel. */
+  private async awaitCreated(key: string, saved: Saved, target: { host: string; port: number }, previousIds: Set<string>, epoch: number, budgetMs: number, createdId?: string): Promise<any | undefined> {
+    const deadline = Date.now() + Math.max(0, budgetMs);
+    for (;;) {
+      const tunnels = await this.listTunnels(key);
+      this.guard(epoch);
+      const candidates = tunnels.filter((t: any) => uuid(t?.id) && (createdId ? t.id === createdId : !previousIds.has(t.id)) && t.name === saved.tunnelName && this.matches(t, saved.agentId, target));
+      if (candidates.length === 1) return candidates[0];
+      if (candidates.length > 1) throw new Error('playit lists more than one new tunnel for this reservation. Check your playit account; no address was advertised.');
+      if (Date.now() >= deadline) return undefined;
+      await sleep(Math.max(1, Math.min(this.deps.pollMs ?? 2000, deadline - Date.now())));
+      this.guard(epoch);
+    }
+  }
+
   private async ensureTunnel(key: string, saved: Saved, epoch: number): Promise<void> {
     await this.deps.validateTarget?.(); this.guard(epoch);
     const target = this.deps.target();
     if (target === null) throw new Error('There is no world to point the address at right now');
-    const list = await this.deps.api(key, '/v1/tunnels/list');
+    const tunnels = await this.listTunnels(key);
     this.guard(epoch);
-    if (!Array.isArray(list?.tunnels) || list.tunnels.length > 1000) throw new Error('Unexpected playit tunnel list');
     if (saved.target && (saved.target.host !== target.host || saved.target.port !== target.port)) throw new Error('The saved public binding targets a different Minecraft port. It was not rebound.');
-    let tunnel = saved.tunnelId ? list.tunnels.find((t: any) => t.id === saved.tunnelId && this.matches(t, saved.agentId, target)) : undefined;
-    if (saved.tunnelId && !tunnel) throw new BindingFailure('The saved playit tunnel is missing or its route changed. It was not replaced or rebound. Review the exact saved tunnel in playit; automatic replacement requires a provider identity and absence proof API.', list.tunnels.some((t:any)=>t.id===saved.tunnelId) ? 'route-changed' : 'missing-binding', 'provider-api-required');
-    if (!tunnel) {
-      const tunnelName = saved.tunnelName ?? `Seed Hosting ${randomUUID()}`;
-      // Persist the unique reservation before sending a mutation. An uncertain create must never be retried.
-      if (saved.tunnelName) {
-        tunnel = list.tunnels.find((t: any) => t.name === tunnelName && this.matches(t, saved.agentId, target));
-        if (!tunnel) throw new Error('The previous playit reservation is uncertain. Check your playit account; no duplicate tunnel was created.');
-        if (!uuid(tunnel.id)) throw new Error('Invalid playit tunnel identity');
-        await this.write({ ...saved, target, tunnelId: tunnel.id }, epoch);
-        return;
+    let tunnel = saved.tunnelId ? tunnels.find((t: any) => t.id === saved.tunnelId && this.matches(t, saved.agentId, target)) : undefined;
+    if (saved.tunnelId && !tunnel) throw new BindingFailure('The saved playit tunnel is missing or its route changed. It was not replaced or rebound. Review the exact saved tunnel in playit; automatic replacement requires a provider identity and absence proof API.', tunnels.some((t:any)=>t.id===saved.tunnelId) ? 'route-changed' : 'missing-binding', 'provider-api-required');
+    if (!tunnel && saved.tunnelName) {
+      // An earlier create may or may not have landed. Its exact unique name decides: bind it if playit lists it;
+      // never rebind a same-named tunnel whose route was changed by someone else.
+      const named = tunnels.filter((t: any) => t.name === saved.tunnelName);
+      tunnel = named.find((t: any) => this.matches(t, saved.agentId, target));
+      if (!tunnel && named.length) throw new BindingFailure('The playit tunnel reserved for this server was changed outside Seed Hosting. It was not rebound. Review it in your playit account.', 'route-changed', 'review-provider-binding');
+      if (!tunnel) {
+        const age = saved.reservedAt === undefined ? Number.POSITIVE_INFINITY : Date.now() - saved.reservedAt;
+        if (age < RESERVATION_SETTLE_MS) tunnel = await this.awaitCreated(key, saved, target, new Set(), epoch, Math.min(RESERVATION_SETTLE_MS - age, this.deps.createVisibleMs ?? 60_000));
+        if (!tunnel) {
+          if (Date.now() - (saved.reservedAt ?? 0) < RESERVATION_SETTLE_MS) throw new Error('playit has not listed this server’s new address yet. Seed Hosting checks again automatically; no duplicate will be created.');
+          // Long enough that playit would list it: the old request never created anything. Reserve again.
+          saved = { ...saved, tunnelName: undefined, reservedAt: undefined };
+        }
       }
-      saved = { ...saved, target, tunnelName };
+    }
+    if (!tunnel) {
+      const tunnelName = `Seed Hosting ${randomUUID()}`;
+      // Persist the unique reservation before sending a mutation; an uncertain create is resolved by this name.
+      saved = { ...saved, target, tunnelName, reservedAt: Date.now() };
       await this.write(saved, epoch);
       this.guard(epoch);
       await this.deps.validateTarget?.(); this.guard(epoch);
-      const previousIds = new Set(list.tunnels.map((t: any) => t.id));
+      const previousIds = new Set(tunnels.map((t: any) => t.id));
+      let created: any;
       try {
-        await this.deps.api(key, '/tunnels/create', { name: tunnelName, tunnel_type: 'minecraft-java', port_type: 'tcp', port_count: 1,
+        created = await this.deps.api(key, '/tunnels/create', { name: tunnelName, tunnel_type: 'minecraft-java', port_type: 'tcp', port_count: 1,
           origin: { type: 'agent', data: { agent_id: saved.agentId, local_ip: target.host, local_port: target.port } }, enabled: true,
           alloc: { type: 'region', details: { region: 'global' } }, firewall_id: null, proxy_protocol: null });
       } catch (error) {
-        if (error instanceof PlayitApiRefusal) await this.write({ ...saved, tunnelName: undefined }, epoch);
+        // A definitive refusal created nothing: drop the reservation so the next attempt starts clean.
+        if (error instanceof PlayitApiRefusal) await this.write({ ...saved, tunnelName: undefined, reservedAt: undefined }, epoch);
         throw error;
       }
       this.guard(epoch);
-      const again = await this.deps.api(key, '/v1/tunnels/list');
-      this.guard(epoch);
-      const candidates = Array.isArray(again?.tunnels) ? again.tunnels.filter((t: any) => uuid(t.id) && !previousIds.has(t.id) && this.matches(t, saved.agentId, target) && t.name === tunnelName) : [];
-      tunnel = candidates.length === 1 ? candidates[0] : undefined;
-      if (!tunnel) throw new Error('playit didn’t create the address. Try again in a minute.');
+      tunnel = await this.awaitCreated(key, saved, target, previousIds, epoch, this.deps.createVisibleMs ?? 60_000, uuid(created?.id) ? created.id : undefined);
+      if (!tunnel) throw new Error('playit accepted the new address but has not listed it yet. Seed Hosting checks again automatically; no duplicate will be created.');
     }
-    if (uuid(tunnel.id) && tunnel.id !== saved.tunnelId) await this.write({ ...saved, tunnelId: tunnel.id }, epoch);
+    if (!uuid(tunnel.id)) throw new Error('Invalid playit tunnel identity');
+    if (tunnel.id !== saved.tunnelId || !saved.target) await this.write({ ...saved, target, tunnelId: tunnel.id }, epoch);
   }
 
   /** Re-check the tunnel and whether Minecraft answers through it. Cheap enough to call from a 15 s UI poll. */
@@ -413,12 +468,14 @@ export class PublicAddress {
         this.progress = { state: 'error', address: null, detail: 'The saved playit tunnel is missing or its route changed. It was not replaced or rebound. Review the saved binding in playit; verified replacement needs provider identity and absence proof.', approveUrl: null, verifiedAt: null, readiness: list.tunnels.some((t:any)=>t.id===saved.tunnelId) ? 'route-changed' : 'missing-binding', repairAction: 'provider-api-required' }; return this.status();
       }
       if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled) return this.status();
-      const address = Array.isArray(tunnel.connect_addresses) ? tunnel.connect_addresses.map((a: any) => a?.value?.address).find((a: unknown) => typeof a === 'string' && PLAYIT_HOST.test(a)) ?? null : null;
+      const { hostname: address, direct } = tunnelEndpoints(tunnel);
+      const numericAddress = direct ? `${direct.host}:${direct.port}` : null;
       const offline = tunnel.user_enabled === false || tunnel.disabled_by_admin === true || tunnel.origin?.details?.config_invalid ||
         (tunnel.offline_reasons != null && (!Array.isArray(tunnel.offline_reasons) || tunnel.offline_reasons.length));
-      if (!address || offline) { this.progress = { state: 'pending', address, detail: offline ? 'Connecting to playit…' : 'playit is assigning your address (usually under a minute)…', approveUrl: null, readiness: offline ? 'agent-failure' : 'reserved', verifiedAt: null }; return this.status(); }
-      const result = await this.deps.probe({ host: address, port: 25565, serverName: address });
+      if (!address || offline) { this.progress = { state: 'pending', address, numericAddress, nameReady: null, detail: offline ? 'Connecting to playit…' : 'playit is assigning your address (usually under a minute)…', approveUrl: null, readiness: offline ? 'agent-failure' : 'reserved', verifiedAt: null }; return this.status(); }
+      const result = await this.deps.probe({ host: address, port: 25565, serverName: address, direct });
       const answered = result === true || typeof result === 'object' && result?.ok === true;
+      const nameReady = typeof result === 'object' && typeof result?.nameReady === 'boolean' ? result.nameReady : answered ? true : null;
       if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled) return this.status();
       const currentTarget = this.deps.target();
       if (!currentTarget || currentTarget.host !== target.host || currentTarget.port !== target.port) {
@@ -426,10 +483,39 @@ export class PublicAddress {
       }
       this.verifiedTarget = answered ? {...target} : undefined;
       this.progress = answered
-        ? { state: 'reachable', address, detail: 'Minecraft status verified through the public address from this PC.', approveUrl: null, verifiedAt: Date.now(), readiness: 'verified' }
-        : { state: 'reserved', address, detail: 'Address reserved; Minecraft did not answer. Recheck whenever someone is hosting the world.', approveUrl: null, verifiedAt: null, readiness: typeof result === 'object' && result?.failure === 'dns-failure' ? 'dns-failure' : 'game-failure' };
+        ? { state: 'reachable', address, numericAddress, nameReady, detail: 'Minecraft status verified through the public address from this PC.', approveUrl: null, verifiedAt: Date.now(), readiness: 'verified' }
+        : { state: 'reserved', address, numericAddress, nameReady, detail: 'Address reserved; Minecraft did not answer. Recheck whenever someone is hosting the world.', approveUrl: null, verifiedAt: null, readiness: typeof result === 'object' && result?.failure === 'dns-failure' ? 'dns-failure' : 'game-failure' };
     } catch (error) { if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled) return this.status(); if (missingAgent(error)) this.fail(error); else this.progress = { ...this.progress, state: this.progress.address ? 'reserved' : 'pending', detail: 'Couldn’t reach playit to check the address. Reachability is not verified; it will retry.', verifiedAt: null, readiness: 'provider-failure',repairAction:null }; }
     return this.status();
+  }
+
+  /**
+   * The server was deleted: remove its playit tunnel for good. Resolves released=true only once playit no longer
+   * lists the tunnel; otherwise the local reservation (and the port guard built on it) stays, so no other world can
+   * inherit the route, and a later attempt retries.
+   */
+  async release(): Promise<{ released: boolean; detail: string }> {
+    await this.close();
+    const saved = await this.read();
+    if (!saved) return { released: true, detail: 'No public address was saved for this server.' };
+    if (saved.tunnelId || saved.tunnelName) {
+      const key = this.deps.vault.decrypt(Buffer.from(saved.encryptedKey, 'base64'));
+      const owned = (tunnels: any[]) => tunnels.filter((t: any) => uuid(t?.id) && t.origin?.details?.agent_id === saved.agentId &&
+        (t.id === saved.tunnelId || (saved.tunnelName !== undefined && t.name === saved.tunnelName)));
+      let remaining = owned(await this.listTunnels(key));
+      for (const tunnel of remaining) {
+        try { await this.deps.api(key, '/tunnels/delete', { tunnel_id: tunnel.id }); }
+        catch (error) { if (!(error instanceof PlayitApiRefusal && error.code === 'TunnelNotFound')) throw error; }
+      }
+      // The list lags a few seconds behind mutations; confirm the absence before forgetting the reservation.
+      for (let attempt = 0; remaining.length && attempt < 10; attempt++) {
+        if (attempt) await sleep(this.deps.pollMs ?? 1500);
+        remaining = owned(await this.listTunnels(key));
+      }
+      if (remaining.length) return { released: false, detail: 'playit still lists this server’s address. Seed Hosting removes it automatically next time it opens.' };
+    }
+    await rm(this.savedFile, { force: true });
+    return { released: true, detail: 'The server’s playit address was deleted.' };
   }
 
   /** Runtime shutdown is not the user's off choice. Fence all continuations and
@@ -446,7 +532,7 @@ export type PerServerPublicDeps = Omit<PublicAddressDeps, 'target' | 'agentOnly'
 /** One approved agent, independent pinned local-server tunnels. Never infers a world from a group/port. */
 export class PerServerPublicAddresses {
   private readonly owner: PublicAddress;
-  private readonly bindings = new Map<string, { port: number; public: PublicAddress; pending?: Promise<void>; error?: string; generation: number }>();
+  private readonly bindings = new Map<string, { port: number; public: PublicAddress; pending?: Promise<void>; error?: string; generation: number; attemptAt?: number; retryable?: boolean }>();
   private key?: Promise<string>;
   private closed = false;
   private reservationRevision = 0;
@@ -606,19 +692,35 @@ export class PerServerPublicAddresses {
     if (binding.pending) return this.status(server);
     const generation = ++binding.generation;
     ++this.reservationRevision;
-    binding.error = undefined;
+    binding.error = undefined; binding.attemptAt = Date.now(); binding.retryable = false;
     binding.pending = (async () => {
       await binding.public.validateSaved();
       if (this.closed || binding.generation !== generation) return;
       await this.agentKey();
       if (this.closed || binding.generation !== generation) return;
       await binding.public.enable(); await binding.public.settled();
-    })().catch(error => { if (binding.generation === generation) binding.error = String((error as Error).message).slice(0, 300); })
+      const settled = binding.public.status();
+      // A transient provider/network failure inside the background flow surfaces as an error state; retry it.
+      if (settled.state === 'error' && binding.public.retryableFailure) binding.retryable = true;
+    })().catch(error => {
+      if (binding.generation !== generation) return;
+      binding.error = String((error as Error).message).slice(0, 300);
+      // Definitive refusals and binding conflicts need the user; network hiccups and a lagging provider list do not.
+      binding.retryable = !(error instanceof PlayitApiRefusal) && !(error instanceof BindingFailure) && !/port|reserv|conflict|changed|damaged/i.test(binding.error);
+    })
       .finally(() => { ++this.reservationRevision; if (binding.generation === generation) binding.pending = undefined; });
     return this.status(server);
   }
   async refresh(server: PublicServer, force = false): Promise<PublicStatus> {
     const binding = this.bindings.get(server.id);
+    // Self-heal a transient setup failure (playit briefly unreachable, a new tunnel not listed yet) at most once a
+    // minute while the UI is looking, instead of leaving the server without an address until someone notices.
+    // Never from an unapproved PC: that path would reopen playit's sign-in window.
+    if (binding && !binding.pending && binding.retryable && binding.port === server.playerPort && !this.closed && Date.now() - (binding.attemptAt ?? 0) >= 60_000 && await this.owner.hasSaved()) {
+      const servers = await this.deps.servers?.().catch(() => null) ?? [server];
+      if (servers.some(entry => entry.id === server.id)) await this.enable(server, servers).catch(() => undefined);
+      return this.status(server);
+    }
     if (binding && !binding.pending && !binding.error && binding.port === server.playerPort) await binding.public.refresh(force);
     return this.status(server);
   }
@@ -627,6 +729,51 @@ export class PerServerPublicAddresses {
     const binding = this.bindings.get(server.id);
     if (binding) { ++binding.generation; binding.pending = undefined; await binding.public.disable(); binding.error = undefined; }
     return this.status(server);
+  }
+  /**
+   * The server was deleted from this PC: delete its playit tunnel and free its Minecraft port. When playit cannot
+   * confirm the deletion, the reservation stays (nothing can inherit the route) and releaseOrphans() retries later.
+   */
+  async release(serverId: string): Promise<{ released: boolean; detail: string }> {
+    const directory = createHash('sha256').update(serverId).digest('hex');
+    const existing = this.bindings.get(serverId);
+    if (existing) {
+      // Let an in-flight create settle first so it cannot finish after the deletion and leave an untracked tunnel.
+      if (existing.pending) await Promise.race([existing.pending.catch(() => undefined), sleep(20_000)]);
+      ++existing.generation; existing.pending = undefined;
+      await existing.public.close();
+      this.bindings.delete(serverId);
+    }
+    ++this.reservationRevision;
+    try {
+      const binding = new PublicAddress(path.join(this.root, 'public-servers', directory), {
+        ...this.deps, serverId, agentOnly: false, externalAgent: true, openBrowser: undefined, adoptKey: async () => null, target: () => null });
+      const result = await binding.release();
+      if (result.released) {
+        await rm(path.join(this.root, 'public-servers', directory), { recursive: true, force: true });
+        const pending = await this.readPending();
+        if (pending.includes(serverId)) await this.writePending(pending.filter(id => id !== serverId));
+      }
+      return result;
+    } finally { ++this.reservationRevision; }
+  }
+  /** Remove addresses left behind by servers that no longer exist on this PC (deleted before automatic cleanup
+   * existed, or a deletion playit could not confirm). Bindings of servers still in the library are never touched. */
+  async releaseOrphans(liveServerIds: Iterable<string>): Promise<Array<{ serverId: string; released: boolean; detail: string }>> {
+    if (this.closed) return [];
+    const live = new Set(liveServerIds), base = path.join(this.root, 'public-servers');
+    const entries = await readdir(base, { withFileTypes: true }).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+    const results: Array<{ serverId: string; released: boolean; detail: string }> = [];
+    for (const entry of entries.slice(0, 1000)) {
+      if (this.closed) break;
+      if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
+      const saved = await readFile(path.join(base, entry.name, 'public-address', 'playit.json'), 'utf8').then(JSON.parse).catch(() => null);
+      const serverId = saved?.serverId;
+      if (typeof serverId !== 'string' || !/^[\w-]{1,128}$/.test(serverId) || createHash('sha256').update(serverId).digest('hex') !== entry.name || live.has(serverId)) continue;
+      try { results.push({ serverId, ...await this.release(serverId) }); }
+      catch (error) { results.push({ serverId, released: false, detail: String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300) }); }
+    }
+    return results;
   }
   async restore(servers: PublicServer[]): Promise<void> {
     for (const server of servers) {

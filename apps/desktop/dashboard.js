@@ -282,11 +282,16 @@
     $('pref-autostart').checked = Boolean(prefs?.autoStart);
     $('pref-autostart').disabled = !canEdit || isGroup;
     $('pref-autostart').title = isGroup ? 'Auto-start is disabled for shared multi-host groups to protect ownership handoffs.' : '';
-    $('pref-autorestart').checked = Boolean(prefs?.autoRestartOnCrash);
-    $('pref-autorestart').disabled = !canEdit;
+    $('pref-autorestart').checked = Boolean(prefs?.autoRestartOnCrash) && !isGroup;
+    $('pref-autorestart').disabled = !canEdit || isGroup;
+    $('pref-autorestart').title = isGroup ? 'Crash auto-restart is disabled for shared multi-host groups: ownership must be recovered explicitly so a world is never restarted unattended.' : '';
     const crashState = dashboard?.crashAutoRestart || server?.crashAutoRestart;
     const statusEl = $('pref-crash-status');
-    if (crashState?.paused) {
+    if (isGroup) {
+      // A shared world is never restarted unattended, so no countdown applies to it.
+      statusEl.hidden = true;
+      statusEl.textContent = '';
+    } else if (crashState?.paused) {
       statusEl.hidden = false;
       statusEl.textContent = `Auto-restart paused after ${crashState.recentAttempts}/${crashState.maxAttempts} recent crashes. Review Crash reports on Console before starting again.`;
     } else if (crashState?.pendingAt && crashState.pendingAt > Date.now()) {
@@ -971,21 +976,22 @@
     if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
     if (record.source !== 'playit' || record.targetServerId !== entry.id) return null;
     if (!validJoinAddress(record.address)) return null;
-    return { address: record.address.trim(), reachability: record.reachability === 'verified' ? 'verified' : 'unverified' };
+    return { address: record.address.trim(), reachability: record.reachability === 'verified' ? 'verified' : 'unverified',
+      numericAddress: validJoinAddress(record.numericAddress) ? record.numericAddress.trim() : null,
+      nameReady: typeof record.nameReady === 'boolean' ? record.nameReady : null };
   }
-  // The copy path is stricter than the display path: joining is only ever offered for an address the core still
-  // reports verified for this exact server. Unverified text stays visible as secondary info, never copyable.
+  // Copying re-reads live state: the core must still attribute this exact address to this exact server. The
+  // address is the server's own playit name, shown with an honest status whether or not it was verified yet.
   function joinAddressFor(entry) {
-    const record = joinAddressRecord(entry);
-    return record && record.reachability === 'verified' ? record : null;
+    return joinAddressRecord(entry);
   }
   function joinAddressRow(entry) {
     const row = el('div', 'server-card-address'); row.dataset.addressFor = entry.id;
-    const record = joinAddressRecord(entry);
+    const remote = entry?.group && entry?.ownership && entry.ownership.owner && entry.ownership.owner !== state?.deviceId;
+    const record = remote ? null : joinAddressRecord(entry);
     if (!record) {
       // The current host's endpoint is not available to this PC yet. Never relabel this PC's old reserved
       // address as a join address: local reserved data stays secondary and is never copyable here.
-      const remote = entry?.group && entry?.ownership && entry.ownership.owner && entry.ownership.owner !== state?.deviceId;
       if (remote) {
         row.append(el('span', 'field-help server-address-missing', 'Playit address not set — this world is hosted on another PC; its current endpoint is not available to this PC yet.'));
         if (validJoinAddress(entry.publicReservedAddress)) row.append(el('span', 'field-help', `Reserved local address (secondary, may not be current): ${entry.publicReservedAddress.trim()}`));
@@ -994,8 +1000,9 @@
       row.append(el('span', 'field-help server-address-missing', 'Playit address not set')); return row;
     }
     row.append(el('span', 'subtle-label', 'PLAYIT ADDRESS'), el('code', 'mono server-address-value', record.address));
-    row.append(el('span', 'field-help', record.reachability === 'verified' ? 'Reachability verified.' : 'Reachability unverified.'));
-    if (record.reachability !== 'verified') return row;
+    row.append(el('span', 'field-help server-address-readiness', record.reachability === 'verified' ? 'Friends can join now.'
+      : entry.state === 'running' ? 'Checking that friends can reach it…' : 'Start the server so friends can join.'));
+    if (record.nameReady === false && record.numericAddress) row.append(el('span', 'field-help', `Brand-new address: if the name doesn’t connect yet, use ${record.numericAddress}`));
     const copy = button('Copy', 'text-button server-address-copy'); copy.dataset.copyAddress = entry.id;
     copy.setAttribute('aria-label', `Copy Playit address for ${entry.name || 'this server'}`);
     const status = el('span', 'field-help server-address-status'); status.setAttribute('role', 'status');

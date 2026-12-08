@@ -208,3 +208,36 @@ test('the apply script waits for the app, swaps the install folder and relaunche
   assert.ok(stagedDirectory);
   await waitFor(async () => { try { await readdir(stagedDirectory); return false; } catch { return true; } }, { timeout: 25000 });
 });
+
+test('apply script waits for target helper processes, relaunches visibly with --updated, and retries early exits', () => {
+  assert.match(APPLY_UPDATE_SCRIPT, /WindowStyle = 'Normal'/);
+  assert.match(APPLY_UPDATE_SCRIPT, /--updated/);
+  assert.match(APPLY_UPDATE_SCRIPT, /Start-Relaunch/);
+  assert.match(APPLY_UPDATE_SCRIPT, /\$proc\.HasExited/);
+  assert.match(APPLY_UPDATE_SCRIPT, /\$targetPrefix/);
+});
+
+test('desktop updateInstall blocks when any server is active and triggers clean quit after install', async () => {
+  const main = await readFile(new URL('../dist/apps/desktop/main.js', import.meta.url), 'utf8');
+  const match = main.match(/case 'updateInstall':([\s\S]*?)case 'windowMinimize':/);
+  assert.ok(match, 'updateInstall handler exists');
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const invoke = new AsyncFunction('app', 'updater', 'backend', 'quit', match[1]);
+  const staged = { version: '0.7.1-alpha', tag: 'v0.7.1-alpha', directory: 'C:/tmp/u', payloadRoot: 'C:/tmp/u/staged' };
+  let installed = 0, quitCalls = 0;
+  const updater = { status: () => ({ staged }), install: async () => { installed++; return {}; } };
+  const app = { isPackaged: true };
+  if (process.platform === 'win32') {
+    await assert.rejects(
+      invoke(app, updater, { getState: async () => ({ busy: null, servers: [{ id: 's1', state: 'running', processAlive: true }] }) }, () => { quitCalls++; }),
+      /Stop the server/i
+    );
+    assert.equal(installed, 0);
+    await invoke(app, updater, { getState: async () => ({ busy: null, servers: [{ id: 's1', state: 'offline', processAlive: false }] }) }, () => { quitCalls++; });
+    assert.equal(installed, 1);
+    await waitFor(async () => quitCalls === 1, { timeout: 2000, interval: 25 });
+  }
+  // Verify single-instance lock retry on --updated and lock release on quit exist in main.js.
+  assert.match(main, /restartedAfterUpdate/);
+  assert.match(main, /releaseSingleInstanceLock/);
+});

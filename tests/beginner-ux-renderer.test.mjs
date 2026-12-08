@@ -236,7 +236,7 @@ test('the server card shows a playit address only from the playit record, never 
   });
   const page = await renderer(t, state);
   await page.waitForFunction(() => document.querySelector('.server-card-address').textContent.includes('weekend.playit.example:25565'));
-  assert.match(await page.locator('.server-card-address').textContent(), /Reachability verified/);
+  assert.match(await page.locator('.server-card-address').textContent(), /Friends can join now/);
   assert.doesNotMatch(await page.locator('.server-card-address').textContent(), /localhost|100\.97\./);
 });
 
@@ -296,7 +296,8 @@ for (const scenario of ['other group result','round trip result','same pin new e
       if(scenario==='round trip result')await change('A');
     }
     await finish(0,scenario==='old error');
-    assert.equal(await page.locator('#relay-holder').textContent(),scenario==='newer request wins'?'WITH CURRENT HOLDER':'NOT CHECKED');
+    // The holder line now carries the hosting state: a checked-out holder without a live host session is NOT HOSTING.
+    assert.equal(await page.locator('#relay-holder').textContent(),scenario==='newer request wins'?'WITH CURRENT HOLDER · NOT HOSTING':'NOT CHECKED');
     assert.doesNotMatch(await page.locator('#relay-help').textContent(),/OLD GROUP ERROR/);
   });
 

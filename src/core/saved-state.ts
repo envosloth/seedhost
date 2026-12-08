@@ -27,6 +27,9 @@ export interface SavedServer {
   ledgerFile: string;
   /** The one hosting group this world belongs to; null means the world is hosted only by this PC. */
   group: RelayConfig | null;
+  /** A claim acknowledged ownership as soon as the verified replica was published, but this world's own server
+   *  folder has not been installed yet. The install is resumable from `storeDir` and never re-downloads. */
+  installPending?: boolean;
 }
 export interface SavedPeer { name: string; fingerprint: string; host: string; port: number }
 /** An always-on trusted peer that stores ONE world between hosts. Its endpoint lives in the matching peer entry. */
@@ -133,8 +136,12 @@ function validateSavedServer(value: unknown, index: number, withGroup: boolean):
   if (withGroup && saved.group !== undefined && saved.group !== null) {
     try { group = validateRelayConfig(saved.group); } catch { invalid(`server ${index + 1} hosting group`); }
   }
+  if (saved.installPending !== undefined && saved.installPending !== null && typeof saved.installPending !== 'boolean') {
+    invalid(`server ${index + 1} install marker`);
+  }
   return { id: saved.id, name: saved.name, serverDir: saved.serverDir as string, storeDir: saved.storeDir as string,
-    snapshotId: saved.snapshotId, profile, ledgerFile: saved.ledgerFile as string, group };
+    snapshotId: saved.snapshotId, profile, ledgerFile: saved.ledgerFile as string, group,
+    ...(saved.installPending === true ? { installPending: true } : {}) };
 }
 
 function validatePendingGroup(value: unknown, index: number): SavedPendingGroup {

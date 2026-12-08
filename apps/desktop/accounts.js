@@ -19,7 +19,10 @@
     if(key===renderedGroupsKey){for(const button of $('hosting-group-list').querySelectorAll('button'))button.disabled=working;return;}
     const nodes=groups.map(g=>{
       const li=element('li','account-request');li.dataset.hostingGroup=g.fingerprint;
-      li.append(element('p','friend-name',g.pending?`Remote group: ${g.name}`:g.name),element('p','field-help',g.pending?'No local server bound · World not on this PC yet. Start syncs the complete latest safely stopped server, then acquires exclusive hosting and launches it using this PC’s Java. An active or unknown holder cannot be taken over.':`Server: ${g.serverName} · ${g.localAuthority?'Created on this PC':'Joined group'} · open Multi-host to check members and custody.`));
+      // A group created on THIS PC that has no world yet is not a remote group: name it for what it is.
+      const pendingLabel=g.pending?(g.localAuthority?'Your group — no world yet':`Remote group: ${g.name}`):g.name;
+      const pendingHelp=g.pending?(g.localAuthority?'Created on this PC. Choose or create a world for it, then Start syncs the complete latest safely stopped server, acquires exclusive hosting and launches it with this PC’s Java. An active or unknown holder cannot be taken over.':'No local server bound · World not on this PC yet. Start syncs the complete latest safely stopped server, then acquires exclusive hosting and launches it using this PC’s Java. An active or unknown holder cannot be taken over.'):`Server: ${g.serverName} · ${g.localAuthority?'Created on this PC':'Joined group'} · open Multi-host to check members and custody.`;
+      li.append(element('p','friend-name',pendingLabel),element('p','field-help',pendingHelp));
       const button=element('button','button button-small',g.pending?'Start server':'Open server Multi-host');button.type='button';button.disabled=working;
       button.addEventListener('click',()=>{if(!button.disabled)window.dispatchEvent(new CustomEvent('seedhost-group-action',{detail:{fingerprint:g.fingerprint,serverId:g.serverId,pending:g.pending}}));});
       li.append(button);

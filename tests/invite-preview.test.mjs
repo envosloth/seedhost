@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as invites from '../dist/src/core/invites.js';
 import { createHash } from 'node:crypto';
 import { validateCall } from '../dist/src/core/ipc-policy.js';
-import { readFile, readdir, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, readdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { RelayNode } from '../dist/src/core/relay.js';
@@ -18,6 +18,8 @@ const expectedPreview = {
   port: 25575,
   relayFingerprint: '0123456789abcdef'.repeat(4),
   expiresAt: 0xffffffff * 1000,
+  // Advisory only: the relay owns the clock that issued the code, so a local "expired" verdict is a warning.
+  expired: false,
 };
 
 test('preview projects only public metadata from an existing canonical v1 invitation', () => {
@@ -26,7 +28,7 @@ test('preview projects only public metadata from an existing canonical v1 invita
   assert.equal(invites.encodeInvite(decoded), existingCode, 'the wire format remains unchanged');
   const preview = invites.previewInvite(`  ${existingCode}\n`);
   assert.deepEqual(preview, expectedPreview);
-  assert.deepEqual(Object.keys(preview), ['relayName', 'host', 'port', 'relayFingerprint', 'expiresAt']);
+  assert.deepEqual(Object.keys(preview), ['relayName', 'host', 'port', 'relayFingerprint', 'expiresAt', 'expired']);
   assert.equal(Object.hasOwn(preview, 'token'), false);
   assert.equal(JSON.stringify(preview).includes(decoded.token.toString('hex')), false);
   preview.relayName = 'Changed locally';
@@ -41,7 +43,7 @@ function rewrittenEnvelope(change) {
   return 'SEEDHOST-' + Buffer.concat([body, checksum]).toString('base64url');
 }
 
-test('preview preserves decoder rejection of malformed, unsupported and expired invitations', () => {
+test('preview preserves decoder rejection of malformed invitations and flags expiry instead of refusing', () => {
   const expired = invites.encodeInvite({ ...invites.decodeInvite(existingCode), expiresAt: 0 });
   const invalidCodes = [undefined, null, 42, {}, '', 'not an invite', 'SEEDHOST-',
     existingCode.slice(0, -4), existingCode + '=', existingCode + 'A',
@@ -51,13 +53,16 @@ test('preview preserves decoder rejection of malformed, unsupported and expired 
     rewrittenEnvelope(body => { body.writeUInt16BE(0, 53); }),
     rewrittenEnvelope(body => { body.fill(45, 57, 57 + body[55]); }),
     rewrittenEnvelope(body => { body[57 + body[55]] = 0; }),
-    rewrittenEnvelope(body => { body[57 + body[55]] = 255; }), expired];
+    rewrittenEnvelope(body => { body[57 + body[55]] = 255; })];
   for (const code of invalidCodes) {
     let decoderError;
     assert.throws(() => invites.decodeInvite(code), error => { decoderError = error.message; return true; });
     assert.throws(() => invites.previewInvite(code), error => error.message === decoderError);
   }
-  assert.throws(() => invites.previewInvite(expired), /expired/i);
+  // Intentional behaviour change: expiry is decided by the relaying PC, not by the joining PC's clock. A code past
+  // its expiry still parses and previews, with an advisory flag, so a skewed clock cannot refuse a valid invitation.
+  assert.doesNotThrow(() => invites.decodeInvite(expired));
+  assert.equal(invites.previewInvite(expired).expired, true);
   assert.deepEqual(invites.previewInvite(existingCode), expectedPreview, 'rejected previews leave valid invitations unchanged');
 });
 
@@ -138,14 +143,17 @@ test('native preview is local and leaves pending invitations and trust records u
   assert.equal(Boolean(relay.endpoint), false, 'no listener or remote service is needed to preview');
   const before = await filesUnder(root);
   const expected = { relayName: 'Offline friend group', host: '127.0.0.1', port: 47625,
-    relayFingerprint: relay.identity.fingerprint, expiresAt: invitation.expiresAt };
+    relayFingerprint: relay.identity.fingerprint, expiresAt: invitation.expiresAt, expired: false };
   for (let count = 0; count < 2; count++) {
     assert.deepEqual(await harness.invoke('previewInvite', { code: invitation.code }), expected);
   }
   const expired = invites.encodeInvite({ ...invites.decodeInvite(invitation.code), expiresAt: 0 });
-  for (const code of ['bad code', invitation.code.slice(0, -4), expired]) {
+  for (const code of ['bad code', invitation.code.slice(0, -4)]) {
     await assert.rejects(harness.invoke('previewInvite', { code }), /invite/i);
   }
+  // Intentional behaviour change: an expired code previews with an advisory flag instead of being refused by this
+  // PC's clock; the relay that issued it is the only side that can decide, and it answers "Invite has expired".
+  assert.equal((await harness.invoke('previewInvite', { code: expired })).expired, true);
   await assert.rejects(harness.invoke('previewInvite', { code: invitation.code, name: 'Extra key' }), /Invalid/);
   for (const event of [
     { ...harness.event, sender: { id: trusted.senderId + 1 } },
@@ -157,14 +165,21 @@ test('native preview is local and leaves pending invitations and trust records u
   assert.deepEqual(relay.trusted, []);
 });
 
-test('native joining rejects malformed or expired codes before prompting or enrollment', async () => {
+test('native joining rejects malformed codes before prompting and forwards expiry to the relay', async () => {
   const dialogs = [];
-  const harness = await mainHarness({ confirm: async (...args) => { dialogs.push(args); return false; } });
+  const seen = [];
+  const harness = await mainHarness({
+    backend: { joinWithInvite: async (payload) => { seen.push(payload); throw Error('Relay refused: Invite has expired'); } },
+    confirm: async (...args) => { dialogs.push(args); return false; },
+  });
   const expired = invites.encodeInvite({ ...invites.decodeInvite(existingCode), expiresAt: 0 });
-  for (const code of ['not an invitation', existingCode.slice(0, -4), expired]) {
+  for (const code of ['not an invitation', existingCode.slice(0, -4)]) {
     await assert.rejects(harness.invoke('joinWithInvite', { code, name: 'Joining friend' }), /invite/i,
       'the exact join code must be independently decoded before the native dialog');
   }
+  // Intentional behaviour change: the joining PC's clock no longer expires a code; the relay's own verdict is shown.
+  await assert.rejects(harness.invoke('joinWithInvite', { code: expired, name: 'Joining friend' }), /Invite has expired/);
+  assert.equal(seen.length, 1, 'the expired code reached the backend, which forwards it to the relay');
   assert.deepEqual(dialogs, [], 'invalid invitations never request consent');
   await assert.rejects(harness.invoke('joinWithInvite', { code: existingCode, name: 'Joining friend', preview: expectedPreview }), /Invalid/);
   assert.deepEqual(dialogs, [], 'renderer-supplied metadata is never accepted');
@@ -179,7 +194,7 @@ test('explicit legacy join independently validates the current code rather than 
     port: 47626, relayFingerprint: 'b'.repeat(64), expiresAt: 0xffffffff - 10 };
   const currentCode = invites.encodeInvite(currentInvite);
   const preview = await harness.invoke('previewInvite', { code:currentCode });
-  assert.deepEqual(preview, {relayName:currentInvite.relayName,host:currentInvite.host,port:currentInvite.port,relayFingerprint:currentInvite.relayFingerprint,expiresAt:currentInvite.expiresAt*1000});
+  assert.deepEqual(preview, {relayName:currentInvite.relayName,host:currentInvite.host,port:currentInvite.port,relayFingerprint:currentInvite.relayFingerprint,expiresAt:currentInvite.expiresAt*1000,expired:false});
   assert.doesNotMatch(JSON.stringify(preview), new RegExp(currentInvite.token.toString('hex')));
   const payload = { code:currentCode, name:'Joining friend' };
   assert.deepEqual(await harness.invoke('joinWithInvite', payload), {joined:true});
@@ -198,23 +213,27 @@ test('explicit legacy join forwards the original validated payload without a sec
   assert.deepEqual(calls, [payload], 'the backend retains its own validation of the original code and friend name');
 });
 
-test('backend final validation rejects an invitation that expires after privileged decoding', async t => {
+test('backend final validation leaves expiry to the relay, which refuses an expired invitation', async t => {
   const root = await mkdtemp(path.join(process.env.TMPDIR || tmpdir(), 'seedhost-invite-consent-'));
-  const application = new SeedHostApplication(root, await createIdentity());
-  t.after(async () => { await application.close(); await rm(root, { recursive: true, force: true }); });
+  const relayRoot = path.join(root, 'relay');
+  const relay = new RelayNode(relayRoot, await createIdentity(), { name: 'Consent group', log() {} });
+  await relay.open();
+  await relay.listen();
+  const application = new SeedHostApplication(path.join(root, 'app'), await createIdentity());
+  t.after(async () => { await relay.close(); await application.close(); await rm(root, { recursive: true, force: true }); });
   await application.open();
-  const before = await filesUnder(root);
-  const invite = { ...invites.decodeInvite(existingCode), expiresAt: Math.floor(Date.now() / 1000) + 3600 };
-  const code = invites.encodeInvite(invite);
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  let dialogs = 0;
-  const harness = await mainHarness({ backend: {joinWithInvite: async payload => {
-    t.mock.timers.setTime((invite.expiresAt + 1) * 1000);
-    return application.joinWithInvite(payload);
-  }}, confirm: async () => {dialogs++;throw Error('No join warning popup');} });
-  await assert.rejects(harness.invoke('joinWithInvite', { code, name: 'Joining friend' }), /expired/i);
-  assert.equal(dialogs, 0);
-  assert.deepEqual(await filesUnder(root), before, 'expired-at-backend join writes no application state');
+  const before = await filesUnder(path.join(root, 'app'));
+  const invitation = await relay.createInvite({ advertise: { host: '127.0.0.1', port: relay.endpoint.port } });
+  // Expire the relay's own record: only the relay's clock decides, exactly as it would after the code's lifetime.
+  for (const file of await readdir(path.join(relayRoot, 'invites'))) {
+    const target = path.join(relayRoot, 'invites', file);
+    const record = JSON.parse(await readFile(target, 'utf8'));
+    await writeFile(target, JSON.stringify({ ...record, expiresAt: Date.now() - 1000 }));
+  }
+  // Intentional behaviour change: the joining PC no longer expires the code locally, so the relay's verdict is what
+  // the user sees, and nothing was enrolled or written here.
+  await assert.rejects(application.joinWithInvite({ code: invitation.code, name: 'Joining friend' }), /expired/i);
+  assert.deepEqual(await filesUnder(path.join(root, 'app')), before, 'expired-at-backend join writes no application state');
   const state = await application.getState();
   assert.equal(state.relay, null);
   assert.deepEqual(state.peers, []);

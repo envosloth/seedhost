@@ -14,10 +14,21 @@ test('desktop library projects each server binding instead of repeating the help
  // Deliberate fixture update (public state workflow): only a fresh verified joinAddress is projected for
  // copying; a reserved address stays explicit secondary data and is never a join address on Home.
  const result=await run({getState:async()=>state},async()=>({status:async()=>({running:true,fingerprint:'helper'})}),{runningGamePorts:async()=>[]},()=>({ready:'incomplete'}),{agentApproved:async()=>true,status:server=>server?.id==='a'?{state:'reachable',address:'a.tun.ply.gg',joinAddress:'a.tun.ply.gg',reservedAddress:'a.tun.ply.gg',verifiedAt:123,readiness:'verified',approveUrl:null}:{state:'reserved',address:'b.tun.ply.gg',joinAddress:null,reservedAddress:'b.tun.ply.gg',verifiedAt:null,readiness:'game-failure',approveUrl:null}},{getVersion:()=> '0.6.1-alpha'},null,{status:()=>null});
- assert.deepEqual(result.servers.map(s=>s.publicJoinAddress?.address),['a.tun.ply.gg',undefined]);
- assert.deepEqual(result.servers.map(s=>s.publicJoinAddress?.targetServerId),['a',undefined]);
- assert.equal(result.servers[1].publicJoinAddress,null);
- assert.equal(result.servers[1].publicReservedAddress,'b.tun.ply.gg');
+ // Each server's own healthy address is projected for display/copy with its honest reachability (2026-12-07 decision).
+ assert.deepEqual(result.servers.map(s=>s.publicJoinAddress?.address),['a.tun.ply.gg','b.tun.ply.gg']);
+ assert.deepEqual(result.servers.map(s=>s.publicJoinAddress?.targetServerId),['a','b']);
+ assert.deepEqual(result.servers.map(s=>s.publicJoinAddress?.reachability),['verified','unverified']);
+ assert.equal(result.servers[1].publicReservedAddress,null);
+});
+test('broken routes and remote-hosted group worlds never project this PC\'s address',async()=>{
+ const source=await readFile(new URL('../dist/apps/desktop/main.js',import.meta.url),'utf8');
+ const begin=source.indexOf("case 'getState':"),end=source.indexOf("case 'alwaysOnStatus':",begin);
+ const state={deviceId:'me',servers:[{id:'a',playerPort:25565,state:'offline',group:null},{id:'b',playerPort:25567,state:'offline',group:{fingerprint:'f'.repeat(64)},ownership:{state:'transferred',owner:'peer'}}],onboarding:{}};
+ const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+ const run=new AsyncFunction('backend','helperForSelected','helpers','onboardingChecks','publicAddress','app','appNotice','incomingHandoff',`const syncHolderEndpoint=()=>{};switch('getState'){${source.slice(begin,end)}}`);
+ const result=await run({getState:async()=>state},async()=>({status:async()=>({running:true,fingerprint:'helper'})}),{runningGamePorts:async()=>[]},()=>({ready:'incomplete'}),{agentApproved:async()=>true,status:server=>server?.id==='a'?{state:'reserved',address:'a.tun.ply.gg',reservedAddress:'a.tun.ply.gg',readiness:'route-changed',approveUrl:null}:{state:'reserved',address:'b.tun.ply.gg',reservedAddress:'b.tun.ply.gg',readiness:'game-failure',approveUrl:null}},{getVersion:()=> '0.7.0-alpha'},null,{status:()=>null});
+ assert.deepEqual(result.servers.map(s=>s.publicJoinAddress),[null,null]);
+ assert.deepEqual(result.servers.map(s=>s.publicReservedAddress),['a.tun.ply.gg','b.tun.ply.gg']);
 });
 test('public address IPC requires an explicit captured server id',()=>{
  for(const method of methods){
@@ -51,7 +62,7 @@ test('public address polling fences A/B/A and overlapping requests, and sends ca
  release({state:'reachable',address:'obsolete-a.tun.ply.gg',detail:'old',approveUrl:null});await first;
  assert.equal(vm.runInContext('publicStatus.address',ctx),'new-a.tun.ply.gg');
  assert.deepEqual(calls.map(c=>c.payload?.id),['a','b','a']);
- assert.match(element('public-detail').textContent,/not reachable/i);
+ assert.equal(element('public-value').textContent,'new-a.tun.ply.gg');
 });
 
 test('a poll while a public mutation is pending does not invalidate the mutation result',async()=>{
@@ -88,5 +99,5 @@ test('stopping selected Minecraft immediately removes a cached Live claim',async
  const source=await readFile(new URL('../apps/desktop/renderer.js',import.meta.url),'utf8');const block=source.slice(source.indexOf('  let publicStatus ='),source.indexOf('  async function refreshAlwaysOn()'));
  const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,{hidden:false,disabled:false,textContent:'',dataset:{},addEventListener(){},querySelectorAll(){return [];}});return elements.get(id);};
  const ctx={state:{server:{id:'a',state:'offline'}},bridgeReady:true,isBusy:()=>false,$:get,setInterval:()=>1,clearInterval(){},setTimeout(){},window:{seedhost:{call:async()=>({state:'reachable',address:'a.tun.ply.gg',detail:'Live.',approveUrl:null})}},navigator:{clipboard:{}}};vm.createContext(ctx);vm.runInContext(block,ctx);
- await vm.runInContext('refreshPublicAddress()',ctx);assert.equal(get('public-card').dataset.state,'reserved');assert.match(get('public-detail').textContent,/no running|not running|not reachable/i);assert.doesNotMatch(get('public-title').textContent,/open to friends/i);
+ await vm.runInContext('refreshPublicAddress()',ctx);assert.equal(get('public-card').dataset.state,'reserved');assert.match(get('public-detail').textContent,/Start the server so friends can join/);assert.doesNotMatch(get('public-title').textContent,/open to friends/i);
 });

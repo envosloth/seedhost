@@ -140,7 +140,7 @@ try {
   await new Promise(resolve => echo.listen(0, '127.0.0.1', resolve));
   await click('peers-tab'); await page.locator('#advanced-peers').evaluate(node => { node.open = true; }); await page.locator('#add-peer-details').evaluate(node => { node.open = true; });
   for (const [id, value] of Object.entries({ 'peer-name': 'Visible relay', 'peer-fingerprint': relay.identity.fingerprint, 'peer-host': relay.endpoint.host, 'peer-port': String(relay.endpoint.port) })) await page.locator('#'+id).fill(value);
-  await click('add-peer'); await click('settings-tab'); await reveal(page, '#relay-peer'); await page.locator('#relay-peer').selectOption(relay.identity.fingerprint); await page.locator('#park-on-stop').uncheck(); await click('save-settings');
+  await click('add-peer'); await click('settings-tab'); await reveal(page, '#relay-peer'); await page.locator('#relay-peer').selectOption(relay.identity.fingerprint); await click('save-settings');
   await click('peers-tab'); await click('park-relay'); await click('claim-relay');
   await reveal(page, '#java-executable');
   await page.locator('#profile-details').evaluate(node => { node.open = true; });

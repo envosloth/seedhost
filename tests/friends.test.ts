@@ -6,7 +6,7 @@ import { createIdentity, type PeerIdentity } from '../src/core/peer-transport.js
 import { SeedHostApplication } from '../src/core/application.js';
 import { RelayNode } from '../src/core/relay.js';
 import { relayStatus } from '../src/core/relay-client.js';
-import { decodeInvite, encodeInvite, type Invite } from '../src/core/invites.js';
+import { decodeInvite, encodeInvite, previewInvite, type Invite } from '../src/core/invites.js';
 import { validateCall } from '../src/core/ipc-policy.js';
 
 const renderer = 'file:///app/index.html';
@@ -55,7 +55,11 @@ test('invite codes round-trip and reject damage, expiry and nonsense', () => {
   assert.throws(() => decodeInvite(damaged), /damaged|incomplete/i);
   assert.throws(() => decodeInvite(code.slice(0, -4)), /damaged|incomplete/i);
   assert.throws(() => decodeInvite('hello'), /not a seedhost invite/i);
-  assert.throws(() => decodeInvite(encodeInvite({ ...invite, expiresAt: Math.floor(Date.now() / 1000) - 1 })), /expired/i);
+  // decodeInvite intentionally defers expiry to the relay's clock so a skewed client clock cannot reject a valid invite;
+  // previewInvite flags local expiry warnings, and relay-side expiry rejection is verified below and in relay-invite-expiry.test.mjs.
+  const expiredCode = encodeInvite({ ...invite, expiresAt: Math.floor(Date.now() / 1000) - 1 });
+  assert.equal(decodeInvite(expiredCode).relayFingerprint, invite.relayFingerprint);
+  assert.equal(previewInvite(expiredCode).expired, true);
   assert.throws(() => encodeInvite({ ...invite, host: '0.0.0.0' }), /address/i);
   assert.throws(() => encodeInvite({ ...invite, host: 'bad host!' }), /address/i);
 });

@@ -108,12 +108,11 @@ test('install-volume disk full after complete definitively declines without pend
   await c.stopServer();
 });
 
-test('ENOSPC while installing a returning member preserves its old world and releases checkout', async (t) => {
+test('a disk-full during the install of a claimed world keeps ownership and lets the same PC retry', async (t) => {
   const { root, source } = await workspace(t, 'relay-install-enospc-');
   const relay = await startRelay(t, root);
   const a = (await host(t, root, 'a', relay)).app;
-  const b = (await host(t, root, 'b', relay)).app;
-  const c = (await host(t, root, 'c', relay)).app;
+  const { app: b, identity: ib } = await host(t, root, 'b', relay);
   await a.importExisting(source, true); await a.parkAtRelay();
   await b.claimFromRelay();
   const previous = (await b.getState()).server!;
@@ -130,16 +129,25 @@ test('ENOSPC while installing a returning member preserves its old world and rel
     return createWriteStream(filename, ...args);
   });
   syncBuiltinESMExports();
-  try { await assert.rejects(b.startGroup(relay.identity.fingerprint, true), /Checkout declined before ownership acceptance: ENOSPC/); }
+  let failure: Error | undefined;
+  try { await assert.rejects(b.startGroup(relay.identity.fingerprint, true), (error: Error) => { failure = error; return /server folder could not be finished/.test(error.message); }); }
   finally { fault.mock.restore(); syncBuiltinESMExports(); }
   assert.equal(injected, true, 'fault reached materialized-file writes, not the disk preflight');
-  assert.equal((await b.getState()).server!.serverDir, previous.serverDir);
-  assert.deepEqual((await b.getState()).server!.ownership, before.ownership);
-  assert.equal(await world(b), 'original', 'previous execution files were retained');
-  assert.equal((await held(relay))!.state, 'owned');
-  await c.startGroup(relay.identity.fingerprint, true);
-  assert.equal((await c.getState()).server!.state, 'running');
-  await c.stopServer();
+  // The world is proven by the published replica, so a failed local copy neither gives it back nor leaves it unowned.
+  assert.match(failure!.message, /start this world again, or reopen SeedHost/, 'the failure states the next step');
+  assert.equal((await b.getState()).server!.installPending, true);
+  assert.notEqual((await b.getState()).server!.serverDir, previous.serverDir);
+  const custody = (await held(relay))!;
+  assert.equal(custody.state, 'transferred');
+  assert.equal(custody.owner, ib.fingerprint);
+  // The superseded folder is kept as the safety copy, so the earlier world was not lost with the failed install.
+  assert.equal(await readFile(path.join(before.serverDir, 'world.bin'), 'utf8'), 'original');
+  // Retrying the same claim finishes the install from the local copy and starts normally.
+  await b.startGroup(relay.identity.fingerprint, true);
+  assert.equal((await b.getState()).server!.state, 'running');
+  assert.equal((await b.getState()).server!.installPending, undefined);
+  assert.equal(await world(b), 'original');
+  await b.stopServer();
 });
 
 test('a decline cannot cancel custody while another checkout stream can still accept', async (t) => {

@@ -85,20 +85,35 @@ relay's Tailscale address and skip the LAN entirely. Run `serve` under systemd, 
 to keep it up; `SIGTERM` is a clean shutdown.
 
 In SeedHost on each host PC: **Peers → Trust a peer** with the relay's fingerprint and `host:47625`, then
-**Settings → Relay**, pick it, and optionally enable **Park on the relay after every clean stop**.
+**Settings → Relay**, pick it. Stopping a group world always saves it and hands it to the relay — that is what lets
+friends take turns, and it happens even when the relay is the only PC that stays on.
 
 `node dist/src/relay/cli.js status --root ~/seedhost-relay` shows what the relay holds and whom it trusts.
 
 ## Day to day
 
-- **Done playing:** Stop, then **Hand off to always-on PC** (or let park-on-stop do it).
+- **Done playing:** **Stop**. SeedHost saves the world and hands it to the always-on PC. If that hand-off cannot
+  finish (relay offline, relay disk full), the server is still stopped and the world is saved on this PC: Seed Hosting
+  reports the failure with the code `GROUP_PUBLISH_PENDING`, and pressing **Stop** again retries the hand-off.
 - **Want to host:** **Take over hosting**. The world appears in a new folder; set the launch profile once per PC.
 - **Check relay** shows whether the server is stored, pending, or checked out and by whom.
+- **A friend's PC vanished** (killed mid-start, reinstalled, PC gone): the group owner can take the world back from
+  the relay's last save once that PC has been silent for ten minutes and has no live host session. Anything that PC
+  changed after its last hand-off is not kept. The relay's `status` and the app's Multi-host card both offer this.
+
+A takeover acknowledges ownership as soon as the verified copy is downloaded, then copies the world into its own
+folder. For a multi-GB world that copy can take minutes; if SeedHost is closed or the disk fills during it, the world
+is still owned by this PC and pressing **Start** (or reopening SeedHost) finishes the install from the downloaded
+copy — it is never downloaded again. The folder a claim replaced is removed once the new one is in place, keeping one
+previous copy as a safety net.
 
 ## Limits
 
 - The relay's private key is stored in `identity.json` with owner-only permissions (0600), because headless boxes
   have no desktop keychain. Protect the relay's disk. Host PCs still keep their keys in the OS keychain.
+- An interrupted park (power cut, killed relay) can leave a partial copy in the relay's `store/.transfer-*`. The relay
+  reclaims those when it starts, and `node dist/src/relay/cli.js clean --root ~/seedhost-relay` reports and removes any
+  that remain. Stored worlds and backups are never touched.
 - The desktop app's own peer listener is still loopback-only; the relay is the supported way to move a server between
   machines that aren't on at the same time.
 - One relay stores one server lineage. Run a second relay root (with a different port) for another server.

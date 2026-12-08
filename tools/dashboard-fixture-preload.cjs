@@ -137,14 +137,19 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
   if (method === 'previewServerUpgrade') return clone(fixture.upgradePreview ?? { currentLoader: 'fabric', currentGameVersion: '1.21.1', targetLoader: payload.targetLoader || 'fabric', targetGameVersion: payload.targetGameVersion, compatibleCount: 0, upgradableCount: 0, incompatibleCount: 0, manualCount: 0, mods: [] });
   if (method === 'upgradeServer') return clone(fixture.upgradeResult ?? { upgraded: true, backupSnapshotId: 'pre-upgrade-backup', targetGameVersion: payload.targetGameVersion });
   if (method === 'listFriends') return clone(fixture.friends ?? (fixture.state.relay ? { members: [{name:'Fixture owner',fingerprint:fixture.state.deviceId,you:true}],canManage:true,owner:fixture.state.deviceId,custody:'unknown',holder:null } : { members: [], custody: 'unknown', holder: null }));
-  if (method === 'publicAddressStatus') return { state: 'off', address: null, detail: 'needs-always-on' };
+  if (method === 'publicAddressStatus') return fixture.publicStatus ?? { state: 'off', address: null, detail: 'needs-always-on' };
   if (method === 'playitStatus') return { state: 'unconnected' };
   if (method === 'alwaysOnStatus') return { running: false };
-  if (method === 'updateStatus' || method === 'updateCheck') {
+  if (method === 'updateStatus' || method === 'updateCheck' || method === 'updateDownload' || method === 'updateInstall') {
     // Scriptable update seam: fixture.updateBusy simulates a running operation (badge "Checking…"),
-    // fixture.updateDone marks a completed check; both live on the fixture object the tests set().
-    if (method === 'updateCheck') fixture.updateDone = true;
+    // fixture.updateDone marks a completed check, and fixture.updateState overrides/drives available/staged flows.
     const base = { current: '0.5.0-test', packaged: false, platform: 'win32', checkedAt: null, latest: null, upToDate: false, error: null, busy: null, downloading: null, staged: null };
+    if (method === 'updateCheck') fixture.updateDone = true;
+    if (method === 'updateDownload' && fixture.updateState?.latest) {
+      const latest = fixture.updateState.latest;
+      fixture.updateState = { ...fixture.updateState, busy: null, downloading: null, staged: { version: latest.version, tag: latest.tag || ('v' + latest.version), directory: '/fixture/updates/' + latest.version, payloadRoot: '/fixture/updates/' + latest.version + '/staged' } };
+    }
+    if (fixture.updateState) return clone({ ...base, ...fixture.updateState });
     if (fixture.updateBusy) return { ...base, busy: 'checking' };
     if (fixture.updateDone) return { ...base, checkedAt: new Date().toISOString(), upToDate: true };
     return base;

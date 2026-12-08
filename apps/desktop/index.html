@@ -113,7 +113,7 @@
         <button id="console-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="console-panel" tabindex="-1" hidden><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-console"/></svg></span><span class="nav-copy"><span class="nav-text">Console</span><span class="nav-sub">Live server output</span></span></button>
         <button id="friends-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="friends-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">People &amp; requests</span></span></button>
         <button id="peers-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="peers-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">Share hosting</span></span><span id="nav-friend-count" class="nav-count" hidden></span></button>
-        <button id="settings-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><span class="nav-copy"><span class="nav-text">Settings</span><span class="nav-sub">Look, network &amp; app</span></span></button>
+        <button id="settings-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><span class="nav-copy"><span class="nav-text">Settings</span><span class="nav-sub">Look, network &amp; app</span></span><span id="nav-update-badge" class="nav-count nav-update-badge" hidden>NEW</span></button>
       </div>
       <section class="rail-section" aria-labelledby="rail-heading">
         <div class="rail-heading"><h2 id="rail-heading">Servers</h2><button id="rail-add-server" type="button" class="icon-button icon-button-small" aria-label="New server" title="New server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
@@ -125,12 +125,13 @@
         <button id="profile-open" type="button" class="profile-button" aria-haspopup="dialog"><span id="profile-avatar" class="avatar" aria-hidden="true"></span><span class="profile-copy"><span class="profile-label">Profile</span><span id="profile-name" class="section-caption"></span></span><span id="device-led" class="led" aria-hidden="true" title="App connection"></span></button>
         <button id="notifications-open" type="button" class="icon-button" aria-haspopup="dialog" aria-controls="notifications-dialog" aria-label="Notifications" title="Notifications"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span id="notifications-count" class="icon-badge" aria-live="polite">0</span></button>
         <button id="quit-app" type="button" class="icon-button quit-button" aria-label="Quit safely" title="Quit safely — stops nothing silently; refuses while a server is busy"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg></button>
+        <button id="sidebar-update-pill" type="button" class="sidebar-update-pill" hidden></button>
         <span id="app-version" class="version">Connecting to app…</span>
       </div>
     </aside>
 
     <main class="workspace" id="workspace" tabindex="-1">
-      <div id="app-notices" class="app-notices"><p id="app-notice" class="warning-copy" role="status" aria-live="polite" hidden></p><section id="incoming-handoff" class="well" aria-label="Incoming world handoff" hidden><h2>Incoming world handoff</h2><p id="incoming-handoff-copy" class="field-help"></p><p class="warning-copy">Accept only a world you trust. Receiving files does not authorize running them; nothing starts automatically.</p><div class="page-actions"><button id="incoming-handoff-decline" type="button" class="button">Decline</button><button id="incoming-handoff-accept" type="button" class="button button-primary">Accept world files</button></div><p id="incoming-handoff-feedback" class="field-help" role="status"></p></section></div>
+      <div id="app-notices" class="app-notices"><p id="app-notice" class="warning-copy" role="status" aria-live="polite" hidden></p><section id="incoming-handoff" class="well" aria-label="Incoming world handoff" hidden><h2>Incoming world handoff</h2><p id="incoming-handoff-copy" class="field-help"></p><p id="incoming-handoff-expiry" class="field-help" role="status" aria-live="polite"></p><p class="warning-copy">Accept only a world you trust. Receiving files does not authorize running them; nothing starts automatically.</p><div class="page-actions"><button id="incoming-handoff-decline" type="button" class="button">Decline</button><button id="incoming-handoff-accept" type="button" class="button button-primary">Accept world files</button></div><p id="incoming-handoff-feedback" class="field-help" role="status"></p></section></div>
       <!-- No title strip: a borderless drag row on the page carries the live status and the window buttons. -->
       <div class="topbar">
         <p id="activity-message" class="activity" role="status" aria-live="polite">Reading app state…</p>
@@ -140,6 +141,17 @@
           <button id="window-maximize" type="button" class="window-button" data-maximized="false" aria-label="Maximize" title="Maximize"><svg class="icon icon-to-maximize" aria-hidden="true"><use href="#i-maximize"/></svg><svg class="icon icon-to-restore" aria-hidden="true"><use href="#i-restore"/></svg></button>
           <button id="window-mode" type="button" class="window-button" data-mode="borderless" aria-label="Enter fullscreen" title="Enter fullscreen (F11)"><svg class="icon icon-to-fullscreen" aria-hidden="true"><use href="#i-fullscreen"/></svg><svg class="icon icon-to-borderless" aria-hidden="true"><use href="#i-borderless"/></svg></button>
           <button id="window-close" type="button" class="window-button window-close" aria-label="Close to tray" title="Close to tray"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+      <div id="update-banner" class="notice update-banner" role="status" aria-live="polite" hidden>
+        <div class="update-banner-main">
+          <span id="update-banner-pill" class="update-pill">Update available</span>
+          <div class="update-banner-copy"><strong id="update-banner-title">A newer version of Seed Hosting is available</strong><span id="update-banner-detail"></span></div>
+        </div>
+        <div class="update-banner-actions">
+          <button id="update-banner-action" type="button" class="button button-small button-primary">Download update</button>
+          <button id="update-banner-details" type="button" class="button button-small">View details</button>
+          <button id="update-banner-dismiss" type="button" class="text-button" aria-label="Dismiss update banner">Later</button>
         </div>
       </div>
       <div id="error-banner" class="notice notice-error" role="alert" hidden>
@@ -180,7 +192,7 @@
                     <ol><li data-step="download">Getting ready</li><li data-step="approve">Click <strong>Approve</strong> on playit.gg</li><li data-step="address">Making your address</li></ol>
                   </div>
                   <div id="public-live" class="public-live" hidden><code id="public-value"></code><button id="public-copy" type="button" class="button button-primary">Copy</button></div>
-                  <div id="public-reserved" class="field-help" hidden><span class="subtle-label">RESERVED (SECONDARY)</span> <code id="public-reserved-value" class="mono"></code></div>
+                  <div id="public-reserved" class="field-help" hidden><span class="subtle-label">IF THE NAME DOESN’T CONNECT YET</span> <code id="public-reserved-value" class="mono"></code></div>
                   <div class="public-actions">
                     <button id="public-go" type="button" class="button button-primary button-large">Get my address</button>
                     <button id="public-approve" type="button" class="button" hidden>Open playit.gg again</button>
@@ -218,6 +230,7 @@
                 <button id="recovery-park" type="button" class="button">Hand off (Park) to always-on PC</button>
               </div>
               <p id="server-action-hint" class="action-hint" hidden></p>
+              <div id="publish-pending" class="well publish-pending" role="status" hidden><p id="publish-pending-copy" class="field-help"></p><button id="retry-publish" type="button" class="button button-small">Retry hand-off</button></div>
               <div id="console-peek" class="console-peek well" hidden><span class="console-peek-prompt" aria-hidden="true">›_</span><p id="console-peek-line" class="console-peek-line mono">No process output yet.</p><button id="open-console" type="button" class="text-button">Open console</button></div>
               <div id="player-gateway" class="player-gateway well" hidden><div class="compact-heading"><h3>Always-on PC address</h3><button id="open-gateway-setup" type="button" class="text-button">Set up / check</button></div><p id="player-gateway-status" class="field-help" role="status">Reading tunnel state…</p><p id="player-address" class="field-help"></p></div>
               <div id="relay-card" class="relay-card well" hidden>
@@ -229,6 +242,15 @@
                   <button id="park-relay" type="button" class="button button-small" disabled>Hand off to always-on PC</button>
 
                   <button id="check-relay" type="button" class="text-button" disabled>Check status</button>
+                </div>
+                <p id="relay-stuck-note" class="field-help" role="status" hidden></p>
+                <button id="recover-stuck" type="button" class="button button-small" hidden disabled>Recover stuck host…</button>
+                <div id="recover-stuck-confirm" class="well" hidden>
+                  <p class="field-help">This gives the world back to the always-on PC from its last save. Anything the lost host changed since then is lost.</p>
+                  <div class="relay-actions">
+                    <button id="recover-stuck-go" type="button" class="button button-small button-stop">Confirm recovery</button>
+                    <button id="recover-stuck-cancel" type="button" class="text-button">Cancel</button>
+                  </div>
                 </div>
               </div>
               <details id="server-details" class="server-details"><summary><svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg><span class="summary-title">Technical details</span></summary><dl id="server-info" class="server-facts well" hidden>
@@ -414,6 +436,7 @@
                   <div class="compact-heading peer-list-heading"><h3>Trusted peers</h3><span id="peer-count" class="subtle-label">NONE ADDED</span></div>
                   <div id="peers-empty" class="peers-empty well"><p>No trusted peers yet.</p><span>Exchange fingerprints and listener endpoints first. Adding a peer does not establish a connection.</span></div>
                   <ul id="peer-list" class="peer-list" aria-label="Trusted peers"></ul>
+                  <p id="peer-offer-note" class="field-help" role="status" hidden></p>
                   <p id="peer-transfer-warning" class="warning-copy">Send snapshot shares world files, including configuration and player data, without granting ownership. Hand off transfers hosting authority to the named, pinned peer: this PC is fenced before transfer and remains fenced if the acknowledgment is lost. Retry the same offer to reconcile it; an explicit recipient decline restores ownership. The recipient must accept inline. Nothing starts automatically. Use only peers whose full fingerprint you have verified.</p>
                   <details id="add-peer-details" class="add-peer-details well"><summary><svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg><span class="summary-title">Trust a peer</span><span aria-hidden="true" class="summary-plus">＋</span></summary><form id="peer-form" class="peer-form" novalidate>
                     <label for="peer-name">Peer name</label><input id="peer-name" type="text" placeholder="A name you recognize" maxlength="80" autocomplete="off" disabled>
@@ -438,7 +461,7 @@
           <div class="category-tabs" role="tablist" aria-label="Settings categories">
             <button id="settings-cat-appearance" type="button" role="tab" aria-selected="true" aria-controls="settings-appearance" tabindex="0" class="is-active"><svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg>Appearance</button>
             <button id="settings-cat-network" type="button" role="tab" aria-selected="false" aria-controls="settings-network" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>Network</button>
-            <button id="settings-cat-app" type="button" role="tab" aria-selected="false" aria-controls="settings-app" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-window"/></svg>App</button>
+            <button id="settings-cat-app" type="button" role="tab" aria-selected="false" aria-controls="settings-app" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-window"/></svg>App<span id="settings-app-update-dot" class="update-dot" hidden aria-hidden="true"></span></button>
           </div>
 
           <div id="settings-appearance" class="category" role="tabpanel" aria-labelledby="settings-cat-appearance">
@@ -483,8 +506,7 @@
                 <div class="settings-card-head"><div><h2>Relay</h2><p class="field-help">An always-on PC that stores the world between hosts.</p></div><span class="subtle-label">OPTIONAL</span></div>
                 <div class="setting-block"><label for="relay-peer">Always-on relay</label>
                   <select id="relay-peer" disabled aria-describedby="relay-settings-help"><option value="">None: hand off directly between PCs</option></select>
-                  <p id="relay-settings-help" class="field-help">Pick a trusted peer that runs <code>seedhost-relay serve</code>. Add it under Friends → Advanced first.</p></div>
-                <label class="setting-row switch-row" for="park-on-stop"><span class="setting-label">Park on the relay after every clean stop<small>If the relay is unreachable, the server simply stays on this PC.</small></span><input id="park-on-stop" class="switch" type="checkbox" disabled></label>
+                  <p id="relay-settings-help" class="field-help">Pick a trusted peer that runs <code>seedhost-relay serve</code>. Add it under Friends → Advanced first. Every clean Stop hands the world back to this always-on PC, so any member can pick it up.</p></div>
               </div>
             </div>
             <div id="settings-app" class="category" role="tabpanel" aria-labelledby="settings-cat-app" hidden>

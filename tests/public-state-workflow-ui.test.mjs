@@ -202,14 +202,17 @@ async function publicFixture(status,serverState='running'){
   return {get,ctx,copies};
 }
 
-test('a typed DNS failure is explained distinctly and the reserved address stays unbuyable',async()=>{
-  const {get,copies}=await publicFixture({state:'reserved',address:'r.tun.ply.gg',joinAddress:null,reservedAddress:'r.tun.ply.gg',verifiedAt:null,readiness:'dns-failure',detail:'Address reserved; not verified.'});
+// Product decision (2026-12-07, after "I didn't get my playit address"): the server's own healthy playit address is
+// always shown and copyable with an honest status line; only broken/changed routes and other hosts' worlds stay hidden.
+test('a typed DNS failure is explained distinctly, still shows the address, and offers the number address',async()=>{
+  const {get,copies}=await publicFixture({state:'reserved',address:'r.tun.ply.gg',joinAddress:null,reservedAddress:'r.tun.ply.gg',numericAddress:'147.185.221.221:43893',nameReady:false,verifiedAt:null,readiness:'dns-failure',detail:'Address reserved; not verified.'});
   assert.doesNotMatch(get('public-title').textContent,/open to friends/i);
   assert.match(get('public-detail').textContent,/DNS/i);
-  assert.equal(get('public-copy').disabled,true);
+  assert.equal(get('public-value').textContent,'r.tun.ply.gg');
+  assert.equal(get('public-copy').disabled,false);
   assert.equal(get('public-reserved').hidden,false);
-  assert.equal(get('public-reserved-value').textContent,'r.tun.ply.gg');
-  await get('public-copy').handlers.click();assert.deepEqual(copies,[]);
+  assert.equal(get('public-reserved-value').textContent,'147.185.221.221:43893');
+  await get('public-copy').handlers.click();assert.deepEqual(copies,['r.tun.ply.gg']);
 });
 
 test('a missing provider binding is explained distinctly and cannot be copied',async()=>{
@@ -226,18 +229,19 @@ test('a route change and an unverified route never offer the join copy',async()=
   await get('public-copy').handlers.click();assert.deepEqual(copies,[]);
 });
 
-test('only a fresh verified join address while running is copyable; a stopped world drops it at once',async()=>{
-  const status={state:'reachable',address:'v.tun.ply.gg',joinAddress:'v.tun.ply.gg',reservedAddress:'v.tun.ply.gg',verifiedAt:Date.now(),readiness:'verified',detail:'Verified'};
-  const {get,ctx,copies}=await publicFixture(status);
+test('a verified running address claims "open to friends"; a stopped world keeps its address but never the claim',async()=>{
+  const status={state:'reachable',address:'v.tun.ply.gg',joinAddress:'v.tun.ply.gg',reservedAddress:'v.tun.ply.gg',verifiedAt:Date.now(),readiness:'verified',nameReady:true,detail:'Verified'};
+  const {get,copies}=await publicFixture(status);
+  assert.match(get('public-title').textContent,/open to friends/i);
   assert.equal(get('public-copy').disabled,false);
   assert.equal(get('public-reserved').hidden,true);
   await get('public-copy').handlers.click();assert.deepEqual(copies,['v.tun.ply.gg']);
 
   const stopped=await publicFixture(status,'offline');
-  assert.equal(stopped.get('public-copy').disabled,true);
-  assert.equal(stopped.get('public-value').textContent,'');
-  assert.match(stopped.get('public-detail').textContent,/no running|not running|not reachable/i);
-  await stopped.get('public-copy').handlers.click();assert.deepEqual(stopped.copies,[]);
+  assert.doesNotMatch(stopped.get('public-title').textContent,/open to friends/i);
+  assert.equal(stopped.get('public-value').textContent,'v.tun.ply.gg');
+  assert.match(stopped.get('public-detail').textContent,/Start the server so friends can join/);
+  assert.equal(stopped.get('public-copy').disabled,false);
 });
 
 // ---------- renderer: scoped recovery evidence and consent ----------
@@ -389,10 +393,10 @@ test('the real refresh() path refetches evidence across a group-world switch and
   assert.equal(calls.filter(c=>c.method==='groupRecoveryStatus').length,3);
 });
 
-test('a reachable reading without a fresh joinAddress never promotes the legacy reserved address to a copyable join',async()=>{
-  const {get,copies}=await publicFixture({state:'reachable',address:'legacy.tun.ply.gg',detail:'The old provider reading said reachable.',approveUrl:null});
-  assert.equal(get('public-copy').disabled,true,'the legacy status.address fallback is gone');
-  await get('public-copy').handlers.click();assert.deepEqual(copies,[]);
+test('a reachable reading without a fresh joinAddress is shown as the address but never claimed as verified',async()=>{
+  const {get}=await publicFixture({state:'reachable',address:'legacy.tun.ply.gg',detail:'The old provider reading said reachable.',approveUrl:null});
+  assert.doesNotMatch(get('public-title').textContent,/open to friends/i,'no verified claim without a fresh joinAddress');
+  assert.match(get('public-detail').textContent,/Checking/);
 });
 
 // ---------- dashboard: copy only from a freshly re-read verified join address ----------
@@ -407,14 +411,19 @@ function dashboardJoinHarness(){
   });
 }
 
-test('an unverified join record renders as honest secondary text and offers no copy control',async()=>{
+test('an unverified join record shows the address, an honest status and a copy control',async()=>{
   const {run,el,button}=await dashboardJoinHarness();
   const {joinAddressRow}=await run(el,button,{deviceId:'me'});
-  const row=joinAddressRow({id:'alpha',name:'A',publicJoinAddress:{address:'sky.tun.ply.gg',reachability:'unverified',source:'playit',targetServerId:'alpha'}});
-  const json=JSON.stringify(row);
-  assert.match(json,/sky\.tun\.ply\.gg/);
-  assert.match(json,/Reachability unverified/);
-  assert.doesNotMatch(json,/server-address-copy/,'an unverified address never renders a copy control');
+  const stopped=JSON.stringify(joinAddressRow({id:'alpha',name:'A',publicJoinAddress:{address:'sky.tun.ply.gg',reachability:'unverified',source:'playit',targetServerId:'alpha'}}));
+  assert.match(stopped,/sky\.tun\.ply\.gg/);
+  assert.match(stopped,/Start the server so friends can join/);
+  assert.match(stopped,/server-address-copy/);
+  const running=JSON.stringify(joinAddressRow({id:'alpha',name:'A',state:'running',publicJoinAddress:{address:'sky.tun.ply.gg',reachability:'unverified',source:'playit',targetServerId:'alpha',numericAddress:'147.185.221.221:43893',nameReady:false}}));
+  assert.match(running,/Checking that friends can reach it/);
+  assert.match(running,/147\.185\.221\.221:43893/);
+  assert.doesNotMatch(running,/Friends can join now/);
+  const verified=JSON.stringify(joinAddressRow({id:'alpha',name:'A',state:'running',publicJoinAddress:{address:'sky.tun.ply.gg',reachability:'verified',source:'playit',targetServerId:'alpha'}}));
+  assert.match(verified,/Friends can join now/);
 });
 
 test('the copy action re-reads live state, re-verifies the exact address, and never claims success from stale evidence',async()=>{
@@ -426,10 +435,10 @@ test('the copy action re-reads live state, re-verifies the exact address, and ne
   const win={seedhost:{call:async method=>{assert.equal(method,'getState');return reads.shift();}}};
   const navigator={clipboard:{writeText:async v=>{writes.push(v);},readText:async()=>writes[writes.length-1]??''}};
   const {copyJoinAddress}=await run(el,button,cardState,win,navigator);
-  // The rendered card said verified, but live state says the address is no longer verified: refuse without copying.
-  reads=[live('unverified')];
+  // Live state no longer attributes any address to this server (deleted, broken route): refuse without copying.
+  reads=[{servers:[{id:'alpha'}]}];
   await copyJoinAddress(copy);
-  assert.deepEqual(writes,[],'no clipboard write without a live verified re-read');
+  assert.deepEqual(writes,[],'no clipboard write without a live re-read attributing the address to this server');
   assert.match(status.textContent,/no longer available|Refresh data/i);
   // A live verified address copies and may claim clipboard verification.
   status.textContent='';
@@ -437,9 +446,9 @@ test('the copy action re-reads live state, re-verifies the exact address, and ne
   await copyJoinAddress(copy);
   assert.deepEqual(writes,['fresh.tun.ply.gg']);
   assert.match(status.textContent,/Copied and verified/);
-  // If the verdict drops between the write and the completion claim, no stale success is claimed.
+  // If the address disappears between the write and the completion claim, no stale success is claimed.
   status.textContent='';writes.length=0;
-  reads=[live('verified'),live('unverified')];
+  reads=[live('verified'),{servers:[{id:'alpha'}]}];
   await copyJoinAddress(copy);
   assert.deepEqual(writes,['fresh.tun.ply.gg']);
   assert.doesNotMatch(status.textContent,/Copied and verified/,'a claim is never made from a stale polled reading');

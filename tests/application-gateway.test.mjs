@@ -13,15 +13,21 @@ async function fixture(t){
  const relay=new RelayNode(path.join(root,'relay'),await createIdentity(),{log:()=>{},game:{host:'127.0.0.1',port:0}});await relay.open();await relay.listen();await relay.listenGame();
  const app=new SeedHostApplication(path.join(root,'app'),await createIdentity(),{resolveGroupLaunchProfile:async(_dir,local)=>local.executable?local:{executable:process.execPath,args:[path.resolve('tools/fake-java-server.mjs'),'--lifetime-ms=30000']}});await app.open();await relay.trust('Host',app.identity.fingerprint);await app.addPeer({name:'Relay',fingerprint:relay.identity.fingerprint,...relay.endpoint});await app.saveRelay({fingerprint:relay.identity.fingerprint,parkOnStop:false});await app.importExisting(source,true);await app.parkAtRelay();await app.claimFromRelay();
  await app.saveProfile({executable:process.execPath,args:[path.resolve('tools/fake-java-server.mjs'),'--lifetime-ms=30000']});
- const sockets=new Set(),echo=createServer(s=>{sockets.add(s);s.once('close',()=>sockets.delete(s));s.on('error',()=>{});s.pipe(s);});await new Promise(r=>echo.listen(0,'127.0.0.1',r));
- t.after(async()=>{await app.close();await relay.close();for(const s of sockets)s.destroy();await new Promise(r=>echo.close(r));await rm(root,{recursive:true,force:true});});return{root,app,relay,localPort:echo.address().port};
+ // The gateway now forwards to the running world's own server-port, so this fixture world declares the port it
+ // serves (the same value it passes as the saved gateway port) and the echo listener is bound only after Start:
+ // the launch preflight correctly refuses a world whose declared port is already taken.
+ const probe=createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const localPort=probe.address().port;await new Promise(r=>probe.close(r));
+ await writeFile(path.join((await app.getState()).server.serverDir,'server.properties'),`server-port=${localPort}\n`);
+ const sockets=new Set();let echo=null;
+ const openEcho=async()=>{echo=createServer(s=>{sockets.add(s);s.once('close',()=>sockets.delete(s));s.on('error',()=>{});s.pipe(s);});await new Promise(r=>echo.listen(localPort,'127.0.0.1',r));return echo;};
+ t.after(async()=>{await app.close();await relay.close();for(const s of sockets)s.destroy();if(echo)await new Promise(r=>echo.close(r));await rm(root,{recursive:true,force:true});});return{root,app,relay,localPort,openEcho};
 }
 async function until(check){const end=Date.now()+10000;while(Date.now()<end){if(await check())return;await delay(50);}throw Error('Gateway readiness timeout');}
 async function echoThrough(port){return new Promise((resolve,reject)=>{const socket=connect({host:'127.0.0.1',port}),timer=setTimeout(()=>finish(Error('echo timeout')),3000);let done=false;function finish(error,data){if(done)return;done=true;clearTimeout(timer);socket.destroy();error?reject(error):resolve(data);}socket.on('error',e=>finish(e));socket.on('connect',()=>socket.write('fixture echo'));socket.on('data',b=>finish(null,b.toString()));socket.on('end',()=>finish(Error('closed without reply')));});}
 test('application starts gateway only after explicit opt-in and confirmed running holder; stop revokes it',async t=>{
- const{app,relay,localPort}=await fixture(t);await app.startServer(true);assert.equal((await app.checkGameGateway()).ready,false);await app.stopServer();
+ const{app,relay,localPort,openEcho}=await fixture(t);await app.startServer(true);assert.equal((await app.checkGameGateway()).ready,false);await app.stopServer();
  await app.saveGameGateway({enabled:true,localPort});assert.equal((await app.checkGameGateway()).ready,false);await app.startServer(true);
- await until(async()=>(await app.checkGameGateway()).ready);assert.equal(await echoThrough(relay.gameEndpoint.port),'fixture echo');
+ await until(async()=>(await app.checkGameGateway()).ready);await openEcho();assert.equal(await echoThrough(relay.gameEndpoint.port),'fixture echo');
  await app.stopServer();await until(async()=>!(await app.checkGameGateway()).ready);await assert.rejects(echoThrough(relay.gameEndpoint.port));assert.equal((await app.getState()).gateway.state,'off');
 });
 test('host tunnel refuses an expected lineage different from confirmed relay route',async t=>{

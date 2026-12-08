@@ -12,12 +12,12 @@ import { preflightMinecraftPort } from './port-preflight.js';
 import { readAdmission, saveAdmission, type AdmissionJournal } from './recovery-journal.js';
 import { OwnershipLedger, canAcceptOffer, type TransferOffer } from './ownership.js';
 import { receiveSnapshot, requireFreeSpaceFor, sendSnapshotToPeer } from './transfers.js';
-import { listenPeer, type PeerIdentity } from './peer-transport.js';
+import { listenPeer, connectPeer, type PeerIdentity } from './peer-transport.js';
 import { addMods, addModBatch, exportClientPack, isModKind, isModName, modsDirectory, ordinaryDirectory, removeMod, type ModKind } from './mods.js';
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
-import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, type RelayHostSession } from './relay-client.js';
+import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, type RelayHostSession } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
 import { initializeOnboardingScope, readOnboarding, saveOnboarding, validateOnboarding, onboardingChecks, type SetupConfiguration } from './onboarding.js';
@@ -84,6 +84,23 @@ interface ApplicationOptions {
 /** Revisions kept by cleanup: the current one plus this many ancestors. */
 const CLEANUP_ANCESTORS = 2;
 
+/**
+ * A claim that already owns the world but could not finish its own server folder must say so plainly, and must give
+ * the one next step that actually helps: finishing the install from the copy that is already on this PC.
+ */
+function installPendingMessage(error: unknown): string {
+  const detail = String((error as Error)?.message ?? error).slice(0, 400);
+  return `This PC owns the shared world and its verified copy is safe on disk, but the server folder could not be finished (${detail}). ` +
+    'Nothing was lost and nothing needs to be downloaded again: start this world again, or reopen SeedHost, to finish installing it from the local copy.';
+}
+
+/** Run slow post-acknowledgement work after the transfer's ack frame has been handed to the socket. */
+function afterAck<T>(work: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    setImmediate(() => { work().then(resolve, reject); });
+  });
+}
+
 export async function groupJavaLaunchArgs(serverDir: string, localArgs: string[] = []): Promise<string[]> {
   const launcher = localArgs.indexOf('-jar');
   if (localArgs.length && launcher < 0) throw new Error('Unsupported local Java launch plan; configure a supported JAR plan for this group');
@@ -103,6 +120,13 @@ export async function groupJavaLaunchArgs(serverDir: string, localArgs: string[]
 const isStoppedState = (state: string | undefined) => state === undefined || state === 'offline' || state === 'failed';
 
 const SNAPSHOT_OPTIONS = Object.freeze({ exclude: isEphemeralServerFile });
+
+/**
+ * Stable error code for a group Stop that really did stop and save the world here but could not hand it to the
+ * always-on PC. The error is retryable by pressing Stop again (the no-process path republishes); the UI keys on
+ * this code instead of parsing the message.
+ */
+export const GROUP_PUBLISH_PENDING = 'GROUP_PUBLISH_PENDING';
 
 export type AppPushEvent =
   | { type: 'log'; serverId: string; line: string }
@@ -158,6 +182,8 @@ export class SeedHostApplication {
   private playerSamples = new Map<string, { identity: string; at: number; pending: Promise<MinecraftStatusResult> }>();
   private busy: string | null = null;
   private operationToken?: symbol;
+  /** Server-folder installs in flight, keyed by server id, so a retry joins the copy already running. */
+  private readonly installs = new Map<string, Promise<void>>();
   private legacyOnboardingScope: { id: string; ledgerKey: string } | null = null;
   private process?: ServerProcess;
   private controlledProcess?: ServerProcess;
@@ -234,6 +260,15 @@ export class SeedHostApplication {
       this.scheduleTimer.unref();
     }
     this.opened = true;
+    // A claim acknowledges ownership as soon as the verified replica is published; the (potentially very slow)
+    // server-folder copy happens after that acknowledgement. If this app died or the copy failed, finish it now from
+    // the local store — the world is never downloaded again, and it already has an owner.
+    const unfinished = this.saved.servers.find(entry => entry.installPending);
+    if (unfinished) {
+      this.log('A shared world was downloaded but its server folder is not finished. Finishing the install from the local copy; it will not be downloaded again.', unfinished.id);
+      void this.ensureInstalled(unfinished).catch(error => this.log(
+        'The interrupted install could not be finished right now; start the world to retry it. ' + String((error as Error).message).slice(0, 400), unfinished.id));
+    }
   }
 
   async getState() {
@@ -295,6 +330,7 @@ export class SeedHostApplication {
         } catch { /* An unreadable ledger is unknown, not proof of local ownership. */ }
         return { id: entry.id, name: entry.name, active: entry.id === this.saved.activeServerId, state, ownerName, configured: Boolean(entry.profile.executable && entry.profile.args.length), playerPort: await readServerPort(entry.serverDir),
           autoStart: this.serverHostingPrefs(entry.id).autoStart,
+          ...(entry.installPending === true ? { installPending: true } : {}),
           group: entry.group ? { fingerprint: entry.group.fingerprint, parkOnStop: entry.group.parkOnStop } : null };
       })),
       relay,
@@ -476,12 +512,31 @@ export class SeedHostApplication {
     return { ...existing, pinnedSnapshots: [...existing.pinnedSnapshots], manualSnapshots: [...existing.manualSnapshots], releasedSnapshots: [...existing.releasedSnapshots] };
   }
 
+  /**
+   * A world that becomes part of a hosting group must not keep launch automation: starting or restarting it
+   * unattended would take hosting away from the rest of the group. Clear the stored flags and say so once.
+   */
+  private async clearGroupLaunchAutomation(serverId: string): Promise<void> {
+    const prefs = this.hostingPrefs.servers[serverId];
+    if (prefs && this.crashRestartPending?.serverId === serverId) this.cancelPendingCrashRestart();
+    if (!prefs || (!prefs.autoStart && !prefs.autoRestartOnCrash)) return;
+    this.hostingPrefs.servers[serverId] = { ...prefs, autoStart: false, autoRestartOnCrash: false };
+    try {
+      await writeHostingPrefs(this.root, this.hostingPrefs);
+      this.log('Auto-start and crash auto-restart were turned off for this world because it is now shared with a hosting group.', serverId);
+    } catch (error) {
+      this.log('This world is shared with a hosting group now, but its launch automation preferences could not be saved: ' + String((error as Error).message).slice(0, 200), serverId);
+    }
+  }
+
   private crashAutoRestartState(serverId: string): { enabled: boolean; recentAttempts: number; maxAttempts: number; paused: boolean; pendingAt: number | null } {
     const prefs = this.serverHostingPrefs(serverId);
     const now = Date.now();
     const recent = (this.crashRestartTimes.get(serverId) ?? []).filter(ts => now - ts < CRASH_RESTART_WINDOW_MS);
+    const group = Boolean(this.saved.servers.find(entry => entry.id === serverId)?.group);
     return {
-      enabled: prefs.autoRestartOnCrash,
+      // A shared world is never restarted automatically, so the preference is reported as off for it.
+      enabled: prefs.autoRestartOnCrash && !group,
       recentAttempts: recent.length,
       maxAttempts: MAX_CRASH_RESTARTS_WINDOW,
       paused: this.crashRestartPaused.has(serverId),
@@ -778,6 +833,10 @@ export class SeedHostApplication {
     this.operationToken = token;
     try {
       await this.fenceUnexpectedExit();
+      // No operation may run against a half-installed world. A claim acknowledges ownership before its own folder is
+      // copied, so finish that copy first — from the published replica, never from the network.
+      const pending = this.activeServer();
+      if (pending?.installPending) await this.ensureInstalled(pending);
       return await work(token);
     } finally {
       try { await this.fenceUnexpectedExit(); }
@@ -1015,11 +1074,21 @@ export class SeedHostApplication {
     const patch = Object.keys(rest).length ? validateServerHostingPrefsPatch(rest) : {};
     return this.operation('saveServerHostingPrefs', async () => {
       const current = this.serverHostingPrefs(id);
+      // A shared world is never started or restarted unattended, so those preferences are refused (or coerced off)
+      // here instead of being silently skipped later. Only a CHANGE to on is an error: the renderer may send the
+      // default autoRestartOnCrash:true together with unrelated preferences.
+      if (server.group && patch.autoRestartOnCrash === true && !current.autoRestartOnCrash) throw new Error('Automatic crash restart is unavailable for a shared group world: hosting ownership must be recovered explicitly. Stop and recover the world, then start it again.');
+      if (server.group && patch.autoStart === true) throw new Error('Auto-start on launch is unavailable for a shared group world: launching it would take hosting away from the rest of the group. Use Multi-host Start instead.');
       const next: ServerHostingPrefs = {
         ...current,
         ...patch,
         ...(clearMirror ? { backupMirrorDir: null } : {}),
       };
+      if (server.group && next.autoRestartOnCrash) {
+        // Never store an automation flag that the group rules cannot honour; report it as off everywhere.
+        next.autoRestartOnCrash = false;
+        this.log('Automatic crash restart stays off for this world: shared hosting groups are only restarted explicitly.', id);
+      }
       if (next.autoRestartOnCrash && !current.autoRestartOnCrash) {
         this.crashRestartPaused.delete(id);
       }
@@ -1546,13 +1615,32 @@ export class SeedHostApplication {
     if (config.error) { this.gatewayState = { state: 'error', detail: config.error }; return; }
     if (!config.enabled) return;
     const epoch = this.gatewayEpoch;
+    // The shared player address forwards to the world THIS PC is hosting right now, on that world's own
+    // server-port. Every world has its own port, and the saved value belongs to whichever world was selected
+    // when it was written, so a stale port would hand friends to a different world on this PC (or to nothing).
+    const running = this.activeServer();
+    if (!running || this.process?.state !== 'running') {
+      this.gatewayState = { state: 'error', detail: 'The shared player address forwards only while this PC is running a world; nothing is running here to forward to.' };
+      this.log('Player gateway not started: no managed world is running on this PC. Its address is not ready.');
+      return;
+    }
+    const localPort = await readServerPort(running.serverDir);
+    if (epoch !== this.gatewayEpoch) return;
+    if (localPort !== config.localPort) {
+      try {
+        await saveGameGatewayConfig(this.root, { enabled: true, localPort });
+        this.log(`The shared player address now forwards to this world's Minecraft port ${localPort} (it pointed at ${config.localPort}).`);
+      } catch (error) {
+        this.log('The shared player address could not be pointed at this world’s Minecraft port: ' + String((error as Error).message).slice(0, 300));
+      }
+    }
     try {
       const ownership = await this.ledger().status();
       if (this.process?.state !== 'running' || ownership.owner !== this.identity.fingerprint || ownership.state !== 'hosting' || !ownership.lineage) throw new Error('Gateway requires the running local owner');
       const relay = this.requireRelay();
       const custody = await relayStatus(this.identity, relay);
       if (!custody || custody.owner !== this.identity.fingerprint || custody.state !== 'transferred' || custody.pendingTarget !== null || custody.generation !== ownership.generation) throw new Error('Park and Claim once to establish confirmed relay custody before forwarding');
-      const tunnel = await startHostGameGateway(this.identity, relay, config.localPort, {
+      const tunnel = await startHostGameGateway(this.identity, relay, localPort, {
         expectedRoute: { generation: ownership.generation, lineage: ownership.lineage },
         onStatus: status => { if (epoch === this.gatewayEpoch) this.gatewayState = status; },
       });
@@ -1669,6 +1757,9 @@ export class SeedHostApplication {
   private async launchInsideOperation(confirm: (approval: LaunchApproval) => Promise<boolean>): Promise<void> {
       this.playerSamples.clear();
       const server = this.activeServer();
+      // A claim's folder install may still be unfinished (crash during the copy). Finish it from the local store
+      // before anything tries to launch a half-installed world.
+      if (server?.installPending) await this.ensureInstalled(server);
       if (!server?.profile.executable) throw new Error('Configure a launch profile first');
       if (server.group) await this.assertNoUnresolvedAdmission(server.id);
       await Promise.all([
@@ -1896,7 +1987,30 @@ export class SeedHostApplication {
     const reservation = this.groupHostReservation ?? await readAdmission(this.root, serverId);
     if (!reservation || reservation.serverId !== serverId || !reservation.attempted) return;
     if (reservation.phase === 'stopped' || reservation.phase === 'cancelled') return;
+    // An unacknowledged reservation cannot fence this world: only an admission the relay was told about can
+    // outlive this PC. When the relay provably never received this reservation id, cancel it locally instead of
+    // blocking every later Start; a receipt the relay does hold keeps the existing fenced recovery path.
+    if (reservation.phase === 'attempted' && !reservation.acknowledged && await this.relayNeverAdmitted(reservation)) {
+      reservation.phase = 'cancelled';
+      await saveAdmission(this.root, reservation);
+      if (this.groupHostReservation === reservation) this.groupHostReservation = undefined;
+      this.log('An unacknowledged hosting admission was cancelled locally: the relay never received it.', serverId);
+      return;
+    }
     throw new Error('A previous hosting admission for this server is unresolved; finish it with explicit Stop or confirmed stopped-process recovery before starting again');
+  }
+
+  /**
+   * Whether the pinned relay's durable observation provably does not name this reservation. Any readback error,
+   * missing peer or unknown custody is "unknown", never permission to cancel.
+   */
+  private async relayNeverAdmitted(reservation: AdmissionJournal): Promise<boolean> {
+    const relay = this.relayPeer();
+    if (!relay || relay.fingerprint !== reservation.relayFingerprint) return false;
+    try {
+      const remote = await relayRecoveryStatus(this.identity, relay);
+      return !remote.observation || remote.observation.reservation !== reservation.revision.reservation;
+    } catch { return false; }
   }
 
   /** Called only after graceful Stop or explicit stopped-process confirmation AND durable final snapshot. */
@@ -1950,6 +2064,22 @@ export class SeedHostApplication {
     });
   }
 
+  /**
+   * Publish a stopped group world to the always-on PC. A group Stop ALWAYS hands the world over: that is what lets
+   * friends take turns, so this deliberately ignores the park-on-stop preference. When publication fails the world is
+   * already stopped and saved here, so the failure is reported with a stable code the UI can turn into a retry —
+   * never as "nothing was changed".
+   */
+  private async publishStoppedGroupWorld(server: SavedServer): Promise<void> {
+    try {
+      await this.finishGroupHostReservation(server.id);
+      await this.park();
+    } catch (error) {
+      const reason = String((error as Error)?.message ?? error).slice(0, 300);
+      throw Object.assign(new Error(`The server stopped and the world is saved on this PC, but the hand-off to the always-on PC did not finish: ${reason} Press Stop again to retry the hand-off.`), { code: GROUP_PUBLISH_PENDING, cause: error });
+    }
+  }
+
   private async stopServerInsideOperation(): Promise<void> {
       this.cancelPendingCrashRestart();
       this.playerSamples.clear();
@@ -1959,8 +2089,7 @@ export class SeedHostApplication {
         this.assertStopped();
         if (!server.group) throw new Error('No owned process is running');
         this.setBusy('stopServer: retrying publication');
-        await this.finishGroupHostReservation(server.id);
-        await this.park();
+        await this.publishStoppedGroupWorld(server);
         await this.retainCompletedBackup(server);
         return;
       }
@@ -1998,8 +2127,7 @@ export class SeedHostApplication {
       if (server.group) {
         // A captured group Stop includes publication. Failure leaves custody unavailable and is not success.
         this.setBusy('stopServer: publishing');
-        await this.finishGroupHostReservation(server.id);
-        await this.park();
+        await this.publishStoppedGroupWorld(server);
       }
       await this.retainCompletedBackup(server);
       await this.maybeMirrorSnapshot(server);
@@ -2147,30 +2275,41 @@ export class SeedHostApplication {
         throw new Error('Exact acknowledged local hosting reservation is unavailable; group admission recovery is blocked.');
       }
       let cancelledObservation = false;
+      let neverAdmitted = false;
       if (server.group) {
         const remote = await relayRecoveryStatus(this.identity, this.requireRelay());
         const observation = remote.observation;
-        if (!observation || observation.reservation !== reservation!.revision.reservation || observation.generation !== reservation!.revision.generation ||
-            observation.snapshotId !== reservation!.revision.snapshotId || observation.lineage !== reservation!.revision.lineage) throw new Error('Exact group admission recovery evidence is unavailable');
+        // An unacknowledged reservation the relay never received has nothing to resolve there: the explicit
+        // confirmation is then the only evidence that exists, exactly like the cancelled case below.
+        neverAdmitted = !reservation!.acknowledged && ['attempted', 'cancelled'].includes(reservation!.phase) &&
+          (!observation || observation.reservation !== reservation!.revision.reservation);
+        if (!neverAdmitted && (!observation || observation.reservation !== reservation!.revision.reservation || observation.generation !== reservation!.revision.generation ||
+            observation.snapshotId !== reservation!.revision.snapshotId || observation.lineage !== reservation!.revision.lineage)) throw new Error('Exact group admission recovery evidence is unavailable');
         // A durable 'cancelled' observation is authenticated exact evidence that this reservation was
         // explicitly released after its acknowledgment was lost. It is recoverable — but only through
         // the cancellation itself: the protocol refuses host-stopped from a cancelled reservation, so a
         // recovery must never fabricate a stopped state.
-        cancelledObservation = observation.state === 'cancelled';
+        cancelledObservation = !neverAdmitted && observation?.state === 'cancelled';
       }
       await Promise.all([assertModInstallComplete(server.serverDir), assertServerFileTransactionsComplete(server.serverDir)]);
       const snapshot = await createSnapshot(server.serverDir, server.storeDir, state.snapshotId, SNAPSHOT_OPTIONS);
       server.snapshotId = snapshot.id;
       await this.persist();
       if (server.group) {
-        if (cancelledObservation) { reservation!.recoverySnapshot = snapshot.id; reservation!.phase = 'cancelled'; }
+        if (neverAdmitted) { reservation!.recoverySnapshot = snapshot.id; reservation!.phase = 'cancelled'; }
+        else if (cancelledObservation) { reservation!.recoverySnapshot = snapshot.id; reservation!.phase = 'cancelled'; }
         else { reservation!.stopped = true; reservation!.recoverySnapshot = snapshot.id; reservation!.phase = 'snapshot-retained'; }
         await saveAdmission(this.root, reservation!); this.groupHostReservation = reservation!;
       }
       await ledger.recoverStopped(true);
       await ledger.updateSnapshot(snapshot.id);
       if (server.group) {
-        if (cancelledObservation) {
+        if (neverAdmitted) {
+          // Nothing was admitted at the relay, so there is no admission to resolve there: keep the local
+          // cancellation and leave the world safely held by this PC.
+          this.groupHostReservation = undefined;
+          this.log('Recovered a Start that never reached the relay: the local reservation was cancelled with the verified snapshot retained.');
+        } else if (cancelledObservation) {
           // Re-acknowledge the exact cancellation (idempotent for the relay's allowed starting/cancelled
           // states) instead of a fabricated 'stopped' the protocol refuses. Local authority returns to this
           // device with the exact verified snapshot; no foreign recovery is attempted or permitted.
@@ -2614,6 +2753,8 @@ export class SeedHostApplication {
       throw new Error('The relay enrolled this PC, but its local settings could not be saved. Retry the same invite on this PC.', { cause: error });
     }
     this.log(`Joined ${joined.relayName} as ${input.memberName}. Nothing was downloaded or started.`);
+    // The world is shared now: unattended launch automation would take hosting away from the group.
+    if (serverId !== null) await this.clearGroupLaunchAutomation(serverId);
     return { relayName: joined.relayName, fingerprint: peer.fingerprint, serverId, pending: serverId === null };
   }
 
@@ -2668,7 +2809,9 @@ export class SeedHostApplication {
       if (server ? server.group?.fingerprint !== fingerprint : bound.length !== 0 || !this.saved.pendingGroups.some(group => group.fingerprint === fingerprint)) throw new Error('The server or pending group changed; refresh before leaving');
       if (server) {
         const custody = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).status();
-        if (custody.state !== 'transferred') throw new Error('Stop and publish or hand off this world before leaving; local custody is unresolved');
+        // Safely held ('owned') or already handed off ('transferred') local custody is settled; only an
+        // in-flight offer or a fenced/uncertain record must be resolved before this PC leaves the group.
+        if (!['owned', 'transferred'].includes(custody.state)) throw new Error('Stop and publish or hand off this world before leaving; local custody is unresolved');
       }
       const peer = this.saved.peers.find(entry => entry.fingerprint === fingerprint);
       if (!peer) throw new Error('Pinned group relay is unavailable; local membership retained');
@@ -2807,6 +2950,8 @@ export class SeedHostApplication {
       }
       if (relay) this.log(`Relay set to ${this.relayPeer()?.name ?? 'the relay'}${active ? ` for ${active.name}` : ''}${relay.parkOnStop ? '; the server is parked there after each clean stop' : ''}.`);
       else this.log(active ? `Relay cleared for ${active.name}.` : 'Relay cleared.');
+      // Choosing a group in Settings is also 'this world is shared now': drop unattended launch automation.
+      if (active && relay) await this.clearGroupLaunchAutomation(active.id);
     });
   }
 
@@ -2952,20 +3097,37 @@ export class SeedHostApplication {
       result = await sendSnapshotToPeer(this.identity, peer, server.storeDir, offer.snapshotId, offer,
         relay ? { preface: relayRequest('park') } : {});
     } catch (error) {
-      const action = relay ? 'Park on the relay again' : 'Retry the handoff to the same peer';
-      throw new Error(`Handoff did not complete (${(error as Error).message}). This PC stays fenced because ${target} may have accepted. ${action}; it will not be applied twice.`, { cause: error });
+      const message = String((error as Error)?.message ?? error);
+      // A relay that cannot store the world because its own volume is full needs a different next step than a
+      // transient network failure: the receiver names its side, and this tells the user which PC to fix.
+      const diskFull = /insufficient disk space|free-space reserve/i.test(message);
+      const action = relay
+        ? (diskFull ? 'Free space on the always-on PC, then try again' : 'Park on the relay again')
+        : 'Retry the handoff to the same peer';
+      throw new Error(`Handoff did not complete (${message}). This PC stays fenced because ${target} may have accepted. ${action}; it will not be applied twice.`, { cause: error });
     }
     if (!result.ownershipAccepted) {
       // A pinned acknowledgment with ownershipAccepted:false is sent only when the recipient committed nothing.
       await ledger.cancelTransfer(offer.id, peer.fingerprint);
       if (relay) {
         const status = await relayStatus(this.identity, peer).catch(() => null);
-        const holder = status ? ` It holds generation ${status.generation}${status.ownerName ? `, checked out by ${status.ownerName}` : ''}.` : '';
+        if (!status) {
+          // The relay holds no world yet: only its owner may establish the first lineage. Say so, instead of
+          // reporting a revision conflict that never happened.
+          const members = await relayFriends(this.identity, peer).catch(() => null);
+          const ownerName = members?.owner && members.owner !== this.identity.fingerprint
+            ? members.members.find(member => member.fingerprint === members.owner)?.name ?? 'the group owner' : null;
+          this.log('The relay has no world yet and refused this PC as its first publisher. Ownership was restored on this PC.');
+          throw new Error(ownerName
+            ? `This group has no world yet, and only its owner (${ownerName}) can publish it the first time. Ask ${ownerName} to press Multi-host Start once from the PC that has the world, then start it here.`
+            : 'This group has no world yet and this PC may not establish it. Ask the group owner to start it once from the PC that has the world.');
+        }
+        const holder = ` It holds generation ${status.generation}${status.ownerName ? `, checked out by ${status.ownerName}` : ''}.`;
         this.log('The relay declined the server. Ownership was restored on this PC.');
         throw new Error(`The relay declined the server: this PC's copy is not the newest it has seen.${holder} Ownership was restored on this PC.`);
       }
-      this.log('Recipient declined the handoff. Ownership was restored on this PC.');
-      throw new Error('Recipient declined the handoff. Ownership was restored on this PC; you can host or offer again.');
+      this.log('The other PC declined or did not answer within 2 minutes. Ownership was restored on this PC.');
+      throw new Error('The other PC declined or didn’t answer within 2 minutes. Ownership was restored on this PC.');
     }
     await ledger.confirmTransfer(offer.id, peer.fingerprint);
     this.log(relay
@@ -3001,30 +3163,35 @@ export class SeedHostApplication {
       if (status.state === 'transferred') {
         if (status.owner === me) throw new Error('This PC already holds the server; there is nothing to claim.');
         if (status.hosting) throw new Error(`Start refused: ${status.ownerName ?? 'another PC'} is hosting this group. Nobody else may start or take over.`);
-        throw new Error(`The server is checked out by ${status.ownerName ?? 'another PC'}. Hosting status is unknown; only verified stopped publication makes this group available.`);
+        throw new Error(`The server is checked out by ${status.ownerName ?? 'another PC'}; hosting status is unknown. Ask ${status.ownerName ?? 'that PC'} to open Seed Hosting and press Stop, or, if that PC is gone, ask the group owner to recover the world after ten minutes without contact.`);
       }
       if (status.state === 'offered' && status.pendingTarget !== me) {
         throw new Error(`The server is pending checkout to ${status.pendingName ?? 'another PC'}; that PC must retry its claim first.`);
       }
       const canonicalName = (await relayFriends(this.identity, relay)).serverMetadata?.name;
       const socket = await openRelayOperation(this.identity, relay, 'claim');
-      let activation: Promise<boolean> | undefined;
+      let activation: Promise<void> | undefined;
       let accepted = false;
       let decline: IncomingPreAcceptanceDecline | undefined;
+      let installError: Error | undefined;
       try {
         await receiveSnapshot(socket, relay.fingerprint, path.join(this.root, 'managed', 'store'), async (snapshot, source, offer) => {
-          try { accepted = await this.considerIncoming(socket, token, snapshot, source, offer, (pending) => { activation = pending; }, { approved: true, canonicalName }); }
+          try { accepted = await this.considerIncoming(socket, token, snapshot, source, offer, (pending) => { activation = pending; }, { approved: true, canonicalName, adoptNewerGroupRevision: true }); }
           catch (error) { if (!(error instanceof IncomingPreAcceptanceDecline)) throw error; decline = error; }
           return accepted;
         });
       } catch (error) {
         throw new Error(`Claim did not complete (${(error as Error).message}). Nothing was started. A failed download does not grant ownership. If acceptance may have completed, retry this PC's exact claim to reconcile it safely; it is never applied twice.`, { cause: error });
       } finally {
-        await activation?.catch((error) => this.log('Claim activation failed: ' + String(error)));
+        // The acknowledgment is already on the wire here; this only waits for the local install and its housekeeping.
+        await activation?.catch((error) => { installError = error as Error; this.log('Claim activation failed: ' + String(error)); });
         socket.destroy();
       }
       if (decline) throw decline;
       if (!accepted) throw new Error('The relay sent no ownership offer; nothing changed.');
+      // The claim itself succeeded (this PC owns the world); only the folder install failed, with the next step in
+      // the message. Ownership is never rolled back for a failed local copy.
+      if (installError) throw installError;
       this.log('Claimed the server from the relay. Configure this PC\'s launch profile and approve executable/mod trust before starting.');
   }
 
@@ -3056,16 +3223,17 @@ export class SeedHostApplication {
     if (status.state === 'transferred') {
       if (status.owner === me) throw new Error('This PC already holds the server; there is nothing to claim.');
       if (status.hosting) throw new Error(`Start refused: ${status.ownerName ?? 'another PC'} is hosting this group. Nobody else may start or take over.`);
-      throw new Error(`The server is checked out by ${status.ownerName ?? 'another PC'}. Hosting status is unknown; only verified stopped publication makes this group available.`);
+      throw new Error(`The server is checked out by ${status.ownerName ?? 'another PC'}; hosting status is unknown. Ask ${status.ownerName ?? 'that PC'} to open Seed Hosting and press Stop, or, if that PC is gone, ask the group owner to recover the world after ten minutes without contact.`);
     }
     if (status.state === 'offered' && status.pendingTarget !== me) {
       throw new Error(`The server is pending checkout to ${status.pendingName ?? 'another PC'}; that PC must retry its claim first.`);
     }
     const canonicalName = (await relayFriends(this.identity, peer)).serverMetadata?.name;
     const socket = await openRelayOperation(this.identity, peer, 'claim');
-    let activation: Promise<boolean> | undefined;
+    let activation: Promise<void> | undefined;
     let accepted = false;
     let decline: IncomingPreAcceptanceDecline | undefined;
+    let installError: Error | undefined;
     try {
       await receiveSnapshot(socket, peer.fingerprint, path.join(this.root, 'managed', 'store'), async (snapshot, source, offer) => {
         try { accepted = await this.considerIncoming(socket, token, snapshot, source, offer, (pending) => { activation = pending; }, { approved: true, appendGroup: group, canonicalName }); }
@@ -3075,11 +3243,13 @@ export class SeedHostApplication {
     } catch (error) {
       throw new Error(`Claim did not complete (${(error as Error).message}). Nothing was started. A failed download does not grant ownership. If acceptance may have completed, retry this PC's exact claim to reconcile it safely; it is never applied twice.`, { cause: error });
     } finally {
-      await activation?.catch((error) => this.log('Claim activation failed: ' + String(error)));
+      // The acknowledgment is already on the wire here; this only waits for the local install and its housekeeping.
+      await activation?.catch((error) => { installError = error as Error; this.log('Claim activation failed: ' + String(error)); });
       socket.destroy();
     }
     if (decline) throw decline;
     if (!accepted) throw new Error('The group sent no ownership offer; nothing changed.');
+    if (installError) throw installError;
     this.log('Claimed the group’s world into a new library server. Configure this PC’s launch profile and approve executable/mod trust before starting.');
   }
 
@@ -3088,10 +3258,58 @@ export class SeedHostApplication {
     return this.reachRelay(this.requireRelay(), 'Nothing was changed.');
   }
 
+  /**
+   * The group owner's escape hatch for a PC that vanished while it held the world: a Start it admitted and never
+   * finished, or a host session that never reported a Stop. The relay refuses this while that PC looks alive (it
+   * must have been silent for ten minutes and must have no live session), and it always takes back only the LAST
+   * PUBLISHED revision. Anything the lost PC changed since its last hand-off is not kept.
+   */
+  async recoverStuckHosting(confirmed: boolean): Promise<{ generation: number; silentForMs: number }> {
+    if (confirmed !== true) throw new Error('Confirm that the other PC is gone before recovering the world');
+    this.assertStopped();
+    return this.operation('recoverStuckHosting', async () => {
+      const relay = this.requireRelay();
+      const result = await relayRecoverStuckHosting(this.identity, relay);
+      this.log(`The always-on PC took the world back at generation ${result.generation} after ${Math.max(1, Math.round(result.silentForMs / 60_000))} minutes without contact. Anything the other PC changed since its last hand-off was not kept. Press Start server to sync the world here.`);
+      return result;
+    });
+  }
+
+  /**
+   * Owner-confirmed release of a DIRECT hand-off that its recipient never answered. This never grants the world to
+   * anybody: it moves this PC's pending offer to "uncertain" so the ordinary "Confirm stopped & recover" step can
+   * restore hosting here. A recipient that is still reachable is refused: the hand-off must be retried or declined.
+   */
+  async withdrawDirectHandoff(confirmed: boolean): Promise<void> {
+    this.assertStopped();
+    if (confirmed !== true) throw new Error('Confirm that the other PC is not hosting this world');
+    await this.operation('withdrawDirectHandoff', async () => {
+      const server = this.activeServer();
+      if (!server) throw new Error('No server imported');
+      const ledger = this.ledger(), state = await ledger.status();
+      if (state.state !== 'offered' || !state.offer || state.owner !== this.identity.fingerprint) throw new Error('This PC has no pending hand-off to withdraw');
+      const offer = state.offer;
+      if (offer.target === this.selectedGroup()?.relay.fingerprint) {
+        throw new Error('This hand-off is to the always-on PC. Use the always-on PC recovery instead.');
+      }
+      // A reachable recipient is alive, and only it can answer for the offer: never assume it did not take the world.
+      const peer = this.saved.peers.find((entry) => entry.fingerprint === offer.target);
+      let reachable = false;
+      if (peer) {
+        try { (await connectPeer(this.identity, peer.fingerprint, peer.host, peer.port)).destroy(); reachable = true; }
+        catch { reachable = false; }
+      }
+      const name = this.nameOf(offer.target) ?? 'that PC';
+      if (reachable) throw new Error(`${name} is online. Retry the hand-off there, or ask them to decline it; this PC keeps the world until then.`);
+      await ledger.abandonUnansweredOffer(offer.id, offer.target);
+      this.log(`The hand-off to ${name} never completed and that PC is not reachable. Use Confirm stopped & recover to host here again; anything it may have received is not verified.`);
+    });
+  }
+
   private async handleIncoming(socket: TLSSocket, source: string): Promise<void> {
     try {
       await this.operation('receiveSnapshot', async (token) => {
-        let activation: Promise<boolean> | undefined;
+        let activation: Promise<void> | undefined;
         try {
           await receiveSnapshot(socket, source, path.join(this.root, 'managed', 'store'),
             (snapshot, authenticatedSource, offer) => this.considerIncoming(socket, token, snapshot, authenticatedSource, offer,
@@ -3108,13 +3326,125 @@ export class SeedHostApplication {
     }
   }
 
-  private async materializeIncomingBeforeAuthority(storeDir: string, serverDir: string, snapshot: SnapshotManifest): Promise<void> {
+  /**
+   * The only install cost allowed inside the transfer's approval callback: a free-space probe for the copy the
+   * install will need. It is a fast statfs; the copy and its re-hash happen after the acknowledgement (see
+   * `installServerCopy`), because a world can take far longer than the transfer's fixed 120 s approval window.
+   */
+  private async requireIncomingInstallSpace(serverDir: string, snapshot: SnapshotManifest): Promise<void> {
     try {
       await requireFreeSpaceFor(serverDir, snapshot.files.reduce((sum, file) => sum + file.size, 0));
-      await materializeSnapshot(storeDir, snapshot.id, serverDir);
     } catch (error) {
       throw new IncomingPreAcceptanceDecline(`Checkout declined before ownership acceptance: ${(error as Error).message}`, { cause: error });
     }
+  }
+
+  /** One install per server at a time; every caller joins the copy already in flight instead of starting a second. */
+  private installOnce(server: SavedServer): Promise<void> {
+    const running = this.installs.get(server.id);
+    if (running) return running;
+    const task = (async () => {
+      try { await this.installServerCopy(server); }
+      finally { this.installs.delete(server.id); }
+    })();
+    this.installs.set(server.id, task);
+    return task;
+  }
+
+  /**
+   * Copy a published, hash-verified replica into the world's own server folder, then clear the durable
+   * `installPending` marker. This runs AFTER the transfer acknowledgement and outside the 120 s approval window, so
+   * ownership is proven for the replica instead of for the copy. A failure keeps the marker and the verified copy,
+   * so the next Start/open resumes from the local store and never downloads the world again.
+   */
+  private async installServerCopy(server: SavedServer): Promise<void> {
+    try {
+      const snapshot = await loadManifest(server.storeDir, server.snapshotId);
+      await materializeSnapshot(server.storeDir, snapshot.id, server.serverDir);
+    } catch (error) {
+      const message = installPendingMessage(error);
+      this.log(message, server.id);
+      throw new Error(message, { cause: error });
+    }
+    server.installPending = undefined;
+    await this.persist();
+    this.log('Finished installing ' + server.snapshotId + ' into this PC’s server folder. The world is ready to configure and start.', server.id);
+    await this.reclaimSupersededServerDirs(server.serverDir, server.id);
+  }
+
+  /** Finish a claim's folder install that the ownership acknowledgement deliberately did not wait for. */
+  private async ensureInstalled(server: SavedServer): Promise<void> {
+    if (!server.installPending) return;
+    await this.installOnce(server);
+  }
+
+  /**
+   * Resume (or wait for) an unfinished install. Public because startup, the launcher and the UI all need it after an
+   * interrupted claim; it only copies objects already verified in the local store.
+   */
+  async finishPendingInstall(serverId?: string): Promise<void> {
+    const server = serverId === undefined ? this.activeServer() : this.saved.servers.find(entry => entry.id === serverId);
+    if (!server) throw new Error('No server is selected, so there is no install to finish');
+    const running = this.installs.get(server.id);
+    if (running) return running;
+    if (!server.installPending) return;
+    if (this.busy) throw new Error('Another operation is in progress; wait for it to finish, then finish the install');
+    await this.ensureInstalled(server);
+  }
+
+  /**
+   * Remove server folders this claim superseded. `managed/servers` only ever holds copies this app created, and a
+   * folder referenced by any library entry is never touched. The newest unreferenced copy is kept as a safety net,
+   * older ones are removed. A folder still in use on Windows (EBUSY/EPERM) is logged and left for the next sweep:
+   * housekeeping must never fail a claim that already owns the world.
+   */
+  private async reclaimSupersededServerDirs(currentDir: string, serverId: string): Promise<void> {
+    const serversDir = path.join(this.root, 'managed', 'servers');
+    if (path.resolve(path.dirname(path.resolve(currentDir))) !== path.resolve(serversDir)) return;
+    if (this.process?.pid) {
+      this.log('Old server folders were left alone while a server process is running; the next claim or Clean up removes them.', serverId);
+      return;
+    }
+    let names: string[];
+    try { names = await readdir(serversDir); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
+    const inUse = new Set(this.saved.servers.map(entry => path.resolve(entry.serverDir)));
+    const current = path.resolve(currentDir);
+    const candidates: Array<{ dir: string; mtimeMs: number }> = [];
+    const staging: Array<{ dir: string; mtimeMs: number }> = [];
+    for (const name of names) {
+      const dir = path.join(serversDir, name);
+      const resolved = path.resolve(dir);
+      let stat;
+      try { stat = await lstat(dir); } catch { continue; }
+      if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+      if (name.startsWith('.seedhost-staging-') || name.startsWith('.seedhost-previous-')) {
+        // Interrupted install staging is only removed once it is clearly abandoned (a crash mid-copy).
+        if (Date.now() - stat.mtimeMs > 10 * 60 * 1000) staging.push({ dir, mtimeMs: stat.mtimeMs });
+        continue;
+      }
+      // Only this app's own execution directories; anything else in the folder is not ours to delete.
+      if (!/^[0-9a-f]{32}$|^[0-9a-f-]{36}$/i.test(name)) continue;
+      if (resolved === current || inUse.has(resolved)) continue;
+      candidates.push({ dir, mtimeMs: stat.mtimeMs });
+    }
+    for (const entry of staging) {
+      await rm(entry.dir, { recursive: true, force: true }).catch((error) => {
+        this.log('Abandoned install staging could not be removed yet (' + path.basename(entry.dir) + '); it will be retried later. ' + String((error as Error).message).slice(0, 200), serverId);
+      });
+    }
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    // Keep the single newest superseded copy: if the freshly installed folder ever turns out unusable, the previous
+    // world is still on disk. Everything older is redundant.
+    let removed = 0;
+    for (const entry of candidates.slice(1)) {
+      try { await rm(entry.dir, { recursive: true }); removed++; }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        this.log('An old server folder is still in use and was kept for now (' + path.basename(entry.dir) + '); the next claim or Clean up removes it. ' + String(code ?? (error as Error).message).slice(0, 120), serverId);
+      }
+    }
+    if (removed) this.log(`Removed ${removed} superseded server folder(s); one previous copy is kept as a safety net.`, serverId);
   }
 
   /**
@@ -3123,17 +3453,22 @@ export class SeedHostApplication {
    * `approved` means the user already consented by starting this transfer (a relay claim).
    */
   private async considerIncoming(socket: TLSSocket, token: symbol, snapshot: SnapshotManifest, authenticatedSource: string,
-    offer: TransferOffer | undefined, track: (activation: Promise<boolean>) => void,
-    { approved = false, appendGroup = null, canonicalName }: { approved?: boolean; appendGroup?: SavedPendingGroup | null; canonicalName?: string } = {}): Promise<boolean> {
+    offer: TransferOffer | undefined, track: (work: Promise<void>) => void,
+    { approved = false, appendGroup = null, canonicalName, adoptNewerGroupRevision = false }: { approved?: boolean; appendGroup?: SavedPendingGroup | null; canonicalName?: string; adoptNewerGroupRevision?: boolean } = {}): Promise<boolean> {
     this.log('Received verified snapshot ' + snapshot.id + ' from ' + (this.nameOf(authenticatedSource) ?? authenticatedSource) + '. Replication alone does not grant hosting ownership.');
     if (!offer) return false;
     if (appendGroup) return this.materializeGroupIncoming(socket, token, snapshot, authenticatedSource, offer, track, appendGroup, canonicalName);
     const previous = this.activeServer(), original = JSON.stringify(this.activeServer());
+    /** Set when this claim legitimately adopts the group relay's newer revision over a stale local 'owned' copy. */
+    let adoptFrom: string | undefined;
     let originalAuthority: string | undefined;
     if (previous) {
       const ledger = this.ledger();
       if (offer.target === this.identity.fingerprint && await ledger.hasAccepted(offer.id)) {
         this.log('Re-acknowledged handoff ' + offer.id + ', which this PC already accepted.');
+        // A retry of a claim whose own folder install did not finish finishes that install now. The transfer itself
+        // is never repeated, because the verified replica is already published here.
+        if (previous.installPending && previous.snapshotId === snapshot.id) track(afterAck(() => this.installOnce(previous)));
         return true;
       }
       const state = await ledger.statusOrNull();
@@ -3152,7 +3487,17 @@ export class SeedHostApplication {
         this.log('This PC had no ownership record for the selected server; the claim you started applies the offered revision.');
       }
       if (!canAcceptOffer(state, offer, authenticatedSource, this.identity.fingerprint)) {
-        throw new Error('Incoming ownership conflicts with this server. Verified replica retained without activation.');
+        // A group world this PC still believes it owns can legitimately be handed a NEWER revision of the same
+        // lineage by the group's own relay: that is how a PC whose custody was recovered while it was gone rejoins.
+        // Deliberately narrow: same lineage, higher generation, offered by the pinned relay, this PC provably stopped
+        // with nothing pending. Anything else stays a hard conflict.
+        const adopt = adoptNewerGroupRevision && previous?.group !== undefined && previous?.group !== null &&
+          state?.state === 'owned' && state.owner === this.identity.fingerprint && !state.offer &&
+          typeof state.lineage === 'string' && state.lineage === offer.lineage &&
+          offer.generation > state.generation && authenticatedSource === previous.group.fingerprint;
+        if (!adopt) throw new Error('Incoming ownership conflicts with this server. Verified replica retained without activation.');
+        adoptFrom = authenticatedSource;
+        this.log('This PC’s copy was behind the group’s latest revision; adopting the always-on PC’s newer revision ' + offer.snapshotId + '.');
       }
     }
     this.assertStopped();
@@ -3175,18 +3520,27 @@ export class SeedHostApplication {
     }
     const storeDir = path.join(this.root, 'managed', 'store');
     const serverDir = path.join(this.root, 'managed', 'servers', randomUUID());
-    await this.materializeIncomingBeforeAuthority(storeDir, serverDir, snapshot);
+    // Fast pre-acceptance check only: the copy needs room on its own volume. The copy itself is not made here.
+    await this.requireIncomingInstallSpace(serverDir, snapshot);
     revalidate();
     const ledgerFile = previous?.ledgerFile ?? path.join(this.root, `ownership-${randomUUID()}.sqlite`);
     const profile = previous ? { ...previous.profile, args: [...previous.profile.args] } : validateLaunchProfile({ executable: '', args: [] }, true);
-    const candidate: SavedServer = { id: previous?.id ?? newServerId(), name: previous?.group?.fingerprint === authenticatedSource && canonicalName !== undefined ? canonicalName : previous?.name ?? 'Received server', serverDir, storeDir, snapshotId: snapshot.id, profile, ledgerFile, group: previous?.group ?? null };
+    // The durable marker is written BEFORE the acknowledgement: if this app dies or the copy fails between the ack
+    // and a finished folder, the next Start/open installs from the published replica instead of downloading again.
+    const candidate: SavedServer = { id: previous?.id ?? newServerId(), name: previous?.group?.fingerprint === authenticatedSource && canonicalName !== undefined ? canonicalName : previous?.name ?? 'Received server', serverDir, storeDir, snapshotId: snapshot.id, profile, ledgerFile, group: previous?.group ?? null, installPending: true };
+    let authorityAttempted = false;
+    this.replaceActive(candidate);
+    // A fresh direct receive journals its append too, so an interruption between the state write and the
+    // ownership transaction is distinguishably pre-authority on restart.
+    if (!previous) this.saved.activation = { serverId: candidate.id, pending: null, previousActiveServerId: null };
+    const candidateMetadata = JSON.stringify(candidate);
+    let accept!: (value: boolean) => void;
+    let refuse!: (error: unknown) => void;
+    // The acknowledgement may be written as soon as authority is durable; `activation` below keeps the operation
+    // lock held until the local copy is finished too, so a transfer that stops waiting can never release it early.
+    const decision = new Promise<boolean>((resolve, reject) => { accept = resolve; refuse = reject; });
+    decision.catch(() => {});
     const activation = (async () => {
-      let authorityAttempted = false;
-      this.replaceActive(candidate);
-      // A fresh direct receive journals its append too, so an interruption between the state write and the
-      // ownership transaction is distinguishably pre-authority on restart.
-      if (!previous) this.saved.activation = { serverId: candidate.id, pending: null, previousActiveServerId: null };
-      const candidateMetadata = JSON.stringify(candidate);
       try {
         // Record the candidate (and any activation journal) before authority. Missing/mismatched ledgers fail closed on restart.
         await this.persist();
@@ -3197,7 +3551,8 @@ export class SeedHostApplication {
           if (JSON.stringify(current) !== originalAuthority) throw new Error('Incoming ownership changed before activation');
         }
         authorityAttempted = true;
-        await new OwnershipLedger(ledgerFile, this.identity.fingerprint).acceptTransfer(offer, authenticatedSource, snapshot.id);
+        await new OwnershipLedger(ledgerFile, this.identity.fingerprint).acceptTransfer(offer, authenticatedSource, snapshot.id,
+          adoptFrom ? { adoptNewerFrom: adoptFrom } : undefined);
         if (!previous) { this.saved.activation = null; await this.persist(); }
         else if (this.saved.activation?.serverId === candidate.id) {
           // A retried claim that started as a journalled fresh append just committed; the journal is spent.
@@ -3205,16 +3560,20 @@ export class SeedHostApplication {
           await this.persist();
         }
         // Once authority may have committed, a lost acknowledgment must never roll it back.
-        this.log('Accepted ownership of ' + snapshot.id + '. Previous server files retained. Configure a local launch profile and approve executable/mod trust before starting.');
-        return true;
+        this.log('Accepted ownership of ' + snapshot.id + '. Installing this world into its own server folder from the verified local copy; superseded copies are removed once it is in place. Configure a local launch profile and approve executable/mod trust before starting.');
       } catch (error) {
         if (!authorityAttempted) { if (!previous) this.saved.activation = null; this.replaceActive(previous); await this.persist(); }
         else this.log('Ownership acceptance may have committed; candidate retained for explicit reconciliation.');
+        refuse(error);
         throw error;
       }
+      // Ownership is durable, so the acknowledgement can go out now. Only the (potentially very slow) copy is left.
+      accept(true);
+      await afterAck(() => this.installOnce(candidate));
     })();
+    activation.catch(() => {});
     track(activation);
-    return activation;
+    return decision;
   }
 
   /**
@@ -3223,17 +3582,19 @@ export class SeedHostApplication {
    * append back, while authority that may have committed is retained for explicit reconciliation.
    */
   private async materializeGroupIncoming(socket: TLSSocket, token: symbol, snapshot: SnapshotManifest, authenticatedSource: string,
-    offer: TransferOffer, track: (activation: Promise<boolean>) => void, group: SavedPendingGroup, canonicalName?: string): Promise<boolean> {
+    offer: TransferOffer, track: (work: Promise<void>) => void, group: SavedPendingGroup, canonicalName?: string): Promise<boolean> {
     // Clicking Claim is this PC's consent; there is no second dialog and no read of the selected world's ledger.
     this.assertStopped();
     const previousActive = this.saved.activeServerId;
     const previousPending = this.saved.pendingGroups;
     const storeDir = path.join(this.root, 'managed', 'store');
     const serverDir = path.join(this.root, 'managed', 'servers', randomUUID());
-    await this.materializeIncomingBeforeAuthority(storeDir, serverDir, snapshot);
+    // Fast pre-acceptance check only: the copy needs room on its own volume. The copy itself is not made here.
+    await this.requireIncomingInstallSpace(serverDir, snapshot);
+    // The durable marker is written before the acknowledgement so an interrupted install resumes locally.
     const candidate: SavedServer = { id: newServerId(), name: canonicalName ?? 'Shared server (name unavailable)', serverDir, storeDir, snapshotId: snapshot.id,
       profile: validateLaunchProfile({ executable: '', args: [] }, true), ledgerFile: path.join(this.root, `ownership-${randomUUID()}.sqlite`),
-      group: { fingerprint: group.fingerprint, parkOnStop: group.parkOnStop } };
+      group: { fingerprint: group.fingerprint, parkOnStop: group.parkOnStop }, installPending: true };
     const assertSession = () => {
       if (this.operationToken !== token || socket.destroyed || socket.readableEnded || socket.writableEnded) throw new Error('Incoming session or operation has ended');
       this.assertStopped();
@@ -3243,14 +3604,19 @@ export class SeedHostApplication {
       if (!this.saved.servers.includes(candidate) || this.saved.activeServerId !== candidate.id) throw new Error('Claimed server entry changed during activation');
     };
     assertSession();
+    let authorityAttempted = false;
+    this.saved.servers.push(candidate);
+    this.saved.activeServerId = candidate.id;
+    this.saved.pendingGroups = this.saved.pendingGroups.filter((entry) => entry.fingerprint !== group.fingerprint);
+    // Journal the append so a crash between this write and the ownership transaction has durable, unambiguous
+    // recovery evidence: journal + no ledger row = nothing was accepted and the append rolls back on restart.
+    this.saved.activation = { serverId: candidate.id, pending: group, previousActiveServerId: previousActive };
+    let accept!: (value: boolean) => void;
+    let refuse!: (error: unknown) => void;
+    // Acknowledged as soon as authority is durable; the tracked activation keeps the lock until the copy is done.
+    const decision = new Promise<boolean>((resolve, reject) => { accept = resolve; refuse = reject; });
+    decision.catch(() => {});
     const activation = (async () => {
-      let authorityAttempted = false;
-      this.saved.servers.push(candidate);
-      this.saved.activeServerId = candidate.id;
-      this.saved.pendingGroups = this.saved.pendingGroups.filter((entry) => entry.fingerprint !== group.fingerprint);
-      // Journal the append so a crash between this write and the ownership transaction has durable, unambiguous
-      // recovery evidence: journal + no ledger row = nothing was accepted and the append rolls back on restart.
-      this.saved.activation = { serverId: candidate.id, pending: group, previousActiveServerId: previousActive };
       try {
         // Record the new server and its journal before authority. Missing/mismatched ledgers fail closed on restart.
         await this.persist();
@@ -3260,8 +3626,7 @@ export class SeedHostApplication {
         // The acceptance is durable; the journal is spent.
         this.saved.activation = null;
         await this.persist();
-        this.log('Accepted ownership of ' + snapshot.id + ' as a new library server. Existing worlds were not changed. Configure a local launch profile and approve executable/mod trust before starting.');
-        return true;
+        this.log('Accepted ownership of ' + snapshot.id + ' as a new library server. Existing worlds were not changed. Installing the server folder from the verified local copy; configure a local launch profile and approve executable/mod trust before starting.');
       } catch (error) {
         if (!authorityAttempted) {
           this.saved.servers = this.saved.servers.filter((entry) => entry !== candidate);
@@ -3270,11 +3635,16 @@ export class SeedHostApplication {
           this.saved.activation = null;
           await this.persist();
         } else this.log('Ownership acceptance may have committed; the new server entry is retained for explicit reconciliation.');
+        refuse(error);
         throw error;
       }
+      // Ownership is durable, so the acknowledgement can go out now. Only the (potentially very slow) copy is left.
+      accept(true);
+      await afterAck(() => this.installOnce(candidate));
     })();
+    activation.catch(() => {});
     track(activation);
-    return activation;
+    return decision;
   }
 
   async close(): Promise<void> {
@@ -3286,6 +3656,7 @@ export class SeedHostApplication {
     if (this.process?.pid) await this.stopServer();
     if (this.listener) { await this.listener.close(); this.listener = undefined; }
     this.groupHostSession?.close(); this.groupHostSession = undefined;
+    if (this.installs.size) await Promise.allSettled([...this.installs.values()]);
     this.opened = false;
   }
 }

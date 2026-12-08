@@ -73,6 +73,10 @@ export class GroupHelpers {
     for (const root of await this.groupRoots()) {
       if (!await this.hasIdentity(root)) continue;
       const identity = await this.deps.loadIdentity(root);
+      // A generation already served by a loaded helper (a rotated group inside the primary, or the same root
+      // reached twice) must never be restored a second time: the duplicate cannot bind the same relay port and
+      // would shadow the working entry by fingerprint.
+      if (this.list().some(entry => entry.host.localGroupFingerprints().includes(identity.fingerprint))) continue;
       if (!keep(identity.fingerprint) && !await this.referencedGeneration(root, keep)) continue;
       const helper = await this.load(root, true);
       this.entries.set(helper.fingerprint, helper);

@@ -80,9 +80,20 @@ let holderEndpointPublished:{serverId:string;address:string;verifiedAt:number}|n
 // Display name; the profile folder below is SeedHost (or --profile-root).
 app.setName('Seed Hosting');
 const profileArgument=process.argv.find(a=>a.startsWith('--profile-root='));
-const startMinimized=process.argv.includes('--minimized');
+const restartedAfterUpdate=process.argv.includes('--updated');
+const startMinimized=process.argv.includes('--minimized')&&!restartedAfterUpdate;
 const root=profileArgument?path.resolve(profileArgument.slice('--profile-root='.length)):path.join(app.getPath('appData'),'SeedHost');
 app.setPath('userData',root);
+function acquireSingleInstanceAfterUpdate():boolean{
+  if(!restartedAfterUpdate)return false;
+  // Right after an in-app update swap, the exiting instance's OS lock may still be releasing.
+  const lockWait=new Int32Array(new SharedArrayBuffer(4));
+  for(let attempt=0;attempt<24;attempt++){
+    Atomics.wait(lockWait,0,0,250);
+    if(app.requestSingleInstanceLock())return true;
+  }
+  return false;
+}
 function syncLoginItem(startAtLogin:boolean,startMinimizedToTray:boolean):void{
   // Never mutate real OS login items when running an isolated test/preview profile or unpacked dev build.
   if(profileArgument||!app.isPackaged)return;
@@ -112,16 +123,21 @@ async function confirmForceStop(serverId:string,attemptId:string):Promise<boolea
 async function quit(){
   if(quitting)return;quitting=true;
   try{
-    if(!backend){incomingHandoff.close();quitAllowed=true;app.quit();return;}
+    if(!backend){incomingHandoff.close();app.releaseSingleInstanceLock?.();if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();quitAllowed=true;app.quit();return;}
     const state=await backend.getState();
     if(state.busy){show();appNotice='An operation is still in progress. Wait until it completes before quitting.';return;}
     if(state.server?.processAlive)show();
     if(state.server?.stopRecovery&&!await confirmForceStop(state.server.id,state.server.stopRecovery.attemptId))return;
-    incomingHandoff.close();await backend.close();await publicAddress?.close();await helpers?.closeAll();quitAllowed=true;app.quit();
+    incomingHandoff.close();await backend.close();await publicAddress?.close();await helpers?.closeAll();
+    // Release the single-instance lock and tray before quitting so an update relaunch can take over cleanly.
+    app.releaseSingleInstanceLock?.();
+    if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();
+    quitAllowed=true;app.quit();
+    setTimeout(()=>{app.exit?.(0);},3000).unref();
   }catch(e){show();appNotice='Could not quit safely: '+String(e).slice(0,300);}
   finally{quitting=false;}
 }
-if(!app.requestSingleInstanceLock()){app.quit();}else{
+if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.quit();}else{
   app.on('second-instance',show);
   app.on('before-quit',event=>{if(!quitAllowed){event.preventDefault();void quit();}});
   app.on('will-quit',()=>{closeWindowsProbe();});
@@ -143,6 +159,11 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     window.on('unmaximize',pushWindowState);
     window.on('enter-full-screen',pushWindowState);
     window.on('leave-full-screen',pushWindowState);
+    if(restartedAfterUpdate){
+      // Lift the restarted app above other windows even when relaunched by the hidden update helper.
+      window.once('ready-to-show',()=>{window.setAlwaysOnTop(true);show();window.setAlwaysOnTop(false);});
+      window.webContents.once('did-finish-load',()=>pushToRenderer({type:'updated',version:app.getVersion()}));
+    }
     let accounts!:AccountIntegration;let playit!:PlayitIntegration;let updater!:Updater;let identity!:Awaited<ReturnType<typeof loadIdentity>>;
     async function helperForSelected():Promise<AlwaysOnHost>{
       const state=await backend.getState();
@@ -231,15 +252,23 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
         helpers.restoreAll(fingerprint=>initialState.servers.some(entry=>entry.group?.fingerprint===fingerprint)||initialState.pendingGroups.some(entry=>entry.fingerprint===fingerprint)),
         publicAddress.restore(initialState.servers),
       ]);
+      // Addresses of servers deleted earlier (or whose deletion playit could not confirm) are removed in the
+      // background, freeing their playit tunnel slots and Minecraft ports. Failures retry on the next launch.
+      if(process.env.SEEDHOST_TEST_LOOPBACK!=='1')void publicAddress.releaseOrphans(initialState.servers.map(entry=>entry.id)).then(results=>{
+        const failed=results.filter(result=>!result.released);
+        if(failed.length)console.log('Public address cleanup: '+failed.length+' leftover address(es) not removed yet; retrying next launch.');
+      }).catch(error=>console.log('Public address cleanup: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200)));
       // In-app updates: checks the official GitHub releases, downloads and verifies the Windows package,
       // and stages the swap that runs after this app exits. SEEDHOST_UPDATE_ORIGIN redirects it for tests.
-      updater=new Updater({root:path.join(root,'updates'),currentVersion:app.getVersion(),packaged:app.isPackaged,platform:process.platform,arch:process.arch,apiOrigin:process.env.SEEDHOST_UPDATE_ORIGIN||undefined});
+      updater=new Updater({root:path.join(root,'updates'),currentVersion:app.getVersion(),packaged:app.isPackaged,platform:process.platform,arch:process.arch,apiOrigin:process.env.SEEDHOST_UPDATE_ORIGIN||undefined,...(profileArgument?{profileRoot:root}:{})});
       playit=new PlayitIntegration(root, {vault:{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},api:playitApi,probe:probeMinecraft,gateway:async()=>{
         const state=await backend.getState();const relay=state.peers.find(p=>p.fingerprint===state.relay?.fingerprint);
         return {...await backend.checkGameGateway(),fingerprint:relay?.fingerprint??'',controlPort:relay?.port??0};
       }});
-      // Quietly check for updates shortly after launch; the Settings card shows the result.
-      setTimeout(()=>{void updater.check().catch(()=>undefined);},4000);
+      // Check for updates shortly after launch and every four hours while open, pushing results to the UI.
+      const runBackgroundUpdateCheck=()=>{if(!updater||updater.status().busy)return;void updater.check().then(()=>pushToRenderer({type:'update',status:updater.status()})).catch(()=>undefined);};
+      setTimeout(runBackgroundUpdateCheck,2500).unref();
+      setInterval(runBackgroundUpdateCheck,4*60*60*1000).unref();
       syncLoginItem(initialState.settings.startAtLogin,initialState.appPrefs.startMinimizedToTray);
       // Optional per-server auto-start on app launch (local solo worlds only; never overrides group custody).
       const autoTarget=initialState.servers.find(entry=>entry.autoStart&&entry.configured&&!entry.group);
@@ -368,8 +397,16 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
           const state=await backend.getState();
           const target=state.servers.find(entry=>entry.id===p.id);
           if(!target)throw new Error('That server is no longer in the library. Refresh and try again.');
-          if(!await confirm('Delete “'+target.name+'” from this PC?','This permanently deletes this app’s managed copy of that server, its saved backups and its ownership record on this PC. Other servers, your group, your playit tunnel and the folder you originally imported are not touched. This cannot be undone.','Delete server'))return null;
-          return backend.deleteServer(p.id);
+          if(!await confirm('Delete “'+target.name+'” from this PC?','This permanently deletes this app’s managed copy of that server, its saved backups, its ownership record on this PC and its playit.gg address (so the address slot and port can be reused). Other servers, your group and the folder you originally imported are not touched. This cannot be undone.','Delete server'))return null;
+          const deleted=await backend.deleteServer(p.id);
+          // A deleted world keeps no playit tunnel: it would use one of the account's tunnel slots and block its port.
+          try{
+            const release=await publicAddress.release(p.id);
+            if(!release.released)appNotice='“'+target.name+'” was deleted. '+release.detail;
+          }catch(error){
+            appNotice='“'+target.name+'” was deleted, but its playit address could not be removed yet ('+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200)+'). Seed Hosting retries automatically next time it opens.';
+          }
+          return deleted;
         }
         case 'getServerDashboard':return backend.getServerDashboard(p.id);
         case 'openServerFolder':{
@@ -401,12 +438,18 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
           const publicJoin=(entry:typeof state.servers[number])=>{
             const pub=publicAddress.status(entry);
             const collision=state.servers.some(other=>other.id!==entry.id&&other.playerPort===entry.playerPort)||helperPorts.includes(entry.playerPort);
-            // Only a fresh verified join address is a join address; reserved/local routes stay explicit
-            // secondary data and are never projected as something a friend could copy.
-            const verified=!collision&&entry.state==='running'&&typeof pub.joinAddress==='string'&&pub.joinAddress
-              ?{address:pub.joinAddress,reachability:'verified',source:'playit',targetServerId:entry.id} as const:null;
-            const reserved=!verified&&!collision&&typeof pub.reservedAddress==='string'&&pub.reservedAddress?pub.reservedAddress:null;
-            return {publicJoinAddress:verified,publicReservedAddress:reserved};
+            const ownership=(entry as any).ownership;
+            // A group world hosted by another member is not reachable through this PC's own tunnel.
+            const remote=Boolean(entry.group&&ownership?.owner&&ownership.owner!==(state as any).deviceId&&!['owned','hosting'].includes(ownership.state));
+            const address=typeof pub.reservedAddress==='string'&&pub.reservedAddress?pub.reservedAddress:null;
+            // The server's own playit address is always shown once playit created it, with an honest status:
+            // "verified" only while Minecraft answered through it recently; broken or changed routes are never shown.
+            const healthy=Boolean(address)&&!collision&&!remote&&pub.state!=='error'&&!['missing-binding','route-changed','agent-failure'].includes(pub.readiness??'');
+            const verified=healthy&&entry.state==='running'&&pub.joinAddress===address;
+            const record=healthy?{address:address!,reachability:verified?'verified':'unverified',source:'playit',targetServerId:entry.id,
+              numericAddress:typeof pub.numericAddress==='string'?pub.numericAddress:null,nameReady:typeof pub.nameReady==='boolean'?pub.nameReady:null} as const:null;
+            const reserved=!record&&!collision&&address?address:null;
+            return {publicJoinAddress:record,publicReservedAddress:reserved};
           };
           return {...state,appNotice,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
             onboarding:{...state.onboarding,checks,completed:checks.ready==='complete'}};
@@ -452,6 +495,11 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
             return {state:'error',address:null,approveUrl:null,detail};
           }
           if(method==='publicAddressEnable'){
+            // A shared world held by another PC (or resting on the always-on PC) gets its address from whoever
+            // hosts it; reserving one here would create a second, misleading address for the same world.
+            const ownership=(selected as any).ownership;
+            if(selected.group&&ownership&&!(ownership.owner===(latest as any).deviceId&&['owned','hosting'].includes(ownership.state)))
+              throw new Error('This shared world is not held by this PC right now. Its address is set up automatically on whichever PC starts it.');
             let status=await publicAddress.enable(selected,latest.servers);
             // First-use provider approval is inline in this one action: give the background flow a bounded
             // moment to surface its approval URL, open it once, and keep the second button as a fallback.
@@ -558,8 +606,17 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
         case 'importServer':{
           const selected=await dialog.showOpenDialog(window,{title:'Choose a stopped Minecraft Java server — never import a running world',buttonLabel:'Import stopped server',properties:['openDirectory']});
           if(selected.canceled||!selected.filePaths[0])return null;
-
-          return backend.importExisting(selected.filePaths[0],true);
+          const before=await Promise.resolve().then(()=>backend.getState()).then(state=>new Set(state.servers.map(entry=>entry.id))).catch(()=>null);
+          const imported=await backend.importExisting(selected.filePaths[0],true);
+          // Same as a created server: an approved PC reserves the imported world's own address right away.
+          if(before)try{
+            const state=await backend.getState(),server=state.servers.find(entry=>!before.has(entry.id));
+            if(server){
+              if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
+              else await publicAddress.markPending(server.id);
+            }
+          }catch{appNotice='Your server was imported. Its public address setup needs attention — open its Tunnels tab to retry.';}
+          return imported;
         }
         case 'saveProfile':return backend.saveProfile(p as {executable:string;args:string[]});
         case 'startServer':{
@@ -691,18 +748,19 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
         case 'cleanUp':return backend.cleanUp();
         case 'getWindowState':return windowState();
         case 'updateStatus':return updater.status();
-        case 'updateCheck':return updater.check();
-        case 'updateDownload':return updater.download();
+        case 'updateCheck':{const status=await updater.check();pushToRenderer({type:'update',status});return status;}
+        case 'updateDownload':{const status=await updater.download();pushToRenderer({type:'update',status});return status;}
         case 'updateInstall':{
           if(!app.isPackaged)throw new Error('Updates install only in the packaged app');
           if(process.platform!=='win32')throw new Error('Automatic install is available on Windows only');
           const staged=updater.status().staged;
           if(!staged)throw new Error('No verified update is staged yet; download an update first');
           const state=await backend.getState();
-          if(state.busy||state.server?.state==='running'||state.server?.state==='starting')throw new Error('Stop the server before installing an update');
+          if(state.busy||state.server?.processAlive||Boolean(state.server?.stopRecovery)||state.servers.some(server=>['running','starting','stopping'].includes(server.state)))throw new Error('Stop the server before installing an update');
 
           await updater.install();
-          void quit();
+          // Give the IPC reply a brief beat to paint the restarting banner before quitting for the swap.
+          setTimeout(()=>{void quit();},150);
           return updater.status();
         }
         // Wayland tiling compositors may ignore native minimize requests; the tray keeps a hidden window recoverable.
@@ -728,6 +786,11 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
         }
         // Read-only, authenticated recovery evidence for the active group world; never mutates custody.
         case 'groupRecoveryStatus':return backend.groupRecoveryStatus();
+        // Owner-only, explicitly confirmed recovery of a world whose host PC is gone. The relay enforces the
+        // ten-minute silence rule and the live-session rule; this path only carries the user's confirmation.
+        case 'recoverStuckHosting':return backend.recoverStuckHosting(p.confirmed as boolean);
+        // Confirmed release of a direct hand-off whose recipient never answered; never grants the world to anyone.
+        case 'withdrawDirectHandoff':return backend.withdrawDirectHandoff(p.confirmed as boolean);
         default:throw new Error('This operation is not available in this build');
       }
     });

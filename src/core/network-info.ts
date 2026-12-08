@@ -28,7 +28,32 @@ export function privateLanAddresses(interfaces: Interfaces = networkInterfaces()
 }
 
 // Tailscale (CGNAT 100.64.0.0/10) addresses: reachable by the user's own devices on their tailnet.
+const TAILSCALE_ADAPTER = /^tailscale/i;
+
+/**
+ * Addresses of adapters Tailscale itself names ("Tailscale" on Windows, `tailscale0` on Linux). A 100.64/10
+ * address on any other adapter is not proof of a tailnet: Starlink and many CGNAT ISPs hand the physical NIC a
+ * carrier-grade NAT address from the same range, which no friend can reach.
+ */
+export function tailscaleAdapterAddresses(interfaces: Interfaces = networkInterfaces() as Interfaces): string[] {
+  const result: string[] = [];
+  for (const [name, entries] of Object.entries(interfaces)) {
+    if (!TAILSCALE_ADAPTER.test(name)) continue;
+    for (const entry of entries ?? []) {
+      if (entry.internal || (entry.family !== 'IPv4' && entry.family !== 4)) continue;
+      const [a = -1, b = -1] = entry.address.split('.').map(Number);
+      if (a === 100 && b >= 64 && b <= 127) result.push(entry.address);
+    }
+  }
+  return [...new Set(result)].slice(0, 2);
+}
+
+// Best tailnet candidates, Tailscale's own adapter first. Only when no adapter is named by Tailscale do we fall
+// back to a bare 100.64/10 address (other VPN clients name their adapter differently) — that fallback may be a
+// CGNAT WAN address, so callers must not label it as a Tailscale route.
 export function tailnetAddresses(interfaces: Interfaces = networkInterfaces() as Interfaces): string[] {
+  const named = tailscaleAdapterAddresses(interfaces);
+  if (named.length) return named;
   const result: string[] = [];
   for (const entries of Object.values(interfaces)) for (const entry of entries ?? []) {
     if (entry.internal || (entry.family !== 'IPv4' && entry.family !== 4)) continue;

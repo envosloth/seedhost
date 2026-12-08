@@ -37,6 +37,8 @@ export interface UpdaterOptions {
   executablePath?: string;
   /** Process id the apply script must wait for before swapping; defaults to this process. */
   waitPid?: number;
+  /** Isolated profile folder to hand back to the relaunched app (never set for the normal profile). */
+  profileRoot?: string;
 }
 export interface UpdateAssetRef { name: string; url: string; size: number; }
 export interface UpdateCandidate { version: string; tag: string; notes: string; publishedAt: string; asset: UpdateAssetRef; checksum: UpdateAssetRef | null; }
@@ -152,33 +154,73 @@ export const APPLY_UPDATE_SCRIPT = `param(
   [Parameter(Mandatory=$true)][string]$Source,
   [Parameter(Mandatory=$true)][string]$Target,
   [Parameter(Mandatory=$true)][string]$Exe,
-  [string]$CleanupDir = ''
+  [string]$CleanupDir = '',
+  [string]$ProfileRoot = ''
 )
 $log = Join-Path ([System.IO.Path]::GetTempPath()) ("seedhost-update-apply-" + $WaitPid + ".log")
 function Write-Log([string]$message) { Add-Content -LiteralPath $log -Value ((Get-Date -Format o) + ' ' + $message) -ErrorAction SilentlyContinue }
+function Start-Relaunch([string]$Path, [string]$WorkDir, [string[]]$ExtraArgs) {
+  $isExe = $Path -match '\.exe$'
+  for ($attempt = 1; $attempt -le 4; $attempt++) {
+    try {
+      $params = @{ FilePath = $Path; WorkingDirectory = $WorkDir; WindowStyle = 'Normal'; PassThru = $true }
+      if ($isExe -and $ExtraArgs -and $ExtraArgs.Count -gt 0) { $params.ArgumentList = $ExtraArgs }
+      $proc = Start-Process @params
+      if (-not $isExe) {
+        Write-Log ("relaunched pid=" + $proc.Id + " attempt=" + $attempt)
+        return $true
+      }
+      Start-Sleep -Milliseconds 1500
+      if (-not $proc.HasExited) {
+        Write-Log ("relaunched pid=" + $proc.Id + " attempt=" + $attempt)
+        return $true
+      }
+      Write-Log ("relaunch exited early (code=" + $proc.ExitCode + ", attempt=" + $attempt + "); retrying")
+    } catch {
+      Write-Log ("relaunch attempt " + $attempt + " failed: " + $_.Exception.Message)
+    }
+    Start-Sleep -Milliseconds 1500
+  }
+  return $false
+}
 Write-Log ("starting; source=" + $Source + " target=" + $Target + " exe=" + $Exe)
 $deadline = (Get-Date).AddSeconds(180)
 while ($true) {
   if (-not (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue)) { break }
   if ((Get-Date) -gt $deadline) { Write-Log 'timed out waiting for the app to exit; nothing was changed'; exit 1 }
-  Start-Sleep -Milliseconds 400
+  Start-Sleep -Milliseconds 300
 }
-Start-Sleep -Milliseconds 700
+# Wait briefly for Electron helper processes (GPU, renderer, network service) inside $Target to finish exiting
+# so files and Chromium's single-instance lock are completely released before mirroring and relaunching.
+$targetPrefix = ([System.IO.Path]::GetFullPath($Target)).TrimEnd('\') + '\'
+$childDeadline = (Get-Date).AddSeconds(15)
+while ((Get-Date) -lt $childDeadline) {
+  $remaining = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $p = $null; try { $p = $_.Path } catch {}
+    $p -and $p.StartsWith($targetPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+  })
+  if ($remaining.Count -eq 0) { break }
+  Start-Sleep -Milliseconds 300
+}
+Start-Sleep -Milliseconds 500
 try {
   if (-not (Test-Path -LiteralPath (Join-Path $Source 'SeedHost.exe'))) { throw 'the staged update is missing SeedHost.exe' }
   $result = robocopy $Source $Target /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP
   $code = $LASTEXITCODE
   Write-Log ("robocopy exit " + $code)
   if ($code -ge 8) { throw ("robocopy failed with exit " + $code) }
-  Start-Process -FilePath $Exe -WorkingDirectory $Target
-  Write-Log 'relaunched'
+  $relaunchArgs = @('--updated')
+  if ($ProfileRoot) { $relaunchArgs += ('"--profile-root=' + $ProfileRoot + '"') }
+  if (-not (Start-Relaunch -Path $Exe -WorkDir $Target -ExtraArgs $relaunchArgs)) {
+    Write-Log 'relaunch did not stay running after retries'
+  }
   if ($CleanupDir -and (Test-Path -LiteralPath $CleanupDir)) {
     Start-Sleep -Seconds 4
     Remove-Item -LiteralPath $CleanupDir -Recurse -Force -ErrorAction SilentlyContinue
   }
 } catch {
   Write-Log ("failed: " + $_.Exception.Message)
-  Start-Process -FilePath $Exe -WorkingDirectory $Target -ErrorAction SilentlyContinue
+  Start-Process -FilePath $Exe -WorkingDirectory $Target -WindowStyle Normal -ErrorAction SilentlyContinue
 }
 `;
 
@@ -414,6 +456,7 @@ export class Updater {
     const childArguments = [
       ...this.headless(), '-WindowStyle', 'Hidden', '-File', scriptPath,
       '-WaitPid', String(waitPid), '-Source', staged.payloadRoot, '-Target', targetDirectory, '-Exe', executable, '-CleanupDir', staged.directory,
+      ...(this.options.profileRoot ? ['-ProfileRoot', this.options.profileRoot] : []),
     ];
     const argumentLine = childArguments.map((value) => `"${value}"`).join(' ');
     const launch = `Start-Process -FilePath 'powershell.exe' -ArgumentList '${argumentLine.replaceAll("'", "''")}' -WindowStyle Hidden`;

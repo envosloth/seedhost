@@ -8,7 +8,7 @@ import { friendName, validateServerMetadata } from './relay-friends-store.js';
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** The only hostnames this app's public addresses take; shared by the relay store and its clients. */
@@ -30,7 +30,18 @@ export interface RelayCustody {
   /** Set while a claim is waiting for that PC's acknowledgment. Only that PC can complete (retry) it. */
   pendingTarget: string | null;
 }
-export interface RelayStatus extends RelayCustody { ownerName: string | null; pendingName: string | null; /** True only with a current authenticated host control session; null means unknown, never idle. */ hosting: true | null; /** Null for older relays: absence never proves no pending admission. */ pendingStart: boolean | null; /** The verified join address the current host session published, or null. Only meaningful while `hosting` is true. */ holderEndpoint: HostEndpoint | null }
+/** A host that admitted a start (or opened a session) and never resolved it. Present only while the relay records
+ *  such an observation; `recoverable` is true only for the group owner once that PC has been silent long enough. */
+export interface RelayStuckHosting {
+  device: string;
+  name: string | null;
+  silentForMs: number;
+  timeoutMs: number;
+  /** True while that PC still has a live host session: recovery is refused then. */
+  connected: boolean;
+  recoverable: boolean;
+}
+export interface RelayStatus extends RelayCustody { ownerName: string | null; pendingName: string | null; /** True only with a current authenticated host control session; null means unknown, never idle. */ hosting: true | null; /** Null for older relays: absence never proves no pending admission. */ pendingStart: boolean | null; /** The verified join address the current host session published, or null. Only meaningful while `hosting` is true. */ holderEndpoint: HostEndpoint | null; /** Set while a host admission is unresolved; drives the owner-only stuck-host recovery control. */ stuckHosting: RelayStuckHosting | null }
 export type RelayFriendsCustody = 'unknown' | 'parked' | 'pending' | 'held';
 export interface RelayFriends {
   serverMetadata?: { owner: string; name: string };
@@ -183,6 +194,25 @@ export async function relayRecoverCheckout(identity: PeerIdentity, relay: RelayP
   if (!status || status.state !== 'owned' || status.owner !== relay.fingerprint || status.pendingTarget !== null) throw new Error('Checkout recovery readback changed or is unavailable; nothing may start from this receipt');
 }
 
+/**
+ * Owner-only: ask the relay to take the world back from a host that has been silent for at least ten minutes.
+ * The relay refuses while that PC looks alive and never while a host session is connected.
+ */
+export async function relayRecoverStuckHosting(identity: PeerIdentity, relay: RelayPeer): Promise<{ generation: number; silentForMs: number }> {
+  // The relay serializes this with park/claim work, so a transfer already streaming can delay the reply well past
+  // the ordinary five-second control budget.
+  const reply = await friendRequest(identity, relay, relayRequest('recover-host'), 60000);
+  if (Object.keys(reply).sort().join(',') !== 'generation,silentForMs,type' || reply.type !== 'relay-host-recovered' ||
+      !Number.isSafeInteger(reply.generation) || (reply.generation as number) < 1 ||
+      !Number.isSafeInteger(reply.silentForMs) || (reply.silentForMs as number) < 0) throw new Error('Stuck-host recovery could not be verified');
+  // Read the custody back: an acknowledgment alone is not evidence that the relay owns the world again.
+  const status = await relayStatus(identity, relay);
+  if (!status || status.state !== 'owned' || status.owner !== relay.fingerprint || status.generation < (reply.generation as number)) {
+    throw new Error('Stuck-host recovery readback changed or is unavailable; nothing was assumed');
+  }
+  return { generation: reply.generation as number, silentForMs: reply.silentForMs as number };
+}
+
 export async function relayRemoveFriend(identity: PeerIdentity, relay: RelayPeer, fingerprint: string): Promise<void> {
   if (!hex(fingerprint)) throw new Error('Invalid friend');
   const reply = await friendRequest(identity, relay, { ...relayRequest('remove-friend'), fingerprint });
@@ -204,12 +234,21 @@ function parseStatus(frame: unknown): RelayStatus | null {
       !Number.isSafeInteger(custody.generation) || (custody.pendingTarget !== null && !hex(custody.pendingTarget))) {
     throw new Error('Invalid relay status reply');
   }
+  const stuck = reply.stuckHosting as Record<string, unknown> | null | undefined;
+  const stuckHosting: RelayStuckHosting | null = stuck && typeof stuck === 'object' && !Array.isArray(stuck) &&
+    hex(stuck.device) && typeof stuck.silentForMs === 'number' && Number.isFinite(stuck.silentForMs) &&
+    typeof stuck.timeoutMs === 'number' && Number.isFinite(stuck.timeoutMs) &&
+    typeof stuck.connected === 'boolean' && typeof stuck.recoverable === 'boolean'
+    ? { device: stuck.device, name: name(stuck.name), silentForMs: Math.max(0, Math.round(stuck.silentForMs)),
+        timeoutMs: Math.max(0, Math.round(stuck.timeoutMs)), connected: stuck.connected, recoverable: stuck.recoverable }
+    : null;
   return { owner: custody.owner, state: custody.state as RelayCustody['state'], generation: custody.generation as number,
     snapshotId: custody.snapshotId, pendingTarget: custody.pendingTarget as string | null,
     ownerName: name(reply.ownerName), pendingName: name(reply.pendingName), hosting: reply.hosting === true ? true : null,
     pendingStart: typeof reply.pendingStart === 'boolean' ? reply.pendingStart : null,
     // Lenient: a missing or malformed endpoint is simply "not published", never a reply failure.
-    holderEndpoint: validHostEndpoint(reply.holderEndpoint) ? reply.holderEndpoint : null };
+    holderEndpoint: validHostEndpoint(reply.holderEndpoint) ? reply.holderEndpoint : null,
+    stuckHosting };
 }
 
 export async function relayWithdrawOffer(identity: PeerIdentity, relay: RelayPeer, offer: import('./ownership.js').TransferOffer) {

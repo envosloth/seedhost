@@ -140,7 +140,7 @@ async function requireFreeSpace(directory: string, needed: number, reserve: numb
   const stat = await statfs(directory, { bigint: true });
   const free = stat.bavail * stat.bsize;
   if (free < BigInt(needed) + BigInt(reserve)) {
-    throw new Error(`Insufficient disk space: the transfer needs ${gib(BigInt(needed))} plus a ${gib(BigInt(reserve))} free-space reserve, but only ${gib(free)} is available`);
+    throw new Error(`Insufficient disk space on the receiving PC: this world needs ${gib(BigInt(needed))} plus a ${gib(BigInt(reserve))} free-space reserve, but only ${gib(free)} is available there`);
   }
 }
 

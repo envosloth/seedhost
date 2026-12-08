@@ -18,7 +18,7 @@ test('selected server disband retains local world backups trusted peers and acco
  if((await app.getState()).server.ownership.state!=='owned')await app.claimFromRelay();
  const before=await app.listSnapshots();const peers=(await app.getState()).peers;
  await app.disbandGroup(selected.id,peer.fingerprint);assert.equal((await app.getState()).relay,null);assert.equal((await app.getState()).pendingGroups.some(g=>g.fingerprint===peer.fingerprint),false,'a revoked pending group cannot attach to a later world');assert.deepEqual((await app.getState()).peers,peers);assert.deepEqual(await app.listSnapshots(),before);
- assert.equal(await readFile(path.join(selected.serverDir,'world.dat'),'utf8'),'unchanged');assert.equal(await readFile(path.join(root,'profile','account.enc'),'utf8'),'unchanged account');
+ assert.equal(await readFile(path.join((await app.getState()).server.serverDir,'world.dat'),'utf8'),'unchanged');assert.equal(await readFile(path.join(root,'profile','account.enc'),'utf8'),'unchanged account');
  await app.close();const reopened=new SeedHostApplication(path.join(root,'profile'),owner);await reopened.open();t.after(()=>reopened.close());assert.equal((await reopened.getState()).relay,null);assert.equal((await reopened.getState()).server.ownership.state,'owned');
 });
 

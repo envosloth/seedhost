@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Headless SeedHost relay: an always-on custodian that stores the latest server revision between hosts.
 import { parseArgs } from 'node:util';
-import { RelayNode, loadOrCreateRelayIdentity, DEFAULT_RELAY_PORT } from '../core/relay.js';
+import { RelayNode, loadOrCreateRelayIdentity, reclaimAbandonedTransfers, DEFAULT_RELAY_PORT } from '../core/relay.js';
 import { isValidEndpointHost } from '../core/endpoints.js';
 import { PublicAddress, playitClaim } from '../core/public-address.js';
 import { playitApi, probeMinecraft } from '../core/playit-network.js';
@@ -18,6 +18,7 @@ const USAGE = `Usage:
   seedhost-relay member-invites --root <dir> --enabled <on|off>
   seedhost-relay serve  --root <dir> [--name <relay name>] [--host 127.0.0.1] [--port ${DEFAULT_RELAY_PORT}] [--advertise <reachable host>] [--keep 10] [--game-port <port>] [--game-host 127.0.0.1]
   seedhost-relay status --root <dir>
+  seedhost-relay clean  --root <dir>
 
 serve --playit-secret <file> adopts an already-approved playit agent key for the members' one-click public
 address; add --playit-external yes when that agent already runs as its own service.
@@ -27,7 +28,8 @@ Tailscale address (for example --host 0.0.0.0) and allow the port in your firewa
 Wildcard binds require --advertise for member invites. Loopback invites work only on this machine.
 The player gateway is OFF unless --game-port is given; its separate --game-host defaults to loopback.
 Only an enrolled, confirmed checked-out host's outbound pinned tunnel receives player bytes.
-Trust/invite changes take effect on a running relay; untrust disconnects that host's players.`;
+Trust/invite changes take effect on a running relay; untrust disconnects that host's players.
+clean removes transfer staging left by an interruption (a crash or power cut during a park) and reports the space.`;
 
 function fail(message: string): never {
   console.error(message + '\n\n' + USAGE);
@@ -52,7 +54,8 @@ const identity = await loadOrCreateRelayIdentity(root);
 const keep = values.keep === undefined ? undefined : Number(values.keep);
 if (keep !== undefined && (!Number.isInteger(keep) || keep < 1)) fail('--keep must be a positive whole number');
 const relay = new RelayNode(root, identity, { keepRevisions: keep });
-await relay.open();
+// `clean` reports what it reclaimed itself, so it must not let open() do the reclaiming first.
+if (command !== 'clean') await relay.open();
 if (values.name && (command === 'init' || command === 'serve')) await relay.setName(values.name);
 
 function advertised(defaultPort: number): { host: string; port: number } | undefined {
@@ -104,6 +107,14 @@ switch (command) {
     const custody = await relay.custody();
     console.log(custody ? `CUSTODY=${custody.state} generation=${custody.generation} snapshot=${custody.snapshotId} owner=${custody.owner}` : 'CUSTODY=none');
     for (const host of relay.trusted) console.log(`TRUSTED=${host.name} ${host.fingerprint}`);
+    break;
+  }
+  case 'clean': {
+    const reclaimed = await reclaimAbandonedTransfers(path.join(root, 'store'));
+    console.log(`RECLAIMED=${reclaimed.directories} DIRECTORIES=${reclaimed.bytes} BYTES`);
+    console.log(reclaimed.directories
+      ? `Removed ${reclaimed.directories} abandoned transfer staging director${reclaimed.directories === 1 ? 'y' : 'ies'} (${(reclaimed.bytes / 1024 ** 2).toFixed(1)} MiB). Stored worlds and backups were not touched.`
+      : 'Nothing to clean: no interrupted transfer staging was found.');
     break;
   }
   case 'serve': {

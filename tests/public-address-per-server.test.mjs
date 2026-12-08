@@ -12,7 +12,8 @@ const ids=['493875ca-042a-49ea-87ce-0734209d40f8','593875ca-042a-49ea-87ce-07342
 export async function fixture(t){
  const root=await mkdtemp(path.join(process.env.TMPDIR,'public-bindings-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const tunnels=[],creates=[];let reachable=true, fail=false;
- const deps={vault:{encrypt:v=>Buffer.from('encrypted:'+v),decrypt:v=>v.toString().slice(10)},externalAgent:true,adoptKey:async()=>KEY,
+ // createVisibleMs/pollMs keep the provider list-lag wait short here; that wait is exercised in playit-address-fixes.test.mjs.
+ const deps={vault:{encrypt:v=>Buffer.from('encrypted:'+v),decrypt:v=>v.toString().slice(10)},externalAgent:true,adoptKey:async()=>KEY,createVisibleMs:30,pollMs:5,
  claim:async()=>{throw Error('unexpected claim');},probe:async()=>reachable,
  api:async(key,route,payload)=>{assert.equal(key,KEY);if(fail)throw Error('quota exhausted');if(route==='/v1/agents/rundata')return {agent_id:AGENT};if(route==='/v1/tunnels/list')return {tunnels};if(route==='/tunnels/create'){
  creates.push(payload);const n=creates.length-1;tunnels.push({id:ids[n],name:payload.name,tunnel_type:'minecraft-java',origin:{type:'agent',details:{agent_id:AGENT,config_data:{fields:[{name:'local_ip',value:payload.origin.data.local_ip},{name:'local_port',value:String(payload.origin.data.local_port)}]}}},connect_addresses:[{value:{address:`server-${n}.tun.ply.gg`}}]});return {}; }throw Error(route);}};
