@@ -365,7 +365,7 @@ test('Profile rejects a mismatched account response rather than reporting saved'
   assert.equal(await page.locator('#profile-current-password').inputValue(), '');
 });
 
-test('hosting invitations explain private control routes and stale-endpoint recovery before accepting', async () => {
+test('hosting invitations explain private routes and the directory fallback before accepting', async () => {
   await reset();
   await page.evaluate(() => { window.dashboardFixture.set({accountStatus:{configured:true,signedIn:true,online:true,username:'fixture_user',detail:'Signed in'},accountRequests:[{id:'test-request',from:'owner',group:'Test group',controlEndpoint:{host:'192.168.1.50',port:8443,privateRoute:true,reachability:'unverified'}}]}); window.dispatchEvent(new Event('seedhost-account-changed')); });
   await click('#server-list [data-action="open"][data-id="alpha"]');
@@ -375,9 +375,9 @@ test('hosting invitations explain private control routes and stale-endpoint reco
   const text=await page.locator('#hosting-request-list').textContent();
   assert.match(text,/192\.168\.1\.50:8443/);
   assert.match(text,/private.*same network|same network.*private/i);
-  assert.match(text,/Minecraft.*address.*not|not.*Minecraft.*address/i);
-  assert.match(text,/unverified/i);
-  assert.match(text,/restart.*decline.*new invitation/is);
+  assert.match(text,/SeedHost directory.*encrypted end to end/i);
+  assert.match(text,/Seed Hosting open.*Accept again/is);
+  assert.doesNotMatch(text,/not reachable|has not been verified/i);
 });
 
 test('Home begins with selectable server cards from the library and explicit one-running limit', async () => {

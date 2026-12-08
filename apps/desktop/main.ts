@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { loadAccountServiceConfig } from '../../src/core/account-service-config.js';
 import { AccountIntegration } from '../../src/core/account-integration.js';
+import { directoryRouteFallback } from '../../src/core/directory-relay.js';
+import { setPeerRouteFallback } from '../../src/core/peer-transport.js';
 import { PlayitIntegration } from '../../src/core/playit.js';
 import { playitApi, probeMinecraft, probeMinecraftDetailed } from '../../src/core/playit-network.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -234,10 +236,14 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         bundledDirectory:fileURLToPath(new URL('../../../apps/desktop/',import.meta.url)),
         isolated:!!profileArgument,override:process.env.SEEDHOST_ACCOUNT_SERVICE});
       accounts=new AccountIntegration(root,identity,{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},backend,accountConfig);
+      // A friend's group host PC is often not directly reachable (home router, its own Tailscale/LAN). Every PC can reach the
+      // account directory, so group connections fall back to an end-to-end encrypted splice through it.
+      setPeerRouteFallback(accountConfig?directoryRouteFallback(accountConfig):undefined);
       const vault={encrypt:(v:string)=>safeStorage.encryptString(v),decrypt:(v:Buffer)=>safeStorage.decryptString(v)};
       helpers=new GroupHelpers(path.join(root,'always-on'),{
         loadIdentity:helperRoot=>loadIdentity(helperRoot,vault),
         publishStoppedInitial:(pin,owner)=>backend.publishStoppedInitialGroup(pin,owner),
+        ...(accountConfig?{directory:accountConfig}:{}),
         role:async extra=>{
           const reservedGamePorts=(await backend.getState()).servers.map(server=>server.playerPort);
           if(profileArgument&&process.env.SEEDHOST_TEST_LOOPBACK==='1')return {host:'127.0.0.1',port:0,gamePorts:[0],discoveryPort:0,reservedGamePorts};

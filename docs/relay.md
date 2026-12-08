@@ -119,3 +119,27 @@ previous copy as a safety net.
 - One relay stores one server lineage. Run a second relay root (with a different port) for another server.
 - This is tested with real TLS on loopback, real processes and disposable fixture servers, **not** real Minecraft
   worlds, cross-household networks, or power loss on the relay.
+
+## Friends on other networks: connections through the account directory
+
+A group's control route is usually a Tailscale or LAN address, so a friend on a different home network cannot open a
+connection to it directly. Every PC can already reach the SeedHost account directory (that is where invitations
+arrive), so the directory also acts as a rendezvous:
+
+- While Seed Hosting is open, each group helper on the host PC keeps one outbound control connection to the directory,
+  authenticated with the group's own relay certificate (`relay-host`). Only the holder of that key can receive the
+  group's connections.
+- A friend's app first tries the advertised route directly. If it cannot connect, it asks the directory for the
+  group's fingerprint (`relay-connect`). The directory tells the host PC, which opens a second outbound connection
+  (`relay-accept`), and the directory splices the two byte streams.
+- The group's ordinary pinned TLS handshake then runs end to end inside the splice. The directory forwards only
+  ciphertext; it cannot read, alter or impersonate either side, and the host PC applies the same certificate pin and
+  membership checks as for a direct connection. Refusals are never retried another way.
+- A peer last reached through the directory is tried that way first for ten minutes, so later connections do not
+  wait for the direct timeout again.
+- If the host PC is not connected to the directory, the friend sees "The group's host PC is offline right now" instead
+  of a silent timeout. An older directory without these operations degrades to direct routes only.
+
+The directory caps concurrent splices per group, per client address and in total, and its listener accepts up to
+1024 connections. Deploying the directory update is required for this route to work.
+

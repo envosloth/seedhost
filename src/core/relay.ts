@@ -2,6 +2,7 @@ import { createHash, createPrivateKey, randomBytes, X509Certificate } from 'node
 import { appendFile, lstat, mkdir, open, readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { TLSSocket } from 'node:tls';
+import type { Duplex } from 'node:stream';
 import { createIdentity, isVerifiedPeerSocket, listenPeer, readInviteFrame, writeInviteFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { OwnershipLedger, canAcceptOffer } from './ownership.js';
 import { receiveSnapshot, sendSnapshot } from './transfers.js';
@@ -81,7 +82,7 @@ type RelayNodeConfig = RelayConfig & { advertiseSource?: 'explicit' | 'inferred'
  */
 export class RelayNode {
   private config: RelayNodeConfig = { version: 1, trusted: [], history: [] };
-  private listener?: { host: string; port: number; close: () => Promise<void> };
+  private listener?: { host: string; port: number; close: () => Promise<void>; inject: (socket: Duplex) => void };
   /** Park and claim run one at a time, in arrival order. Status reads never wait. */
   private queue: Promise<void> = Promise.resolve();
   /** Live second-route candidates for automatically inferred routes (e.g. LAN when the primary is Tailscale). */
@@ -114,6 +115,13 @@ export class RelayNode {
 
   get endpoint(): { host: string; port: number } | undefined {
     return this.listener && { host: this.listener.host, port: this.listener.port };
+  }
+
+  /** A connection relayed by the SeedHost directory: handled exactly like one that reached the listener directly
+   *  (same TLS handshake, certificate pin and admission checks). Dropped when this relay is not listening. */
+  injectConnection(socket: Duplex): void {
+    if (!this.listener || this.closed) { socket.destroy(); return; }
+    this.listener.inject(socket);
   }
   get owner(): string | undefined { return this.config.owner; }
   get trusted(): FriendMember[] { return this.config.trusted.map((host) => ({ ...host })); }

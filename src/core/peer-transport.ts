@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual, X509Certificate } from "node:crypto";
 import { createServer, connect, type TLSSocket } from "node:tls";
 import { isIP, createServer as createTcpServer, type Socket } from "node:net";
+import { Duplex } from "node:stream";
 import { generate } from "selfsigned";
 
 export interface PeerIdentity {
@@ -32,6 +33,7 @@ const ACCEPTED = Buffer.from("SeedHost/1\n", "ascii");
 // Fixed-size, token-free admission refusal. Only interpreted after the server pin is checked.
 const REFUSED = Buffer.from("SeedHost/!\n", "ascii");
 const HANDSHAKE_TIMEOUT_MS = 5000;
+const RELAYED_HANDSHAKE_TIMEOUT_MS = 12000;
 const FRAME_TIMEOUT_MS = 5000;
 const MAX_FRAME_BYTES = 1048576;
 const verifiedSockets = new WeakSet<TLSSocket>();
@@ -106,23 +108,29 @@ export async function listenPeer(
   identity: PeerIdentity,
   trustedFingerprints: string[],
   onConnection: (socket: TLSSocket, fingerprint: string) => void,
-  { host = "127.0.0.1", port = 0, authorizeCertificate, maxConnections, proxyProtocolFrom }: {
+  { host = "127.0.0.1", port = 0, authorizeCertificate, maxConnections, maxHandshakes, proxyProtocolFrom }: {
     host?: string; port?: number;
     /** Accept a PROXY v1 header ONLY from these source addresses (a local Tailscale Funnel forwarder). */
     proxyProtocolFrom?: string[];
     /** Optional pre-TLS socket cap for publicly reachable account services. */
     maxConnections?: number;
+    /** Optional cap on network sockets that have not finished their TLS handshake yet (excess ones close at once). */
+    maxHandshakes?: number;
     /** Checked anew per connection. 'invite' permits only invite framing, not ordinary transfers. */
     authorizeCertificate?: (fingerprint: string) => Promise<'trusted' | 'invite' | false>;
   } = {},
-): Promise<{ host: string; port: number; close: () => Promise<void> }> {
+): Promise<{ host: string; port: number; close: () => Promise<void>; inject: (socket: Duplex) => void }> {
   if (maxConnections !== undefined && (!Number.isInteger(maxConnections) || maxConnections < 1 || maxConnections > 10000)) throw new Error('Invalid connection limit');
+  if (maxHandshakes !== undefined && (!Number.isInteger(maxHandshakes) || maxHandshakes < 1 || maxHandshakes > 10000)) throw new Error('Invalid handshake limit');
   const trustedPins = trustedFingerprints.map(pinBytes);
   if (proxyProtocolFrom !== undefined && (!Array.isArray(proxyProtocolFrom) || proxyProtocolFrom.some(address => isIP(normalizeAddress(address)) === 0))) throw new Error('Invalid PROXY protocol source list');
   const proxySources = new Set((proxyProtocolFrom ?? []).map(normalizeAddress));
   const clientAddresses = new Map<string, string>();
   const connectionKey = (socket: Socket) => `${normalizeAddress(socket.remoteAddress)}|${socket.remotePort}`;
   const sockets = new Set<Socket>();
+  // Network sockets still before their completed TLS handshake, keyed like clientAddresses (unique per live TCP connection).
+  const unfinished = new Map<string, Socket>();
+  const injected = new WeakSet<object>();
   let stopping = false;
   let closing: Promise<void> | undefined;
   const track = (socket: Socket) => {
@@ -140,6 +148,7 @@ export async function listenPeer(
     rejectUnauthorized: false,
   }, (socket) => {
     track(socket);
+    if (unfinished.get(connectionKey(socket))) unfinished.delete(connectionKey(socket));
     if (stopping) return;
     socket.on("error", () => {});
     const forwarded = clientAddresses.get(connectionKey(socket));
@@ -163,10 +172,19 @@ export async function listenPeer(
   });
   server.on("connection", track);
   server.on("tlsClientError", (_error, socket) => socket.destroy());
+  const gateHandshake = (raw: Socket): boolean => {
+    if (maxHandshakes === undefined || injected.has(raw)) return true;
+    const key = connectionKey(raw);
+    if (unfinished.size >= maxHandshakes) { raw.destroy(); return false; }
+    unfinished.set(key, raw);
+    raw.once("close", () => { if (unfinished.get(key) === raw) unfinished.delete(key); });
+    return true;
+  };
   // With PROXY support a plain TCP front accepts, strips the forwarder's header, then hands the socket to TLS.
-  const front = proxySources.size ? createTcpServer((raw) => {
+  const front = proxySources.size || maxHandshakes !== undefined ? createTcpServer((raw) => {
     track(raw); raw.on("error", () => {});
     if (stopping) { raw.destroy(); return; }
+    if (!gateHandshake(raw)) return;
     if (!proxySources.has(normalizeAddress(raw.remoteAddress))) { server.emit("connection", raw); return; }
     readProxyHeader(raw).then((client) => {
       if (stopping || raw.destroyed) { raw.destroy(); return; }
@@ -190,6 +208,15 @@ export async function listenPeer(
   return {
     host: address.address,
     port: address.port,
+    // A connection that arrived another way (the SeedHost directory's relayed splice) gets the exact same TLS
+    // handshake, certificate pin gate and admission checks as a direct one.
+    inject: (socket: Duplex) => {
+      if (stopping) { socket.destroy(); return; }
+      socket.on("error", () => {});
+      const adapter = gracefulStream(socket);
+      injected.add(adapter);
+      server.emit("connection", adapter);
+    },
     close: () => {
       if (!closing) {
         stopping = true;
@@ -203,15 +230,103 @@ export async function listenPeer(
   };
 }
 
+/** Optional second route: when a direct connection cannot be made, ask a rendezvous (the SeedHost account
+ *  directory) for a raw byte splice to the pinned peer. The pinned TLS handshake then runs end to end over it,
+ *  so the rendezvous only ever carries ciphertext and can neither read nor impersonate either side. */
+export type PeerRouteFallback = (identity: PeerIdentity, expectedFingerprint: string) => Promise<Duplex | null>;
+let routeFallback: PeerRouteFallback | undefined;
+/** Peers that were last reached only through the fallback: try it first for a while instead of paying a direct timeout. */
+const preferFallback = new Map<string, number>();
+const PREFER_FALLBACK_MS = 10 * 60_000;
+export function setPeerRouteFallback(fallback: PeerRouteFallback | undefined): void { routeFallback = fallback; preferFallback.clear(); }
+const LOOPBACK_HOST = /^(localhost|127(?:\.\d{1,3}){3}|::1|\[::1\])$/i;
+/** Only "could not reach it" failures use the second route. A refusal, wrong pin or protocol error is definitive. */
+export function isPeerRouteFailure(error: unknown): boolean {
+  if (error instanceof PeerTransportError) return error.code === 'PEER_HANDSHAKE_TIMEOUT' || error.code === 'PEER_DISCONNECTED';
+  return error instanceof Error && ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN', 'ENOTFOUND', 'EADDRNOTAVAIL', 'ENETDOWN', 'EHOSTDOWN'].includes((error as NodeJS.ErrnoException).code ?? '');
+}
+
 export async function connectPeer(
   identity: PeerIdentity, expectedFingerprint: string, host: string, port: number,
 ): Promise<TLSSocket> {
+  const fallback = routeFallback;
+  if (!fallback || LOOPBACK_HOST.test(host)) return connectPeerDirect(identity, expectedFingerprint, host, port);
+  const viaFallback = async (): Promise<TLSSocket | null> => {
+    const outer = await fallback(identity, expectedFingerprint);
+    return outer ? connectPeerOver(identity, expectedFingerprint, outer) : null;
+  };
+  const unreachable = (directError: unknown, relayError: unknown) => new PeerTransportError(relayError instanceof PeerTransportError ? relayError.code : 'PEER_DISCONNECTED',
+    `Couldn’t reach the other PC directly (${(directError as Error).message}) or through the SeedHost directory (${(relayError as Error).message}).`);
+  if ((preferFallback.get(expectedFingerprint) ?? 0) > Date.now()) {
+    let relayError: unknown;
+    try { const relayed = await viaFallback(); if (relayed) return relayed; }
+    catch (error) { if (!isPeerRouteFailure(error)) throw error; relayError = error; }
+    preferFallback.delete(expectedFingerprint);
+    try { return await connectPeerDirect(identity, expectedFingerprint, host, port); }
+    catch (directError) { if (relayError === undefined || !isPeerRouteFailure(directError)) throw directError; throw unreachable(directError, relayError); }
+  }
+  try { return await connectPeerDirect(identity, expectedFingerprint, host, port); }
+  catch (directError) {
+    if (!isPeerRouteFailure(directError)) throw directError;
+    let relayed: TLSSocket | null;
+    try { relayed = await viaFallback(); }
+    catch (relayError) { if (!isPeerRouteFailure(relayError)) throw relayError; throw unreachable(directError, relayError); }
+    if (!relayed) throw directError;
+    preferFallback.set(expectedFingerprint, Date.now() + PREFER_FALLBACK_MS);
+    return relayed;
+  }
+}
+
+/** Direct TCP + pinned TLS only; never uses the fallback route (the rendezvous itself is reached this way). */
+export async function connectPeerDirect(
+  identity: PeerIdentity, expectedFingerprint: string, host: string, port: number,
+): Promise<TLSSocket> {
+  return establishPeer(identity, expectedFingerprint, { host, port });
+}
+
+/** The pinned peer handshake over an already-open byte stream (for example a relayed splice). */
+export async function connectPeerOver(identity: PeerIdentity, expectedFingerprint: string, stream: Duplex): Promise<TLSSocket> {
+  return establishPeer(identity, expectedFingerprint, { socket: gracefulStream(stream) });
+}
+
+/** TLS layered on another stream destroys that stream as soon as it closes, which can discard its final bytes (a
+ *  refusal preface, the last frame, close_notify) still queued in the carrier. This adapter ends the carrier instead,
+ *  so everything written is delivered before the carrier closes. */
+function gracefulStream(carrier: Duplex): Duplex {
+  let ended = false;
+  const finish = () => {
+    if (ended || carrier.destroyed) return;
+    ended = true;
+    carrier.end();
+    const timer = setTimeout(() => carrier.destroy(), 10000);
+    timer.unref?.();
+    carrier.once("close", () => clearTimeout(timer));
+  };
+  const adapter = new Duplex({
+    read() { carrier.resume(); },
+    write(chunk, encoding, callback) {
+      if (carrier.destroyed || carrier.writableEnded) { callback(new PeerTransportError('PEER_DISCONNECTED', 'Relayed connection closed')); return; }
+      carrier.write(chunk, encoding, callback);
+    },
+    final(callback) { finish(); callback(); },
+    destroy(error, callback) { finish(); callback(error); },
+  });
+  carrier.on("data", (chunk: Buffer) => { if (!adapter.push(chunk)) carrier.pause(); });
+  carrier.once("end", () => adapter.push(null));
+  carrier.on("error", (error: Error) => adapter.destroy(error));
+  carrier.once("close", () => { if (!adapter.destroyed) adapter.destroy(); });
+  carrier.resume();
+  return adapter;
+}
+
+function establishPeer(identity: PeerIdentity, expectedFingerprint: string, target: { host: string; port: number } | { socket: Duplex }): Promise<TLSSocket> {
   const expectedPin = pinBytes(expectedFingerprint);
   return new Promise<TLSSocket>((resolve, reject) => {
     const socket = connect({
-      host, port, key: identity.keyPem, cert: identity.certPem,
-      // Public TLS ingress routes by DNS SNI; authentication still uses the raw certificate pin below.
-      ...(isIP(host) === 0 ? { servername: host } : {}),
+      ...('socket' in target ? { socket: target.socket } : { host: target.host, port: target.port,
+        // Public TLS ingress routes by DNS SNI; authentication still uses the raw certificate pin below.
+        ...(isIP(target.host) === 0 ? { servername: target.host } : {}) }),
+      key: identity.keyPem, cert: identity.certPem,
       minVersion: "TLSv1.2", rejectUnauthorized: false,
     });
     let settled = false;
@@ -250,7 +365,8 @@ export async function connectPeer(
       verifiedSockets.add(socket);
       resolve(socket);
     };
-    const timer = setTimeout(() => fail(new PeerTransportError('PEER_HANDSHAKE_TIMEOUT', "Peer handshake timed out")), HANDSHAKE_TIMEOUT_MS);
+    // A relayed splice crosses the internet twice (and the rendezvous's ingress): allow it a little longer.
+    const timer = setTimeout(() => fail(new PeerTransportError('PEER_HANDSHAKE_TIMEOUT', "Peer handshake timed out")), 'socket' in target ? RELAYED_HANDSHAKE_TIMEOUT_MS : HANDSHAKE_TIMEOUT_MS);
     socket.on("error", () => {});
     socket.once("error", fail);
     socket.once("end", disconnected);

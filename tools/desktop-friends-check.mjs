@@ -338,7 +338,7 @@ const cases = {
         await click(recipient.page, '#hosting-requests-refresh');
     await recipient.page.locator('#hosting-request-list [data-account-accept]').waitFor({ state: 'visible' });
     const route = await recipient.page.locator('#hosting-request-list').textContent();
-    assert.match(route, /unverified/i, 'hosting route is labelled unverified');
+    assert.match(route, /SeedHost directory/i, 'hosting route explains the directory fallback');
     await click(recipient.page, '#hosting-request-list [data-account-accept]');
     await wait(recipient.page, () => document.querySelector('#hosting-request-feedback').textContent.includes('Joined'));
     const recipientAfter = await state(recipient.page);

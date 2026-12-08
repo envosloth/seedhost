@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdir, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import type { TLSSocket } from 'node:tls';
+import { RelayRendezvous } from './directory-relay.js';
 import { connectPeer, listenPeer, peerClientAddress, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { decodeInvite } from './invites.js';
 import { fingerprintOK, validAdvertise } from './relay-friends-store.js';
@@ -31,6 +32,8 @@ export class AccountService {
   private listener?: Awaited<ReturnType<typeof listenPeer>>;
   private rates = new Map<string,{start:number;count:number}>();
   private hashing = 0;
+  /** Splices encrypted group connections between a friend and a group's host PC that is not directly reachable. */
+  readonly rendezvous = new RelayRendezvous();
   constructor(readonly root: string, readonly identity: PeerIdentity) {}
   get endpoint() { return this.listener && {host:this.listener.host,port:this.listener.port}; }
   async listen(options: {host?:string;port?:number;proxyProtocolFrom?:string[]} = {}): Promise<void> {
@@ -48,7 +51,9 @@ export class AccountService {
       CREATE TABLE IF NOT EXISTS account_friends(username TEXT NOT NULL REFERENCES accounts(username), friend TEXT NOT NULL REFERENCES accounts(username), since INTEGER NOT NULL, PRIMARY KEY(username,friend), CHECK(username<>friend));`);
     try {
       // Any certificate may reach account registration; this is a separate listener with no transfer APIs.
-      this.listener = await listenPeer(this.identity,[],(socket,fp)=>{void this.handle(socket,fp);},{...options,maxConnections:64,authorizeCertificate:async()=> 'trusted'});
+      // Relayed group connections hold two sockets each (plus one control socket per online group host), so the total
+      // cap is generous, while sockets that have not finished TLS stay tightly capped against handshake floods.
+      this.listener = await listenPeer(this.identity,[],(socket,fp)=>{void this.handle(socket,fp);},{...options,maxConnections:1024,maxHandshakes:64,authorizeCertificate:async()=> 'trusted'});
     } catch(e) { this.db.close(); this.db=undefined; throw e; }
   }
   private limit(key:string,max:number) {
@@ -60,16 +65,23 @@ export class AccountService {
     this.rates.set(key,old);
   }
   private async handle(socket:TLSSocket,fp:string) {
+    let handedOff=false;
     try {
       const client=peerClientAddress(socket);
       this.limit('request:'+client,120);
       const request=await readFrame(socket,8192,5000) as Record<string,unknown>;
       if (!request || request.type!=='account' || request.version!==1 || typeof request.op!=='string' || !request.payload || typeof request.payload!=='object' || Array.isArray(request.payload) || Object.keys(request).sort().join(',')!=='op,payload,type,version') throw new Error('Invalid account request');
+      if (RelayRendezvous.handles(request.op)) {
+        // The rendezvous owns the socket from here on (a control channel or one end of a splice).
+        await this.rendezvous.handle(socket,request.op,request.payload as Record<string,unknown>,fp,client);
+        handedOff=true;
+        return;
+      }
       const data=await this.perform(request.op,request.payload as Record<string,unknown>,fp,client);
       await writeFrame(socket,{type:'account-result',data});
     } catch(e) {
       await writeFrame(socket,{type:'account-error',message:e instanceof Error?e.message.slice(0,200):'Account operation failed'}).catch(()=>{});
-    } finally {socket.destroy();}
+    } finally {if(!handedOff)socket.destroy();}
   }
   private session(token:unknown,fp:string):string {
     if(typeof token!=='string'||!fingerprintOK(token))throw new Error('Sign in again');
@@ -270,7 +282,7 @@ export class AccountService {
     }
     throw new Error('Unsupported account operation');
   }
-  async close() { if(this.listener){await this.listener.close();this.listener=undefined;}this.db?.close();this.db=undefined; }
+  async close() { this.rendezvous.close(); if(this.listener){await this.listener.close();this.listener=undefined;}this.db?.close();this.db=undefined; }
 }
 
 // Only this typed error proves a complete, authenticated service error frame was received.

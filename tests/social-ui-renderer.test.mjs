@@ -169,8 +169,7 @@ test('Friends hosting inbox explains the route and consent, keeps the endpoint g
   const text = await page.locator('#hosting-request-list').textContent();
   assert.match(text, /192\.168\.1\.50:8443/);
   assert.match(text, /private.*same network|same network.*private/i);
-  assert.match(text, /Minecraft.*address.*not|not.*Minecraft.*address/i);
-  assert.match(text, /unverified/i);
+  assert.match(text, /SeedHost directory.*encrypted end to end/i);
   assert.match(text, /world-file access/i);
   // A truthy but invalid enrollment result is refused.
   await page.evaluate(() => window.dashboardFixture.set({ accountAcceptResult: { joined: 'true', group: 'Test group' } }));

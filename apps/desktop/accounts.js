@@ -57,7 +57,8 @@
     try{const reply=await window.seedhost.call('getHostingControlRoute',{fingerprint:pin});if(!current())return;if(!validControlRoute(reply,pin))throw new Error('This group’s control route could not be confirmed.');
       $('hosting-route-host').value=reply.advertised.host;$('hosting-route-port').value=String(reply.advertised.port);
       $('hosting-members-invite').checked=reply.memberInvites===true;renderRouteSuggestions(reply);
-      $('hosting-route-listener').textContent=reply.listener&&validText(reply.listener.host)&&validPort(reply.listener.port)?`Local listener: ${reply.listener.host}:${reply.listener.port}. Reachability from your friend’s PC is unverified.`:'This group has no running local listener. Reachability is unverified.';
+      const relayed=reply.directory?.state==='online'?' Friends on any network can reach it through the SeedHost directory right now.':reply.directory?.state==='unsupported'?' The SeedHost directory cannot relay group connections yet, so only friends on your network or VPN can join.':reply.directory?' Connecting to the SeedHost directory so friends on other networks can join…':'';
+      $('hosting-route-listener').textContent=(reply.listener&&validText(reply.listener.host)&&validPort(reply.listener.port)?`Local listener: ${reply.listener.host}:${reply.listener.port}.`:'This group has no running local listener.')+relayed;
     }catch(error){if(current())$('hosting-route-feedback').textContent=message(error);}finally{if(current()){routeLoading=false;routeControls();}}
   }
   $('hosting-members-invite').addEventListener('change',()=>{
@@ -117,6 +118,15 @@
   const element=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const friendEmpty=text=>element('li','field-help',text);
   const friendWhen=since=>typeof since==='number'&&Number.isFinite(since)?`Friends since ${new Date(since).toLocaleDateString()}`:'';
+  // Lists are rebuilt only when what they show changes. State polls arrive every 1-5 s; rebuilding on each one
+  // restarted the cards' entry animation (flicker) and swapped buttons out from under a person's click, so an
+  // invitation could be seen but not accepted. Busy/enabled state is applied to the existing buttons by render().
+  const renderedLists=new Map();
+  function renderList(listId,key,build){
+    const list=$(listId);
+    if(renderedLists.get(listId)===key&&list.childElementCount)return false;
+    renderedLists.set(listId,key);list.replaceChildren(...build());return true;
+  }
   function renderProfile(){
     const signedIn=Boolean(status?.signedIn);
     $('profile-name').textContent=signedIn?'@'+status.username:'';
@@ -175,14 +185,14 @@
     $('friends-count').textContent=friends.length?String(friends.length):'';
     $('friend-requests-refresh').hidden=!signedIn;
     if(!signedIn){
-      $('friend-request-list').replaceChildren(friendEmpty('Sign in to get friend requests.'));
-      $('account-friends-list').replaceChildren(friendEmpty('Sign in to see your friends.'));
+      renderList('friend-request-list','signed-out',()=>[friendEmpty('Sign in to get friend requests.')]);
+      renderList('account-friends-list','signed-out',()=>[friendEmpty('Sign in to see your friends.')]);
       renderHostingLists();
       return;
     }
     if(!friendSeamAvailable){
-      $('friend-request-list').replaceChildren(friendEmpty(friendSeamNotice));
-      $('account-friends-list').replaceChildren(friendEmpty(friendSeamNotice));
+      renderList('friend-request-list','no-seam',()=>[friendEmpty(friendSeamNotice)]);
+      renderList('account-friends-list','no-seam',()=>[friendEmpty(friendSeamNotice)]);
       renderHostingLists();
       return;
     }
@@ -196,8 +206,9 @@
       decline.addEventListener('click',()=>{ if(!decline.disabled) void declineFriendRequest(r,feedbackId); });
       actions.append(accept,decline); li.append(actions); return li;
     });
-    for(const [list,feedback] of [['friend-request-list','account-friends-feedback'],['setup-friend-request-list','setup-friend-feedback']]){const nodes=requestNodes(feedback);$(list).replaceChildren(...(nodes.length?nodes:[friendEmpty('No friend requests waiting.')]));}
-    const friendNodes=friends.map(f=>{
+    const requestsKey=JSON.stringify(friendRequests.map(r=>[r.id,r.from]));
+    for(const [list,feedback] of [['friend-request-list','account-friends-feedback'],['setup-friend-request-list','setup-friend-feedback']])renderList(list,requestsKey,()=>{const nodes=requestNodes(feedback);return nodes.length?nodes:[friendEmpty('No friend requests waiting.')];});
+    renderList('account-friends-list',JSON.stringify(friends.map(f=>[f.username,f.since])),()=>{const friendNodes=friends.map(f=>{
       const li=element('li','friend-item'); li.dataset.friendUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase();
       li.append(element('span','friend-name','@'+f.username));
       const when=friendWhen(f.since); if(when) li.append(element('span','subtle-label',when));
@@ -206,7 +217,7 @@
       remove.addEventListener('click',()=>{ if(!remove.disabled) void removeFriend(f.username); });
       li.append(remove); return li;
     });
-    $('account-friends-list').replaceChildren(...(friendNodes.length?friendNodes:[friendEmpty('No friends yet. Add someone by username above.')]));
+    return friendNodes.length?friendNodes:[friendEmpty('No friends yet. Add someone by username above.')];});
     renderHostingLists();
   }
   function renderHostingLists(){
@@ -214,7 +225,7 @@
     window.seedNotifications?.requests(signedIn?friendRequests:[],signedIn?hostingRequests:[]);
     $('hosting-requests-refresh').hidden=!signedIn;
     // Invite buttons only appear for accepted friends and only once a hosting group exists.
-    const inviteNodes=friends.map(f=>{
+    renderList('hosting-friend-list',JSON.stringify([signedIn,hasGroup,serverName,friends.map(f=>f.username)]),()=>{const inviteNodes=friends.map(f=>{
       const li=element('li','friend-item'); li.dataset.hostInviteUsername=f.username;
       li.append(element('span','friend-name','@'+f.username));
       const invite=element('button','button button-small','Invite to host '+(serverName||'this server'));
@@ -223,19 +234,19 @@
       invite.addEventListener('click',()=>{ if(!invite.disabled) void inviteToHost(f.username); });
       li.append(invite); return li;
     });
-    $('hosting-friend-list').replaceChildren(...(inviteNodes.length?inviteNodes:[friendEmpty(signedIn?'No friends yet. Add a friend by username above.':'Sign in to invite friends to host.')]));
+    return inviteNodes.length?inviteNodes:[friendEmpty(signedIn?'No friends yet. Add a friend by username above.':'Sign in to invite friends to host.')];});
     // Hosting invitations stay separate from ordinary friend requests and keep the endpoint/consent explanations.
-    const requestNodes=hostingRequests.map(r=>{
+    const online=Boolean(status?.online);
+    renderList('hosting-request-list',JSON.stringify([signedIn,online,hostingRequests]),()=>{const requestNodes=hostingRequests.map(r=>{
       const li=element('li','account-request'); li.dataset.hostingRequest=r.id;
       li.append(element('p','','@'+r.from+' invited you to host a shared world with '+r.group+'.'));
       li.append(element('p','field-help','Accepting shares hosting control and world-file access with their group. Only accept people you trust.'));
       const route=element('p','field-help invitation-route');
       const endpoint=r.controlEndpoint;
-      route.textContent=endpoint?`Hosting control endpoint: ${endpoint.host}:${endpoint.port}. Reachability is unverified. ${endpoint.privateRoute?'This is a private route: use the same network or a VPN that can reach this address. ':''}This is not the Minecraft player address; a Minecraft tunnel does not make hosting invitations reachable.`:'Hosting control route is unverified. A Minecraft player address is not proof that hosting invitations can connect.';
+      route.textContent=endpoint?`Group connection: ${endpoint.host}:${endpoint.port}${endpoint.privateRoute?' (a private route for the same network or VPN)':''}. If your PC can’t reach it directly, Seed Hosting connects through the SeedHost directory instead, encrypted end to end.`:'Seed Hosting connects to the group directly when it can, otherwise through the SeedHost directory, encrypted end to end.';
       li.append(route);
       if(endpoint&&/^(localhost|127(?:\.[0-9]{1,3}){3}|\[?::1\]?)$/i.test(endpoint.host))li.append(element('p','warning-copy','Same-PC only: this loopback route cannot connect a friend on another PC. The online account directory does not provide hosting transport. Ask the owner for a new invitation using a reachable LAN/VPN hosting control endpoint. Only proceed here for a deliberate same-PC test.'));
-      if(endpoint?.privateRoute)li.append(element('p','field-help','On different internet connections without a shared VPN, a private control route is not reachable. The owner needs a separately reachable hosting control endpoint; the account directory and Minecraft player tunnel do not provide one. WAN hosting control has not been verified.'));
-      li.append(element('p','field-help','If acceptance times out, retry only after the owner restores access to this same endpoint. If the endpoint must change, the owner must correct the advertised control route and restart Seed Hosting; decline the old request, then ask for a new invitation.'));
+      li.append(element('p','field-help','The owner’s PC must have Seed Hosting open while you accept. If accepting fails, check that it is open, then press Accept again.'));
       const actions=element('div','account-input-row');
       const accept=element('button','button button-primary','Accept'); accept.type='button'; accept.dataset.accountAccept=r.id;
       accept.addEventListener('click',()=>{ if(!accept.disabled) void acceptHostingRequest(r); });
@@ -243,7 +254,11 @@
       decline.addEventListener('click',()=>{ if(!decline.disabled) void declineHostingRequest(r); });
       actions.append(accept,decline); li.append(actions); return li;
     });
-    $('hosting-request-list').replaceChildren(...(requestNodes.length?requestNodes:[friendEmpty(signedIn&&status?.online?'No hosting invitations waiting.':'Sign in to see hosting invitations.')]));
+    return requestNodes.length?requestNodes:[friendEmpty(signedIn&&online?'No hosting invitations waiting.':'Sign in to see hosting invitations.')];});
+    // Rebuilt buttons start enabled; apply the current busy/online state right away.
+    const interactive=Boolean(status?.online)&&!working;
+    for(const b of $('hosting-request-list').querySelectorAll('button'))b.disabled=!interactive;
+    for(const b of $('hosting-friend-list').querySelectorAll('button'))b.disabled=!interactive||!hasGroup;
   }
   // Every mutation runs with a context + token guard: a sign-out, newer operation, or stale reply never renders.
   async function withOp(feedbackId, work){
@@ -420,8 +435,9 @@
         if(status.signedIn){
           // Offline: keep the last verified lists on screen instead of paying two more directory timeouts.
           if(status.online&&!await readLists(current))return;
+          // A brief directory outage must not make the invitation vanish and reappear (flicker): keep the last
+          // verified list visible; render() disables Accept/Decline until the directory answers again.
           if(status.online){const hosting=await window.seedhost.call('accountRequests');if(!current())return;if(Array.isArray(hosting))hostingRequests=hosting;}
-          else hostingRequests=[];
           await readGroups(current);if(!current())return;
         }else{friendRequests=[];friends=[];hostingRequests=[];hostingGroups=[];}
         renderFriendLists();

@@ -8,6 +8,8 @@ import { RelayNode, DEFAULT_RELAY_PORT } from './relay.js';
 import { encodeInvite } from './invites.js';
 import { privateLanAddresses, tailnetAddresses, tailscaleAdapterAddresses } from './network-info.js';
 import type { PeerIdentity } from './peer-transport.js';
+import type { AccountEndpoint } from './accounts.js';
+import { DirectoryRelayHost, type DirectoryRelayStatus } from './directory-relay.js';
 import { isPrivateEndpointHost } from './endpoints.js';
 import { readRelayConfig, validAdvertise } from './relay-friends-store.js';
 
@@ -134,7 +136,10 @@ export class AlwaysOnHost {
   private groupHost?: AlwaysOnHost;
   private retainedRole?: AlwaysOnHost;
   private retainedRoleGeneration?: string;
-  constructor(readonly root: string, private readonly identity: PeerIdentity, private readonly options: { port?: number; gamePorts?: number[]; reservedGamePorts?: number[]; discoveryPort?: number; host?: string; advertise?: { host: string; port: number }; loadGroupIdentity?: (root: string) => Promise<PeerIdentity>; publishStoppedInitial?: (group: string, owner: string) => Promise<void> } = {}) {
+  private directoryHost?: DirectoryRelayHost;
+  constructor(readonly root: string, private readonly identity: PeerIdentity, private readonly options: { port?: number; gamePorts?: number[]; reservedGamePorts?: number[]; discoveryPort?: number; host?: string; advertise?: { host: string; port: number }; loadGroupIdentity?: (root: string) => Promise<PeerIdentity>; publishStoppedInitial?: (group: string, owner: string) => Promise<void>;
+    /** The SeedHost account directory: keeps this group reachable for friends on other networks (relayed, end-to-end encrypted). */
+    directory?: AccountEndpoint } = {}) {
     const reserved = options.reservedGamePorts;
     if (reserved !== undefined && (!Array.isArray(reserved) || Array.from(reserved).some(port => !Number.isInteger(port) || port < 1 || port > 65535))) {
       throw new Error('reservedGamePorts must be an array of integer ports between 1 and 65535');
@@ -162,7 +167,8 @@ export class AlwaysOnHost {
       memberInvites: config.memberInvites === true,
       suggestions: port ? this.routes().map(route => ({ ...route, port })) : [],
       advertised, privateRoute: advertised ? isPrivateEndpointHost(advertised.host) : true, reachability: 'unverified' as const,
-      detail: 'Friends connect to this TLS control route, not the account directory or Minecraft player address. Loopback works only on this PC; LAN addresses require the same network; VPN routes require both PCs on that VPN. Public ingress must already forward raw TLS to this helper. Saving does not create or test a route. Send a new invitation after changing it.' };
+      directory: this.directoryHost?.status() ?? null,
+      detail: 'Friends connect to this TLS control route directly when they can (same network or VPN). Friends on any other network connect through the SeedHost account directory instead, encrypted end to end, while Seed Hosting is open on this PC. Saving does not test a route. Send a new invitation after changing it.' };
   }
 
   /** Owner-only setting, applied on the helper that holds the group authority. Turning it off revokes members' open invites. */
@@ -226,7 +232,7 @@ export class AlwaysOnHost {
     if (existing) await readFile(path.join(root, 'identity.json'));
     const identity = await this.options.loadGroupIdentity(root);
     // Never inherit public routing, fixed ports, or the old role opt-in into a new group.
-    return new AlwaysOnHost(root, identity, { host: this.options.host, port: this.options.port === 0 ? 0 : undefined, gamePorts: this.options.gamePorts, reservedGamePorts: this.options.reservedGamePorts, discoveryPort: this.options.discoveryPort, loadGroupIdentity: this.options.loadGroupIdentity, publishStoppedInitial: this.options.publishStoppedInitial });
+    return new AlwaysOnHost(root, identity, { host: this.options.host, port: this.options.port === 0 ? 0 : undefined, gamePorts: this.options.gamePorts, reservedGamePorts: this.options.reservedGamePorts, discoveryPort: this.options.discoveryPort, loadGroupIdentity: this.options.loadGroupIdentity, publishStoppedInitial: this.options.publishStoppedInitial, directory: this.options.directory });
   }
 
   async startGroup(name: string, creating = false): Promise<AlwaysOnStatus> {
@@ -373,6 +379,16 @@ export class AlwaysOnHost {
     }
     this.controlPort = relay.endpoint!.port;
     this.relay = relay;
+    if (this.options.directory) {
+      this.directoryHost = new DirectoryRelayHost(this.identity, this.options.directory, (socket) => relay.injectConnection(socket));
+      this.directoryHost.start();
+    }
+  }
+
+  /** Whether friends on other networks can currently reach this group's helper through the directory. */
+  directoryStatus(): DirectoryRelayStatus | null {
+    if (!this.enabled && this.groupHost) return this.groupHost.directoryStatus();
+    return this.directoryHost?.status() ?? null;
   }
 
   private async listenDiscovery(host: string): Promise<void> {
@@ -441,6 +457,8 @@ export class AlwaysOnHost {
     await this.retainedRole?.close();
     this.session = undefined;
     await this.closeDiscovery();
+    const directoryHost = this.directoryHost; this.directoryHost = undefined;
+    await directoryHost?.stop();
     const relay = this.relay; this.relay = undefined;
     await relay?.close();
   }

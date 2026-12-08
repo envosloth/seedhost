@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AlwaysOnHost, type AlwaysOnStatus } from '../../src/core/always-on.js';
 import { readRelayConfig } from '../../src/core/relay-friends-store.js';
 import type { PeerIdentity } from '../../src/core/peer-transport.js';
+import type { AccountEndpoint } from '../../src/core/accounts.js';
 
 /*
  * Per-group always-on helpers.
@@ -32,6 +33,8 @@ export interface GroupHelpersDeps {
   publishStoppedInitial?: (group: string, owner: string) => Promise<void>;
   /** Role options for a helper; `extra` helpers never answer the app-wide LAN pairing discovery. */
   role(extra: boolean): GroupHelperRole | Promise<GroupHelperRole>;
+  /** The SeedHost account directory every helper registers with, so friends on other networks can reach it. */
+  directory?: AccountEndpoint;
 }
 
 export class GroupHelpers {
@@ -45,7 +48,7 @@ export class GroupHelpers {
   private async load(root: string, extra: boolean): Promise<GroupHelper> {
     const identity = await this.deps.loadIdentity(root);
     const role = await this.deps.role(extra);
-    const options = { ...role, loadGroupIdentity: this.deps.loadIdentity, publishStoppedInitial: this.deps.publishStoppedInitial };
+    const options = { ...role, loadGroupIdentity: this.deps.loadIdentity, publishStoppedInitial: this.deps.publishStoppedInitial, ...(this.deps.directory ? { directory: this.deps.directory } : {}) };
     const host = new AlwaysOnHost(root, identity, extra ? { ...options, discoveryPort: role.discoveryPort ?? 0 } : options);
     return { root, fingerprint: identity.fingerprint, host };
   }
