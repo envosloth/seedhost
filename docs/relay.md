@@ -105,6 +105,13 @@ From then on:
   PCs never run the shared agent" hold even while custody is moving.
 - Stopping the world (or a crash, or any handoff) stops the group's agent and deletes the key on that PC
   before the world can move, so a handoff never leaves two agents running.
+- A hosting PC that cannot confirm its lease with the relay for two minutes (it re-confirms about every
+  15 seconds; both are options of `SeedHostApplication`, `groupLeaseGraceMs` and `groupLeaseCheckMs`, and
+  the grace is capped at half of `STUCK_HOST_TIMEOUT_MS`) stops the group's agent and deletes the key.
+  Every confirmation is contact the relay records, and stuck-host recovery needs ten minutes without
+  contact, so a cut-off PC's agent is gone before the owner may hand the world to anyone else. A relay
+  that names another holder, or refuses the PC, stops the agent at once; the agent restarts on its own
+  only after a fresh confirmation that the PC still holds the world.
 - If the hosting PC's copy listens on a different Minecraft port, it re-points the group's one tunnel to
   that port through playit's API; the address stays the same.
 - Every member's server page shows the same address, whether or not that PC is the one hosting, and no

@@ -1,22 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import path from 'node:path';
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createIdentity } from '../dist/src/core/peer-transport.js';
 import { SeedHostApplication } from '../dist/src/core/application.js';
-import { RelayNode } from '../dist/src/core/relay.js';
+import { RelayNode, STUCK_HOST_TIMEOUT_MS } from '../dist/src/core/relay.js';
 import { PerServerPublicAddresses } from '../dist/src/core/public-address.js';
 import * as client from '../dist/src/core/relay-client.js';
 
 // One public playit.gg address per hosting group: the group owner approves ONE dedicated agent, the worlds born
 // from that group address are the same everywhere, and the agent itself runs only on the PC that currently holds
 // the hosting lease. Fake playit API and fake agent binaries; nothing here touches a real playit account.
-const KEY = 'e'.repeat(64);
+// The key is the synthetic one the native Windows fake agent (tests/windows-agent-fixture.mjs) accepts.
+const KEY = 'c'.repeat(64);
 const AGENT = '9f1b0f18-1f2e-4a5c-9a1f-3f0c8f0d77aa';
 const TUNNEL = '493875ca-042a-49ea-87ce-0734209d40f8';
 const ADDRESS = 'shared-world.tun.ply.gg';
 const PORT = 25577;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function vault() {
   const key = randomBytes(32);
@@ -38,19 +42,30 @@ function provider() {
   };
 }
 
-/** A real (fake) playit agent binary: it records every start/stop so overlapping agents are provable. */
-async function agentFor(root, label, marker) {
-  const script = `#!/bin/sh\nprintf '%s start %s\\n' '${label}' "$$" >> '${marker}'\ntrap 'printf "%s stop %s\\n" "${label}" "$$" >> "${marker}"; exit 0' TERM INT\nwhile :; do sleep 0.2; done\n`;
-  await mkdir(path.join(root, 'fake-agent'), { recursive: true });
-  const file = `agent-${label}.sh`;
-  return { url: `https://github.com/playit-cloud/playit-agent/releases/download/v1.0.10/${file}`, sha256: createHash('sha256').update(script).digest('hex'), file, script };
+/*
+ * Every fake agent appends "<its secret path>\t<its pid>" to one log when it accepts the key. Which PC started it
+ * comes from the secret path; whether it still runs comes from the operating system (a killed Windows process runs
+ * no exit code, so an agent can never log its own stop). One agent binary per platform, built once per file.
+ */
+const PID_LOG = path.join(process.env.TMPDIR, `group-address-agents-${randomUUID()}.log`);
+let agentBytes;
+async function agentBinary() {
+  agentBytes ??= process.platform === 'win32'
+    ? (await import('./windows-agent-fixture.mjs')).windowsAgentFixture({ pidLog: PID_LOG })
+    : Promise.resolve(Buffer.from(`#!/bin/sh\nk=c; while [ \${#k} -lt 64 ]; do k="\${k}c"; done\n[ "$(cat "$2")" = "$k" ] || exit 3\nprintf '%s\\t%s\\n' "$2" "$$" >> '${PID_LOG}'\nexec sleep 100000\n`));
+  return agentBytes;
+}
+async function agentFor(label) {
+  const bytes = await agentBinary();
+  const file = process.platform === 'win32' ? `agent-${label}.exe` : `agent-${label}.sh`;
+  return { url: `https://github.com/playit-cloud/playit-agent/releases/download/v1.0.10/${file}`, sha256: createHash('sha256').update(bytes).digest('hex'), file, bytes };
 }
 
-function playitDeps(state, binary, root, { approves = false } = {}) {
+function playitDeps(state, binary, { approves = false } = {}) {
   return {
     vault: vault(),
     binary: { url: binary.url, sha256: binary.sha256, file: binary.file },
-    fetchBinary: async () => Buffer.from(binary.script),
+    fetchBinary: async () => binary.bytes,
     // Only the owner approves the group's dedicated agent (stands in for playit's claim page). A member never
     // approves anything and never signs in to playit: it must run the group's agent with the group's key.
     adoptKey: async () => { if (!approves) { state.memberApprovals++; throw new Error('a member was asked to approve a playit agent'); } state.approvals++; return KEY; },
@@ -81,34 +96,93 @@ function playitDeps(state, binary, root, { approves = false } = {}) {
   };
 }
 
-function running(marker) {
-  return readFile(marker, 'utf8').catch(() => '').then((text) => {
-    const up = new Set();
-    const log = [];
-    for (const line of text.split('\n')) {
-      const [, label, , pid] = /^(\S+) (start|stop) (\S+)$/.exec(line.trim()) ?? [];
-      if (!label) continue;
-      if (line.includes(' start ')) { assert.equal(up.size, 0, `two playit agents ran at once: ${[...up].join(', ')} and ${label}`); up.add(label); log.push(label); }
-      else up.delete(label);
-    }
-    return { up: [...up], log };
-  });
+function alive(pid) {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { if (error.code === 'ESRCH') return false; if (error.code === 'EPERM') return true; throw error; }
 }
 
-async function fixture(t) {
+/** The agents this test's PCs started, in start order, and which of them the OS still runs. */
+function agentsOf(root) {
+  let text = '';
+  try { text = readFileSync(PID_LOG, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const started = [];
+  for (const line of text.split(/\r?\n/)) {
+    const [secret, pid] = line.split('\t');
+    if (!secret || !/^\d+$/.test(pid ?? '')) continue;
+    const relative = path.relative(root, secret);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
+    started.push({ label: relative.split(path.sep)[0], pid: Number(pid) });
+  }
+  return { started, up: started.filter((agent) => alive(agent.pid)) };
+}
+
+/** Which PCs run the group agent right now; `log` lists every agent start, in order. */
+async function running(root) {
+  const { started, up } = agentsOf(root);
+  return { up: up.map((agent) => agent.label), pids: up.map((agent) => agent.pid), log: started.map((agent) => agent.label) };
+}
+
+/** Samples the live agents throughout a test: two at once, ever, is a failure. */
+function overlapWatch(t, root) {
+  const seen = { max: 0, at: null };
+  const timer = setInterval(() => {
+    const { up } = agentsOf(root);
+    if (up.length > seen.max) { seen.max = up.length; seen.at = up.map((agent) => `${agent.label}:${agent.pid}`); }
+  }, 10);
+  t.after(() => clearInterval(timer));
+  return seen;
+}
+
+async function until(check, timeoutMs, what) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await check()) return;
+    if (Date.now() > deadline) assert.fail(`timed out waiting: ${what}`);
+    await sleep(20);
+  }
+}
+
+/** A cuttable network path between one PC and the group's host PC (stands in for a network partition). */
+async function partitionable(t, target) {
+  const sockets = new Set();
+  let cut = false, hang = false;
+  const server = net.createServer((inbound) => {
+    if (hang) { sockets.add(inbound); inbound.on('close', () => sockets.delete(inbound)); inbound.on('error', () => {}); return; }
+    if (cut) { inbound.destroy(); return; }
+    const outbound = net.connect(target.port, target.host);
+    for (const socket of [inbound, outbound]) { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.on('error', () => {}); }
+    inbound.pipe(outbound); outbound.pipe(inbound);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { for (const socket of sockets) socket.destroy(); return new Promise((resolve) => server.close(resolve)); });
+  return {
+    port: server.address().port,
+    cut() { cut = true; for (const socket of sockets) socket.destroy(); },
+    heal() { cut = false; hang = false; },
+    /** Accept connections and never answer: an unreachable PC that does not even refuse. */
+    hang() { hang = true; },
+  };
+}
+
+/** Route one PC's group traffic through a cuttable link (the relay itself stays up for everyone else). */
+function routeThrough(app, fingerprint, link) {
+  const entry = app.saved.peers.find((peer) => peer.fingerprint === fingerprint);
+  assert.ok(entry, 'the PC knows the group host PC');
+  entry.host = '127.0.0.1'; entry.port = link.port;
+}
+
+async function fixture(t, { memberOptions = {} } = {}) {
   const root = await mkdtemp(path.join(process.env.TMPDIR, 'group-address-'));
-  const marker = path.join(root, 'agents.log');
   const state = provider();
   const relay = new RelayNode(path.join(root, 'relay'), await createIdentity(), { name: 'Owner group', log: () => {}, vault: vault() });
-  const ownerBinary = await agentFor(path.join(root, 'owner'), 'owner', marker);
-  const memberBinary = await agentFor(path.join(root, 'member'), 'member', marker);
-  const ownerDeps = playitDeps(state, ownerBinary, path.join(root, 'owner'), { approves: true });
-  const memberDeps = playitDeps(state, memberBinary, path.join(root, 'member'));
+  const ownerDeps = playitDeps(state, await agentFor('owner'), { approves: true });
+  const memberDeps = playitDeps(state, await agentFor('member'));
   const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), {
     groupAddress: ownerDeps,
     resolveGroupLaunchProfile: async () => ({ executable: process.execPath, args: [path.resolve('tools/fake-java-server.mjs'), '--lifetime-ms=60000'] }),
   });
   const member = new SeedHostApplication(path.join(root, 'member'), await createIdentity(), {
+    ...memberOptions,
     groupAddress: memberDeps,
     resolveGroupLaunchProfile: async () => ({ executable: process.execPath, args: [path.resolve('tools/fake-java-server.mjs'), '--lifetime-ms=60000'] }),
   });
@@ -129,7 +203,8 @@ async function fixture(t) {
   await writeFile(path.join(source, 'mods', 'shared-mod.jar'), 'the group\'s mod');
   await owner.importExisting(source, true);
   await owner.saveRelay({ fingerprint: peer.fingerprint, parkOnStop: false });
-  return { root, relay, owner, member, peer, state, marker };
+  const overlap = overlapWatch(t, root);
+  return { root, relay, owner, member, peer, state, overlap };
 }
 
 test('the group has one playit address: the owner sets it up once and every member sees the same name and address', async (t) => {
@@ -159,32 +234,34 @@ test('a rename by the owner reaches the member copy while the group address stay
 });
 
 test('only the PC holding the hosting lease runs the group agent, and a handoff never overlaps', async (t) => {
-  const { owner, member, relay, peer, marker, state } = await fixture(t);
+  const { root, owner, member, relay, peer, state, overlap } = await fixture(t);
   await owner.setUpGroupAddress();
   // Setting the address up approves the agent once; it must not stay running while nothing hosts.
-  assert.deepEqual((await running(marker)).up, []);
+  assert.deepEqual((await running(root)).up, []);
   await owner.parkAtRelay(); await relay.settled();
   await member.joinHostingGroup({ code: (await owner.createInvite()).code, name: 'Member', serverId: null });
   await member.claimPendingGroup(peer.fingerprint); await relay.settled();
   await member.parkAtRelay(); await relay.settled();
 
   await owner.startGroup(peer.fingerprint, true);
-  assert.deepEqual((await running(marker)).up, ['owner']);
+  assert.deepEqual((await running(root)).up, ['owner']);
   assert.equal((await member.groupAddressStatus()).hosting, true);
   await owner.stopServer(); await relay.settled();
-  assert.deepEqual((await running(marker)).up, []);
+  assert.deepEqual((await running(root)).up, []);
 
   await member.startGroup(peer.fingerprint, true);
-  assert.deepEqual((await running(marker)).up, ['member']);
+  assert.deepEqual((await running(root)).up, ['member']);
   assert.equal((await owner.groupAddressStatus()).hosting, true, 'the address follows whoever hosts');
   await member.stopServer(); await relay.settled();
-  assert.deepEqual((await running(marker)).up, []);
+  assert.deepEqual((await running(root)).up, []);
 
   await owner.startGroup(peer.fingerprint, true);
-  assert.deepEqual((await running(marker)).up, ['owner']);
+  assert.deepEqual((await running(root)).up, ['owner']);
   await owner.stopServer(); await relay.settled();
-  assert.deepEqual((await running(marker)).up, []);
-  assert.ok((await running(marker)).log.length >= 4, 'the agent really moved between PCs');
+  assert.deepEqual((await running(root)).up, []);
+  // The first entry is the owner's one-time setup run (approving the dedicated agent), stopped right after.
+  assert.deepEqual((await running(root)).log, ['owner', 'owner', 'member', 'owner'], 'the agent really moved between PCs');
+  assert.ok(overlap.max <= 1, `two PCs ran the group agent at once: ${overlap.at}`);
   assert.equal(state.memberApprovals, 0, 'a member hosts with the group agent and never approves or signs in to playit');
   assert.equal(state.approvals, 1, 'the owner approved exactly one dedicated agent, once');
   assert.equal(state.creates, 1);
@@ -299,8 +376,8 @@ async function keyFiles(dir) {
   return out;
 }
 
-async function joinedMember(t) {
-  const context = await fixture(t);
+async function joinedMember(t, options) {
+  const context = await fixture(t, options);
   const { owner, member, relay, peer } = context;
   await owner.setUpGroupAddress();
   await owner.parkAtRelay(); await relay.settled();
@@ -310,13 +387,13 @@ async function joinedMember(t) {
 }
 
 test('the group key stays on a PC only while it hosts: after Stop (and after the owner publishes it) it is gone', async (t) => {
-  const { root, owner, member, relay, peer, marker } = await joinedMember(t);
+  const { root, owner, member, relay, peer } = await joinedMember(t);
   assert.deepEqual(await keyFiles(path.join(root, 'owner', 'group-address')), [], 'once the group holds the key, the owner PC keeps no copy of its own');
   await member.startGroup(peer.fingerprint, true);
-  assert.deepEqual((await running(marker)).up, ['member']);
+  assert.deepEqual((await running(root)).up, ['member']);
   assert.ok((await keyFiles(path.join(root, 'member', 'group-address'))).length, 'the hosting PC holds the vault-encrypted key while it hosts');
   await member.stopServer(); await relay.settled();
-  assert.deepEqual((await running(marker)).up, []);
+  assert.deepEqual((await running(root)).up, []);
   assert.deepEqual(await keyFiles(path.join(root, 'member', 'group-address')), [], 'Stop deletes the key from the PC that hosted');
   assert.equal((await owner.groupAddressStatus()).address, ADDRESS, 'the group keeps its address for the next host');
 });
@@ -331,12 +408,12 @@ test('setting the group address up again never approves a second agent or create
 });
 
 test('the shared tunnel is re-pointed to the hosting PC’s own Minecraft port when that copy uses a different one', async (t) => {
-  const { member, relay, peer, marker, state } = await joinedMember(t);
+  const { root, member, relay, peer, state } = await joinedMember(t);
   const memberDir = (await member.getState()).server.serverDir;
   const properties = path.join(memberDir, 'server.properties');
   await writeFile(properties, (await readFile(properties, 'utf8')).replace(`server-port=${PORT}`, `server-port=${PORT + 7}`));
   await member.startGroup(peer.fingerprint, true);
-  assert.deepEqual((await running(marker)).up, ['member'], 'the address still answers from the hosting PC');
+  assert.deepEqual((await running(root)).up, ['member'], 'the address still answers from the hosting PC');
   assert.equal(state.updates.length, 1, 'the group tunnel was re-pointed once, through the playit API');
   assert.equal(state.updates[0].tunnel_id, TUNNEL);
   assert.equal(state.updates[0].local_port, PORT + 7);
@@ -420,4 +497,101 @@ test('the desktop app can rename a server through its own window (validated IPC,
   const renderer = await readFile('apps/desktop/renderer.js', 'utf8');
   assert.match(renderer, /runAction\('renameServer'/);
   assert.doesNotMatch(renderer, /\bprompt\(/, 'renaming uses the app’s own UI, not a native prompt');
+  // Members are not offered a Rename the group's host PC would refuse: only the confirmed group owner sees it.
+  assert.match(renderer, /\$\('rename-server'\)\.hidden = !renameServer \|\| \(Boolean\(renameServer\.group\) && !ownsGroup\)/);
+  assert.match(renderer, /const ownsGroup = Boolean\([^;]*friends\.owner === state\?\.deviceId\)/);
+});
+
+/** Move only Date.now forward (as tests/relay-stuck-host-recovery.test.mjs does): the relay's ten-minute window. */
+function skewClock(t, milliseconds) {
+  const realNow = Date.now;
+  Date.now = () => realNow() + milliseconds;
+  t.after(() => { Date.now = realNow; });
+}
+
+test('a hosting PC that loses contact with the group stops the group agent before anyone may take the world over', async (t) => {
+  const graceMs = 800;
+  const { root, owner, member, relay, peer, overlap } = await joinedMember(t, { memberOptions: { groupLeaseGraceMs: graceMs, groupLeaseCheckMs: 100 } });
+  const link = await partitionable(t, relay.endpoint);
+  routeThrough(member, peer.fingerprint, link);
+  await member.startGroup(peer.fingerprint, true);
+  const live = await running(root);
+  assert.deepEqual(live.up, ['member']);
+  // While contact holds, the lease keeps being confirmed: the agent outlives the grace period many times over.
+  await sleep(graceMs * 3);
+  assert.deepEqual((await running(root)).pids, live.pids);
+
+  // The member's network to the group's host PC goes away; Minecraft keeps running on it.
+  const cutAt = performance.now();
+  link.cut();
+  await until(async () => (await running(root)).up.length === 0, 15_000, 'the cut-off PC stops the group agent');
+  const stoppedAfterMs = performance.now() - cutAt;
+  assert.ok(stoppedAfterMs >= graceMs * 0.5, `a brief silence is tolerated (stopped after ${Math.round(stoppedAfterMs)} ms)`);
+  assert.ok(stoppedAfterMs < STUCK_HOST_TIMEOUT_MS, 'stopped well before the owner may recover the world');
+  // The agent stops first, then the key is deleted.
+  await until(async () => (await keyFiles(path.join(root, 'member', 'group-address'))).length === 0, 5_000, 'the cut-off PC deletes the group key');
+
+  // Ten silent minutes later the owner takes the world back and hosts it: only the owner's agent runs.
+  skewClock(t, STUCK_HOST_TIMEOUT_MS + 60_000);
+  await owner.recoverStuckHosting(true);
+  await owner.startGroup(peer.fingerprint, true);
+  assert.deepEqual((await running(root)).up, ['owner']);
+
+  // The member's network comes back: the relay names another holder, so the member never restarts the agent.
+  link.heal();
+  await sleep(1_000);
+  assert.deepEqual((await running(root)).up, ['owner']);
+  assert.deepEqual((await running(root)).log, ['owner', 'member', 'owner'], 'setup, the cut-off member, then the owner');
+  assert.deepEqual(await keyFiles(path.join(root, 'member', 'group-address')), []);
+  assert.ok(overlap.max <= 1, `two PCs ran the group agent at once: ${overlap.at}`);
+  await owner.stopServer(); await relay.settled();
+  assert.deepEqual((await running(root)).up, []);
+  // (The cut-off member's own Stop is refused now: its copy is stale, exactly as in relay-stuck-host-recovery.)
+});
+
+test('a short network blip keeps the group agent running, and after a longer one it comes back once the lease is confirmed', async (t) => {
+  const { root, member, relay, peer, overlap } = await joinedMember(t, { memberOptions: { groupLeaseGraceMs: 1_500, groupLeaseCheckMs: 100 } });
+  const link = await partitionable(t, relay.endpoint);
+  routeThrough(member, peer.fingerprint, link);
+  await member.startGroup(peer.fingerprint, true);
+  const first = await running(root);
+  assert.deepEqual(first.up, ['member']);
+  await sleep(2_000);
+  assert.deepEqual((await running(root)).pids, first.pids, 'a confirmed lease keeps the same agent running');
+
+  link.cut(); await sleep(300); link.heal();
+  await sleep(2_000);
+  assert.deepEqual((await running(root)).pids, first.pids, 'the same agent kept running through a short blip');
+
+  link.cut();
+  await until(async () => (await running(root)).up.length === 0, 15_000, 'a long silence stops the agent');
+  await until(async () => (await keyFiles(path.join(root, 'member', 'group-address'))).length === 0, 5_000, 'a long silence deletes the key');
+  link.heal();
+  await until(async () => (await running(root)).up.length === 1, 15_000, 'the agent comes back once this PC holds the lease again');
+  const again = await running(root);
+  assert.deepEqual(again.up, ['member']);
+  assert.notDeepEqual(again.pids, first.pids, 'a fresh agent, started with a freshly fetched key');
+  assert.ok(overlap.max <= 1, `two agents ran at once: ${overlap.at}`);
+  await member.stopServer(); await relay.settled();
+  assert.deepEqual((await running(root)).up, []);
+});
+
+test('the lease grace period must stay well inside the relay’s stuck-host window', async () => {
+  for (const groupLeaseGraceMs of [0, -1, 1.5, STUCK_HOST_TIMEOUT_MS, STUCK_HOST_TIMEOUT_MS * 2]) {
+    assert.throws(() => new SeedHostApplication(path.join(process.env.TMPDIR, 'unused-lease'), {}, { groupLeaseGraceMs }), /grace/i);
+  }
+});
+
+test('a polling server page never waits on an unreachable group host PC: it shows the last known address at once', async (t) => {
+  const { member, relay, peer } = await joinedMember(t);
+  const link = await partitionable(t, relay.endpoint);
+  routeThrough(member, peer.fingerprint, link);
+  const id = (await member.getState()).server.id;
+  assert.equal((await member.groupAddressStatus(id)).address, ADDRESS);
+  link.hang();
+  await sleep(20);
+  const started = performance.now();
+  const view = await member.groupAddressStatus(id, 10);
+  assert.ok(performance.now() - started < 1_000, `the polling read waited ${Math.round(performance.now() - started)} ms on an unreachable PC`);
+  assert.equal(view.address, ADDRESS, 'the last known group address stays on the page');
 });

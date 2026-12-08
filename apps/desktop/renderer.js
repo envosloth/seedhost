@@ -1554,10 +1554,8 @@
     $('server-status').classList.toggle('is-working', ['starting', 'stopping'].includes(server?.state));
     $('server-status').classList.toggle('is-failed', server?.state === 'failed');
     $('import-server').disabled = blocked || active;
-    // A group server's name belongs to the group: the owner renames it for everyone (the group's host PC refuses others).
-    $('rename-server').hidden = !server;
+    // Who may rename is decided in renderFriends (a group server's name belongs to the group owner).
     $('rename-server').disabled = blocked || Boolean(state?.busy);
-    if (!server) $('rename-server-form').hidden = true;
     $('start-server').disabled = blocked || !server || Boolean(server.modInstallError) || active || profileDirty || (!server.group && (!ownsServer() || !server.profile?.executable || !Array.isArray(server.profile?.args)));
     $('stop-server').disabled = blocked || !server || Boolean(stopRecovery) || (!(server.processAlive ?? ['running', 'starting'].includes(server.state)) && !(server.group && isStopped() && ownership?.owner === state?.deviceId && ['owned', 'offered'].includes(ownership?.state)));
     renderPowerSwitch(server, stopRecovery);
@@ -2086,6 +2084,12 @@
       }));
     }
     for (const button of $('friend-list').querySelectorAll('[data-remove-friend]')) button.disabled = !bridgeReady || isBusy();
+    // A group server's name belongs to the group: only its confirmed owner is offered Rename (the group's host PC
+    // refuses anyone else anyway). A world that is not in a group is always renamed locally.
+    const renameServer = state?.server;
+    const ownsGroup = Boolean(renameServer?.group && context && renameServer.group.fingerprint === context && friends && !friendError && friends.owner === state?.deviceId);
+    $('rename-server').hidden = !renameServer || (Boolean(renameServer.group) && !ownsGroup);
+    if ($('rename-server').hidden) $('rename-server-form').hidden = true;
     const verifiedMember = !friendError && !friendsLoading && friends?.members?.some(member => member.you === true && member.fingerprint === state?.deviceId);
     window.seedDashboard.updateGroupMembership({ id: state?.server?.id, fingerprint: state?.relay?.fingerprint,
       owner: Boolean(verifiedMember && friends.canManage === true && friends.owner === state.deviceId),

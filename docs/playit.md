@@ -67,6 +67,13 @@ one. It is not a per-PC address, and it does not change when hosting moves.
    group's agent on that PC before the world can move, so two PCs never run it at the same time —
    including the owner's PC while a member hosts. If the agent cannot be stopped, Stop fails and the
    world stays on that PC instead of being handed on.
+4. **Lose contact, and it stops too.** While it runs the group's agent, the hosting PC keeps confirming
+   with the group's host PC (about every 15 seconds) that it still holds the hosting lease. If it cannot
+   confirm that for two minutes — a network cut, a sleeping router — it stops the agent and deletes the
+   key, while Minecraft keeps running for anyone on the LAN. The group owner may only take a silent PC's
+   world back after ten minutes without contact, so the agent is always gone long before another PC can
+   start it. When contact returns and the PC still holds the world, the address starts again by itself;
+   if the group says another PC holds the world now, it stays off.
 
 What makes this safe:
 
@@ -87,7 +94,9 @@ What makes this safe:
   second tunnel. When a copy of the world listens on a different `server-port`, the hosting PC re-points
   the group's one tunnel to its own port through playit's API; the address does not change.
 - **The group's server name is the owner's.** The owner renames the server with **Rename…** next to its
-  name; the group's host PC keeps the name, and every member's page picks it up the next time it looks.
+  name (members are not offered the button); the group's host PC keeps the name, and every member's page
+  picks it up the next time it looks. The server page never waits on the group's host PC: if it can't be
+  reached, the page keeps showing the last known address while it checks again in the background.
 - Worlds that are **not** in a hosting group keep their current per-server automatic playit address. A
   group world never gets a per-PC address of its own.
 - The group's address needs a group host PC running the desktop app (it keeps the key with the OS key
@@ -158,6 +167,7 @@ playit account on your behalf beyond creating the one Minecraft Java tunnel desc
 | *Could not verify playit* | A network or approval problem. Local hosting is unaffected; nothing else changes. |
 | *Configure the always-on player gateway first* | The relay endpoint is missing, or the player port is the relay's control port. Fix **Setup guide → Always-on PC**. |
 | *Only the PC that holds the hosting lease can run the group's public address* | Normal: the group's address answers from whoever hosts. Start the world on this PC to publish it from here. |
+| *This PC could not reach the group's host PC … so it stopped publishing the group's public address* | Normal after a network cut while hosting: the address is off so another PC can safely take over. It comes back by itself when contact returns; Minecraft kept running on this PC. |
 | *playit did not re-point the group's tunnel to this PC's Minecraft port* | The tunnel could not be moved to this copy's `server-port`. The world still runs locally; check the group's playit tunnel or use the group's usual `server-port`. |
 | *The group's playit key belongs to a different agent* / *tunnel is gone* | The group's agent or tunnel was changed or deleted in the playit account. Nothing different is advertised; the owner sets the address up again. |
 
