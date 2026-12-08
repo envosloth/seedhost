@@ -50,9 +50,10 @@
     const text = typeof message === 'string' ? message.trim() : '';
     const stack = document.getElementById('toast-stack');
     if (!text || !stack) return;
-    // A shown result is also heard: success and error cues by default, an explicit cue or null from the caller.
-    const cue = sound === undefined ? (kind === 'error' ? 'error' : kind === 'success' ? 'success' : null) : sound;
-    if (cue) window.seedSounds?.play(cue);
+    // A shown result is also heard, through the central table in sounds.js: success and error toasts by default;
+    // a caller may name another action or pass null when it already played the cue for the same event.
+    const cueAction = sound === undefined ? (kind === 'error' ? 'errorShown' : kind === 'success' ? 'successShown' : null) : sound;
+    if (cueAction) window.seedSounds?.action(cueAction);
     const toast = document.createElement('div');
     toast.className = `toast toast-${kind}`;
     toast.textContent = text;

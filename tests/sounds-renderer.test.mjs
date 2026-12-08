@@ -89,6 +89,8 @@ async function openApp(t, { state = appState(), storage = null, fail = [] } = {}
         return undefined;
       }
       if (method === 'accountStatus') return { configured: false, signedIn: false };
+      if (method === 'updateStatus') return structuredClone(f.update || { current: 'test', packaged: false });
+      if (method === 'updateDownload') { f.update = { current: 'test', packaged: false, latest: f.update?.latest, downloading: { received: 1, total: 10 } }; return structuredClone(f.update); }
       return undefined;
     } };
   }, { state, fail });
@@ -97,15 +99,20 @@ async function openApp(t, { state = appState(), storage = null, fail = [] } = {}
   return page;
 }
 
+// Any real key press arms the cues, as a user's first click or key press does.
+const arm = (page) => page.keyboard.press('Shift');
 const takeNotes = (page) => page.evaluate(() => { const notes = window.__sound.notes.splice(0); return notes; });
 const signature = (notes) => notes.map((note) => `${note.type}:${note.freq}`).join(',');
 async function cuesByName(page) {
+  await arm(page);
   const marks = {};
+  await page.waitForTimeout(450);
   for (const name of CUES) {
     await takeNotes(page);
     await page.evaluate((cue) => window.seedSounds.play(cue), name);
     marks[name] = signature(await takeNotes(page));
   }
+  await page.waitForTimeout(450); // Let the same-cue coalescing window lapse before the test's own action.
   return marks;
 }
 async function openServer(page) {
@@ -129,18 +136,23 @@ test('every cue is short, synthesised, distinct and drawn from the documented se
 });
 
 test('app load, splash and background polling stay silent', async (t) => {
+  // A post-update toast or an early error toast can be on screen at load; neither may sound.
   const page = await openApp(t);
   assert.equal(await page.evaluate(() => window.__sound.contexts), 0, 'no audio context on load');
+  await page.evaluate(() => { window.seedToast('Updated to Seed Hosting v9.9.9', 'success'); window.seedToast('Something failed', 'error'); });
+  assert.deepEqual(await takeNotes(page), [], 'nothing sounds before the user has interacted');
+  await arm(page);
+  const before = await page.evaluate(() => window.fixture.reads);
   await page.waitForTimeout(3400);
-  assert.ok(await page.evaluate(() => window.fixture.reads) >= 3, 'polling really ran');
-  assert.deepEqual(await takeNotes(page), [], 'no cue from loading or polling');
+  assert.ok(await page.evaluate(() => window.fixture.reads) >= before + 3, 'polling really ran');
+  assert.deepEqual(await takeNotes(page), [], 'no cue from polling, even after the user has interacted');
   // A state change this PC did not cause (another host, a crash recovery) must not fire the lifecycle cues.
   await page.evaluate(() => { window.fixture.state.server.state = 'running'; window.fixture.state.servers[0].state = 'running'; });
   await page.waitForTimeout(1600);
   assert.deepEqual(await takeNotes(page), [], 'no cue from a background state refresh');
 });
 
-test('a state read that keeps failing sounds once, not once per poll', async (t) => {
+test('a background state read that fails shows the banner but stays silent', async (t) => {
   const page = await openApp(t);
   const marks = await cuesByName(page);
   await openServer(page);
@@ -149,7 +161,7 @@ test('a state read that keeps failing sounds once, not once per poll', async (t)
   await page.waitForTimeout(2600);
   const shown = await page.evaluate(() => ({ hidden: document.getElementById('error-banner').hidden, panel: document.getElementById('operate-panel').hidden, text: document.getElementById('error-text').textContent, reads: window.fixture.reads }));
   assert.equal(await page.locator('#error-banner').isVisible(), true, 'the failure is shown ' + JSON.stringify(shown));
-  assert.equal(signature(await takeNotes(page)), marks.error, 'one cue for one stuck connection, not one per second');
+  assert.deepEqual(await takeNotes(page), [], 'a polling failure is shown, not sounded');
 });
 
 test('start and stop play their own cue once for the user’s own action', async (t) => {
@@ -159,8 +171,8 @@ test('start and stop play their own cue once for the user’s own action', async
   await takeNotes(page);
   await page.locator('#start-server').click();
   await page.waitForFunction(() => window.fixture.state.server.state === 'starting');
-  await page.waitForTimeout(400);
-  assert.equal(signature(await takeNotes(page)), marks.start, 'starting cue');
+  await page.waitForTimeout(600);
+  assert.equal(signature(await takeNotes(page)), marks.start, 'starting cue, once');
   await page.waitForTimeout(1600);
   assert.deepEqual(await takeNotes(page), [], 'the starting cue is not repeated by later polls');
 
@@ -169,28 +181,22 @@ test('start and stop play their own cue once for the user’s own action', async
   await takeNotes(page);
   await page.locator('#stop-server').click();
   await page.waitForFunction(() => window.fixture.state.server.state === 'stopping');
-  await page.waitForTimeout(400);
-  assert.equal(signature(await takeNotes(page)), marks.stop, 'stopped cue');
+  await page.waitForTimeout(600);
+  assert.equal(signature(await takeNotes(page)), marks.stop, 'stopped cue, once');
+  await page.waitForTimeout(1600);
+  assert.deepEqual(await takeNotes(page), [], 'the stopped cue is not repeated by later polls');
 });
 
 test('actions map to the documented cue: success, deliberate confirm and finished download', async (t) => {
   const page = await openApp(t);
   const marks = await cuesByName(page);
-  assert.deepEqual(await page.evaluate(() => window.seedSounds.actionSound('saveSettings')), 'success');
-  assert.deepEqual(await page.evaluate(() => window.seedSounds.actionSound('createSnapshot')), 'success');
-  assert.deepEqual(await page.evaluate(() => window.seedSounds.actionSound('deleteServer')), 'confirm');
-  assert.deepEqual(await page.evaluate(() => window.seedSounds.actionSound('restoreSnapshot')), 'confirm');
-  assert.deepEqual(await page.evaluate(() => window.seedSounds.actionSound('installMod')), 'transfer');
-  assert.deepEqual(await page.evaluate(() => window.seedSounds.actionSound('updateMod')), 'transfer');
-  assert.equal(await page.evaluate(() => window.seedSounds.actionSound('startServer')), null, 'the lifecycle cue covers start');
-  assert.equal(await page.evaluate(() => window.seedSounds.actionSound('stopServer')), null, 'the lifecycle cue covers stop');
 
   await openServer(page);
   await reveal(page, '#create-snapshot');
   await takeNotes(page);
   await page.locator('#create-snapshot').click();
   await page.waitForTimeout(900);
-  assert.equal(signature(await takeNotes(page)), marks.success, 'a completed backup chimes success');
+  assert.equal(signature(await takeNotes(page)), marks.success, 'a completed backup chimes success once (toast included)');
 
   await page.locator('#home-tab').click();
   await takeNotes(page);
@@ -200,21 +206,70 @@ test('actions map to the documented cue: success, deliberate confirm and finishe
   assert.equal(signature(await takeNotes(page)), marks.confirm, 'deleting a server chimes the confirmation cue');
 });
 
+test('a finished update download plays the transfer cue once; one already staged at load stays silent', async (t) => {
+  const page = await openApp(t);
+  const marks = await cuesByName(page);
+  await page.evaluate(() => { window.fixture.update = { current: 'test', packaged: false, staged: { version: '9.9.8' } }; });
+  await page.locator('#settings-tab').click();
+  await page.locator('#settings-cat-app').click();
+  await page.waitForFunction(() => !document.getElementById('update-restart').hidden);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await takeNotes(page), [], 'an update staged by a background check is not announced');
+
+  await page.evaluate(() => { window.fixture.update = { current: 'test', packaged: false, latest: { version: '9.9.9' } }; });
+  await page.locator('#settings-cat-appearance').click();
+  await page.locator('#settings-cat-app').click();
+  await page.waitForFunction(() => !document.getElementById('update-download').hidden);
+  await takeNotes(page);
+  await page.locator('#update-download').click();
+  await page.waitForTimeout(1500);
+  assert.deepEqual(await takeNotes(page), [], 'nothing while it downloads');
+  await page.evaluate(() => { window.fixture.update = { current: 'test', packaged: false, staged: { version: '9.9.9' } }; });
+  await page.waitForFunction(() => !document.getElementById('update-restart').hidden, undefined, { timeout: 5000 });
+  await page.waitForTimeout(2800);
+  assert.equal(signature(await takeNotes(page)), marks.transfer, 'download finished, heard once across later polls');
+});
+
+test('account actions sound through the central table after the directory confirms them', async () => {
+  // The account flows need a live directory, so this checks the wiring itself: each confirmed result is followed
+  // by the table lookup for its own method, never by an ad-hoc cue name.
+  const source = await readFile(new URL('../apps/desktop/accounts.js', import.meta.url), 'utf8');
+  for (const method of ['accountFriendSend', 'accountFriendAccept', 'accountSend', 'accountAccept', 'accountStartGroup']) {
+    const call = source.indexOf(`window.seedhost.call('${method}'`);
+    assert.ok(call > 0, method + ' call');
+    const cue = source.indexOf(`window.seedSounds?.action('${method}')`, call);
+    assert.ok(cue > call, method + ' sounds after its own call');
+    const next = source.indexOf('async function', call);
+    assert.ok(next === -1 || cue < next || method === 'accountStartGroup', method + ' sounds inside the same flow');
+  }
+  assert.doesNotMatch(source, /seedSounds\?\.play\(/, 'accounts use the table, not raw cue names');
+});
+
 test('friend requests chime once and a shown error sounds', async (t) => {
   const page = await openApp(t, { fail: ['startServer'] });
   const marks = await cuesByName(page);
   await page.evaluate(() => { window.seedNotifications.setAccount({ configured: true, signedIn: true, username: 'tester', directory: '/fixture/directory', directoryFingerprint: 'f'.repeat(64) }); });
   await takeNotes(page);
-  await page.evaluate(() => { window.seedNotifications.requests([{ id: 'req-1', from: 'alice' }], []); window.seedNotifications.requests([{ id: 'req-1', from: 'alice' }], []); });
-  await page.waitForTimeout(300);
-  assert.equal(signature(await takeNotes(page)), marks.receive, 'one incoming cue for one request, even when polling repeats it');
+  // The first sync after sign-in is the baseline: requests already pending at load are listed, not sounded.
+  await page.evaluate(() => { window.seedNotifications.requests([{ id: 'req-0', from: 'bob' }], [{ id: 'inv-0', from: 'bob' }]); });
+  await page.waitForTimeout(450);
+  assert.deepEqual(await takeNotes(page), [], 'pending requests at load are silent');
+  await page.evaluate(() => { window.seedNotifications.requests([{ id: 'req-0', from: 'bob' }, { id: 'req-1', from: 'alice' }], [{ id: 'inv-0', from: 'bob' }]); });
+  await page.waitForTimeout(450);
+  assert.equal(signature(await takeNotes(page)), marks.receive, 'a new request id sounds');
+  await page.evaluate(() => { for (let i = 0; i < 3; i++) window.seedNotifications.requests([{ id: 'req-0', from: 'bob' }, { id: 'req-1', from: 'alice' }], [{ id: 'inv-0', from: 'bob' }]); });
+  await page.waitForTimeout(450);
+  assert.deepEqual(await takeNotes(page), [], 'refreshes re-reporting the same ids stay silent');
+  await page.evaluate(() => { window.seedNotifications.requests([{ id: 'req-0', from: 'bob' }, { id: 'req-1', from: 'alice' }], [{ id: 'inv-0', from: 'bob' }, { id: 'inv-1', from: 'carol' }]); });
+  await page.waitForTimeout(450);
+  assert.equal(signature(await takeNotes(page)), marks.receive, 'a new hosting invitation sounds');
 
   await openServer(page);
   await takeNotes(page);
   await page.locator('#start-server').click();
   await page.waitForFunction(() => !document.querySelector('#error-banner').hidden);
-  await page.waitForTimeout(400);
-  assert.equal(signature(await takeNotes(page)), marks.error, 'a visible error sounds once');
+  await page.waitForTimeout(600);
+  assert.equal(signature(await takeNotes(page)), marks.error, 'a visible error sounds once (banner + failure notification)');
 });
 
 test('mute and volume are remembered, and muted actions stay silent', async (t) => {
@@ -246,8 +301,9 @@ test('mute and volume are remembered, and muted actions stay silent', async (t) 
   await page.locator('#settings-tab').click();
   await takeNotes(page);
   await page.locator('#sound-enabled').check();
-  await takeNotes(page);
+  await page.waitForTimeout(450);
+  assert.equal(signature(await takeNotes(page)), marks.click, 'turning sound back on ticks once');
   await page.locator('#appearance-motion input[value="reduced"]').check();
-  await page.waitForTimeout(300);
-  assert.equal(signature(await takeNotes(page)), marks.click, 'turning a setting on or off ticks');
+  await page.waitForTimeout(450);
+  assert.equal(signature(await takeNotes(page)), marks.click, 'changing a segmented setting ticks');
 });

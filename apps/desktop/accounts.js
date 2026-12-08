@@ -292,7 +292,7 @@
       if(recordGuide && !await recordGuide('accepted',current))return;
       if(!current())return;
       friends=friendsList.filter(validFriend); friendRequests=friendRequests.filter(q=>q.id!==r.id);
-      renderFriendLists();
+      renderFriendLists(); window.seedSounds?.action('accountFriendAccept');
       $(feedbackId).textContent=`You and @${result.username} are now friends. This grants no hosting or world-file access; invite them to host from a server’s Multi-host page when you want to share.`;
     });
   }
@@ -337,7 +337,7 @@
         if(!await readLists(current))return;
         if(recordGuide && !await recordGuide(mutual?'accepted':'request-pending',current))return;
         if(!current())return;
-        $(inputId).value=''; renderFriendLists();
+        $(inputId).value=''; renderFriendLists(); window.seedSounds?.action('accountFriendSend');
         $(feedbackId).textContent=mutual?`@${username} had already asked — you’re friends now.`:`Friend request sent to @${username}. They accept it in their app.`;
       });
     });
@@ -352,6 +352,7 @@
       const friendsList=await window.seedhost.call('accountFriends');
       if(!current())return;
       if(!Array.isArray(friendsList)||!friendsList.some(f=>f?.username===username))throw new Error('The account directory did not confirm this friend before inviting.');
+      window.seedSounds?.action('accountSend');
       $('hosting-friend-feedback').textContent=`Hosting invitation sent to @${username} for “${targetName||'this server'}”. They accept it in their app; accepting shares hosting and world-file access with your group.`;
     });
   }
@@ -373,6 +374,7 @@
       const peer=binding?.endpoint||saved?.peers?.find(p=>validPin(p.fingerprint)&&p.fingerprint===binding?.fingerprint);
       const scopeMatches=Boolean(result)&&(!('serverId' in result)||(result.serverId===null?Boolean(pending):validText(result.serverId)&&saved?.servers?.some(s=>s.id===result.serverId&&s.group?.fingerprint===trustedPin)));
       if(result?.joined!==true||!scopeMatches||!validText(r.group)||result.group!==r.group||!binding||!peer||!endpoint||!validText(endpoint.host)||!validText(peer.host)||!validPort(endpoint.port)||!validPort(peer.port)||peer.host!==endpoint.host||peer.port!==endpoint.port||('fingerprint' in result&&!validPin(trustedPin))||('requestId' in result&&result.requestId!==r.id))throw new Error('Group enrollment could not be confirmed. This PC may already be enrolled; refresh members and check the group before retrying.');
+      window.seedSounds?.action('accountAccept');
       $('hosting-request-feedback').textContent=bound?(saved.server?`Joined ${result.group}. Your existing world stays on this PC; nothing was downloaded or started.`:`Joined ${result.group}. Your world has not been downloaded or started.`):`Joined ${result.group}. The shared world is not on this PC yet; nothing was downloaded, started or changed. Use Friends → Your hosting groups → Start server to sync the latest safely stopped world and host it. Active or unknown holders cannot be taken over.`;
       await readGroups(current);
       if(!current())return;
@@ -508,7 +510,7 @@
     const state=await window.seedhost.call('getState');
     if(!current())return;
     if(!state?.relay)throw new Error('The hosting group was not confirmed by this PC. Refresh and check before retrying.');
-    syncWorld(state); renderHostingLists(); render(); changed();
+    syncWorld(state); renderHostingLists(); render(); changed(); window.seedSounds?.action('accountStartGroup');
     $('hosting-friend-feedback').textContent='Your hosting group is ready. Invite a friend to host this server.';
   });});
   $('account-signout').addEventListener('click',()=>{if(working)return;void withOp('account-friends-feedback',async current=>{
