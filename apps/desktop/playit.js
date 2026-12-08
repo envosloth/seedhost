@@ -61,7 +61,7 @@
       } catch (error) { groupStatus.textContent = String(error?.message || error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 240); }
       finally { groupButton.disabled = false; }
     });
-    window.addEventListener('focus', () => { void showGroupAddress(); });
+    if (typeof window.addEventListener === 'function') window.addEventListener('focus', () => { void showGroupAddress(); });
     void showGroupAddress();
   }
   void action('playitStatus', false);

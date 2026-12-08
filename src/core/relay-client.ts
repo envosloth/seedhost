@@ -352,7 +352,7 @@ export async function relayPublic(identity: PeerIdentity, relay: RelayPeer, op: 
 }
 
 /** The group's one public playit address: identical on every PC, whether or not this PC is the one hosting. */
-export interface RelaySharedAddressView { configured: boolean; address: string | null; port: number | null; hosting: boolean; holder: string | null }
+export interface RelaySharedAddressView { configured: boolean; address: string | null; port: number | null; hosting: boolean; holder: string | null; name: string | null }
 const playitHostname = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
 /** Anyone in the group may read the address; it is never a secret, only the agent key is. */
 export async function relaySharedAddress(identity: PeerIdentity, relay: RelayPeer): Promise<RelaySharedAddressView> {
@@ -362,7 +362,10 @@ export async function relaySharedAddress(identity: PeerIdentity, relay: RelayPee
   const port = reply.configured === true && Number.isInteger(reply.port) && (reply.port as number) >= 1 && (reply.port as number) <= 65535 ? reply.port as number : null;
   if (reply.configured === true && (address === null || port === null)) throw new Error('Invalid group public address');
   const holder = typeof reply.holder === 'string' && /^[a-f0-9]{64}$/.test(reply.holder) ? reply.holder : null;
-  return { configured: reply.configured === true, address, port, hosting: reply.hosting === true, holder };
+  let name: string | null = null;
+  try { if (typeof reply.name === 'string') name = validateServerMetadata({ owner: '0'.repeat(64), name: reply.name }, '0'.repeat(64)).name; }
+  catch { name = null; }
+  return { configured: reply.configured === true, address, port, hosting: reply.hosting === true, holder, name };
 }
 /** Appointed owner only: publish the group's dedicated agent and the one tunnel every member will use. */
 export async function relaySetSharedAddress(identity: PeerIdentity, relay: RelayPeer, record: { agentId: string; tunnelId: string; tunnelName: string; address: string; port: number }, key: string): Promise<void> {

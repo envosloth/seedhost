@@ -59,26 +59,39 @@ one. It is not a per-PC address, and it does not change when hosting moves.
    approves one dedicated playit agent for the group. This is one extra claim at playit.gg, deliberately
    separate from the owner's own agent: only this agent's key ever leaves the owner's PC.
 2. **Whoever hosts publishes it.** When a PC takes the hosting lease and starts the world, it asks the
-   relay for the group's agent key, runs that agent itself, and confirms at playit that the group's
-   tunnel still points at the group's Minecraft port. Players connect straight to that PC.
-3. **Stop, and it stops.** Stopping the world stops the group's agent on that PC before the world is
-   handed to the relay, so two PCs never run it at the same time — including the owner's PC while a
-   member hosts.
+   group's host PC (the always-on helper) for the group's agent key, checks at playit that the key is the
+   group's agent and that the group's tunnel still has the group's address, points that same tunnel at
+   its own Minecraft port if this copy uses a different one, and runs the agent itself. Players connect
+   straight to that PC.
+3. **Stop, and it stops.** Stopping the world (or Minecraft crashing, or handing the world on) stops the
+   group's agent on that PC before the world can move, so two PCs never run it at the same time —
+   including the owner's PC while a member hosts. If the agent cannot be stopped, Stop fails and the
+   world stays on that PC instead of being handed on.
 
 What makes this safe:
 
 - **The key travels only over the group's pinned TLS channel**, and only to the PC that currently holds
   the hosting lease. A member that is merely in the group never receives it.
-- **On every PC the key is stored OS-encrypted** through the same vault as every other credential, in
-  the app's own group folder — never in the server folder, so it cannot reach a snapshot, a zip, a
-  relay transfer, or a log line. The relay also keeps only the encrypted form.
-- **Leaving or being removed from the group deletes the key on that PC.**
-- **Members never need a playit account.** Only the owner approves the group's agent; everyone else just
-  gets the address.
-- **The address is never rebound.** Every copy of the group's world keeps the same `server-port`, so the
-  tunnel target is the same on every PC. If a copy listens on a different port, Seed Hosting refuses to
-  run the group's agent and explains why instead of advertising an address that leads nowhere.
-- Worlds that are **not** in a hosting group keep their current per-server automatic playit address.
+- **A PC keeps the key only while it hosts.** It is stored OS-encrypted through the same vault as every
+  other credential, in the app's own group folder (never in the server folder, so it cannot reach a
+  snapshot, a zip, a relay transfer, or a log line), and Stop deletes it. The owner's PC keeps it only
+  between approving the agent and the group saving it. The group's host PC keeps it encrypted with its
+  own vault. As for every playit agent, the plain key is on disk for the first seconds of each agent
+  start, in an owner-only file, then deleted.
+- **Leaving or being removed from the group deletes the key on that PC**, and a PC that restarts after
+  an unclean hosting session (a power cut while hosting) deletes any leftover copy at startup. A removed
+  PC also deletes leftovers the next time it opens the world's page.
+- **Members never need a playit account.** Only the owner approves the group's agent; a member's PC
+  runs the group's agent with the group's key and is never shown a playit approval page.
+- **Same tunnel, same address.** Setting the address up again never approves a second agent or creates a
+  second tunnel. When a copy of the world listens on a different `server-port`, the hosting PC re-points
+  the group's one tunnel to its own port through playit's API; the address does not change.
+- **The group's server name is the owner's.** The owner renames the server with **Rename…** next to its
+  name; the group's host PC keeps the name, and every member's page picks it up the next time it looks.
+- Worlds that are **not** in a hosting group keep their current per-server automatic playit address. A
+  group world never gets a per-PC address of its own.
+- The group's address needs a group host PC running the desktop app (it keeps the key with the OS key
+  store). A headless relay started with `dist/src/relay/cli.js` has no such store and refuses to keep it.
 
 ## Advanced: use your own playit agent
 
@@ -145,7 +158,8 @@ playit account on your behalf beyond creating the one Minecraft Java tunnel desc
 | *Could not verify playit* | A network or approval problem. Local hosting is unaffected; nothing else changes. |
 | *Configure the always-on player gateway first* | The relay endpoint is missing, or the player port is the relay's control port. Fix **Setup guide → Always-on PC**. |
 | *Only the PC that holds the hosting lease can run the group's public address* | Normal: the group's address answers from whoever hosts. Start the world on this PC to publish it from here. |
-| *The group's public address is set up for Minecraft port N* | This copy listens on a different port. Give the group's world the same `server-port`, or ask the owner to set the address up again. |
+| *playit did not re-point the group's tunnel to this PC's Minecraft port* | The tunnel could not be moved to this copy's `server-port`. The world still runs locally; check the group's playit tunnel or use the group's usual `server-port`. |
+| *The group's playit key belongs to a different agent* / *tunnel is gone* | The group's agent or tunnel was changed or deleted in the playit account. Nothing different is advertised; the owner sets the address up again. |
 
 This feature is new in the alpha and is verified only against one playit agent and one always-on PC
 on Tailscale. It has not been tested across regions, with a paid allocation, or with a dedicated IP.

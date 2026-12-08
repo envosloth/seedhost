@@ -1,4 +1,5 @@
 import { createHmac, randomInt, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import type { IdentityVault } from './identity-store.js';
 import { createSocket, type Socket as UdpSocket } from 'node:dgram';
 import { mkdir, readFile, rename, rm, open } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
@@ -139,7 +140,9 @@ export class AlwaysOnHost {
   private directoryHost?: DirectoryRelayHost;
   constructor(readonly root: string, private readonly identity: PeerIdentity, private readonly options: { port?: number; gamePorts?: number[]; reservedGamePorts?: number[]; discoveryPort?: number; host?: string; advertise?: { host: string; port: number }; loadGroupIdentity?: (root: string) => Promise<PeerIdentity>; publishStoppedInitial?: (group: string, owner: string) => Promise<void>;
     /** The SeedHost account directory: keeps this group reachable for friends on other networks (relayed, end-to-end encrypted). */
-    directory?: AccountEndpoint } = {}) {
+    directory?: AccountEndpoint;
+    /** OS-backed vault: lets this PC keep a hosting group's one shared playit key, encrypted at rest. */
+    vault?: IdentityVault } = {}) {
     const reserved = options.reservedGamePorts;
     if (reserved !== undefined && (!Array.isArray(reserved) || Array.from(reserved).some(port => !Number.isInteger(port) || port < 1 || port > 65535))) {
       throw new Error('reservedGamePorts must be an array of integer ports between 1 and 65535');
@@ -232,7 +235,7 @@ export class AlwaysOnHost {
     if (existing) await readFile(path.join(root, 'identity.json'));
     const identity = await this.options.loadGroupIdentity(root);
     // Never inherit public routing, fixed ports, or the old role opt-in into a new group.
-    return new AlwaysOnHost(root, identity, { host: this.options.host, port: this.options.port === 0 ? 0 : undefined, gamePorts: this.options.gamePorts, reservedGamePorts: this.options.reservedGamePorts, discoveryPort: this.options.discoveryPort, loadGroupIdentity: this.options.loadGroupIdentity, publishStoppedInitial: this.options.publishStoppedInitial, directory: this.options.directory });
+    return new AlwaysOnHost(root, identity, { host: this.options.host, port: this.options.port === 0 ? 0 : undefined, gamePorts: this.options.gamePorts, reservedGamePorts: this.options.reservedGamePorts, discoveryPort: this.options.discoveryPort, loadGroupIdentity: this.options.loadGroupIdentity, publishStoppedInitial: this.options.publishStoppedInitial, directory: this.options.directory, vault: this.options.vault });
   }
 
   async startGroup(name: string, creating = false): Promise<AlwaysOnStatus> {
@@ -345,7 +348,7 @@ export class AlwaysOnHost {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Invalid relay-advertise.json; it was left unchanged', { cause: error });
       }
     }
-    const relay = new RelayNode(this.root, this.identity, { log: () => undefined });
+    const relay = new RelayNode(this.root, this.identity, { log: () => undefined, vault: this.options.vault });
     relay.publishStoppedInitial = this.options.publishStoppedInitial;
     await relay.open();
     if (name) await relay.setName(name);

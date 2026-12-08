@@ -5,6 +5,7 @@ import { AlwaysOnHost, type AlwaysOnStatus } from '../../src/core/always-on.js';
 import { readRelayConfig } from '../../src/core/relay-friends-store.js';
 import type { PeerIdentity } from '../../src/core/peer-transport.js';
 import type { AccountEndpoint } from '../../src/core/accounts.js';
+import type { IdentityVault } from '../../src/core/identity-store.js';
 
 /*
  * Per-group always-on helpers.
@@ -35,6 +36,8 @@ export interface GroupHelpersDeps {
   role(extra: boolean): GroupHelperRole | Promise<GroupHelperRole>;
   /** The SeedHost account directory every helper registers with, so friends on other networks can reach it. */
   directory?: AccountEndpoint;
+  /** OS-backed vault, so each group's helper can keep the group's one shared playit key encrypted at rest. */
+  vault?: IdentityVault;
 }
 
 export class GroupHelpers {
@@ -48,7 +51,7 @@ export class GroupHelpers {
   private async load(root: string, extra: boolean): Promise<GroupHelper> {
     const identity = await this.deps.loadIdentity(root);
     const role = await this.deps.role(extra);
-    const options = { ...role, loadGroupIdentity: this.deps.loadIdentity, publishStoppedInitial: this.deps.publishStoppedInitial, ...(this.deps.directory ? { directory: this.deps.directory } : {}) };
+    const options = { ...role, loadGroupIdentity: this.deps.loadIdentity, publishStoppedInitial: this.deps.publishStoppedInitial, ...(this.deps.directory ? { directory: this.deps.directory } : {}), ...(this.deps.vault ? { vault: this.deps.vault } : {}) };
     const host = new AlwaysOnHost(root, identity, extra ? { ...options, discoveryPort: role.discoveryPort ?? 0 } : options);
     return { root, fingerprint: identity.fingerprint, host };
   }

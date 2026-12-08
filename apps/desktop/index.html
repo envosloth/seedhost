@@ -164,8 +164,9 @@
           <section class="server-section" aria-labelledby="server-heading">
             <div class="server-card card">
               <div class="server-identity">
-                <div class="server-title"><p class="eyebrow" id="server-heading">JAVA SERVER</p><h2 id="server-name">No server yet</h2></div>
-                <div class="server-identity-actions"><span id="server-status" class="badge">Not configured</span><button id="import-server" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import a server…</button></div>
+                <div class="server-title"><p class="eyebrow" id="server-heading">JAVA SERVER</p><h2 id="server-name">No server yet</h2>
+                  <form id="rename-server-form" class="rename-server-form" hidden><label for="rename-server-input" class="field-help">Server name<span id="rename-server-hint"></span></label><input id="rename-server-input" type="text" maxlength="100" autocomplete="off" required><button id="rename-server-save" type="submit" class="button button-small button-primary">Save name</button><button id="rename-server-cancel" type="button" class="button button-small">Cancel</button></form></div>
+                <div class="server-identity-actions"><span id="server-status" class="badge">Not configured</span><button id="rename-server" type="button" class="button button-small" hidden>Rename…</button><button id="import-server" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import a server…</button></div>
               </div>
               <div id="server-library" class="server-library" hidden>
                 <div class="server-library-head">

@@ -810,7 +810,8 @@ export class RelayNode {
         const session = custody?.state === 'transferred' ? this.hostSessions.get(custody.owner) : undefined;
         const hosting = Boolean(shared && session && !session.socket.destroyed);
         if (request.op === 'shared-address') {
-          await writeFrame(socket, { type: 'relay-shared-address', configured: Boolean(shared), address: shared?.address ?? null, port: shared?.port ?? null, hosting });
+          // The group's canonical server name travels with it, so every member's page shows the owner's current name.
+          await writeFrame(socket, { type: 'relay-shared-address', configured: Boolean(shared), address: shared?.address ?? null, port: shared?.port ?? null, hosting, name: this.config.serverMetadata?.name ?? null });
           return;
         }
         // The agent key itself: only the exact PC holding the hosting lease may ask for it, and only over the pinned

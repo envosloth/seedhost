@@ -243,6 +243,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
       const vault={encrypt:(v:string)=>safeStorage.encryptString(v),decrypt:(v:Buffer)=>safeStorage.decryptString(v)};
       helpers=new GroupHelpers(path.join(root,'always-on'),{
         loadIdentity:helperRoot=>loadIdentity(helperRoot,vault),
+        // Each group's helper keeps the group's one shared playit key, OS-encrypted like every other secret here.
+        vault,
         publishStoppedInitial:(pin,owner)=>backend.publishStoppedInitialGroup(pin,owner),
         ...(accountConfig?{directory:accountConfig}:{}),
         role:async extra=>{
@@ -400,6 +402,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           try{await playit.importAgentFile(selected.filePaths[0]);return playit.status();}catch{throw new Error('Could not connect that agent. Select its plain hexadecimal secret file and check playit approval.');}
         }
         case 'selectServer':++publicSelectionEpoch;return backend.selectServer(p.id);
+        case 'renameServer':return backend.renameServer(p.id,p.name);
         case 'deleteServer':{
           const state=await backend.getState();
           const target=state.servers.find(entry=>entry.id===p.id);
@@ -445,7 +448,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           const sharedAddresses=new Map<string,{address:string|null;hosting:boolean}>();
           // Only the selected world's page needs the address; a group status read is a real connection to the group's host PC.
           if(state.servers.some(entry=>entry.group&&entry.active))await Promise.all(state.servers.filter(entry=>entry.group&&entry.active).map(async entry=>{
-            const shared=await backend.groupAddressStatus(entry.id).catch(()=>null);
+            const shared=await backend.groupAddressStatus(entry.id,15000).catch(()=>null);
             if(shared?.configured&&shared.address)sharedAddresses.set(entry.id,{address:shared.address,hosting:shared.hosting});
           }));
           const publicJoin=(entry:typeof state.servers[number])=>{

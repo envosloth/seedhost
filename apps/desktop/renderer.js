@@ -1554,6 +1554,10 @@
     $('server-status').classList.toggle('is-working', ['starting', 'stopping'].includes(server?.state));
     $('server-status').classList.toggle('is-failed', server?.state === 'failed');
     $('import-server').disabled = blocked || active;
+    // A group server's name belongs to the group: the owner renames it for everyone (the group's host PC refuses others).
+    $('rename-server').hidden = !server;
+    $('rename-server').disabled = blocked || Boolean(state?.busy);
+    if (!server) $('rename-server-form').hidden = true;
     $('start-server').disabled = blocked || !server || Boolean(server.modInstallError) || active || profileDirty || (!server.group && (!ownsServer() || !server.profile?.executable || !Array.isArray(server.profile?.args)));
     $('stop-server').disabled = blocked || !server || Boolean(stopRecovery) || (!(server.processAlive ?? ['running', 'starting'].includes(server.state)) && !(server.group && isStopped() && ownership?.owner === state?.deviceId && ['owned', 'offered'].includes(ownership?.state)));
     renderPowerSwitch(server, stopRecovery);
@@ -2377,6 +2381,21 @@
   }
 
   $('dismiss-error').addEventListener('click', () => { $('error-banner').hidden = true; });
+  // Renaming is inline in the app's own window: no native prompt or confirmation.
+  $('rename-server').addEventListener('click', () => {
+    if ($('rename-server').disabled || !state?.server) return;
+    $('rename-server-input').value = state.server.name || '';
+    $('rename-server-hint').textContent = state.server.group ? ' — shown to everyone in the hosting group (only the group owner can change it)' : '';
+    $('rename-server-form').hidden = false;
+    $('rename-server-input').focus();
+  });
+  $('rename-server-cancel').addEventListener('click', () => { $('rename-server-form').hidden = true; });
+  $('rename-server-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const id = state?.server?.id, name = $('rename-server-input').value.trim();
+    if (!id || !name) return;
+    await runAction('renameServer', { id, name }, () => { $('rename-server-form').hidden = true; });
+  });
   for (const [id, method] of [['import-server', 'importServer'], ['create-snapshot', 'createSnapshot'], ['start-server', 'startServer'], ['stop-server', 'stopServer']]) {
     $(id).addEventListener('click', () => {
       if ($(id).disabled) return;
