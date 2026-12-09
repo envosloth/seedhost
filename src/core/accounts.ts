@@ -7,6 +7,7 @@ import { RelayRendezvous } from './directory-relay.js';
 import { connectPeer, listenPeer, peerClientAddress, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { decodeInvite } from './invites.js';
 import { fingerprintOK, validAdvertise } from './relay-friends-store.js';
+import { ACCOUNT_CAPABILITIES, MAX_PROFILE_BATCH, MAX_PROFILE_PHOTO_BYTES, profileBio, profileColor, validateProfilePhoto } from './account-profile.js';
 
 export interface AccountEndpoint { host: string; port: number; fingerprint: string }
 export function accountEndpoint(value: unknown): AccountEndpoint {
@@ -48,7 +49,12 @@ export class AccountService {
       CREATE INDEX IF NOT EXISTS requests_recipient ON requests(recipient);
       CREATE TABLE IF NOT EXISTS friend_requests(id TEXT PRIMARY KEY, sender TEXT NOT NULL REFERENCES accounts(username), recipient TEXT NOT NULL REFERENCES accounts(username), expires INTEGER NOT NULL, UNIQUE(sender,recipient), CHECK(sender<>recipient));
       CREATE INDEX IF NOT EXISTS friend_requests_recipient ON friend_requests(recipient);
-      CREATE TABLE IF NOT EXISTS account_friends(username TEXT NOT NULL REFERENCES accounts(username), friend TEXT NOT NULL REFERENCES accounts(username), since INTEGER NOT NULL, PRIMARY KEY(username,friend), CHECK(username<>friend));`);
+      CREATE TABLE IF NOT EXISTS account_friends(username TEXT NOT NULL REFERENCES accounts(username), friend TEXT NOT NULL REFERENCES accounts(username), since INTEGER NOT NULL, PRIMARY KEY(username,friend), CHECK(username<>friend));
+      -- Protocol 2. No foreign keys on purpose: a directory rolled back to 0.8.x code renames accounts without knowing
+      -- these tables, and a foreign key would then refuse that rename. Rows are cleaned up by this code instead.
+      CREATE TABLE IF NOT EXISTS profiles(username TEXT PRIMARY KEY, color TEXT, bio TEXT NOT NULL DEFAULT '', photo TEXT, photo_data BLOB, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS group_links(relay TEXT NOT NULL, username TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','member')), PRIMARY KEY(relay,username));
+      CREATE INDEX IF NOT EXISTS group_links_user ON group_links(username);`);
     try {
       // Any certificate may reach account registration; this is a separate listener with no transfer APIs.
       // Relayed group connections hold two sockets each (plus one control socket per online group host), so the total
@@ -77,11 +83,49 @@ export class AccountService {
         handedOff=true;
         return;
       }
-      const data=await this.perform(request.op,request.payload as Record<string,unknown>,fp,client);
+      let photo:Buffer|undefined;
+      if(request.op==='profile-photo-set')photo=await this.receivePhoto(socket,request.payload as Record<string,unknown>,fp);
+      const data=await this.perform(request.op,request.payload as Record<string,unknown>,fp,client,photo);
       await writeFrame(socket,{type:'account-result',data});
     } catch(e) {
       await writeFrame(socket,{type:'account-error',message:e instanceof Error?e.message.slice(0,200):'Account operation failed'}).catch(()=>{});
     } finally {if(!handedOff)socket.destroy();}
+  }
+  /** A photo upload is two frames: the signed-in request, then the bytes. Nothing is read until the session is proven,
+   *  and the bytes must be exactly the declared size; their type and dimensions are then checked from the bytes alone. */
+  private async receivePhoto(socket:TLSSocket,p:Record<string,unknown>,fp:string):Promise<Buffer> {
+    if(Object.keys(p).sort().join(',')!=='size,token'||!Number.isSafeInteger(p.size)||(p.size as number)<1)throw new Error('Invalid account request');
+    const username=this.session(p.token,fp);
+    if((p.size as number)>MAX_PROFILE_PHOTO_BYTES)throw new Error('The photo must be 128 KB or smaller');
+    this.limit('profile:'+username,30);
+    await writeFrame(socket,{type:'account-ready'});
+    const frame=await readFrame(socket,Math.ceil(MAX_PROFILE_PHOTO_BYTES/3)*4+64,10000) as Record<string,unknown>;
+    if(!frame||frame.type!=='account-photo'||Object.keys(frame).sort().join(',')!=='data,type'||typeof frame.data!=='string'||frame.data.length%4||!/^[A-Za-z0-9+/]*={0,2}$/.test(frame.data))throw new Error('The photo must be a valid PNG or WebP image');
+    const bytes=Buffer.from(frame.data,'base64');
+    if(bytes.length!==p.size)throw new Error('The photo did not arrive at its declared size; try again');
+    return bytes;
+  }
+  /** Who may see an account's profile look: its owner, friends, someone it has a pending friend request out to, either
+   *  side of a pending hosting invitation, and the accounts its owner invited to the same hosting group. */
+  private canSee(viewer:string,target:string):boolean {
+    if(viewer===target)return true;
+    const now=Date.now();
+    return Boolean(this.db!.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM account_friends WHERE username=? AND friend=?)
+      OR EXISTS(SELECT 1 FROM friend_requests WHERE sender=? AND recipient=? AND expires>?)
+      OR EXISTS(SELECT 1 FROM requests WHERE ((sender=? AND recipient=?) OR (sender=? AND recipient=?)) AND expires>?)
+      OR EXISTS(SELECT 1 FROM group_links a JOIN group_links b ON a.relay=b.relay WHERE a.username=? AND b.username=?)`)
+      .get(viewer,target,target,viewer,now,viewer,target,target,viewer,now,viewer,target));
+  }
+  private profileRow(username:string) {
+    const row=this.db!.prepare('SELECT color,bio,photo FROM profiles WHERE username=?').get(username);
+    return {username,color:(row?.color as string|null)??null,bio:(row?.bio as string)??'',photo:(row?.photo as string|null)??null};
+  }
+  private saveProfile(username:string,change:{color?:string|null;bio?:string;photo?:string|null;photoData?:Buffer|null}) {
+    const current=this.db!.prepare('SELECT color,bio,photo,photo_data FROM profiles WHERE username=?').get(username);
+    const next={color:'color' in change?change.color!:(current?.color as string|null)??null,bio:'bio' in change?change.bio!:(current?.bio as string)??'',
+      photo:'photo' in change?change.photo!:(current?.photo as string|null)??null,data:'photoData' in change?change.photoData!:(current?.photo_data as Uint8Array|null)??null};
+    this.db!.prepare('INSERT INTO profiles(username,color,bio,photo,photo_data,updated) VALUES(?,?,?,?,?,?) ON CONFLICT(username) DO UPDATE SET color=excluded.color,bio=excluded.bio,photo=excluded.photo,photo_data=excluded.photo_data,updated=excluded.updated')
+      .run(username,next.color,next.bio,next.photo,next.data,Date.now());
   }
   private session(token:unknown,fp:string):string {
     if(typeof token!=='string'||!fingerprintOK(token))throw new Error('Sign in again');
@@ -89,8 +133,14 @@ export class AccountService {
     if(!row)throw new Error('Sign in again');
     return row.username as string;
   }
-  private async perform(op:string,p:Record<string,unknown>,fp:string,ip:string):Promise<unknown> {
+  private async perform(op:string,p:Record<string,unknown>,fp:string,ip:string,photo?:Buffer):Promise<unknown> {
     const db=this.db!;
+    // Asked before signing in, so an app can tell what this directory supports. 0.8.x directories answer
+    // "Sign in again" here, which the app reads as protocol 1.
+    if(op==='capabilities') {
+      if(Object.keys(p).length)throw new Error('Invalid account request');
+      return {protocol:ACCOUNT_CAPABILITIES.protocol,features:[...ACCOUNT_CAPABILITIES.features]};
+    }
     if(op==='register'||op==='login') {
       if(Object.keys(p).sort().join(',')!=='password,username')throw new Error('Invalid account request');
       this.limit('auth:'+ip,10);
@@ -218,6 +268,11 @@ export class AccountService {
           db.prepare('UPDATE friend_requests SET recipient=? WHERE recipient=?').run(nextUsername,username);
           db.prepare('UPDATE account_friends SET username=? WHERE username=?').run(nextUsername,username);
           db.prepare('UPDATE account_friends SET friend=? WHERE friend=?').run(nextUsername,username);
+          // The look travels with the account; a stale row left under the new name (a rename made by older code) yields.
+          db.prepare('DELETE FROM profiles WHERE username=?').run(nextUsername);
+          db.prepare('UPDATE profiles SET username=? WHERE username=?').run(nextUsername,username);
+          db.prepare('DELETE FROM group_links WHERE username=?').run(nextUsername);
+          db.prepare('UPDATE group_links SET username=? WHERE username=?').run(nextUsername,username);
           db.prepare('DELETE FROM accounts WHERE username=?').run(username);
         }
         if(newSecret!==undefined) {
@@ -227,6 +282,40 @@ export class AccountService {
         db.exec('COMMIT');
       } catch(e) {db.exec('ROLLBACK');throw e;}
       return {username:nextUsername};
+    }
+    if(op==='profile-get') {
+      if(Object.keys(p).sort().join(',')!=='token,usernames'||!Array.isArray(p.usernames)||!p.usernames.length||p.usernames.length>MAX_PROFILE_BATCH)throw new Error('Invalid account request');
+      const names=[...new Set(p.usernames.map(name=>accountUsername(name)))];
+      // Strangers get nothing back for a name, exactly as for one that does not exist.
+      const profiles=names.filter(name=>db.prepare('SELECT 1 FROM accounts WHERE username=?').get(name)&&this.canSee(username,name)).map(name=>this.profileRow(name));
+      return {profiles};
+    }
+    if(op==='profile-set') {
+      if(Object.keys(p).sort().join(',')!=='bio,color,token')throw new Error('Invalid account request');
+      this.limit('profile:'+username,30);
+      const color=profileColor(p.color),bio=profileBio(p.bio);
+      this.saveProfile(username,{color,bio});
+      return this.profileRow(username);
+    }
+    if(op==='profile-photo-set') {
+      if(!photo)throw new Error('Invalid account request');
+      validateProfilePhoto(photo);
+      const hash=createHash('sha256').update(photo).digest('hex');
+      this.saveProfile(username,{photo:hash,photoData:photo});
+      return {photo:hash};
+    }
+    if(op==='profile-photo-remove') {
+      if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
+      this.limit('profile:'+username,30);
+      this.saveProfile(username,{photo:null,photoData:null});
+      return {photo:null};
+    }
+    if(op==='profile-photo') {
+      if(Object.keys(p).sort().join(',')!=='token,username')throw new Error('Invalid account request');
+      const target=accountUsername(p.username);
+      const row=this.canSee(username,target)?db.prepare('SELECT photo,photo_data FROM profiles WHERE username=? AND photo IS NOT NULL').get(target):undefined;
+      if(!row||!row.photo_data)throw new Error('Profile photo not found');
+      return {username:target,photo:row.photo,data:Buffer.from(row.photo_data as Uint8Array).toString('base64')};
     }
     if(op==='me') {if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');return {username};}
     if(op==='logout') {if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');db.prepare('DELETE FROM sessions WHERE digest=?').run(digest(p.token as string));return {signedOut:true};}
@@ -260,6 +349,7 @@ export class AccountService {
       try {
         if(sameGroup)db.prepare('DELETE FROM requests WHERE id=?').run(sameGroup.id as string);
         db.prepare('INSERT INTO requests VALUES(?,?,?,?,?,?)').run(id,username,recipient,p.fingerprint,p.code,expires);
+        this.linkGroup(invite.relayFingerprint,username,recipient);
         db.exec('COMMIT');
       }catch(error){db.exec('ROLLBACK');throw error;}
       return {id};
@@ -275,6 +365,8 @@ export class AccountService {
       db.exec('BEGIN IMMEDIATE');
       try {
         for(const id of ids)db.prepare('DELETE FROM requests WHERE id=? AND sender=?').run(id,username);
+        // A closed group links nobody any more; only its owner can close it here.
+        if(db.prepare('SELECT 1 FROM group_links WHERE relay=? AND username=? AND role=?').get(p.relayFingerprint,username,'owner'))db.prepare('DELETE FROM group_links WHERE relay=?').run(p.relayFingerprint);
         db.exec('COMMIT');
       }catch(error){db.exec('ROLLBACK');throw error;}
       return {retracted:ids.length};
@@ -298,6 +390,16 @@ export class AccountService {
     }
     throw new Error('Unsupported account operation');
   }
+  /** Group members see each other's look. The first account to invite anyone to a group owns its links; an invitation
+   *  another account makes for the same group (or a forged one) delivers normally but links nobody. */
+  private linkGroup(relay:string,sender:string,recipient:string) {
+    const db=this.db!;
+    const owner=db.prepare('SELECT username FROM group_links WHERE relay=? AND role=?').get(relay,'owner');
+    if(owner&&owner.username!==sender)return;
+    if(Number(db.prepare('SELECT COUNT(*) AS n FROM group_links WHERE relay=?').get(relay)!.n)>=100)return;
+    if(!owner)db.prepare('INSERT OR IGNORE INTO group_links VALUES(?,?,?)').run(relay,sender,'owner');
+    db.prepare('INSERT OR IGNORE INTO group_links VALUES(?,?,?)').run(relay,recipient,'member');
+  }
   async close() { this.rendezvous.close(); if(this.listener){await this.listener.close();this.listener=undefined;}this.db?.close();this.db=undefined; }
 }
 
@@ -307,11 +409,16 @@ export class AccountOperationError extends Error {}
 export class AccountClient {
   readonly endpoint:AccountEndpoint;
   constructor(private readonly identity:PeerIdentity,endpoint:AccountEndpoint){this.endpoint=accountEndpoint(endpoint);}
-  async call(op:string,payload:Record<string,unknown>):Promise<any> {
+  /** `photo` sends image bytes after the request, only once the directory has accepted the session (profile photos). */
+  async call(op:string,payload:Record<string,unknown>,photo?:Buffer):Promise<any> {
     const socket=await connectPeer(this.identity,this.endpoint.fingerprint,this.endpoint.host,this.endpoint.port);
     try {
       await writeFrame(socket,{type:'account',version:1,op,payload});
-      const reply=await readFrame(socket,262144,10000) as Record<string,unknown>;
+      let reply=await readFrame(socket,262144,10000) as Record<string,unknown>;
+      if(photo&&reply?.type==='account-ready'&&Object.keys(reply).join(',')==='type'){
+        await writeFrame(socket,{type:'account-photo',data:photo.toString('base64')});
+        reply=await readFrame(socket,262144,10000) as Record<string,unknown>;
+      }
       if(reply?.type==='account-error'){
         if(Object.keys(reply).sort().join(',')!=='message,type'||typeof reply.message!=='string'||!reply.message||reply.message.length>200)throw new Error('Invalid account service reply');
         throw new AccountOperationError(reply.message);
