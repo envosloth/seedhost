@@ -51,8 +51,9 @@ try{
  assert.equal(await page.locator('.sidebar #settings-tab').isVisible(),true);assert.equal(await page.locator('#server-tabs #server-settings-tab').isVisible(),true);assert.equal(await page.locator('#profile-open').isVisible(),true);await shot('server-settings');
  await click('#home-tab');await click('#settings-tab');assert.equal(await page.locator('#settings-panel').isVisible(),true);await shot('app-settings');
  console.log('STEP 5: sign out, log in with the new credentials, then restart and verify persisted session');
- await click('#friends-tab');await click('#account-signout');await page.waitForFunction(()=>!document.querySelector('#account-open').hidden);
- await click('#profile-open');await click('#profile-signin');await page.locator('#account-username').fill('profile_changed');await page.locator('#account-password').fill('fixture-updated-456');await click('#account-submit');await page.waitForFunction(()=>!document.querySelector('#account-dialog').open);
+ await click('#profile-open');await click('#account-signout');await page.waitForFunction(()=>!document.querySelector('#account-open').hidden);
+ // Profile stays open after signing out, with Sign in right there in Account settings.
+ await click('#profile-signin');await page.locator('#account-username').fill('profile_changed');await page.locator('#account-password').fill('fixture-updated-456');await click('#account-submit');await page.waitForFunction(()=>!document.querySelector('#account-dialog').open);
  await app.close();app=null;await launch();await dismissInitialSetup(page);
  assert.equal((await page.evaluate(()=>window.seedhost.call('accountStatus'))).username,'profile_changed');assert.equal(await page.locator('#account-dialog').evaluate(d=>d.open),false);
  await click('#profile-open');await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];w.setFullScreen(false);w.setContentSize(1000,700);});
