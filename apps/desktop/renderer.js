@@ -154,10 +154,13 @@
   }
 
   function showError(message, kind = 'action') {
+    // A failed background state read ('state') is shown but never sounded; the same message re-shown is one event.
+    const repeated = !$('error-banner').hidden && $('error-text').textContent === message;
     errorKind = kind;
     $('error-text').textContent = message;
     $('error-banner').hidden = false;
     if ($('setup-dialog').open) { $('setup-error').textContent = message; $('setup-error').hidden = false; }
+    if (kind !== 'state' && !repeated) window.seedSounds?.action('errorShown');
   }
 
   const setupSteps = ['server', 'address', 'runtime', 'friends', 'ready'];
@@ -2359,7 +2362,9 @@
       if (!verified || result === null) return false;
       if (onVerified) await onVerified(result);
       if (state?.relay) void refreshFriends();
-      if (actionToasts[method]) window.seedToast?.(actionToasts[method], 'success');
+      // One cue per verified action, from the central table in sounds.js; the toast stays silent so it is not doubled.
+      window.seedSounds?.action(method);
+      if (actionToasts[method]) window.seedToast?.(actionToasts[method], 'success', 3000, null);
       return true;
     } catch (error) {
       const reason = errorMessage(error);
@@ -2600,7 +2605,7 @@
     return select;
   }
   // In-app updates: the main process owns every network and filesystem step; this only renders and polls.
-  let updateInfo = null, updatePoll = null, dismissedUpdateKey = null, notifiedUpdateVersion = null, updateRestarting = false;
+  let updateInfo = null, updatePoll = null, dismissedUpdateKey = null, notifiedUpdateVersion = null, updateRestarting = false, updateDownloadRequested = false;
   function stopUpdatePoll() { if (updatePoll) { clearInterval(updatePoll); updatePoll = null; } }
   function anyServerRunningForUpdate() {
     return Boolean(state?.busy || state?.server?.processAlive || state?.server?.stopRecovery || (state?.servers || []).some((entry) => ['running', 'starting', 'stopping'].includes(entry.state)));
@@ -2719,6 +2724,9 @@
         }
       }
     }
+    // Download finished: only the one the user started, heard once. An update staged by a background check is silent.
+    if (staged && updateDownloadRequested) { updateDownloadRequested = false; window.seedSounds?.action('updateDownload'); }
+    else if (updateInfo?.error && updateDownloadRequested) updateDownloadRequested = false;
     if (latest?.version && !staged && notifiedUpdateVersion !== latest.version) {
       notifiedUpdateVersion = latest.version;
       window.seedToast?.(`Update available: Seed Hosting v${latest.version}`, 'info');
@@ -2735,7 +2743,8 @@
   async function downloadAvailableUpdate() {
     if (!updateInfo?.latest || updateInfo.busy || updateInfo.staged || updateRestarting) return;
     if (!updatePoll) updatePoll = setInterval(() => void refreshUpdates(), 1300);
-    try { updateInfo = await trackedCall('updateDownload'); } catch (error) { showError(errorMessage(error)); await refreshUpdates(); return; }
+    updateDownloadRequested = true;
+    try { updateInfo = await trackedCall('updateDownload'); } catch (error) { updateDownloadRequested = false; showError(errorMessage(error)); await refreshUpdates(); return; }
     renderUpdates();
   }
   async function installStagedUpdate() {

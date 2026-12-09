@@ -46,10 +46,14 @@
   }
   window.seedLoading = Object.freeze({begin, run});
 
-  function showToast(message, kind = 'info', durationMs = 3000) {
+  function showToast(message, kind = 'info', durationMs = 3000, sound) {
     const text = typeof message === 'string' ? message.trim() : '';
     const stack = document.getElementById('toast-stack');
     if (!text || !stack) return;
+    // A shown result is also heard, through the central table in sounds.js: success and error toasts by default;
+    // a caller may name another action or pass null when it already played the cue for the same event.
+    const cueAction = sound === undefined ? (kind === 'error' ? 'errorShown' : kind === 'success' ? 'successShown' : null) : sound;
+    if (cueAction) window.seedSounds?.action(cueAction);
     const toast = document.createElement('div');
     toast.className = `toast toast-${kind}`;
     toast.textContent = text;

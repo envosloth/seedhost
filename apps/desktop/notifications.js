@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const $=id=>document.getElementById(id), MAX=100, SEEN_MAX=500;
-  let scope=null, history=[], seen=[], serverStates=new Map(), accountGeneration=0;
+  let scope=null, history=[], seen=[], serverStates=new Map(), accountGeneration=0, requestsPrimed=false;
   const text=v=>typeof v==='string'&&v.length>0&&v.length<=160;
   const username=v=>typeof v==='string'&&/^[a-z0-9_]{3,24}$/.test(v);
   const key=()=>`seedhost.notifications.v1:${scope}`;
@@ -9,7 +9,7 @@
   function setAccount(status){
     const next=status?.signedIn&&username(status.username)?JSON.stringify([status.directoryFingerprint||status.directory||'configured-directory',status.username]):null;
     if(next===scope)return;
-    accountGeneration++;scope=next;history=[];seen=[];serverStates=new Map();$('notifications-feedback').textContent='';
+    accountGeneration++;scope=next;history=[];seen=[];serverStates=new Map();requestsPrimed=false;$('notifications-feedback').textContent='';
     if(scope)try{const value=JSON.parse(localStorage.getItem(key())||'{}');history=Array.isArray(value.history)?value.history.filter(n=>n&&text(n.id)&&text(n.title)&&typeof n.read==='boolean'&&Number.isFinite(n.at)&&['friends','hosting','server'].includes(n.destination)&&(!n.serverId||text(n.serverId))).slice(0,MAX).map(n=>({id:n.id,title:n.title,read:n.read,at:n.at,destination:n.destination,...(n.serverId?{serverId:n.serverId}:{})})):[];seen=Array.isArray(value.seen)?value.seen.filter(text).slice(-SEEN_MAX):history.map(n=>n.id);}catch{}
     render();
   }
@@ -17,8 +17,14 @@
     if(!scope||!text(id)||!text(title)||seen.includes(id))return;
     if(id.startsWith('friend:')||id.startsWith('hosting:'))seen=[...seen,id].slice(-SEEN_MAX);
     history=[{id,title,destination,read:false,at:Date.now(),...(text(serverId)?{serverId}:{})},...history].slice(0,MAX);save();render();
+    // One cue per new request id. The first sync after sign-in or load is a silent baseline; crashes and failures
+    // are already heard through their toast or error banner.
+    if(requestsPrimed&&(id.startsWith('friend:')||id.startsWith('hosting:')))window.seedSounds?.once(id,'requestReceived');
   }
   function requests(friendRequests,hostingRequests){
+    try{requestsUnprimed(friendRequests,hostingRequests);}finally{if(scope)requestsPrimed=true;}
+  }
+  function requestsUnprimed(friendRequests,hostingRequests){
     for(const r of friendRequests||[])if(text(r.id)&&username(r.from))add('friend:'+r.id,`@${r.from} sent a friend request`,'friends');
     for(const r of hostingRequests||[])if(text(r.id)&&username(r.from)){
       const loopback=/^(localhost|127(?:\.[0-9]{1,3}){3}|\[?::1\]?)$/i.test(r.controlEndpoint?.host||'');
