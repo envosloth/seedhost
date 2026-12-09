@@ -406,6 +406,8 @@ export class SeedHostApplication {
       gateway: { ...gateway, ...this.gatewayState, ...(gateway.error ? {state: 'error', detail: gateway.error} : {}) },
       lanAddresses: privateLanAddresses(),
       // A friendly default name for this PC in pairings ("DESKTOP-VMCMIP5", "Angels-Laptop").
+      /** The owner's group-address setup for the selected world while it runs: the step it is on, else null. */
+      groupAddressSetup: this.groupAddressSetupView(active),
       deviceName: (hostname().replace(/\.local$/i, '').replace(/[^\w .'-]/g, '').trim() || 'This PC').slice(0, 60),
     };
   }
@@ -860,11 +862,20 @@ export class SeedHostApplication {
     this.emitStateEvent();
   }
 
+  private groupAddressSetupView(server: SavedServer | null | undefined): { serverId: string; detail: string } | null {
+    const status = server?.group ? this.groupAddresses.get(server.group.fingerprint)?.setupStatus() : null;
+    return server && status ? { serverId: server.id, detail: status.detail } : null;
+  }
+
   private groupAddressFor(fingerprint: string): GroupSharedAddress {
     const deps = this.options.groupAddress;
     if (!deps) throw new Error('Public addresses are not available in this build of Seed Hosting');
     let address = this.groupAddresses.get(fingerprint);
-    if (!address) { address = new GroupSharedAddress(this.root, fingerprint, deps); this.groupAddresses.set(fingerprint, address); }
+    if (!address) {
+      // Each step of the owner's setup refreshes the UI, so the panel shows what the setup is waiting for.
+      address = new GroupSharedAddress(this.root, fingerprint, { ...deps, onSetupProgress: (detail) => { try { deps.onSetupProgress?.(detail); } finally { this.emitStateEvent(); } } });
+      this.groupAddresses.set(fingerprint, address);
+    }
     return address;
   }
 
@@ -1020,11 +1031,14 @@ export class SeedHostApplication {
       if (existing.configured) return this.groupAddressStatus(server.id);
       if ((await relayFriends(this.identity, peer)).owner !== this.identity.fingerprint) throw new Error('Only the group owner can set up the group’s public address');
       const address = this.groupAddressFor(group.fingerprint);
-      const { record, key } = await address.provision(port);
+      let provisioned: Awaited<ReturnType<GroupSharedAddress['provision']>>;
+      try { provisioned = await address.provision(port); } finally { this.emitStateEvent(); }
+      const { record, key } = provisioned;
       await relaySetSharedAddress(this.identity, peer, record, key);
       this.noteGroupAddressConfigured(group.fingerprint, true);
       // The group holds the key now; keep no copy here (this PC fetches it again whenever it hosts).
       await address.forget().catch(() => undefined);
+      await address.clearSetup().catch(() => undefined);
       this.log(`The group’s public address is set: ${record.address}. Whoever hosts publishes it from their own PC.`, server.id);
       return this.groupAddressStatus(server.id);
     });

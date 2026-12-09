@@ -7,7 +7,7 @@ const REFUSAL_HELP:Record<string,string>={
   RequiresVerifiedAccount:'playit needs you to verify your playit.gg account (check your email) before it creates more addresses.',
   RequiresPlayitPremium:'Your playit.gg plan does not allow another address. Remove an unused tunnel at playit.gg, or upgrade your plan.',
   AgentOverLimit:'Your playit.gg account has reached its limit. Remove an unused tunnel at playit.gg and try again.',
-  AgentVersionTooOld:'playit says this agent is too old. Update Seed Hosting and try again.',
+  AgentVersionTooOld:'playit hasn’t confirmed this playit agent yet (it checks in a few seconds after it starts). Wait a minute and try again.',
   AgentNotFound:'playit no longer knows this PC’s approval. Approve this PC again.',
 };
 export async function playitApi(key:string, route:string, payload:unknown={}) {

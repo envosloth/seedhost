@@ -54,7 +54,8 @@
       groupValue.textContent = shared?.address ?? ''; groupValue.hidden = !shared?.address;
       groupButton.hidden = Boolean(shared) || !owner;
       if (groupNotice && groupNotice.serverId !== row.id) groupNotice = null;
-      if (groupWorking) { groupStatus.textContent = GROUP_WORKING_TEXT; groupButton.hidden = false; return; }
+      // While the setup runs, the step it is on (waiting for the approval, for playit to see the agent, for the address).
+      if (groupWorking) { groupStatus.textContent = typeof live?.groupAddressSetup?.detail === 'string' && live.groupAddressSetup.detail ? live.groupAddressSetup.detail : GROUP_WORKING_TEXT; groupButton.hidden = false; return; }
       groupStatus.textContent = shared ? (shared.reachability === 'verified' ? 'Verified: Minecraft answered through this address just now.'
           : shared.hosting ? `${row.state === 'running' ? 'This PC is hosting' : 'Someone is hosting'}; Minecraft has not answered through this address yet.`
           : 'Reserved for this group: it answers whenever someone is hosting.')

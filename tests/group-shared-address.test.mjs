@@ -705,3 +705,15 @@ test('the group’s address is only reported as hosted for the session that matc
   session.generation += 1;
   await owner.stopServer(); await relay.settled();
 });
+
+test('while the owner sets the group address up, getState says which step it is on; afterwards nothing of the setup is left', async (t) => {
+  const { root, owner } = await fixture(t);
+  const steps = new Set();
+  let done = false;
+  const setup = owner.setUpGroupAddress().finally(() => { done = true; });
+  while (!done) { const now = (await owner.getState()).groupAddressSetup; if (now?.detail) steps.add(now.detail); await sleep(20); }
+  assert.equal((await setup).address, ADDRESS);
+  assert.ok([...steps].some((detail) => /playit/i.test(detail)), `a step was shown (${[...steps].join(' / ')})`);
+  assert.equal((await owner.getState()).groupAddressSetup, null, 'no step is shown once the setup ended');
+  assert.deepEqual(await keyFiles(path.join(root, 'owner', 'group-address')), [], 'the setup’s approved key is gone once the group holds it');
+});
