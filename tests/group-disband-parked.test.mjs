@@ -43,6 +43,20 @@ test('the owner can disband a group whose world rests on the always-on PC; the w
   assert.equal(await readFile(path.join(after.serverDir, 'world.bin'), 'utf8'), 'the group world', 'with its files');
 });
 
+// The Disband button runs the app's pre-check (checkGroupDisband) before disbanding. That pre-check still required the
+// world on this PC, so the user got "sigma nation is resting on its group's always-on PC … Nothing was changed."
+test('the Disband button’s pre-check accepts a world resting on its own group’s always-on PC, then disband brings it back', async (t) => {
+  const { app, relay, identity, server } = await parkedGroup(t);
+  const status = await app.checkGroupDisband(server.id, relay.identity.fingerprint);
+  assert.equal(status.disbanded, false, 'the group is still open');
+  assert.equal((await app.getState()).server.ownership.state, 'transferred', 'the check itself changes nothing');
+  const result = await app.disbandGroup(server.id, relay.identity.fingerprint);
+  assert.equal(result.disbanded, true);
+  const after = (await app.getState()).server;
+  assert.equal(after.ownership.owner, identity.fingerprint);
+  assert.equal(after.ownership.state, 'owned');
+});
+
 test('the Disband button is offered for a stopped world resting on its group’s always-on PC', async () => {
   const dashboard = await readFile(new URL('../apps/desktop/dashboard.js', import.meta.url), 'utf8');
   assert.match(dashboard, /\$\('disband-group'\)\.disabled = !owner \|\| !\(stoppedOwned\(\) \|\| stoppedParkedInGroup\(\)\)/);

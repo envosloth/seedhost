@@ -3497,7 +3497,13 @@ export class SeedHostApplication {
   }
 
   async checkGroupDisband(id: string, fingerprint: string) {
-    const server = await this.editableServer(id);
+    // A stopped group world normally rests on the group's own always-on PC; disbandGroup takes it back first, so this
+    // pre-check accepts exactly that state (and nothing else that isn't safely held here).
+    this.assertStopped();
+    const selected = this.selectedServer(id);
+    const custody = await new OwnershipLedger(selected.ledgerFile, this.identity.fingerprint).status();
+    const restingOnThisGroup = selected.group?.fingerprint === fingerprint && custody.state === 'transferred' && custody.owner === fingerprint;
+    const server = restingOnThisGroup ? selected : await this.editableServer(id);
     if (server.group?.fingerprint !== fingerprint) throw new Error('The selected server’s group changed. Refresh before continuing.');
     if (this.saved.servers.some(other => other !== server && other.group?.fingerprint === fingerprint)) throw new Error('Another local server uses this group. Disbanding is blocked to protect its hosting role.');
     const peer = this.requireRelay();
