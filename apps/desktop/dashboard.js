@@ -1077,7 +1077,9 @@
     if (!validJoinAddress(record.address)) return null;
     return { address: record.address.trim(), reachability: record.reachability === 'verified' ? 'verified' : 'unverified',
       numericAddress: validJoinAddress(record.numericAddress) ? record.numericAddress.trim() : null,
-      nameReady: typeof record.nameReady === 'boolean' ? record.nameReady : null };
+      nameReady: typeof record.nameReady === 'boolean' ? record.nameReady : null,
+      // The hosting group's one address: the same on every member's PC, whichever PC hosts.
+      shared: record.shared === true, hosting: record.hosting === true };
   }
   // Copying re-reads live state: the core must still attribute this exact address to this exact server. The
   // address is the server's own playit name, shown with an honest status whether or not it was verified yet.
@@ -1087,7 +1089,9 @@
   function joinAddressRow(entry) {
     const row = el('div', 'server-card-address'); row.dataset.addressFor = entry.id;
     const remote = entry?.group && entry?.ownership && entry.ownership.owner && entry.ownership.owner !== state?.deviceId;
-    const record = remote ? null : joinAddressRecord(entry);
+    // A group's shared address is the same on every PC, so a member sees it too; this PC's own address never is.
+    const candidate = joinAddressRecord(entry);
+    const record = remote && !candidate?.shared ? null : candidate;
     if (!record) {
       // The current host's endpoint is not available to this PC yet. Never relabel this PC's old reserved
       // address as a join address: local reserved data stays secondary and is never copyable here.
@@ -1100,7 +1104,8 @@
     }
     row.append(el('span', 'subtle-label', 'PLAYIT ADDRESS'), el('code', 'mono server-address-value', record.address));
     row.append(el('span', 'field-help server-address-readiness', record.reachability === 'verified' ? 'Friends can join now.'
-      : entry.state === 'running' ? 'Checking that friends can reach it…' : 'Start the server so friends can join.'));
+      : entry.state === 'running' || record.shared && record.hosting ? 'Checking that friends can reach it…'
+      : record.shared ? 'The group’s address: it works whenever someone in the group hosts.' : 'Start the server so friends can join.'));
     if (record.nameReady === false && record.numericAddress) row.append(el('span', 'field-help', `Brand-new address: if the name doesn’t connect yet, use ${record.numericAddress}`));
     const copy = button('Copy', 'text-button server-address-copy'); copy.dataset.copyAddress = entry.id;
     copy.setAttribute('aria-label', `Copy Playit address for ${entry.name || 'this server'}`);

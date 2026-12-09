@@ -23,6 +23,7 @@ import { Updater } from '../../src/core/updater.js';
 import { GroupHelpers } from './group-helpers.js';
 import { InlineHandoffConsent } from './inline-consent.js';
 import { PerServerPublicAddresses, playitClaim } from '../../src/core/public-address.js';
+import { sharedJoinRecord, type SharedAddressStatus } from '../../src/core/group-address.js';
 import { closeWindowsProbe } from '../../src/core/windows-probe.js';
 import { inspectMrpack } from '../../src/core/mrpack.js';
 import type { ServerHostingPrefsPatch } from '../../src/core/hosting-prefs.js';
@@ -198,11 +199,12 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     // Called immediately after a host session opens: the relay's new session record is empty, so publish the
     // currently known state even when it matches the previous local projection.
     // Bedrock on: this PC's approved playit agent carries a UDP tunnel to Geyser's port next to the Java tunnel.
-    // A group world's Bedrock tunnel is carried by the group's own agent instead (see GroupSharedAddress).
+    // A group with its shared address carries its Bedrock tunnel on the group's own agent instead (GroupSharedAddress);
+    // a group world without one uses this PC's own agent, exactly like its Java address.
     async function publishBedrock(serverId:string):Promise<void>{
       const latest=await backend.getState();
       const entry=latest.servers.find(server=>server.id===serverId),port=latest.server?.id===serverId?latest.server.bedrock?.port:null;
-      if(!entry||entry.group||!port)return;
+      if(!entry||entry.sharedGroupAddress||!port)return;
       if(!await publicAddress.agentApproved())return;
       const status=await publicAddress.enableBedrock(entry,port);
       if(status.state==='error')appNotice='Bedrock players can join on this network, but their public address could not be set up: '+status.detail;
@@ -367,7 +369,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
               if(!entry)throw new Error('The started world is no longer in the library; its public address was not changed.');
               if(latest.server?.id===world.id&&latest.server.serverDir!==world.dir)throw new Error('The selected server changed while starting; its public address was not changed.');
               // Never pops playit's sign-in on start; until this PC is approved the world stays LAN/relay-only.
+              // A group with its shared address publishes that one (the backend started it); otherwise this PC's own.
               if(await publicAddress.agentApproved())await publicAddress.enable(entry,latest.servers);
+              await publishBedrock(world.id);
             }catch(error){
               appNotice='The group start succeeded, but its public address could not be set up: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300);
             }
@@ -483,16 +487,17 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           syncHolderEndpoint(state,helperPorts);
           const publicAgent=await publicAddress.agentApproved();
           const checks=onboardingChecks(state.onboarding,{...state,alwaysOn:alwaysStatus,publicAgent});
-          const sharedAddresses=new Map<string,{address:string|null;hosting:boolean}>();
+          const sharedAddresses=new Map<string,SharedAddressStatus>();
           // Only the selected world's page needs the address; a group status read is a real connection to the group's host PC.
           if(state.servers.some(entry=>entry.group&&entry.active))await Promise.all(state.servers.filter(entry=>entry.group&&entry.active).map(async entry=>{
             const shared=await backend.groupAddressStatus(entry.id,15000).catch(()=>null);
-            if(shared?.configured&&shared.address)sharedAddresses.set(entry.id,{address:shared.address,hosting:shared.hosting});
+            if(shared?.configured&&shared.address)sharedAddresses.set(entry.id,shared);
           }));
           const publicJoin=(entry:typeof state.servers[number])=>{
-            // A group world has ONE address for every member, published by whoever hosts right now.
+            // A group with its shared address has ONE address for every member, published by whoever hosts right now.
+            // It is "verified" only when Minecraft really answered through it (never just because someone hosts).
             const shared=sharedAddresses.get(entry.id);
-            if(shared)return {publicJoinAddress:{address:shared.address,reachability:shared.hosting?'verified':'unverified',source:'playit',targetServerId:entry.id,numericAddress:null,nameReady:null} as const,publicReservedAddress:null};
+            if(shared)return {publicJoinAddress:sharedJoinRecord(entry.id,shared),publicReservedAddress:null};
             const pub=publicAddress.status(entry);
             const collision=state.servers.some(other=>other.id!==entry.id&&other.playerPort===entry.playerPort)||helperPorts.includes(entry.playerPort);
             const ownership=(entry as any).ownership;
@@ -511,7 +516,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           // Bedrock needs an address AND a port: a group world shows the group's, any other world its own tunnel's.
           const bedrockPublic=(server:any)=>{
             const bedrock=server?.bedrock;if(!bedrock?.enabled)return null;
-            if(server.group)return bedrock.groupAddress?{address:bedrock.groupAddress.address,port:bedrock.groupAddress.port,state:'ready',detail:'The hosting group’s Bedrock address.'}:null;
+            if(server.sharedGroupAddress)return bedrock.groupAddress?{address:bedrock.groupAddress.address,port:bedrock.groupAddress.port,state:'ready',detail:'The hosting group’s Bedrock address.'}:null;
             const status=publicAddress.bedrockStatus(server.id);
             return status.state==='off'?null:status;
           };
@@ -559,6 +564,17 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const detail='This Minecraft port conflicts with another server or the helper gateway. Set a distinct server-port in Server settings first.';
             if(method==='publicAddressEnable')throw new Error(detail);
             return {state:'error',address:null,approveUrl:null,detail};
+          }
+          // A group with its shared address: the Server page shows that one address (the same on every member's PC),
+          // with the same probe verdict as the server card. Nothing here creates a second, personal address.
+          if(selected.sharedGroupAddress&&method!=='publicAddressDisable'){
+            const view=await backend.groupAddressStatus(selected.id,method==='publicAddressStatus'?15000:0).catch(()=>null);
+            if(view?.configured&&view.address){
+              const record=sharedJoinRecord(selected.id,view),verified=record.reachability==='verified';
+              return {state:verified?'reachable':'reserved',address:view.address,reservedAddress:view.address,joinAddress:verified?view.address:null,
+                verifiedAt:verified?view.verifiedAt:null,readiness:verified?'verified':view.hosting?'game-failure':'reserved',repairAction:null,
+                approveUrl:null,detail:view.detail,groupShared:true,hosting:view.hosting};
+            }
           }
           if(method==='publicAddressEnable'){
             // A shared world held by another PC (or resting on the always-on PC) gets its address from whoever

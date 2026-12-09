@@ -122,12 +122,12 @@ test('per-server: the approved playit agent carries a Bedrock tunnel for a serve
   assert.equal(playit.tunnels.filter((tunnel) => tunnel.tunnel_type === 'minecraft-bedrock').length, 0);
 });
 
-test('per-server: a group world never gets a Bedrock tunnel of its own (the group agent carries it)', async (t) => {
+test('per-server: a group world with a shared address never gets a Bedrock tunnel of its own (the group agent carries it)', async (t) => {
   const root = await mkdtemp(path.join(process.env.TMPDIR, 'bedrock-public-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const playit = fakePlayit();
   const manager = new PerServerPublicAddresses(root, { vault: { encrypt: (v) => Buffer.from('encrypted:' + v), decrypt: (v) => v.toString().slice(10) }, externalAgent: true, adoptKey: async () => KEY, pollMs: 1, claim: async () => { throw new Error('x'); }, probe: async () => true, api: playit.api });
   t.after(() => manager.close());
-  await assert.rejects(manager.enableBedrock({ id: 'g', playerPort: 25600, state: 'running', group: { fingerprint: 'f'.repeat(64) } }, 19132), /group/);
+  await assert.rejects(manager.enableBedrock({ id: 'g', playerPort: 25600, state: 'running', group: { fingerprint: 'f'.repeat(64) }, sharedGroupAddress: true }, 19132), /group/);
   assert.equal(playit.creates.length, 0);
 });

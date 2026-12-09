@@ -524,8 +524,13 @@ export class PublicAddress {
   async close(): Promise<void> { this.invalidateVerification('off'); this.cancelled = true; ++this.epoch; this.running = undefined; await this.stopAgent(); await this.writing; this.progress = { state: 'off', address: null, detail: 'Public agent stopped on this PC.', approveUrl: null }; }
 }
 
-/** `group` marks a world bound to a hosting group: it uses the group's one shared address, never a per-PC one. */
-export interface PublicServer { id: string; playerPort: number; state: string; group?: unknown }
+/**
+ * `sharedGroupAddress` marks a group world whose hosting group has its one shared address: it never gets a per-PC
+ * address as well. A group world without one (every group from before shared addresses existed, and any group whose
+ * owner has not set one up) keeps this PC's own address exactly like a solo world, so an upgrade never takes an
+ * address away from anyone.
+ */
+export interface PublicServer { id: string; playerPort: number; state: string; group?: unknown; sharedGroupAddress?: boolean }
 const GROUP_SHARED_DETAIL = 'This world uses the hosting group’s one shared public address, not an address of its own.';
 export type PerServerPublicDeps = Omit<PublicAddressDeps, 'target' | 'agentOnly' | 'validateTarget'> & {
   servers?: () => Promise<PublicServer[]>;
@@ -670,7 +675,7 @@ export class PerServerPublicAddresses {
     return {...status,joinAddress:status.state==='reachable' ? status.joinAddress ?? null : null,reservedAddress:status.reservedAddress ?? status.address,verifiedAt:status.state==='reachable' ? status.verifiedAt ?? null : null,readiness:status.readiness ?? (status.state==='off' ? 'off' : status.state==='error' ? 'provider-failure' : 'checking'),repairAction:status.repairAction ?? null};
   }
   private serverStatus(server: PublicServer): PublicStatus {
-    if (server.group) return { state: 'off', address: null, detail: GROUP_SHARED_DETAIL, approveUrl: null, readiness: 'off' };
+    if (server.sharedGroupAddress === true) return { state: 'off', address: null, detail: GROUP_SHARED_DETAIL, approveUrl: null, readiness: 'off' };
     const binding = this.bindings.get(server.id);
     if (!binding) return { state: 'off', address: null, detail: 'No public address is set for this server.', approveUrl: null };
     if (binding.error || binding.port !== server.playerPort) { const owner=this.owner.status(); return { state: 'error', address: null, detail: (binding.error ?? 'Minecraft port changed. The saved public tunnel was not rebound.').replace(/[a-fA-F0-9]{32,}/g,'[redacted]'), approveUrl: null,readiness:binding.port!==server.playerPort ? 'route-changed' : owner.readiness==='agent-failure' ? 'agent-failure' : 'provider-failure',repairAction:binding.port!==server.playerPort ? 'review-provider-binding' : owner.repairAction ?? null }; }
@@ -688,8 +693,12 @@ export class PerServerPublicAddresses {
   }
   async enable(server: PublicServer, servers: PublicServer[]): Promise<PublicStatus> {
     if (this.closed) throw new Error('Public address manager is closed');
-    // A group world has exactly ONE public address, owned by the group; a second per-PC address would break that.
-    if (server.group) throw new Error(GROUP_SHARED_DETAIL);
+    // A group with its one shared address: this PC's own address for the world is retired (stopped and switched off,
+    // its tunnel kept in the playit account), so the group never advertises two addresses.
+    if (server.sharedGroupAddress === true) {
+      if (this.bindings.has(server.id)) await this.disable(server);
+      return this.status(server);
+    }
     if (!Number.isInteger(server.playerPort) || server.playerPort < 1 || server.playerPort > 65535) throw new Error('Invalid Minecraft port');
     if (servers.some(other => other.id !== server.id && other.playerPort === server.playerPort)) throw new Error('This Minecraft port is used by another server. Set a distinct server-port in Server settings first.');
     if ((await this.deps.reservedPorts?.())?.includes(server.playerPort)) throw new Error('This Minecraft port conflicts with the shared-hosting gateway. Set a distinct port first.');
@@ -718,7 +727,7 @@ export class PerServerPublicAddresses {
     return this.status(server);
   }
   async refresh(server: PublicServer, force = false): Promise<PublicStatus> {
-    if (server.group) return this.status(server);
+    if (server.sharedGroupAddress === true) return this.status(server);
     const binding = this.bindings.get(server.id);
     // Self-heal a transient setup failure (playit briefly unreachable, a new tunnel not listed yet) at most once a
     // minute while the UI is looking, instead of leaving the server without an address until someone notices.
@@ -786,7 +795,7 @@ export class PerServerPublicAddresses {
   }
   async restore(servers: PublicServer[]): Promise<void> {
     for (const server of servers) {
-      if (server.group) continue;
+      if (server.sharedGroupAddress === true) continue;
       const directory = createHash('sha256').update(server.id).digest('hex');
       const saved = await readFile(path.join(this.root, 'public-servers', directory, 'public-address', 'playit.json'), 'utf8').then(JSON.parse).catch(() => null);
       if (saved?.enabled === true) {
@@ -813,7 +822,7 @@ export class PerServerPublicAddresses {
    */
   async enableBedrock(server: PublicServer, localPort: number): Promise<BedrockStatus> {
     if (this.closed) throw new Error('Public address manager is closed');
-    if (server.group) throw new Error('A group world’s Bedrock address is carried by the hosting group’s own agent.');
+    if (server.sharedGroupAddress === true) throw new Error('A group world’s Bedrock address is carried by the hosting group’s own agent.');
     if (!await this.owner.hasSaved()) return this.bedrockStatus(server.id);
     this.bedrock.set(server.id, { state: 'creating', address: null, port: null, detail: 'Reserving the Bedrock address…' });
     try {

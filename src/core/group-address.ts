@@ -44,6 +44,22 @@ export interface SharedAddressStatus {
   port: number | null;
   hosting: boolean;
   detail: string;
+  /** When Minecraft last answered through the address (a real status ping from this PC), else null. */
+  verifiedAt?: number | null;
+}
+
+/** How long one answer through the group's address counts as "players can join now". */
+export const SHARED_VERIFIED_MS = 30_000;
+
+/**
+ * The join-address record the server card and Server page show for a group world with a shared address. It is the
+ * same address on every member's PC; it is only "verified" when Minecraft answered through it recently, never just
+ * because the group says someone is hosting.
+ */
+export function sharedJoinRecord(serverId: string, view: SharedAddressStatus, now = Date.now()) {
+  const verified = view.hosting && typeof view.verifiedAt === 'number' && view.verifiedAt > 0 && now - view.verifiedAt <= SHARED_VERIFIED_MS;
+  return { address: view.address, reachability: verified ? 'verified' as const : 'unverified' as const, source: 'playit' as const,
+    targetServerId: serverId, numericAddress: null, nameReady: null, shared: true as const, hosting: view.hosting };
 }
 export interface SharedAddressDeps {
   vault: IdentityVault;
