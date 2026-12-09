@@ -21,7 +21,7 @@ async function jarBytes(id: string): Promise<Buffer> {
 }
 const sha512 = (data: Buffer) => createHash('sha512').update(data).digest('hex');
 
-interface FakeProject { id: string; slug: string; title: string; client_side: string; server_side: string; deps?: string[]; loaders?: string[]; tamper?: boolean; host?: string }
+interface FakeProject { id: string; slug: string; title: string; client_side: string; server_side: string; deps?: string[]; loaders?: string[]; categories?: string[]; tamper?: boolean; host?: string }
 /** A local stand-in for api.modrinth.com and its CDN, serving the real response shapes. */
 async function fakeModrinth(t: TestContext, projects: FakeProject[]) {
   const jars = new Map<string, Buffer>();
@@ -48,7 +48,8 @@ async function fakeModrinth(t: TestContext, projects: FakeProject[]) {
       const hits = projects.filter((p) => p.title.toLowerCase().includes(query.toLowerCase()))
         .filter((p) => facets.every((group) => group.some((facet) => {
           const [key, value] = facet.split(':');
-          return key === 'categories' ? (p.loaders ?? ['fabric']).includes(value!) : key === 'versions' ? value === '1.21.1' : value === 'mod';
+          return key === 'categories' ? [...(p.loaders ?? ['fabric']), ...(p.categories ?? [])].includes(value!) : key === 'versions' ? value === '1.21.1'
+            : key === 'client_side' ? p.client_side === value : key === 'server_side' ? p.server_side === value : value === 'mod';
         })));
       const offset = Number(url.searchParams.get('offset') ?? 0), limit = Number(url.searchParams.get('limit') ?? 20);
       return json({ hits: hits.slice(offset, offset + limit).map((p) => ({ project_id: p.id, slug: p.slug, title: p.title, author: 'someone',
@@ -98,8 +99,8 @@ async function app(t: TestContext, root: string, source: string, client: Modrint
 const projects: FakeProject[] = [
   { id: 'create', slug: 'create-fabric', title: 'Create', client_side: 'required', server_side: 'required', deps: ['fapi'] },
   { id: 'fapi', slug: 'fabric-api', title: 'Fabric API', client_side: 'optional', server_side: 'optional' },
-  { id: 'lith', slug: 'lithium', title: 'Lithium', client_side: 'optional', server_side: 'optional' },
-  { id: 'sodium', slug: 'sodium', title: 'Sodium', client_side: 'required', server_side: 'unsupported' },
+  { id: 'lith', slug: 'lithium', title: 'Lithium', client_side: 'optional', server_side: 'optional', categories: ['optimization'] },
+  { id: 'sodium', slug: 'sodium', title: 'Sodium', client_side: 'required', server_side: 'unsupported', categories: ['optimization'] },
   { id: 'chunky', slug: 'chunky', title: 'Chunky Pregen', client_side: 'unsupported', server_side: 'required' },
   { id: 'evilicon', slug: 'evil-icon', title: 'Evil Icon', client_side: 'required', server_side: 'required' },
   { id: 'bad', slug: 'tampered', title: 'Tampered', client_side: 'optional', server_side: 'required', tamper: true },
@@ -215,4 +216,72 @@ test('mod browser IPC payloads are validated', () => {
     ['installMod', { projectId: '../x' }], ['installMod', { projectId: 'abc', targets: [] }], ['installMod', { projectId: 'abc', targets: ['both'] }],
     ['saveModTarget', { loader: 'fabric' }], ['openModPage', { slug: 'https://evil.example' }],
   ] as const) assert.throws(() => validateCall(method, payload, renderer, renderer, trusted), /mod|query|offset|project|loader|version|slug|target/i, method);
+});
+test('search hits say which sides each project runs on, so the page offers only sensible places', async (t) => {
+  const { client } = await fakeModrinth(t, projects);
+  const { root, source } = await setup(t, 'browse-sides-');
+  const host = await app(t, root, source, client);
+  const page = await host.searchMods({ query: '', offset: 0 });
+  const by = (slug: string) => page.hits.find((hit) => hit.slug === slug)!;
+  assert.deepEqual([by('sodium').sides, by('sodium').clientSide, by('sodium').serverSide], [['client'], 'required', 'unsupported']);
+  assert.deepEqual([by('chunky').sides, by('chunky').clientSide, by('chunky').serverSide], [['server'], 'unsupported', 'required']);
+  assert.deepEqual(by('create-fabric').sides, ['server', 'client']);
+  assert.deepEqual(by('lithium').sides, ['server', 'client']);
+  const setupPage = await host.searchSetupMods({ query: 'sod', gameVersion: '1.21.1', offset: 0, loader: 'fabric' });
+  assert.deepEqual(setupPage.hits.map((hit) => [hit.slug, hit.sides]), [['sodium', ['client']]], 'the setup guide gets the same details');
+});
+
+test('category and "works on" filters narrow the Modrinth search in both browsers', async (t) => {
+  const { client, requests } = await fakeModrinth(t, projects);
+  const { root, source } = await setup(t, 'browse-filters-');
+  const host = await app(t, root, source, client);
+  const lastFacets = () => JSON.parse(new URL('http://x' + requests.filter((r) => r.startsWith('/v2/search')).at(-1)!).searchParams.get('facets')!);
+  const base = [['categories:fabric'], ['versions:1.21.1'], ['project_type:mod']];
+  const page = await host.searchMods({ query: '', offset: 0, category: 'optimization', environment: 'client' });
+  assert.deepEqual(lastFacets(), [...base, ['categories:optimization'], ['server_side:unsupported'], ['client_side:required', 'client_side:optional']]);
+  assert.deepEqual(page.hits.map((hit) => hit.slug), ['sodium'], 'only performance mods that run in players\u2019 games');
+  await host.searchMods({ query: '', offset: 0, environment: 'server' });
+  assert.deepEqual(lastFacets(), [...base, ['server_side:required', 'server_side:optional']]);
+  await host.searchMods({ query: '', offset: 0, environment: 'both' });
+  assert.deepEqual(lastFacets(), [...base, ['server_side:required'], ['client_side:required']]);
+  await host.searchSetupMods({ query: '', gameVersion: '1.21.1', offset: 0, loader: 'fabric', category: 'magic', environment: 'server' });
+  assert.deepEqual(lastFacets(), [...base, ['categories:magic'], ['server_side:required', 'server_side:optional']]);
+  await host.searchSetupMods({ query: '', gameVersion: '1.21.1', offset: 0, loader: 'paper', category: 'economy', environment: 'client' });
+  assert.deepEqual(lastFacets(), [['categories:paper', 'categories:spigot', 'categories:bukkit'], ['versions:1.21.1'], ['project_type:plugin'], ['categories:economy']],
+    'plugins only run on servers, so "works on" never narrows a plugin search');
+  await assert.rejects(host.searchMods({ query: '', offset: 0, category: 'optimization"],["x' as never }), /category/i);
+  await assert.rejects(host.searchMods({ query: '', offset: 0, environment: 'everywhere' as never }), /works on|environment/i);
+});
+
+test('mods picked in the setup guide go where the player chose', async (t) => {
+  const { client } = await fakeModrinth(t, projects);
+  const { root, source } = await setup(t, 'setup-targets-');
+  const host = await app(t, root, source, client);
+  const result = await host.setupFabricMods({ projectIds: ['lith', 'create', 'chunky'], targets: { lith: ['client'], create: ['server', 'client'] } });
+  assert.deepEqual(result.failed, []);
+  const mods = (await host.getState()).server!.mods;
+  assert.deepEqual(mods.server.map((mod) => mod.name).sort(), ['chunky-1.0.0.jar', 'create-fabric-1.0.0.jar', 'fabric-api-1.0.0.jar'], 'a pick without a choice keeps the automatic placement');
+  assert.deepEqual(mods.client.map((mod) => mod.name).sort(), ['create-fabric-1.0.0.jar', 'fabric-api-1.0.0.jar', 'lithium-1.0.0.jar']);
+  const refused = await host.setupFabricMods({ projectIds: ['sodium'], targets: { sodium: ['server'] } });
+  assert.deepEqual(refused.failed.map((f) => f.projectId), ['sodium']);
+  assert.match(refused.failed[0]!.reason, /does not support/);
+  assert.equal((await host.getState()).server!.mods.server.some((mod) => mod.name.startsWith('sodium')), false, 'an impossible choice installs nothing');
+});
+
+test('mod picker IPC payloads are validated', () => {
+  const call = (method: string, payload: unknown) => validateCall(method, payload, renderer, renderer, trusted);
+  assert.deepEqual(call('searchMods', { query: '', offset: 0, category: 'optimization', environment: 'client' }), { query: '', offset: 0, category: 'optimization', environment: 'client' });
+  assert.deepEqual(call('searchMods', { query: '', offset: 0, sort: 'newest', category: 'magic' }), { query: '', offset: 0, sort: 'newest', category: 'magic' });
+  assert.deepEqual(call('searchSetupMods', { query: '', gameVersion: '1.21.1', offset: 0, loader: 'fabric', environment: 'both' }), { query: '', gameVersion: '1.21.1', offset: 0, loader: 'fabric', environment: 'both' });
+  for (const method of ['searchMods', 'searchSetupMods']) {
+    const base = method === 'searchSetupMods' ? { query: '', gameVersion: '1.21.1', offset: 0 } : { query: '', offset: 0 };
+    for (const extra of [{ category: '' }, { category: 'Optimization' }, { category: 'optimization"],["x' }, { category: 'fabric' }, { category: 7 }, { environment: '' }, { environment: 'all' }, { environment: 'client_side' }])
+      assert.throws(() => call(method, { ...base, ...extra }), /mod|search|category|environment|works on|query/i, `${method} ${JSON.stringify(extra)}`);
+  }
+  assert.deepEqual(call('setupFabricMods', { projectIds: ['AANobbMI', 'gvQqBUqZ'], targets: { AANobbMI: ['client'], gvQqBUqZ: ['server', 'client'] } }),
+    { projectIds: ['AANobbMI', 'gvQqBUqZ'], targets: { AANobbMI: ['client'], gvQqBUqZ: ['server', 'client'] } });
+  assert.deepEqual(call('setupFabricMods', { projectIds: ['AANobbMI'] }), { projectIds: ['AANobbMI'] });
+  for (const targets of [{ other: ['server'] }, { AANobbMI: [] }, { AANobbMI: ['both'] }, { AANobbMI: ['server', 'server'] }, { AANobbMI: 'server' }, ['server'], null])
+    assert.throws(() => call('setupFabricMods', { projectIds: ['AANobbMI'], targets }), /mod selection|target/i, JSON.stringify(targets));
+  assert.throws(() => call('setupFabricMods', { projectIds: ['AANobbMI'], extra: 1 }), /mod selection/i);
 });

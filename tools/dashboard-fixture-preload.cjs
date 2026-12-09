@@ -76,6 +76,13 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
     fixture.accountStatus = { ...fixture.accountStatus, username: payload.username };
     return clone(fixture.accountStatus);
   }
+  // TEST-ONLY: the setup guide's Create adds and selects fixture.createdServer, like the real backend's read-back.
+  if (method === 'createServer' && fixture.createdServer) {
+    const created = clone(fixture.createdServer); fixture.serverMap[created.id] = created; fixture.state.server = created;
+    fixture.state.servers.forEach(e => { e.active = false; });
+    fixture.state.servers.push({ id: created.id, name: created.name, active: true, state: 'offline', ownerName: 'This PC', configured: true, autoStart: false, publicJoinAddress: null });
+    return { id: created.id, name: created.name };
+  }
   if (method === 'saveOnboarding') fixture.state.onboarding = {...payload,version:1,error:null};
   if (method === 'getState') return clone(fixture.state);
   if (method === 'checkRelay') return clone(fixture.relayStatus ?? null);

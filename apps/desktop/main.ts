@@ -18,7 +18,7 @@ import { decodeInvite, previewInvite } from '../../src/core/invites.js';
 import { applicationMenuTemplate } from './menu.js';
 import { ServerSetupClient, discoverJava, probeJava, type CreateServerInput, type ServerLoader } from '../../src/core/server-setup.js';
 import type { SimpleProfileInput } from '../../src/core/java-arguments.js';
-import type { ModLoader, ModSort } from '../../src/core/modrinth.js';
+import type { ModLoader, ModSearchFilters, ModSide, ModSort } from '../../src/core/modrinth.js';
 import { onboardingChecks } from '../../src/core/onboarding.js';
 import { AlwaysOnHost } from '../../src/core/always-on.js';
 import { Updater } from '../../src/core/updater.js';
@@ -668,8 +668,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'pairAlwaysOn':
 
           return backend.pairAlwaysOn(p as {code:string;name:string});
-        case 'searchSetupMods':return backend.searchSetupMods(p as {query:string;gameVersion:string;offset:number;loader?:ModLoader;sort?:ModSort});
-        case 'setupFabricMods':return backend.setupFabricMods(p as {projectIds:string[]});
+        case 'searchSetupMods':return backend.searchSetupMods(p as {query:string;gameVersion:string;offset:number;loader?:ModLoader;sort?:ModSort}&ModSearchFilters);
+        case 'setupFabricMods':return backend.setupFabricMods(p as {projectIds:string[];targets?:Record<string,ModSide[]>});
         case 'searchModpacks':return backend.searchModpacks(p as {query:string;offset:number;gameVersion?:string;loader?:ModLoader;sort?:ModSort});
         case 'pickMrpack':{
           const picked=await dialog.showOpenDialog(window,{title:'Choose a Modrinth modpack (.mrpack)',buttonLabel:'Inspect modpack',filters:[{name:'Modrinth modpack',extensions:['mrpack']}],properties:['openFile']});
@@ -849,7 +849,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'startPeerListener':return backend.startPeerListener();
         case 'sendSnapshot':return backend.sendSnapshot(p.fingerprint);
         case 'handoff':return backend.handoff(p.fingerprint);
-        case 'searchMods':return backend.searchMods(p as {query:string;offset:number;sort?:ModSort});
+        case 'searchMods':return backend.searchMods(p as {query:string;offset:number;sort?:ModSort}&ModSearchFilters);
         case 'saveModTarget':return backend.saveModTarget(p as any);
         case 'installMod':
 

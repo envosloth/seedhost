@@ -94,9 +94,36 @@ export async function detectModTarget(serverDir: string): Promise<ModTarget> {
   return { loader: null, gameVersion: null };
 }
 
+/** How a project says it runs on each side, as published on Modrinth ('unknown' when absent or unrecognised). */
+export type ModSideSupport = 'required' | 'optional' | 'unsupported' | 'unknown';
 export interface ModSearchHit {
   projectId: string; slug: string; title: string; author: string; description: string; downloads: number;
   iconUrl: string | null; placement: ModSide[];
+  /** Sides the project can run on at all, and the raw support values the page uses to explain refused choices. */
+  sides?: ModSide[]; clientSide?: ModSideSupport; serverSide?: ModSideSupport;
+}
+/** Modrinth categories offered as browser filters (a fixed list; nothing free-form reaches the search facets). */
+export const MOD_CATEGORIES = ['optimization', 'adventure', 'magic', 'technology', 'storage', 'utility', 'decoration', 'worldgen', 'mobs', 'food', 'equipment', 'transportation', 'game-mechanics', 'economy', 'management', 'library'] as const;
+export type ModCategory = typeof MOD_CATEGORIES[number];
+/** "Works on": mods that run on the server, mods only for players' games, or mods both sides need. */
+export const MOD_ENVIRONMENTS = ['server', 'client', 'both'] as const;
+export type ModEnvironment = typeof MOD_ENVIRONMENTS[number];
+export interface ModSearchFilters { category?: ModCategory; environment?: ModEnvironment }
+export function validateModCategory(value: unknown): ModCategory {
+  if (typeof value !== 'string' || !(MOD_CATEGORIES as readonly string[]).includes(value)) throw new Error('Invalid mod category');
+  return value as ModCategory;
+}
+export function validateModEnvironment(value: unknown): ModEnvironment {
+  if (typeof value !== 'string' || !(MOD_ENVIRONMENTS as readonly string[]).includes(value)) throw new Error('Invalid "works on" (environment) filter');
+  return value as ModEnvironment;
+}
+const sideSupport = (value: unknown): ModSideSupport => value === 'required' || value === 'optional' || value === 'unsupported' ? value : 'unknown';
+/** Sides a project can run on; unknown support is not refused here (the installer checks the project itself). */
+export function supportedSidesFor(clientSide: ModSideSupport, serverSide: ModSideSupport): ModSide[] {
+  const sides: ModSide[] = [];
+  if (serverSide !== 'unsupported') sides.push('server');
+  if (clientSide !== 'unsupported') sides.push('client');
+  return sides.length ? sides : ['server', 'client'];
 }
 export interface ModVersionFile { url: string; filename: string; size: number; sha512: string }
 export interface ModDependency { projectId: string | null; versionId: string | null }
@@ -179,13 +206,24 @@ export class ModrinthClient {
     return [loaders, [`versions:${target.gameVersion}`], [projectType]];
   }
 
-  async search(query: string, offset: number, target: { loader: ModLoader; gameVersion: string }, limit = 20, sort: ModSort = query ? 'relevance' : 'downloads'): Promise<{ hits: ModSearchHit[]; total: number; sort: ModSort; sortScope: 'page' | 'catalogue' }> {
+  async search(query: string, offset: number, target: { loader: ModLoader; gameVersion: string }, limit = 20, sort: ModSort = query ? 'relevance' : 'downloads', filters: ModSearchFilters = {}): Promise<{ hits: ModSearchHit[]; total: number; sort: ModSort; sortScope: 'page' | 'catalogue' }> {
     assertModTarget(target);
     sort = validateModSort(sort);
+    const facets = ModrinthClient.facets(target);
+    if (filters.category !== undefined) facets.push([`categories:${validateModCategory(filters.category)}`]);
+    if (filters.environment !== undefined) {
+      const environment = validateModEnvironment(filters.environment);
+      // Plugins only ever run on the server, so "works on" never narrows a plugin search.
+      if (!isPluginLoader(target.loader)) {
+        if (environment === 'server') facets.push(['server_side:required', 'server_side:optional']);
+        else if (environment === 'client') facets.push(['server_side:unsupported'], ['client_side:required', 'client_side:optional']);
+        else facets.push(['server_side:required'], ['client_side:required']);
+      }
+    }
     if (typeof query !== 'string' || query.length > 200 || !Number.isSafeInteger(offset) || offset < 0 || offset > 100000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid mod query or offset');
     const index = sort === 'popularity' ? 'follows' : sort.startsWith('title-') ? 'downloads' : sort;
     const params = new URLSearchParams({ query, offset: String(offset), limit: String(limit), index,
-      facets: JSON.stringify(ModrinthClient.facets(target)) });
+      facets: JSON.stringify(facets) });
     const value = await this.json(`/search?${params}`) as { hits?: unknown[]; total_hits?: unknown };
     if (!value || !Array.isArray(value.hits)) throw new Error('Modrinth returned an unexpected search response');
     const hits: ModSearchHit[] = [];
@@ -198,9 +236,10 @@ export class ModrinthClient {
         const icon = new URL(String(hit.icon_url));
         if (icon.protocol === 'https:' && !icon.username && !icon.password && ICON_HOSTS.has(icon.host)) iconUrl = icon.href;
       } catch { /* no icon */ }
+      const clientSide = sideSupport(hit.client_side), serverSide = sideSupport(hit.server_side);
       hits.push({ projectId: hit.project_id, slug: hit.slug, title: str(hit.title, 120) || hit.slug, author: str(hit.author, 80),
         description: str(hit.description, 300), downloads: Number.isSafeInteger(hit.downloads) ? hit.downloads as number : 0, iconUrl,
-        placement: placementFor(str(hit.client_side, 20), str(hit.server_side, 20)) });
+        placement: placementFor(str(hit.client_side, 20), str(hit.server_side, 20)), sides: supportedSidesFor(clientSide, serverSide), clientSide, serverSide });
     }
     if (sort === 'title-asc' || sort === 'title-desc') {
       const compare = new Intl.Collator('en', { sensitivity: 'base', numeric: true }).compare;

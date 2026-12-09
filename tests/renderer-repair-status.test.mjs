@@ -158,6 +158,8 @@ test('repair retains stopped-owner, busy, and unsaved-target guards', async t =>
     await update(page, appState(['server']));
     await page.waitForFunction(() => !document.querySelector('#mod-results button[data-install]').disabled);
   }
+  // The game version form lives in the Mods tab's Filters dropdown.
+  await page.locator('#mod-filters-button').click();
   await page.locator('#mod-game-version').fill('1.21.2');
   assert.equal(await button.isDisabled(), true);
   assert.match(await page.locator('#mod-target-feedback').textContent(), /Unsaved compatibility/);

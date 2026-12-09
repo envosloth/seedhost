@@ -33,11 +33,13 @@ test('UX Mods expanded discovery has visible compatibility sort placement chips 
  assert.equal(await page.locator('#mod-query').isVisible(),true);
  assert.equal(await page.locator('#mods-details select:visible').count(),0);
  assert.equal(await page.locator('#server-mods').isVisible(),true);assert.equal(await page.locator('#client-mods').isVisible(),true);
- await page.locator('[data-bridge="mod-sort"] input[value="newest"]').check();
+ // Sort, category, "works on" and the game version sit in one Filters dropdown; placement is chosen per mod at install.
+ await page.locator('#mod-filters-button').click();
+ await page.locator('#mod-filters-panel input[name="mod-filters-sort"][value="newest"]').check();
  await page.waitForFunction(()=>window.fixture.calls.some(c=>c.method==='searchMods'&&c.payload.sort==='newest'));
  await page.locator('[data-bridge="mod-loader"] input[value="quilt"]').check();assert.equal(await page.locator('#mod-loader').inputValue(),'quilt');
  assert.equal(await page.locator('#save-mod-target').isEnabled(),true);
- assert.equal(await page.locator('#mod-placement-controls input[value="auto"]').isChecked(),true);
+ assert.equal(await page.locator('#mod-placement-controls').count(),0);
 });
 test('UX groups label bound local server and remote pending label without invented local binding',async t=>{
  const page=await renderer(t,{...appState(server()),account:{status:signedIn}});

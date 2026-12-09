@@ -4,7 +4,7 @@ import { validateSettings } from './settings.js';
 import { isValidEndpointHost } from './endpoints.js';
 import { validTimeout, isServerId, MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS } from './saved-state.js';
 import { isModKind, isModName } from './mods.js';
-import { isGameVersion, isModLoader, isProjectKey, validateModSort } from './modrinth.js';
+import { isGameVersion, isModLoader, isProjectKey, validateModCategory, validateModEnvironment, validateModSort } from './modrinth.js';
 import { accountPassword, accountUsername } from './accounts.js';
 import { validateOnboarding } from './onboarding.js';
 import { validateSimpleProfileInput } from './java-arguments.js';
@@ -12,6 +12,8 @@ import { SUPPORTED_SERVER_LOADERS, type ServerLoader } from './server-setup.js';
 import { MIN_BACKUP_RETENTION, MAX_BACKUP_RETENTION } from './hosting-prefs.js';
 import { isCrashReportFilename } from './crash-reports.js';
 import { isMinecraftPlayerName, isOperatorPlayerAction } from './player-admin.js';
+/** Optional mod browser filters: a fixed category and "works on" choice, validated against fixed lists. */
+const modFilters=(p:Record<string,unknown>)=>({...('category' in p?{category:validateModCategory(p.category)}:{}),...('environment' in p?{environment:validateModEnvironment(p.environment)}:{})});
 const NO_PAYLOAD=new Set(['pickMrpack','exportClientMrpack','playitAgentStatus','playitAgentConnect','playitAgentOpenApproval','describeInstalledMods','listHostingGroups','accountFriends','accountFriendRequests','accountStartGroup','accountStatus','accountRequests','accountLogout','playitStatus','playitImport','playitCheck','playitCreate','playitDisconnect','playitSetup','getState','importServer','createSnapshot','startServer','stopServer','startPeerListener','cleanUp','parkAtRelay','claimFromRelay','checkRelay','syncGroupWorld','exportClientPack','createInvite','listFriends','listSnapshots','listServerVersions','discoverJava','pickJava','checkGameGateway','alwaysOnStatus','alwaysOnDisable','alwaysOnNewCode','groupRecoveryStatus','groupAddressSetup','groupHostingOverview',
   // Window chrome acts only on the trusted app window.
   'getWindowState','windowMinimize','windowToggleMaximize','windowToggleFullscreen','windowClose','quitApp','updateStatus','updateCheck','updateDownload','updateInstall']);
@@ -112,13 +114,25 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'pairAlwaysOn':
       if(Object.keys(p).sort().join(',')!=='code,name'||!boundedString(p.code,64)||!/^[0-9A-Za-z\s-]{12,40}$/.test(p.code)||!boundedString(p.name,60)||!p.name.trim()||/[\x00-\x1f\x7f]/.test(p.name))throw new Error('Invalid pairing code or name');
       return {code:p.code,name:p.name};
-    case 'setupFabricMods':
-      if(Object.keys(p).join(',')!=='projectIds'||!Array.isArray(p.projectIds)||p.projectIds.length>50||!p.projectIds.every(isProjectKey)||new Set(p.projectIds).size!==p.projectIds.length)throw new Error('Invalid mod selection');
-      return {projectIds:[...(p.projectIds as string[])]};
+    case 'setupFabricMods':{
+      const keys=Object.keys(p);
+      if(!keys.includes('projectIds')||keys.some(k=>k!=='projectIds'&&k!=='targets')||!Array.isArray(p.projectIds)||p.projectIds.length>50||!p.projectIds.every(isProjectKey)||new Set(p.projectIds).size!==p.projectIds.length)throw new Error('Invalid mod selection');
+      const projectIds=[...(p.projectIds as string[])];
+      if(!('targets' in p))return {projectIds};
+      // Where each picked mod goes: only picked ids, each to one or both sides, nothing else.
+      const t=p.targets;
+      if(!t||typeof t!=='object'||Array.isArray(t))throw new Error('Invalid mod targets');
+      const targets=new Map<string,string[]>();
+      for(const [id,sides] of Object.entries(t as Record<string,unknown>)){
+        if(!projectIds.includes(id)||!Array.isArray(sides)||sides.length<1||sides.length>2||!sides.every(isModKind)||new Set(sides).size!==sides.length)throw new Error('Invalid mod targets');
+        targets.set(id,[...(sides as string[])]);
+      }
+      return {projectIds,targets:Object.fromEntries(targets)};
+    }
     case 'searchSetupMods':{
-      const allowedKeys=new Set(['gameVersion','offset','query','sort','loader']);
+      const allowedKeys=new Set(['gameVersion','offset','query','sort','loader','category','environment']);
       if(Object.keys(p).some(k=>!allowedKeys.has(k))||!('gameVersion' in p)||!('offset' in p)||!('query' in p)||!boundedString(p.query,200)||!isGameVersion(p.gameVersion)||!Number.isSafeInteger(p.offset)||Number(p.offset)<0||Number(p.offset)>10000||('loader' in p&&!isModLoader(p.loader)))throw new Error('Invalid mod search');
-      return {query:p.query,gameVersion:p.gameVersion,offset:p.offset,...('loader' in p?{loader:p.loader}:{}),...('sort' in p?{sort:validateModSort(p.sort)}:{})};
+      return {query:p.query,gameVersion:p.gameVersion,offset:p.offset,...('loader' in p?{loader:p.loader}:{}),...('sort' in p?{sort:validateModSort(p.sort)}:{}),...modFilters(p)};
     }
     case 'saveAppHostingPrefs':
       if(Object.keys(p).join(',')!=='startMinimizedToTray'||typeof p.startMinimizedToTray!=='boolean')throw new Error('Invalid app hosting preferences');
@@ -208,8 +222,8 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'sendSnapshot':case 'handoff':
       if(!fingerprint(p.fingerprint))throw new Error('Invalid peer fingerprint');return {fingerprint:p.fingerprint};
     case 'searchMods':
-      if(Object.keys(p).sort().join(',')!==('sort' in p?'offset,query,sort':'offset,query')||!boundedString(p.query,200)||!Number.isSafeInteger(p.offset)||Number(p.offset)<0||Number(p.offset)>10000)throw new Error('Invalid mod query or offset');
-      return {query:p.query,offset:p.offset,...('sort' in p?{sort:validateModSort(p.sort)}:{})};
+      if(Object.keys(p).some(k=>!['query','offset','sort','category','environment'].includes(k))||!('query' in p)||!('offset' in p)||!boundedString(p.query,200)||!Number.isSafeInteger(p.offset)||Number(p.offset)<0||Number(p.offset)>10000)throw new Error('Invalid mod query or offset');
+      return {query:p.query,offset:p.offset,...('sort' in p?{sort:validateModSort(p.sort)}:{}),...modFilters(p)};
     case 'installMod':
       if(!isProjectKey(p.projectId)||Object.keys(p).some(k=>!['projectId','targets'].includes(k)))throw new Error('Invalid mod project');
       if('targets' in p&&(!Array.isArray(p.targets)||p.targets.length<1||p.targets.length>2||!p.targets.every(isModKind)||new Set(p.targets).size!==p.targets.length))throw new Error('Invalid mod targets');
