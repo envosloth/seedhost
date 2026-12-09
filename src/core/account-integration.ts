@@ -18,13 +18,15 @@ const HOUR=3600000;
 const SENT_SKEW=5*60*1000;
 /** Closed groups withdrawn per sweep; the directory allows 30 withdrawals a minute per account. */
 const MAX_RETRACT=20;
+/** Withdrawn closed groups remembered across starts (newest kept). */
+const MAX_REMEMBERED_WITHDRAWN=1000;
 const REFUSED_INVITATION='The always-on PC refused this invitation (it may have expired or been replaced). Ask your friend for a new one, then accept it.';
 export class AccountIntegration {
   private client?:AccountClient;
   private busy=false;
   /** How long a disband waits for its best-effort invitation withdrawal before replying; the withdrawal carries on. */
   retractWaitMs=4000;
-  /** Closed groups whose delivered invitations were withdrawn during this run. A closed group never gets new ones. */
+  /** Closed groups whose delivered invitations were withdrawn during this run (also remembered on disk, per account). */
   private readonly retracted=new Set<string>();
   constructor(private root:string,private readonly identity:PeerIdentity,private vault:Vault,private app:SeedHostApplication,endpoint?:AccountEndpoint){if(endpoint)this.client=new AccountClient(identity,endpoint);}
   private get file(){return path.join(this.root,'account.enc');}
@@ -260,21 +262,40 @@ export class AccountIntegration {
    * friend's app then removes such an invitation itself when its closed group refuses it.
    */
   async retractClosedGroups(fingerprints:Iterable<string>):Promise<{fingerprint:string;retracted:number|null}[]>{
-    const wanted=[...new Set([...fingerprints].filter(fp=>fingerprintOK(fp)&&!this.retracted.has(fp)))].slice(0,MAX_RETRACT);
-    if(!wanted.length||!this.client)return [];
+    const candidates=[...new Set([...fingerprints].filter(fp=>fingerprintOK(fp)&&!this.retracted.has(fp)))];
+    if(!candidates.length||!this.client)return [];
     let session:Session|null;
     try{session=await this.load();}catch{return [];}
     if(!session||session.expiresAt<=Date.now())return [];
+    // Withdrawn groups are remembered per account and directory, so the next start carries on past the cap instead of
+    // repeating the same groups forever. A closed group can never get new invitations, so once is enough.
+    const owner=this.client.endpoint.fingerprint+':'+session.username;
+    const done=await this.withdrawnGroups(owner);
+    const wanted=candidates.filter(fp=>!done.has(fp)).slice(0,MAX_RETRACT);
     const results:{fingerprint:string;retracted:number|null}[]=[];
     for(const fingerprint of wanted){
       if(results.some(r=>r.retracted===null)){results.push({fingerprint,retracted:null});continue;}
       try{
         const reply=await this.client.call('retract',{token:session.token,relayFingerprint:fingerprint});
         if(!reply||Object.keys(reply).join(',')!=='retracted'||!Number.isSafeInteger(reply.retracted)||reply.retracted<0)throw new Error('Invalid account service reply');
-        this.retracted.add(fingerprint);results.push({fingerprint,retracted:reply.retracted});
+        this.retracted.add(fingerprint);done.add(fingerprint);results.push({fingerprint,retracted:reply.retracted});
       }catch{results.push({fingerprint,retracted:null});}
     }
+    if(results.some(r=>r.retracted!==null))await this.rememberWithdrawn(owner,done).catch(()=>undefined);
     return results;
+  }
+  private get withdrawnFile(){return path.join(this.root,'withdrawn-groups.json');}
+  /** Closed groups this account already withdrew on this directory (not a secret: relay fingerprints only). */
+  private async withdrawnGroups(owner:string):Promise<Set<string>>{
+    try{
+      const value=JSON.parse(await readFile(this.withdrawnFile,'utf8'));
+      if(value?.version!==1||value.owner!==owner||!Array.isArray(value.groups))return new Set();
+      return new Set(value.groups.slice(-MAX_REMEMBERED_WITHDRAWN).filter((fp:unknown)=>fingerprintOK(fp)));
+    }catch{return new Set();}
+  }
+  private async rememberWithdrawn(owner:string,groups:Set<string>){
+    await mkdir(this.root,{recursive:true});const temp=this.withdrawnFile+'.'+randomUUID()+'.tmp',h=await open(temp,'wx',0o600);
+    try {try{await h.writeFile(JSON.stringify({version:1,owner,groups:[...groups].slice(-MAX_REMEMBERED_WITHDRAWN)}));await h.sync();}finally{await h.close();}await rename(temp,this.withdrawnFile);}finally{await rm(temp,{force:true});}
   }
   /** Disband exactly as the application does, then withdraw the invitations already delivered for that group. The
    *  withdrawal is best effort and bounded: it never fails, undoes or holds up a verified disband. */

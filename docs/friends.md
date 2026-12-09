@@ -56,6 +56,7 @@ A member leaves from **Multi-host → Leave group…** on the group's server. Le
 - asks the relay to remove this PC's membership. The relay refuses while this PC holds the newest world, is hosting, or has a handoff in progress, so stop the world (it is handed back to the group) first. The group keeps the world with every change you handed back.
 - after the relay confirms, deletes this PC's copy: its managed folder, its ownership record, its SeedHost backups that no other server uses, and its playit address (as **Delete** does). The app returns to **Home**.
 - keeps your account, friendships and other servers. An offline relay changes nothing; retry when it is reachable.
+- never deletes anything outside Seed Hosting's own managed copy (`managed/servers/<id>`) and ownership record. Once the relay has confirmed the leave, a local cleanup step that fails (a locked file, say) is logged and never fails or undoes the leave; a leftover playit credential is never used and is deleted at the next start.
 
 A copy this PC still records as its own (`owned`) is kept even after a verified leave: Seed Hosting fails closed when its own record and the relay disagree. The group owner cannot leave; hand the world back and disband instead.
 
