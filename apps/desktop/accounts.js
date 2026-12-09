@@ -249,10 +249,14 @@
   function invitationWhen(r){
     const sent=typeof r.sentAt==='number'&&Number.isFinite(r.sentAt)?`Sent ${ago(Math.max(0,Date.now()-r.sentAt))}`:'';
     const same=hostingRequests.filter(q=>q.from===r.from);
-    const newest=same.reduce((a,b)=>(Number(b.expiresAt)>Number(a.expiresAt)?b:a),same[0]);
+    const newest=same.reduce((a,b)=>(sentOrder(b)>sentOrder(a)?b:a),same[0]);
     const rank=same.length>1?(newest===r?`newest of ${same.length} invitations from @${r.from}`:`older invitation from @${r.from}`):'';
     return [sent,rank].filter(Boolean).join(' · ');
   }
+  // Newest first whatever order the directory sends (older directories list the oldest first): the newest invitation
+  // from a friend is the one that still works when an older one belongs to a group they closed.
+  const sentOrder=r=>Number.isFinite(r?.sentAt)?r.sentAt:Number.isFinite(r?.expiresAt)?r.expiresAt:0;
+  const newestFirst=list=>list.map((r,i)=>[r,i]).sort((a,b)=>sentOrder(b[0])-sentOrder(a[0])||a[1]-b[1]).map(([r])=>r);
   function hostingRequestCard(r,key){
     const li=element('li','account-request'); li.dataset.hostingRequest=r.id; li.dataset.cardKey=key;
     li.append(element('p','','@'+r.from+' invited you to host a shared world with '+r.group+'.'));
@@ -281,10 +285,11 @@
       return;
     }
     const existing=new Map();for(const node of list.children)if(node.dataset.cardKey)existing.set(node.dataset.cardKey,node);
-    const cards=hostingRequests.map(r=>{const key=JSON.stringify([r.id,r.from,r.group,r.controlEndpoint??null]);return existing.get(key)??hostingRequestCard(r,key);});
+    const ordered=newestFirst(hostingRequests);
+    const cards=ordered.map(r=>{const key=JSON.stringify([r.id,r.from,r.group,r.controlEndpoint??null]);return existing.get(key)??hostingRequestCard(r,key);});
     for(const node of [...list.children])if(!cards.includes(node))node.remove();
     cards.forEach((node,index)=>{if(list.children[index]!==node)list.insertBefore(node,list.children[index]??null);});
-    cards.forEach((node,index)=>{const label=node.querySelector('.invitation-sent'),text=invitationWhen(hostingRequests[index]);if(label.textContent!==text)label.textContent=text;label.hidden=!text;});
+    cards.forEach((node,index)=>{const label=node.querySelector('.invitation-sent'),text=invitationWhen(ordered[index]);if(label.textContent!==text)label.textContent=text;label.hidden=!text;});
   }
   // Every mutation runs with a context + token guard: a sign-out, newer operation, or stale reply never renders.
   async function withOp(feedbackId, work){

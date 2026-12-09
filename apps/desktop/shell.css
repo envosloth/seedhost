@@ -176,6 +176,8 @@ body.in-workspace .page-header .page-lead { margin-top: 4px; font-size: 12px; }
 .performance-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }
 .metric dd#performance-uptime, .metric dd#performance-pid { color: var(--text); font-size: 18px; }
 .metric dd#performance-pid { color: var(--muted); font-family: var(--font-mono); font-size: 14px; font-weight: 500; }
+/* No measurement: muted words, not a big success-green value. */
+.metric dd.is-missing, .metric dd#performance-uptime.is-missing, .metric dd#performance-pid.is-missing { color: var(--muted); font-family: var(--font); font-size: 14px; font-weight: 600; letter-spacing: 0; }
 @media (max-width: 1100px) { .performance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ---------- Friends: people on the left, things waiting for you on the right ---------- */
@@ -247,12 +249,17 @@ body.in-workspace .page-header .page-lead { margin-top: 4px; font-size: 12px; }
 #peers-panel #hosting-card > .compact-heading:not(:first-child) { margin-top: 14px; }
 #multi-host-scope { color: var(--dim); font-size: 11.5px; }
 .page-header > div > .eyebrow:only-child { display: none; }
-.overview-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--line); }
+.overview-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, .8fr) minmax(0, 1fr); gap: 1px; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--line); }
 .overview-fact { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 14px 16px; background: var(--surface-fill); }
 .overview-fact dt { color: var(--dim); font-size: 10.5px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; }
 .overview-fact dd { margin: 0; min-width: 0; overflow: hidden; font-family: var(--font-display); font-size: 17px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .overview-fact dd code { font-family: var(--font-mono); font-size: 13px; font-weight: 500; color: var(--accent-text); }
 .overview-fact dd .text-button { font-family: var(--font); font-size: 12.5px; }
+/* The join address is the value people copy: wrap it, never cut it off with an ellipsis. */
+.overview-fact dd#overview-address { overflow: visible; text-overflow: clip; white-space: normal; }
+/* Wider address column, so a typical playit address fits on one line; a longer one wraps. */
+.overview-fact dd#overview-address code { overflow-wrap: anywhere; line-height: 1.35; }
+.overview-fact dd .overview-missing { color: var(--muted); font-family: var(--font); font-size: 13px; font-weight: 600; }
 @media (max-width: 980px) { .overview-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 #friends-panel .page-inner { grid-template-rows: auto auto auto 1fr auto; }
 #friends-panel #account-card { grid-row: 2 / span 3; }

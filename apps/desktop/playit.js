@@ -34,37 +34,53 @@
   });
   // A hosting group has ONE public address. The owner approves the group's own playit agent here once; after that
   // whoever holds the hosting lease publishes the address from their own PC, and every member sees the same name.
-  const groupButton = $('group-address-setup'), groupStatus = $('group-address-status'), groupValue = $('group-address-value');
-  async function showGroupAddress() {
-    if (!groupStatus) return;
+  const groupSection = $('group-address'), groupButton = $('group-address-setup'), groupStatus = $('group-address-status'), groupValue = $('group-address-value');
+  let groupNotice = null; // { serverId, text }: the last setup error stays until another world is opened or it is retried.
+  // Drawn from every state read (and again when renderer.js learns whether this PC owns the group), so the section
+  // follows the open world straight away; it is hidden for a world that is not in a hosting group.
+  async function showGroupAddress(given) {
+    if (!groupStatus || !groupSection) return;
     try {
-      const live = await window.seedhost.call('getState');
+      const live = given ?? await window.seedhost.call('getState');
       const row = Array.isArray(live?.servers) ? live.servers.find(entry => entry.active) : null;
-      if (!row?.group) { groupStatus.textContent = 'This world is not part of a hosting group.'; groupValue.textContent = ''; groupButton.hidden = true; return; }
-      groupButton.hidden = false;
+      groupSection.hidden = !row?.group;
+      if (!row?.group) { groupValue.textContent = ''; groupValue.hidden = true; groupButton.hidden = true; return; }
       // Only the group's own shared address counts here: a group without one shows this PC's own address on the
       // Server page instead, and that is never presented as the group's.
-      const shared = row.publicJoinAddress?.shared === true ? row.publicJoinAddress : null;
-      groupValue.textContent = shared?.address ?? '';
-      groupStatus.textContent = !shared ? 'No public address is shared with this group yet. Until the group owner sets one up, whoever hosts uses their own address (if they have one), so friends need the current host’s own address.'
-        : shared.reachability === 'verified' ? 'Verified: Minecraft answered through this address just now.'
-        : shared.hosting ? 'Someone is hosting; Minecraft has not answered through this address yet.'
-        : 'Reserved for this group: it answers whenever someone is hosting.';
+      const shared = row.publicJoinAddress?.shared === true ? row.publicJoinAddress : null, owner = groupSection.dataset?.groupOwner === 'true';
+      groupValue.textContent = shared?.address ?? ''; groupValue.hidden = !shared?.address;
+      groupButton.hidden = Boolean(shared) || !owner;
+      if (groupNotice && groupNotice.serverId !== row.id) groupNotice = null;
+      groupStatus.textContent = shared ? (shared.reachability === 'verified' ? 'Verified: Minecraft answered through this address just now.'
+          : shared.hosting ? `${row.state === 'running' ? 'This PC is hosting' : 'Someone is hosting'}; Minecraft has not answered through this address yet.`
+          : 'Reserved for this group: it answers whenever someone is hosting.')
+        : groupNotice ? groupNotice.text
+        : owner ? 'No public address is shared with this group yet. Until you set one up, whoever hosts uses their own address (if they have one), so friends need the current host’s own address. Set it up once and every member sees the same address.'
+        : 'No public address is shared with this group yet. Until the group owner sets one up, whoever hosts uses their own address (if they have one), so friends need the current host’s own address.';
     } catch { /* a state read failure never blocks the rest of the panel */ }
   }
   if (groupButton) {
     groupButton.addEventListener('click', async () => {
       if (groupButton.disabled) return;
-      groupButton.disabled = true;
+      groupButton.disabled = true; groupNotice = null;
       groupStatus.textContent = 'Approving the group’s own playit agent…';
       try {
         const result = await window.seedhost.call('groupAddressSetup');
         groupStatus.textContent = result?.address ? 'Shared with the whole group: ' + result.address : (result?.detail || 'Set up.');
-        groupValue.textContent = result?.address ?? '';
-      } catch (error) { groupStatus.textContent = String(error?.message || error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 240); }
+        groupValue.textContent = result?.address ?? ''; groupValue.hidden = !result?.address;
+      } catch (error) {
+        const text = String(error?.message || error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 240);
+        groupStatus.textContent = text;
+        const live = await window.seedhost.call('getState').catch(() => null);
+        groupNotice = { serverId: live?.servers?.find?.(entry => entry.active)?.id ?? null, text };
+      }
       finally { groupButton.disabled = false; }
     });
-    if (typeof window.addEventListener === 'function') window.addEventListener('focus', () => { void showGroupAddress(); });
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('focus', () => { void showGroupAddress(); });
+      window.addEventListener('seedhost-state-read', event => { void showGroupAddress(event.detail); });
+      window.addEventListener('seedhost-group-address-changed', () => { void showGroupAddress(); });
+    }
     void showGroupAddress();
   }
   void action('playitStatus', false);
