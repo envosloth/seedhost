@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { IdentityVault } from './identity-store.js';
-import { PublicAddress, tunnelEndpoints, type PublicAddressDeps, type PublicStatus } from './public-address.js';
+import { AGENT_CHECK_IN_MS, PublicAddress, createOnceAgentCheckedIn, playitAgentMissing, tunnelEndpoints, type PublicAddressDeps, type PublicStatus } from './public-address.js';
 import { ensureBedrockTunnel, removeBedrockTunnels, type BedrockEndpoint } from './bedrock-tunnel.js';
 
 /** The group's one Bedrock (UDP) tunnel, on the group's own agent next to its Java tunnel. */
@@ -82,9 +82,23 @@ export interface SharedAddressDeps {
   fetchBinary?: PublicAddressDeps['fetchBinary'];
   pollMs?: number;
   createVisibleMs?: number;
+  /** How long the group's new agent may take to come online at playit before its tunnel can be made. */
+  agentReadyMs?: number;
+  /** How long playit may take to assign the group's new address. */
+  addressReadyMs?: number;
+  /** Called with each step of the owner's setup (so the UI can show what it is waiting for). */
+  onSetupProgress?: (detail: string) => void;
   /** One line per setup step for the approval trace (never keys or full claim codes). */
   trace?: (line: string) => void;
 }
+
+/** Where the owner's setup got to: the group's agent and the one tunnel it reserved for the group. */
+interface SetupReservation { version: 1; agentId: string; tunnelName: string; tunnelId: string | null; port: number }
+/** How long playit may take to assign a new tunnel's address. */
+const ADDRESS_READY_MS = 120_000;
+const AGAIN = 'press “Set up the group’s address…” again';
+export const GROUP_AGENT_OFFLINE = `playit hasn’t seen the group’s new agent come online yet, so it can’t make the address. Check this PC’s internet connection, then ${AGAIN}. Your approval is kept, so you won’t need to approve again.`;
+export const GROUP_ADDRESS_SLOW = `playit is still preparing the group’s address. Wait a minute, then ${AGAIN}. Seed Hosting picks up the same address, so no new approval is needed.`;
 
 /** `hosting` marks a copy held only for the current hosting session (any leftover is deleted at the next start). */
 interface Stored { version: 1; record: SharedAddressRecord; encryptedKey: string; hosting: boolean }
@@ -119,21 +133,17 @@ export class GroupSharedAddress {
   private get storedFile(): string { return path.join(this.dir, 'shared.json'); }
 
   /**
-   * The playit agent process for this group. With a `key` (hosting), the agent runs with exactly the group's key and
-   * can never fall back to a playit approval, so a member never has to sign in. Without one (the owner's one-time
-   * setup), playit's normal claim flow approves a NEW dedicated agent for the group.
+   * The playit agent process for this group while this PC hosts: it runs with exactly the group's key and can never
+   * fall back to a playit approval, so a member never has to sign in. (The owner's one-time setup has its own agent
+   * process, see setupCredentialFor.)
    */
-  private credentialFor(port: number, key: string | null): PublicAddress {
+  private credentialFor(port: number, key: string): PublicAddress {
     if (this.credential) return this.credential;
     const refuse = async () => { throw new Error('The group’s own playit agent is used here; no playit sign-in is needed or asked for.'); };
     this.credential = new PublicAddress(this.dir, {
       vault: this.deps.vault, api: this.deps.api, probe: this.deps.probe, binary: this.deps.binary,
       fetchBinary: this.deps.fetchBinary, pollMs: this.deps.pollMs, createVisibleMs: this.deps.createVisibleMs, trace: this.deps.trace,
-      ...(key === null
-        // The group's approval window has no other way back: closing it ends the setup with a clear message, and
-        // the setup closes the window it opened when the approval step ends.
-        ? { claim: this.deps.claim, openBrowser: this.deps.openBrowser, closeBrowser: this.deps.closeBrowser, cancelOnBrowserClose: true, adoptKey: this.deps.adoptKey }
-        : { claim: refuse, openBrowser: refuse, adoptKey: async () => key, claimTimeoutMs: 1 }),
+      claim: refuse, openBrowser: refuse, adoptKey: async () => key, claimTimeoutMs: 1,
       agentOnly: true, target: () => ({ host: '127.0.0.1', port }),
     });
     return this.credential;
@@ -183,45 +193,29 @@ export class GroupSharedAddress {
 
   /**
    * The owner's one-time setup: approve ONE dedicated playit agent for this group (its own claim, so the owner's
-   * personal agent key is never shared) and create the single tunnel every member will use. The agent is stopped
-   * again before this returns; the key stays here only until the group has saved it.
+   * personal agent key is never shared) and create the single tunnel every member will use.
+   *
+   * Everything the setup has achieved so far is kept in its own folder (`setup/`) until the group has saved the
+   * address, so pressing the button again after a failure carries on where it stopped: the same approved agent (no
+   * second approval, no agent left behind on the owner's playit account) and the same tunnel (so the same address).
+   * Hosting a world in between never touches that folder. The agent runs while the setup runs (playit only makes a
+   * tunnel for an agent it has seen online) and is stopped again before this returns.
    */
   async provision(port: number): Promise<{ record: SharedAddressRecord; key: string }> {
     if (!portOK(port)) throw new Error('Invalid Minecraft port for a group public address');
     const existing = await this.pending();
     if (existing) return existing;
     if (this.credential) throw new Error('The group’s playit agent is running on this PC; stop hosting first');
+    if (this.setupCredential) throw new Error('The group’s address is already being set up on this PC.');
     await this.forget();
-    const credential = this.credentialFor(port, null);
     const trace = (line: string) => { try { this.deps.trace?.('group address: ' + line); } catch { /* tracing never breaks the setup */ } };
     try {
       trace('setup started');
-      const key = await credential.approvedKey();
-      trace('approved; key received');
-      const data = await this.deps.api(key, '/v1/agents/rundata');
-      if (!uuid(data?.agent_id)) throw new Error('playit did not return a valid agent');
-      trace('playit knows the new agent');
-      const tunnelName = `Seed Hosting ${randomUUID()}`;
-      const created = await this.deps.api(key, '/tunnels/create', {
-        name: tunnelName, tunnel_type: 'minecraft-java', port_type: 'tcp', port_count: 1,
-        origin: { type: 'agent', data: { agent_id: data.agent_id, local_ip: '127.0.0.1', local_port: port } }, enabled: true,
-        alloc: { type: 'region', details: { region: 'global' } }, firewall_id: null, proxy_protocol: null,
-      });
-      const deadline = Date.now() + (this.deps.createVisibleMs ?? 60_000);
-      let tunnel: any;
-      for (;;) {
-        const list = await this.deps.api(key, '/v1/tunnels/list');
-        if (!Array.isArray(list?.tunnels) || list.tunnels.length > 1000) throw new Error('Unexpected playit tunnel list');
-        tunnel = list.tunnels.find((entry: any) => entry?.id === (uuid(created?.id) ? created.id : undefined) ||
-          (entry?.name === tunnelName && entry?.origin?.details?.agent_id === data.agent_id));
-        if (tunnel) break;
-        if (Date.now() >= deadline) throw new Error('playit accepted the group address but has not listed it yet. Try again in a minute.');
-        await new Promise((resolve) => setTimeout(resolve, Math.max(1, this.deps.pollMs ?? 2000)));
-      }
+      const { key, agentId } = await this.setupAgent(port, trace);
+      const { tunnel, reservation } = await this.setupTunnel(key, agentId, port, trace);
       const { hostname } = tunnelEndpoints(tunnel);
-      if (!hostname) throw new Error('playit has not assigned the group’s address yet. Try again in a minute.');
-      const record = validateSharedAddressRecord({ version: 1, agentId: data.agent_id, tunnelId: tunnel.id, tunnelName, address: hostname, port });
-      await this.stopAgent();
+      const record = validateSharedAddressRecord({ version: 1, agentId, tunnelId: tunnel.id, tunnelName: reservation.tunnelName, address: hostname, port: reservation.port });
+      await this.stopSetupAgent();
       await this.write(record, key, false);
       trace('tunnel ready: ' + hostname);
       return { record, key };
@@ -229,8 +223,154 @@ export class GroupSharedAddress {
       trace('failed: ' + String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300));
       throw error;
     } finally {
-      await this.stopAgent();
+      this.setupProgress = null;
+      await this.stopSetupAgent();
     }
+  }
+
+  private setupProgress: { detail: string } | null = null;
+  private setupCredential?: PublicAddress;
+  private get setupDir(): string { return path.join(this.dir, 'setup'); }
+  private get setupFile(): string { return path.join(this.setupDir, 'setup.json'); }
+
+  /** What the owner's setup is doing right now (shown under the setup button), or null when no setup runs. */
+  setupStatus(): { detail: string } | null { return this.setupProgress ? { ...this.setupProgress } : null; }
+
+  private step(detail: string): void {
+    this.setupProgress = { detail };
+    try { this.deps.onSetupProgress?.(detail); } catch { /* the UI is told on its next look instead */ }
+  }
+
+  /** The setup's own agent process: the owner's approval for the group, kept in `setup/` until the group saved it. */
+  private setupCredentialFor(port: number): PublicAddress {
+    this.setupCredential ??= new PublicAddress(this.setupDir, {
+      vault: this.deps.vault, api: this.deps.api, probe: this.deps.probe, binary: this.deps.binary,
+      fetchBinary: this.deps.fetchBinary, pollMs: this.deps.pollMs, trace: this.deps.trace,
+      // The group's approval window has no other way back: closing it ends the setup with a clear message, and the
+      // setup closes the window it opened when the approval step ends.
+      claim: this.deps.claim, openBrowser: this.deps.openBrowser, closeBrowser: this.deps.closeBrowser, cancelOnBrowserClose: true, adoptKey: this.deps.adoptKey,
+      agentOnly: true, target: () => ({ host: '127.0.0.1', port }),
+    });
+    return this.setupCredential;
+  }
+
+  private async stopSetupAgent(): Promise<void> {
+    const credential = this.setupCredential;
+    this.setupCredential = undefined;
+    if (credential) await credential.close();
+  }
+
+  /**
+   * Start the group's agent for the setup: the one the owner already approved (an earlier attempt), else a new one
+   * approved in the playit window. One that playit no longer knows (deleted on playit.gg) is replaced once.
+   */
+  private async setupAgent(port: number, trace: (line: string) => void): Promise<{ key: string; agentId: string }> {
+    for (let attempt = 0; ; attempt++) {
+      const credential = this.setupCredentialFor(port);
+      const reused = await credential.hasSaved();
+      this.step(reused ? 'Starting the group’s playit agent again (your earlier approval is reused)…'
+        : 'Waiting for you to approve the group’s agent in the playit.gg window: sign in, then press Create agent…');
+      if (reused) trace('reusing the agent approved earlier');
+      const key = await credential.approvedKey();
+      trace(reused ? 'agent started' : 'approved; key received');
+      this.step('Checking the group’s new agent with playit…');
+      try {
+        const data = await this.deps.api(key, '/v1/agents/rundata');
+        if (!uuid(data?.agent_id)) throw new Error('playit did not return a valid agent');
+        trace('playit knows the new agent');
+        return { key, agentId: data.agent_id };
+      } catch (error) {
+        if (!reused || attempt > 0 || !playitAgentMissing(error)) throw error;
+        trace('playit no longer knows the agent approved earlier; approving a new one');
+        await this.clearSetup();
+      }
+    }
+  }
+
+  /**
+   * The group's one tunnel: the one an earlier attempt created (found by its saved id or unique name), else a new
+   * one. Waits for playit to see the agent online before creating it, and for playit to assign its address.
+   */
+  private async setupTunnel(key: string, agentId: string, port: number, trace: (line: string) => void): Promise<{ tunnel: any; reservation: SetupReservation }> {
+    const pollMs = Math.max(1, this.deps.pollMs ?? 2000);
+    const list = async (): Promise<any[]> => {
+      const answer = await this.deps.api(key, '/v1/tunnels/list');
+      if (!Array.isArray(answer?.tunnels) || answer.tunnels.length > 1000) throw new Error('Unexpected playit tunnel list');
+      return answer.tunnels;
+    };
+    const ours = (tunnels: any[], reservation: SetupReservation) => {
+      const mine = tunnels.filter((entry: any) => uuid(entry?.id) && entry?.origin?.details?.agent_id === agentId && entry?.tunnel_type === 'minecraft-java');
+      return mine.find((entry: any) => reservation.tunnelId && entry.id === reservation.tunnelId) ?? mine.find((entry: any) => entry.name === reservation.tunnelName);
+    };
+    let reservation = await this.readSetup();
+    if (reservation && reservation.agentId !== agentId) reservation = null;
+    let tunnel = reservation ? ours(await list(), reservation) : undefined;
+    if (reservation && tunnel) trace('found the tunnel created earlier');
+    if (!tunnel) {
+      // Saved before the request: if the answer is lost, the next attempt finds the tunnel by this unique name.
+      reservation = { version: 1, agentId, tunnelName: reservation?.tunnelName ?? `Seed Hosting ${randomUUID()}`, tunnelId: null, port };
+      await this.writeSetup(reservation);
+      this.step('Creating the group’s address…');
+      let waiting = false;
+      const request = { name: reservation.tunnelName, tunnel_type: 'minecraft-java', port_type: 'tcp', port_count: 1,
+        origin: { type: 'agent', data: { agent_id: agentId, local_ip: '127.0.0.1', local_port: port } }, enabled: true,
+        alloc: { type: 'region', details: { region: 'global' } }, firewall_id: null, proxy_protocol: null };
+      const created = await createOnceAgentCheckedIn(() => this.deps.api(key, '/tunnels/create', request), {
+        waitMs: this.deps.agentReadyMs ?? AGENT_CHECK_IN_MS, pollMs,
+        waiting: () => {
+          if (waiting) return;
+          waiting = true;
+          this.step('Waiting for playit to see the group’s agent come online (this can take up to a minute)…');
+          trace('waiting for playit to see the group’s agent come online');
+        },
+        message: GROUP_AGENT_OFFLINE,
+      });
+      if (uuid(created?.id)) { reservation = { ...reservation, tunnelId: created.id }; await this.writeSetup(reservation); }
+      trace('tunnel created');
+    }
+    this.step('playit is assigning the group’s address (usually under a minute)…');
+    const deadline = Date.now() + (this.deps.addressReadyMs ?? ADDRESS_READY_MS);
+    let announced = false;
+    for (;;) {
+      tunnel = ours(await list(), reservation!);
+      if (tunnel && tunnelEndpoints(tunnel).hostname) {
+        if (tunnel.id !== reservation!.tunnelId) { reservation = { ...reservation!, tunnelId: tunnel.id }; await this.writeSetup(reservation); }
+        return { tunnel, reservation: reservation! };
+      }
+      if (tunnel && !announced) { announced = true; trace('playit is assigning the group’s address'); }
+      if (Date.now() >= deadline) throw new Error(GROUP_ADDRESS_SLOW);
+      await new Promise((resolve) => setTimeout(resolve, Math.max(1, Math.min(pollMs, deadline - Date.now()))));
+    }
+  }
+
+  private async readSetup(): Promise<SetupReservation | null> {
+    try {
+      const row = JSON.parse(await readFile(this.setupFile, 'utf8'));
+      if (row?.version !== 1 || !uuid(row.agentId) || typeof row.tunnelName !== 'string' || !/^Seed Hosting [a-f0-9-]{36}$/.test(row.tunnelName) ||
+        (row.tunnelId !== null && !uuid(row.tunnelId)) || !portOK(row.port)) return null;
+      return { version: 1, agentId: row.agentId, tunnelName: row.tunnelName, tunnelId: row.tunnelId, port: row.port };
+    } catch { return null; }
+  }
+
+  private async writeSetup(reservation: SetupReservation): Promise<void> {
+    await mkdir(this.setupDir, { recursive: true, mode: 0o700 });
+    const temporary = `${this.setupFile}.${randomUUID()}.tmp`;
+    const handle = await open(temporary, 'wx', 0o600);
+    try { try { await handle.writeFile(JSON.stringify(reservation)); await handle.sync(); } finally { await handle.close(); } await rename(temporary, this.setupFile); }
+    finally { await rm(temporary, { force: true }); }
+  }
+
+  /**
+   * The group has saved its address (or the approval is gone at playit): delete the setup's leftovers on this PC,
+   * its approved key included. The verified playit download is kept.
+   */
+  async clearSetup(): Promise<void> {
+    await this.stopSetupAgent();
+    await rm(this.setupFile, { force: true });
+    const agentDir = path.join(this.setupDir, 'public-address');
+    let names: string[] = [];
+    try { names = await readdir(agentDir); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    for (const name of names) if (name !== 'bin') await rm(path.join(agentDir, name), { recursive: true, force: true });
   }
 
   /** The group's tunnel as playit lists it, checked against the record; re-pointed to `port` on this PC if needed. */
@@ -317,6 +457,7 @@ export class GroupSharedAddress {
   async purge(): Promise<void> {
     this.running = false;
     await this.stopAgent().catch(() => undefined);
+    await this.stopSetupAgent().catch(() => undefined);
     this.credential = undefined;
     await rm(this.dir, { recursive: true, force: true });
   }

@@ -24,6 +24,15 @@
   sit in one **Filters** dropdown next to the search box, with a badge that counts the filters you have on and a
   Reset button. Press Esc to close it. It's the same dropdown in the setup guide and on the Mods tab.
 
+- **The group's shared address now finishes setting up.** After the owner approves the group's agent on playit.gg,
+  Seed Hosting waits for playit to see the new agent come online and then for playit to hand out the address,
+  instead of failing straight away with "this agent is too old" or "has not assigned the group's address yet". The
+  Group address section shows which step it is waiting for.
+- **Trying again picks up where it stopped.** If the setup is interrupted (slow internet, playit busy), pressing
+  **Set up the group's address…** again reuses the approval and the address already made, so you don't approve a
+  second agent and no unused agents pile up on your playit account. Error messages say what to do next.
+- **This PC's own address** also waits for a newly approved agent to come online instead of failing the first time.
+
 ## 0.8.1-alpha
 
 Unsigned portable Windows alpha. Fixes for closing a hosting group. **Update every PC in a group** (the owner and

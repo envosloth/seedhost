@@ -43,6 +43,31 @@ export interface PublicStatus { state: PublicState; /** The server's own playit 
   /** Whether playit's DNS already answers for the name (null = not checked yet). */ nameReady?: boolean | null }
 class BindingFailure extends Error { constructor(message:string, readonly readiness:PublicReadiness, readonly repairAction:PublicRepairAction) { super(message); } }
 const missingAgent = (error:unknown) => error instanceof PlayitApiRefusal && ['AgentNotFound','AgentDeleted','InvalidAgentKey'].includes(error.code ?? '');
+/** playit answered that it no longer knows this agent (deleted or replaced on playit.gg). */
+export const playitAgentMissing = missingAgent;
+/** How long playit may take to see a newly started agent come online before a tunnel can be made for it. */
+export const AGENT_CHECK_IN_MS = 90_000;
+
+/**
+ * Create a tunnel for an agent that may have only just started. playit learns an agent's version only when the
+ * RUNNING agent registers itself with playit (playit-agent's proto_register, sent a few seconds after it starts and
+ * reaches a tunnel server). Until then playit refuses /tunnels/create with AgentVersionTooOld. That refusal creates
+ * nothing, so the same request is sent again while the agent comes online; after `waitMs` the refusal ends with
+ * `message` (plain English: what to do next).
+ */
+export async function createOnceAgentCheckedIn<T>(create: () => Promise<T>, options: { waitMs: number; pollMs: number; message: string; waiting?: () => void; guard?: () => void }): Promise<T> {
+  const deadline = Date.now() + Math.max(0, options.waitMs);
+  for (;;) {
+    try { return await create(); }
+    catch (error) {
+      if (!(error instanceof PlayitApiRefusal) || error.code !== 'AgentVersionTooOld') throw error;
+      if (Date.now() >= deadline) throw new PlayitApiRefusal(options.message, 'AgentVersionTooOld');
+      options.waiting?.();
+      await sleep(Math.max(1, Math.min(options.pollMs, deadline - Date.now())));
+      options.guard?.();
+    }
+  }
+}
 export interface PublicAddressDeps {
   vault: IdentityVault;
   /** Exact world identity for a scoped binding. Legacy unscoped tunnels are never inferred as belonging to it. */
@@ -78,6 +103,8 @@ export interface PublicAddressDeps {
   pollMs?: number;
   /** How long a newly created tunnel may take to appear in playit's list (it lags a few seconds). */
   createVisibleMs?: number;
+  /** How long a newly started agent may take to come online at playit before a tunnel can be made for it. */
+  agentReadyMs?: number;
 }
 interface Saved { version: 1; enabled: boolean; agentId: string; encryptedKey: string; serverId?: string; tunnelId?: string; tunnelName?: string; target?: { host: string; port: number }; /** When the tunnelName reservation was made (ms). */ reservedAt?: number }
 /** A reservation whose exact name is still absent from playit's list after this long was never created. */
@@ -479,9 +506,14 @@ export class PublicAddress {
       const previousIds = new Set(tunnels.map((t: any) => t.id));
       let created: any;
       try {
-        created = await this.deps.api(key, '/tunnels/create', { name: tunnelName, tunnel_type: 'minecraft-java', port_type: 'tcp', port_count: 1,
+        const request = { name: tunnelName, tunnel_type: 'minecraft-java', port_type: 'tcp', port_count: 1,
           origin: { type: 'agent', data: { agent_id: saved.agentId, local_ip: target.host, local_port: target.port } }, enabled: true,
-          alloc: { type: 'region', details: { region: 'global' } }, firewall_id: null, proxy_protocol: null });
+          alloc: { type: 'region', details: { region: 'global' } }, firewall_id: null, proxy_protocol: null };
+        // A just-approved agent is refused until it has come online at playit; nothing is created meanwhile.
+        created = await createOnceAgentCheckedIn(() => this.deps.api(key, '/tunnels/create', request), {
+          waitMs: this.deps.agentReadyMs ?? AGENT_CHECK_IN_MS, pollMs: this.deps.pollMs ?? 2000, guard: () => this.guard(epoch),
+          waiting: () => { this.progress = { state: 'creating', address: null, detail: 'Waiting for playit to see this PC’s playit agent come online (up to a minute)…', approveUrl: null }; },
+          message: 'playit hasn’t seen this PC’s playit agent come online yet, so it can’t make the address. Check this PC’s internet connection, then turn the public address on again. Your approval is kept, so you won’t need to approve again.' });
       } catch (error) {
         // A definitive refusal created nothing: drop the reservation so the next attempt starts clean.
         if (error instanceof PlayitApiRefusal) await this.write({ ...saved, tunnelName: undefined, reservedAt: undefined }, epoch);

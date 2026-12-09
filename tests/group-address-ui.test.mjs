@@ -142,3 +142,29 @@ test('the hosting PC publishes the group’s verified shared address to members 
   // A group world without a shared address keeps publishing this PC's own verified address, as before.
   assert.equal(join({ servers: [{ ...entry, sharedGroupAddress: false }] }, []).address, OWN);
 });
+
+// While the owner's setup runs it can wait on playit for a minute or two (the new agent coming online, then the
+// address being assigned). The panel shows the step it is on, not one fixed sentence.
+test('the group-address panel shows what the running setup is waiting for', async () => {
+  const elements = new Map(), handlers = {};
+  const get = id => { if (!elements.has(id)) elements.set(id, { textContent: '', hidden: false, disabled: false, dataset: {}, handlers: {}, addEventListener(k, v) { this.handlers[k] = v; } }); return elements.get(id); };
+  get('group-address').dataset.groupOwner = 'true';
+  const row = { id: 'a', active: true, group: { fingerprint: RELAY }, publicJoinAddress: null };
+  let finish;
+  const ctx = { document: { getElementById: get, addEventListener() {} }, navigator: { clipboard: { writeText: async () => {} } }, setInterval: () => 0,
+    window: { addEventListener(kind, fn) { handlers[kind] = fn; }, seedhost: { call: async (method) => method === 'getState' ? { servers: [row] }
+      : method === 'groupAddressSetup' ? new Promise((resolve) => { finish = resolve; }) : { connected: false, state: 'off' } } } };
+  vm.runInNewContext(await readFile(new URL('../apps/desktop/playit.js', import.meta.url), 'utf8'), ctx);
+  await new Promise((resolve) => setImmediate(resolve));
+  const click = get('group-address-setup').handlers.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  const step = 'Waiting for playit to see the group’s agent come online (this can take up to a minute)…';
+  await handlers['seedhost-state-read']({ detail: { servers: [row], groupAddressSetup: { serverId: 'a', detail: step } } });
+  assert.equal(get('group-address-status').textContent, step, 'the current step is shown');
+  assert.equal(get('group-address-setup').disabled, true, 'the button stays disabled while it works');
+  await handlers['seedhost-state-read']({ detail: { servers: [row], groupAddressSetup: null } });
+  assert.match(get('group-address-status').textContent, /playit\.gg window opened/, 'without a step it keeps the general explanation');
+  finish({ configured: true, address: SHARED });
+  await click;
+  assert.match(get('group-address-status').textContent, /^Done: group-world\.tun\.ply\.gg/);
+});

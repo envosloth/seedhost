@@ -586,6 +586,24 @@ export const SCENARIOS = [
     assert.equal(await page.locator('#group-address-setup').isHidden(), true, 'no setup once the address exists');
     await tunnels(f => { groupWorld(f, { role: 'member', hosting: 'bob' }); f.state.servers[0].publicJoinAddress = { address: 'friends-smp.joinmc.link', reachability: 'verified', source: 'playit', targetServerId: 'alpha', shared: true, hosting: true }; }, 'set-live');
     assert.match(await qa.text('#group-address-status'), /Verified: Minecraft answered/);
+    // The owner's setup while it waits on playit: the panel names the step (here: the new agent coming online).
+    const STEP = 'Waiting for playit to see the group’s agent come online (this can take up to a minute)…';
+    await tunnels(f => { groupWorld(f, { role: 'owner' }); f.holdCalls = ['groupAddressSetup']; f.state.groupAddressSetup = { serverId: 'alpha', detail: STEP }; }, 'setup-before-click');
+    await page.locator('#group-address-setup').click();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await page.waitForTimeout(400);
+    assert.equal(await qa.text('#group-address-status'), STEP, 'the running setup shows the step it is on');
+    assert.equal(await page.locator('#group-address-setup').isDisabled(), true);
+    await qa.show('#group-address');
+    await qa.audit({ clip: ['#group-address-status', '#group-address .button'], contrast: { '#group-address-status': 3.5 } });
+    await qa.shot('group-address-setup-waiting');
+    // A setup that ran out of time says what to do next, and that the approval is kept.
+    const SLOW = 'playit is still preparing the group’s address. Wait a minute, then press “Set up the group’s address…” again. Seed Hosting picks up the same address, so no new approval is needed.';
+    await tunnels(f => { groupWorld(f, { role: 'owner' }); f.responses = { ...(f.responses ?? {}), groupAddressSetup: { error: SLOW } }; }, 'setup-before-error');
+    await page.locator('#group-address-setup').click(); await page.waitForTimeout(500);
+    assert.equal(await qa.text('#group-address-status'), SLOW);
+    await qa.show('#group-address');
+    await qa.audit({ clip: ['#group-address-status', '#group-address .button'], contrast: { '#group-address-status': 3.5 } });
+    await qa.shot('group-address-setup-slow');
     assert.equal(await page.evaluate(() => document.getElementById('playit-panel').contains(document.getElementById('group-address'))), false, 'the group address is its own section, not wedged inside your personal agent’s panel');
   } },
 ];
