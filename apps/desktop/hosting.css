@@ -1,0 +1,43 @@
+/* "Someone else is hosting": the Home card indicator and the server-page banner (apps/desktop/hosting.js). */
+.hosting-indicator { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 70%; flex-shrink: 1; padding: 5px 11px 5px 9px; border-radius: 99px; background: var(--well); box-shadow: var(--sh-well); color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: .02em; }
+.hosting-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hosting-dot { position: relative; flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--led-off); color: var(--led-off); }
+.hosting-dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid currentColor; opacity: 0; pointer-events: none; animation: none; }
+.hosting-indicator.is-here { color: var(--success); }
+.hosting-indicator.is-here .hosting-dot { background: var(--success); color: var(--success); }
+.hosting-indicator.is-failed { color: var(--danger); }
+.hosting-indicator.is-failed .hosting-dot { background: var(--danger); }
+/* Hosted by someone else: accent colour (never the green of "this PC"), a tinted pill and a pulsing live ring. */
+.hosting-indicator.is-elsewhere { color: var(--accent-text); background: var(--tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 45%, transparent); }
+.hosting-indicator.is-elsewhere .hosting-dot, .hosted-elsewhere .hosting-dot { background: var(--accent-text); color: var(--accent-text); }
+.hosting-indicator.is-elsewhere .hosting-dot::after, .hosted-elsewhere .hosting-dot::after { animation: hosting-pulse 1.8s ease-out infinite; }
+@keyframes hosting-pulse { 0% { transform: scale(.6); opacity: .9; } 80%, 100% { transform: scale(1.9); opacity: 0; } }
+.server-row.is-hosted-elsewhere { border-color: color-mix(in srgb, var(--accent-text) 50%, transparent); }
+
+.hosted-elsewhere { display: grid; gap: 12px; margin: 4px 0 12px; padding: 14px 16px; border-radius: var(--radius); background: var(--tint); border: 1px solid color-mix(in srgb, var(--accent-text) 40%, transparent); }
+.hosted-elsewhere[hidden] { display: none; }
+.hosted-elsewhere-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.hosted-elsewhere .hosting-dot { width: 12px; height: 12px; margin: 0 4px; }
+.hosted-elsewhere .hosting-dot::after { inset: -6px; }
+.hosted-elsewhere-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.hosted-elsewhere-copy strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hosted-elsewhere-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+.hosted-elsewhere-meta code { overflow-wrap: anywhere; color: var(--text); }
+.hosted-elsewhere-updated { flex-shrink: 0; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.hosted-elsewhere[data-stats-state="stale"] .hosted-elsewhere-updated { color: var(--warning); }
+.hosted-elsewhere[data-stats-state="unavailable"] .hosted-elsewhere-updated { color: var(--danger); }
+.hosted-elsewhere-stats { margin: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.hosted-elsewhere-stats[hidden] { display: none; }
+.hosted-elsewhere-stats .metric { min-width: 0; padding: 8px 10px; border-radius: var(--radius-sm); }
+.hosted-elsewhere-stats dt { color: var(--muted); font-size: 11px; }
+.hosted-elsewhere-stats dd { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; font-variant-numeric: tabular-nums; }
+.hosted-elsewhere[data-stats-state="stale"] .hosted-elsewhere-stats dd { opacity: .6; }
+.hosted-elsewhere-message { margin: 0; }
+.hosted-elsewhere-message[hidden] { display: none; }
+
+/* Reduced motion: a still ring instead of a pulse (OS preference or Settings > Appearance > Motion). */
+@media (prefers-reduced-motion: reduce) {
+  .hosting-indicator.is-elsewhere .hosting-dot::after, .hosted-elsewhere .hosting-dot::after { animation: none !important; transform: scale(1.35); opacity: .5; }
+}
+:root[data-motion="reduced"] .hosting-indicator.is-elsewhere .hosting-dot::after, :root[data-motion="reduced"] .hosted-elsewhere .hosting-dot::after,
+:root[data-motion="none"] .hosting-indicator.is-elsewhere .hosting-dot::after, :root[data-motion="none"] .hosted-elsewhere .hosting-dot::after { animation: none !important; transform: scale(1.35); opacity: .5; }

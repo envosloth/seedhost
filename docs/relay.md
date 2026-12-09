@@ -107,6 +107,24 @@ is still owned by this PC and pressing **Start** (or reopening SeedHost) finishe
 copy — it is never downloaded again. The folder a claim replaced is removed once the new one is in place, keeping one
 previous copy as a safety net.
 
+## Who is hosting right now, and that PC's live stats
+
+While a member hosts the group's world, every other member sees it: Home shows the world as **Hosted by <name>** with
+a pulsing ring, and the server page shows a banner with who is hosting, since when, the join address and the host PC's
+live stats (whole-PC CPU %, RAM used / total, the server process's memory, players online, server uptime).
+
+- The stats travel host PC → group relay (or the always-on helper) → members over the same pinned TLS channel as
+  everything else, including through the account directory's splice. The host PC already keeps one authenticated
+  control session open to the relay while it hosts; the stats ride on it as one small `host-stats` frame (seven numbers,
+  no names, paths, addresses or process lists). The relay accepts only that exact shape from the current holder.
+- Nothing is sampled unless someone is looking. A member's server page asks the relay (`host-stats`) about every five
+  seconds; the relay forwards at most one `stats-wanted` signal per two seconds to the host, and the host samples every
+  five seconds for twenty seconds after the last signal, then stops. Home only reads the ordinary relay `status`.
+- The relay reports the sample's age and how long the session has been hosting on its own clock, so PCs with different
+  clocks still show correct "updated Xs ago" and "since" values. A sample older than fifteen seconds is shown as
+  **Last updated Xs ago**; an unreachable relay or a host that never answers shows a plain "unavailable" message.
+- A relay or host PC running an older Seed Hosting simply shows the stats as unavailable; hosting is unaffected.
+
 ## Limits
 
 - The relay's private key is stored in `identity.json` with owner-only permissions (0600), because headless boxes

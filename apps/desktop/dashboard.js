@@ -1036,7 +1036,22 @@
       if (token === addressCopyToken) copy.disabled = false;
     }
   }
+  // Who is hosting each card right now (this PC, a group member elsewhere, or nobody), from hosting.js.
+  function hostingFor(entry) {
+    const fallback = { kind: entry.active && ['running', 'starting', 'stopping'].includes(entry.state) ? 'here' : entry.state === 'failed' ? 'failed' : 'stopped', label: processLabels[entry.state] || 'Unknown', live: entry.state === 'running' };
+    try { return window.seedHosting?.homeState(entry, window.seedHosting.remoteFor(entry.id), state?.deviceId) ?? fallback; } catch { return fallback; }
+  }
+  function hostingIndicator(hosting) {
+    const node = el('span', 'hosting-indicator is-' + hosting.kind + (hosting.live ? ' is-live' : '')); node.dataset.hostingState = hosting.kind;
+    const dot = el('span', 'hosting-dot'); dot.setAttribute('aria-hidden', 'true');
+    const label = el('span', 'hosting-label', hosting.label); label.title = hosting.label;
+    node.append(dot, label); return node;
+  }
+  let lastServersArgs = null;
+  /** hosting.js calls this when the hosting overview changes, so cards update without waiting for the next state read. */
+  function refreshServers() { if (lastServersArgs) renderServers(...lastServersArgs); }
   function renderServers(next, busy) {
+    lastServersArgs = [next, busy];
     state = next; blocked = busy;
     // Prefer the authoritative library; fall back to describing the single selected server so older state shapes still render cards.
     const servers = Array.isArray(state?.servers) ? state.servers : state?.server ? [{ id: 'current', name: state.server.name, active: true, state: state.server.state, ownerName: state.server.ownerName ?? null, configured: Boolean(state.server.profile?.executable && state.server.profile?.args?.length) }] : [];
@@ -1051,7 +1066,7 @@
     // Sections that render one selected server are disabled until this PC actually has one.
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'mods', 'tunnels', 'server-settings', 'server-files']) { const tab = $(name + '-tab'); if (tab) tab.disabled = !state?.server; }
     // The signature follows the display record: every visible address/reachability change must redraw the row.
-    const signature = JSON.stringify(servers.map(entry => [entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.configured, Boolean(entry.autoStart), joinAddressRecord(entry)]));
+    const signature = JSON.stringify(servers.map(entry => [entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.configured, Boolean(entry.autoStart), joinAddressRecord(entry), hostingFor(entry)]));
     if ($('server-list').dataset.signature === signature) {
       for (const row of $('server-list').querySelectorAll('.server-row')) {
         const entry = servers.find(s => s.id === row.dataset.serverId);
@@ -1066,11 +1081,15 @@
       const row = el('li', entry.active ? 'server-row is-current' : 'server-row'); row.dataset.serverId = entry.id; row.dataset.action = 'open'; row.dataset.id = entry.id;
       const top = el('div', 'server-card-top');
       const art = el('span', 'server-card-art'); art.setAttribute('aria-hidden', 'true'); art.innerHTML = '<svg class="icon"><use href="#i-cube"/></svg>';
-      const badge = el('span', 'badge' + (entry.state === 'running' ? ' is-running' : ['starting', 'stopping'].includes(entry.state) ? ' is-working' : entry.state === 'failed' ? ' is-failed' : ''), processLabels[entry.state] || 'Unknown');
-      top.append(art, badge);
+      const hosting = hostingFor(entry);
+      top.append(art, hostingIndicator(hosting));
+      if (hosting.kind === 'elsewhere') row.classList.add('is-hosted-elsewhere');
       const copy = el('div', 'server-card-copy'); copy.append(el('strong', 'server-row-name', entry.name || 'Untitled server'));
-      const port = Number.isInteger(entry.playerPort) ? ` · Port ${entry.playerPort}` : '';
-      copy.append(el('span', 'server-card-meta', `Hosted by ${entry.ownerName || 'unknown'}${port}${entry.group ? ' · Shared group' : ''}${entry.autoStart ? ' · Auto-start' : ''}`));
+      // While a friend hosts a group world the indicator already names them; the local ledger's owner (often the
+      // always-on PC) is not who is hosting, so the meta line leaves it out instead of contradicting the indicator.
+      const meta = [hosting.kind === 'elsewhere' ? null : `Hosted by ${entry.ownerName || 'unknown'}`, Number.isInteger(entry.playerPort) ? `Port ${entry.playerPort}` : null,
+        entry.group ? 'Shared group' : null, entry.autoStart ? 'Auto-start' : null].filter(Boolean);
+      copy.append(el('span', 'server-card-meta', meta.join(' · ')));
       if (entry.configured !== true) copy.append(el('span', 'field-help server-card-warning', entry.configured === false ? 'Launch settings need setup' : 'Launch configuration unknown'));
       copy.append(joinAddressRow(entry));
       const a = el('div', 'server-row-actions');
@@ -1104,5 +1123,5 @@
     if (dashboardPages.has(currentPage) && !blocked && !dashboardInFlight && Date.now() - requestedAt >= DASHBOARD_SAMPLE_INTERVAL) void refreshDashboard();
     renderConsole();
   }
-  window.seedDashboard = Object.freeze({ bind, update, renderServers, selectPage, logsFor, updateGroupMembership, renderConsole, appendLogLine, notifyCrash });
+  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, selectPage, logsFor, updateGroupMembership, renderConsole, appendLogLine, notifyCrash });
 })();

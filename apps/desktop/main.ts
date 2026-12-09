@@ -792,6 +792,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }
         // Read-only, authenticated recovery evidence for the active group world; never mutates custody.
         case 'groupRecoveryStatus':return backend.groupRecoveryStatus();
+        // Read-only views of who hosts a group server elsewhere; asking for stats is what makes the host sample them.
+        case 'groupHostingOverview':return backend.groupHostingOverview();
+        case 'groupHostStats':return backend.groupHostStats(p.id);
         // Owner-only, explicitly confirmed recovery of a world whose host PC is gone. The relay enforces the
         // ten-minute silence rule and the live-session rule; this path only carries the user's confirmation.
         case 'recoverStuckHosting':return backend.recoverStuckHosting(p.confirmed as boolean);
