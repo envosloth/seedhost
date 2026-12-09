@@ -24,6 +24,9 @@ const MAX_REMEMBERED_WITHDRAWN=1000;
 /** Profile reads are cached this long; a photo is cached by its content hash for as long as the app runs. */
 const PROFILE_TTL=60000;
 const MAX_PHOTO_CACHE=300;
+// Photos come from the shared directory, which admits only a limited number of new connections at once: download a
+// few at a time so a long friends list never crowds out other people's sign-ins and invitations.
+const MAX_PHOTO_FETCHES=4;
 const OLD_DIRECTORY='Your account directory has not been updated for profiles yet, so photos and colours can’t be saved. Everything else works as before.';
 const REFUSED_INVITATION='The always-on PC refused this invitation (it may have expired or been replaced). Ask your friend for a new one, then accept it.';
 export class AccountIntegration {
@@ -39,6 +42,9 @@ export class AccountIntegration {
   private profileOwner='';
   private readonly profileCache=new Map<string,{at:number;profile:PublicProfile|null}>();
   private readonly photoCache=new Map<string,string|null>();
+  private readonly photoFetches=new Map<string,Promise<string|null>>();
+  private photoSlots=0;
+  private readonly photoQueue:(()=>void)[]=[];
   private get file(){return path.join(this.root,'account.enc');}
   private async load():Promise<Session|null>{
     if(!this.client)return null;
@@ -203,6 +209,19 @@ export class AccountIntegration {
   private async photoUrl(username:string,hash:string|null):Promise<string|null>{
     if(!hash)return null;
     if(this.photoCache.has(hash))return this.photoCache.get(hash)!;
+    // The same picture (same content hash) asked for twice at once is downloaded once.
+    const pending=this.photoFetches.get(hash);if(pending)return pending;
+    const fetch=this.photoSlot(()=>this.photoCache.has(hash)?Promise.resolve(this.photoCache.get(hash)!):this.fetchPhoto(username,hash))
+      .finally(()=>this.photoFetches.delete(hash));
+    this.photoFetches.set(hash,fetch);
+    return fetch;
+  }
+  private async photoSlot<T>(work:()=>Promise<T>):Promise<T>{
+    while(this.photoSlots>=MAX_PHOTO_FETCHES)await new Promise<void>(resolve=>this.photoQueue.push(resolve));
+    this.photoSlots++;
+    try{return await work();}finally{this.photoSlots--;this.photoQueue.shift()?.();}
+  }
+  private async fetchPhoto(username:string,hash:string):Promise<string|null>{
     let reply:any;
     try{reply=await this.call('profile-photo',{username});}
     catch(e){if(e instanceof AccountOperationError)this.rememberPhoto(hash,null);return null;}

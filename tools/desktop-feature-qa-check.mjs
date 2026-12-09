@@ -128,6 +128,8 @@ const groupWorld = (f, { role = 'member', hosting = null } = {}) => {
   f.relayStatus = { owner: PIN, state: 'owned', generation: 4, snapshotId: 'alpha-backup', pendingTarget: null, ownerName: null, pendingName: null, hosting: null, pendingStart: false, holderEndpoint: null, stuckHosting: null };
   if (hosting === 'bob' || hosting === 'bob-offline') {
     f.relayStatus = { ...f.relayStatus, owner: BOB, state: 'transferred', ownerName: 'Bob', hosting: true };
+    // Bob holds the world he hosts, so the Multi-host tab agrees with the header (as the real relay reports it).
+    f.friends = { ...f.friends, custody: 'held', holder: 'Bob' };
     f.responses.groupHostingOverview = { value: [{ serverId: 'alpha', hosting: true, holder: BOB, holderName: 'Bob', holderIsThisPc: false }] };
     f.responses.groupHostStats = hosting === 'bob-offline' ? { error: 'Bob’s PC did not answer.' } : { value: { serverId: 'alpha', hosting: true, holderName: 'Bob', holderIsThisPc: false, hostingForMs: 65 * 60_000, endpoint: { address: 'friends-smp.joinmc.link' }, statsAgeMs: 1000,
       stats: { cpuPercent: 23.4, memoryUsedMiB: 9011, memoryTotalMiB: 16_000, serverMemoryMiB: 3020, playersOnline: 3, playersMax: 20, uptimeSeconds: 3700 } } };
@@ -681,6 +683,8 @@ export const SCENARIOS = [
     await page.waitForFunction(() => [...document.querySelectorAll('#friend-list li')].filter(li => li.dataset.profilePhoto === 'true').length === 2, null, { timeout: 10000 });
     assert.equal(await page.locator('#friend-list li').first().getAttribute('data-profile-user'), 'pugsy', '“You” wears your own look');
     await qa.show('#friend-list');
+    // The Multi-host tab tells the same story as the header: Bob holds the world he is hosting.
+    assert.equal(await qa.text('#friend-holder'), 'World held by Bob · hosting not observed');
     await qa.audit({ clip: ['#friend-list .friend-name', '#friend-list .subtle-label'], contrast: { '#friend-list .friend-name': 4.5 } });
     await qa.shot('faces-group-members');
   } },

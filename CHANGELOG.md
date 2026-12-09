@@ -9,8 +9,9 @@
 - **See your friends' faces.** Photos and colours now appear next to names in your friends list, friend requests,
   hosting invitations, a group's member list and wherever it says who is hosting a world. People without a photo
   show their first letter on their colour.
-- **Who can see your look:** you, your friends, someone you sent a friend request to, and the people in your hosting
-  groups. Nobody else.
+- **Who can see your look:** you, your friends, someone you sent a friend request to, anyone you have a hosting
+  invitation with, and everyone a group's owner has invited to that group (even if they said no or left later) until
+  the group is closed. Nobody else.
 - **Account settings moved into Profile.** Changing your username or password, signing in again and **Sign out** are
   now in Profile → **Account settings**. They work exactly as before (Sign out is no longer on the Friends page).
 - If your account directory has not been updated yet, the Profile page says so and everything else keeps working.

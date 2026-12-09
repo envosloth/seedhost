@@ -229,6 +229,37 @@ test('the app saves its look and photo, and friends get validated photos as data
   await assert.rejects(alice.setProfilePhoto(Buffer.from('not an image').toString('base64')), /PNG or WebP/);
 });
 
+test('a viewer with more than 64 photo-owning friends gets every photo, fetched a few at a time and once per photo', async t => {
+  const f = await fixture(t), { alice } = f.users;
+  // Setup only: the per-account write limit would slow 70 registrations and uploads; the reads under test keep it.
+  const limit = f.service.limit; f.service.limit = () => {};
+  const names = [];
+  for (let i = 0; i < 70; i++) {
+    const client = new AccountClient(await createIdentity(), f.endpoint()), username = 'friend_' + i;
+    const { token } = await client.call('register', { username, password });
+    const { id } = await call(alice, 'friend-send', { username });
+    await client.call('friend-accept', { token, id });
+    // Friends 60-69 share one picture: the same photo is fetched only once even when asked for together.
+    const bytes = i >= 60 ? png(20, 20) : png(24 + i, 24 + i);
+    await client.call('profile-photo-set', { token, size: bytes.length }, bytes);
+    names.push(username);
+  }
+  f.service.limit = limit;
+  const viewer = new AccountIntegration(path.join(f.root, 'app-alice'), f.identities[1], vault, noApp, f.endpoint());
+  await viewer.authenticate('login', { username: 'alice', password });
+  const perform = f.service.perform.bind(f.service); let inFlight = 0, most = 0, reads = 0;
+  f.service.perform = async (op, ...args) => {
+    if (op !== 'profile-photo') return perform(op, ...args);
+    reads++; most = Math.max(most, ++inFlight);
+    try { await new Promise(r => setTimeout(r, 5)); return await perform(op, ...args); } finally { inFlight--; }
+  };
+  const { profiles } = await viewer.profiles(names);
+  assert.equal(profiles.length, 70);
+  assert.equal(profiles.filter(p => p.photo?.startsWith('data:image/png;base64,')).length, 70, 'every friend shows their photo');
+  assert.ok(most <= 4, `at most 4 photo downloads at once (saw ${most})`);
+  assert.equal(reads, 61, `each distinct photo is downloaded once (saw ${reads})`);
+});
+
 test('new app + older directory: profile features report unsupported plainly; sign-in and friends keep working', async t => {
   const { f, alice } = await apps(t);
   // Simulate a 0.8.x directory exactly: it has no capabilities op, so a token-less request gets "Sign in again"
