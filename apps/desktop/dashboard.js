@@ -166,7 +166,11 @@
   });
 
   const tunnelsBody = addPage('tunnels', 'Tunnels', 'Player addresses & routing', 'i-globe');
-  const tunnelsScope = el('p', 'field-help', 'Each server has its own Playit address pointing to its Minecraft port on this PC. Assign distinct ports in Server settings before setting up the addresses. These local addresses do not follow multi-host handoffs; the shared-hosting gateway is configured separately below. An address is not proof of public reachability.'); tunnelsScope.id = 'tunnels-scope';
+  const SOLO_TUNNELS_SCOPE = 'Each server has its own Playit address pointing to its Minecraft port on this PC. Assign distinct ports in Server settings before setting up the addresses. These local addresses do not follow multi-host handoffs; the shared-hosting gateway is configured separately below. An address is not proof of public reachability.';
+  const GROUP_TUNNELS_SCOPE = 'This world belongs to a hosting group. Once the group has a shared address (Group address, below), it follows whoever is hosting; until then, the PC that hosts uses its own Playit address. An address is not proof of public reachability.';
+  const tunnelsScope = el('p', 'field-help', SOLO_TUNNELS_SCOPE); tunnelsScope.id = 'tunnels-scope';
+  // The intro must not contradict the Group address section a group world shows below it.
+  const renderTunnelsScope = () => { tunnelsScope.textContent = state?.server?.group ? GROUP_TUNNELS_SCOPE : SOLO_TUNNELS_SCOPE; };
   tunnelsBody.append(tunnelsScope, $('public-card'), ...[$('group-address')].filter(Boolean), $('player-gateway'), $('playit-panel'));
 
   const settingsBody = addPage('server-settings', 'Settings', 'Properties & launch', 'i-settings');
@@ -705,7 +709,10 @@
     badge.textContent = status === 'healthy' ? 'Healthy' : status === 'lagging' ? 'Lagging' : status === 'overloaded' ? 'Overloaded' : 'Offline';
     badge.className = 'badge' + (status === 'healthy' ? ' is-running' : status === 'lagging' ? ' is-working' : status === 'overloaded' ? ' is-failed' : '');
     const detail = $('tick-health-detail');
-    if (status === 'offline') detail.textContent = 'Start the server to measure TPS and tick time.';
+    let elsewhere = null;
+    try { elsewhere = status === 'offline' && state?.server?.group && state.server.state === 'offline' ? window.seedHosting?.hostedElsewhere?.(state.server.id) ?? null : null; } catch { elsewhere = null; }
+    if (elsewhere) { badge.textContent = 'Not on this PC'; detail.textContent = `${elsewhere} is hosting: their PC’s live stats are in the banner above.`; }
+    else if (status === 'offline') detail.textContent = 'Start the server to measure TPS and tick time.';
     else {
       const parts = [];
       if (sampled(t?.tps1m)) parts.push(`${t.tps1m.toFixed(1)} TPS` + (sampled(t?.tps5m) ? ` (${t.tps5m.toFixed(1)} 5m)` : ''));
@@ -800,8 +807,9 @@
     if (record) { address.replaceChildren(el('code', 'mono', record.address)); address.title = record.reachability === 'verified' ? 'Reachability verified' : 'Reachability unverified'; }
     else {
       // A group world has one shared address, set up once by the group owner (Tunnels explains it to members).
-      const setUp = button(entry?.group ? 'No group address yet' : 'Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels'));
-      address.replaceChildren(setUp); address.title = '';
+      // A missing address is a muted value, not a green (success/link) button; solo worlds get the setup link.
+      if (entry?.group) { address.replaceChildren(el('span', 'overview-missing', 'No group address yet')); address.title = 'Tunnels explains the group’s shared address.'; }
+      else { const setUp = button('Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels')); address.replaceChildren(setUp); address.title = ''; }
     }
     $('overview-port').textContent = Number.isInteger(server?.playerPort) ? String(server.playerPort) : '—';
     const isPlugins = server?.mods?.loader === 'paper' || server?.mods?.loader === 'purpur';
@@ -948,6 +956,9 @@
     $('performance-memory').textContent = !sampled(p?.memoryMiB) ? 'Unavailable' : p.memoryMiB >= 1024 ? `${Number((p.memoryMiB / 1024).toFixed(1))} GiB` : `${Number(p.memoryMiB.toFixed(2))} MiB`;
     $('performance-uptime').textContent = sampled(p?.uptimeSeconds) ? formatUptime(p.uptimeSeconds) : 'Unavailable';
     $('performance-pid').textContent = sampled(p?.pid) ? String(p.pid) : 'Unavailable';
+    // No measurement is not a good value: shown muted and small, never in the big success-green numbers.
+    for (const id of ['cpu', 'memory', 'uptime', 'pid']) $('performance-' + id).classList.toggle('is-missing', $('performance-' + id).textContent === 'Unavailable');
+    renderTunnelsScope();
     performanceNotice.textContent = p?.error || (p?.sampledAt ? `Sampled ${new Date(p.sampledAt).toLocaleString()}` : 'No process sample is available.');
     if (id) {
       let hist = perfHistory.get(id);

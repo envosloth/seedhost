@@ -60,6 +60,15 @@ export function context({ app, page, root, size, theme, log = () => {} }) {
     },
     text: selector => page.locator(selector).first().evaluate(el => el.textContent.replace(/\s+/g, ' ').trim()),
     visible: selector => page.locator(selector).first().isVisible(),
+    /** How a value is painted: its colour next to the app's accent (success/link) colour, its size and element. */
+    look: selector => page.locator(selector).first().evaluate(el => {
+      const probe = document.createElement('span'); probe.style.color = 'var(--accent-text)'; el.append(probe);
+      const accent = getComputedStyle(probe).color; probe.remove();
+      const leaf = [...el.querySelectorAll('*')].find(n => n.textContent.trim() && !n.children.length) ?? el, s = getComputedStyle(leaf);
+      return { colour: s.color, accent, size: parseFloat(s.fontSize), tag: leaf.tagName, button: Boolean(el.closest('button') || el.querySelector('button')) };
+    }),
+    /** The whole value is on screen: not clipped, not cut short with an ellipsis. */
+    whole: selector => page.locator(selector).first().evaluate(el => ({ fits: el.scrollWidth <= el.clientWidth + 1 && [...el.querySelectorAll('*')].every(n => n.scrollWidth <= n.clientWidth + 1 || getComputedStyle(n).display === 'inline'), text: el.textContent.trim() })),
     calls: async method => (await page.evaluate(() => window.dashboardFixture.read().calls)).filter(c => c.method === method),
     /** Layout + contrast audit: nothing visible is clipped (unless it ellipsises on purpose), outside the window or
      * low-contrast. `contrast` maps selectors to the minimum ratio for their text. */
@@ -137,6 +146,11 @@ const listen = page => page.evaluate(() => {
 });
 const notes = page => page.evaluate(() => window.qaNotes);
 
+/** A group world this PC has nothing to recover for shows no recovery line, and never the journal jargon. */
+const noRecoveryJargon = async qa => {
+  assert.equal(await qa.page.locator('#group-recovery-status').isHidden(), true, 'nothing to recover: no recovery line under the header');
+  assert.doesNotMatch(await qa.page.evaluate(() => document.body.innerText), /recovery journal|acknowledged local hosting|identifier was guessed|recovery evidence/i, 'no internal recovery jargon');
+};
 const HEADER_CLIP = ['#server-name', '#server-status', '.server-identity-actions .button', '#rename-server-form label', '#rename-server-hint', '#rename-server-count', '#rename-server-error', '#rename-server-form .button'];
 const READ = { '#rename-server-input': 4.5, '#rename-server-form label': 4.5, '#rename-server-hint': 3.5, '#rename-server-error': 3.5 };
 
@@ -224,6 +238,7 @@ export const SCENARIOS = [
     assert.notEqual(layout.hintColour, layout.labelColour, 'the hint is muted, not label text');
     assert.ok(layout.hintSize <= layout.labelSize);
     await qa.audit({ clip: HEADER_CLIP, contrast: READ });
+    await noRecoveryJargon(qa);
     await qa.shot('rename-group-owner');
   } },
   { name: 'rename-group-member', async run(qa) {
@@ -387,8 +402,24 @@ export const SCENARIOS = [
     assert.equal(await page.locator('#start-server').isDisabled(), true, 'Start is not offered while Bob hosts');
     assert.equal(await qa.text('#server-action-hint'), 'Bob is hosting right now; you can host after they stop.');
     await qa.audit({ clip: ['#hosted-elsewhere strong', '#hosted-elsewhere dd', '#hosted-elsewhere dt', '#hosted-elsewhere-updated', '#server-status'], contrast: { '#hosted-elsewhere dd': 4.5, '#hosted-elsewhere dt': 3.5, '#hosted-elsewhere strong': 4.5, '#hosted-elsewhere-updated': 3.5 } });
+    const address = await qa.whole('#overview-address');
+    assert.equal(address.text, 'friends-smp.joinmc.link');
+    assert.equal(address.fits, true, 'the join address is shown in full, never cut off with “…”');
+    const oneLine = await page.waitForFunction(() => document.querySelector('#overview-address code')?.getClientRects().length === 1, null, { timeout: 3000 }).then(() => true, () => false);
+    assert.equal(oneLine, true, 'a typical playit address fits on one line, not split at its hyphen');
+    assert.doesNotMatch(await qa.text('#tick-health-detail'), /Start the server/, 'Tick health does not ask you to start a world Bob is hosting');
+    assert.match(await qa.text('#tick-health-detail'), /Bob is hosting/);
+    assert.notEqual(await qa.text('#tick-health-badge'), 'Offline');
+    assert.equal(await qa.text('#performance-cpu'), 'Unavailable');
+    const missing = await qa.look('#performance-cpu');
+    assert.notEqual(missing.colour, missing.accent, 'a missing measurement is not painted in the success colour');
+    assert.ok(missing.size <= 16, `a missing measurement is not a big headline value (${missing.size}px)`);
     await qa.shot('hosting-bob-server');
+    await qa.show('#tick-health-detail'); await qa.shot('hosting-bob-performance');
     await qa.tab('tunnels-tab');
+    const scope = await qa.text('#tunnels-scope');
+    assert.doesNotMatch(scope, /Each server has its own Playit address|do not follow multi-host handoffs/, 'the Tunnels intro does not contradict the group address');
+    assert.match(scope, /hosting group/);
     assert.equal(await qa.text('#public-title'), 'Hosted by Bob', 'Tunnels agrees: not “Resting on the always-on PC”');
     assert.doesNotMatch(await qa.text('#public-detail'), /Nobody is hosting/);
     await qa.shot('hosting-bob-tunnels');
@@ -402,6 +433,7 @@ export const SCENARIOS = [
     await qa.open();
     assert.equal(await qa.text('#server-status'), 'Stopped');
     assert.equal(await page.locator('#hosted-elsewhere').isHidden(), true);
+    await noRecoveryJargon(qa);
     assert.equal(await page.locator('#start-server').isEnabled(), true);
     await qa.shot('hosting-nobody-server');
   } },
@@ -412,6 +444,9 @@ export const SCENARIOS = [
     assert.equal(await qa.text('#hosted-elsewhere-updated'), 'Stats unavailable');
     assert.notEqual(await qa.text('#overview-players'), 'Offline', 'the overview does not call a world Bob is hosting offline');
     assert.equal(await qa.text('#overview-address'), 'No group address yet', 'members are not sent to set up a personal address for a group world');
+    const none = await qa.look('#overview-address');
+    assert.notEqual(none.colour, none.accent, 'a missing address is muted, not the success/link colour');
+    assert.equal(none.button, false, 'a missing address is a value, not a green link');
     assert.equal(await page.locator('#hosted-elsewhere-stats').isHidden(), true, 'no stale numbers when the host does not answer');
     assert.equal(await page.locator('#start-server').isDisabled(), true);
     await qa.audit({ clip: ['#hosted-elsewhere strong', '#hosted-elsewhere-updated', '#hosted-elsewhere-message'], contrast: { '#hosted-elsewhere-message': 3.5, '#hosted-elsewhere-updated': 3 } });
@@ -479,6 +514,26 @@ export const SCENARIOS = [
     assert.equal(await page.locator('#server-list [data-server-id="alpha"]').count(), 0, 'the copy is gone from the list');
     await qa.shot('leave-result');
   } },
+  { name: 'overview-long-address', async run(qa) {
+    const long = 'mossy-hollow-survival-smp.gl.joinmc.link';
+    await qa.reset(f => { solo(f); f.state.servers[0].publicJoinAddress = { address: long, reachability: 'verified', source: 'playit', targetServerId: 'alpha' }; });
+    await qa.open();
+    const address = await qa.whole('#overview-address');
+    assert.equal(address.text, long);
+    assert.equal(address.fits, true, 'a long join address wraps instead of being cut off');
+    await qa.audit({ clip: ['#overview-address', '#overview-facts dt'], contrast: { '#overview-address code': 4.5 } });
+    await qa.shot('overview-long-address');
+  } },
+  { name: 'bedrock-setup-guide-bob-hosting', async run(qa) {
+    const { page } = qa;
+    await qa.reset(f => groupWorld(f, { role: 'member', hosting: 'bob' })); await page.waitForTimeout(300); await qa.open();
+    await page.locator('#nav-setup').click(); await page.locator('[data-setup-step="address"]').click(); await page.waitForTimeout(400);
+    await qa.show('#setup-bedrock');
+    assert.equal(await page.locator('#setup-bedrock-switch').isDisabled(), true, 'the setup guide does not offer a change Bob’s hold would refuse');
+    assert.match(await qa.text('#setup-bedrock-help'), /Bob is hosting right now/);
+    await qa.shot('bedrock-setup-guide-bob-hosting');
+    await page.keyboard.press('Escape');
+  } },
   { name: 'group-address', async run(qa) {
     const { page } = qa;
     const tunnels = async (mutate, name) => {
@@ -491,6 +546,7 @@ export const SCENARIOS = [
     };
     await tunnels(solo, 'solo');
     assert.equal(await page.locator('#group-address').isHidden(), true, 'a solo world has no group-address section');
+    assert.match(await qa.text('#tunnels-scope'), /Each server has its own Playit address/, 'solo worlds keep the per-server explanation');
     await tunnels(f => groupWorld(f, { role: 'owner' }), 'not-set-owner');
     assert.equal(await page.locator('#group-address').isVisible(), true, 'shown as soon as a group world is open (not only after a window focus)');
     assert.match(await qa.text('#group-address-status'), /No public address is shared with this group yet/);

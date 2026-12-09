@@ -537,7 +537,9 @@
     if (!setupBedrock) return;
     const server = setupServer();
     const stopped = Boolean(server && ['offline', 'failed'].includes(server.state) && server.ownership?.state !== 'hosting');
-    window.seedBedrock.render(setupBedrock, server, { editable: stopped, busy: blocked, group: Boolean(server?.group) });
+    // Same rule as Server settings: while another member holds the group's world, say so instead of failing later.
+    const blocker = server && server.id === state?.server?.id ? groupEditBlocker() : null;
+    window.seedBedrock.render(setupBedrock, server, { editable: stopped, blocker, busy: blocked, group: Boolean(server?.group) });
   }
   function renderSetupAddress(blocked) {
     renderSetupBedrock(blocked);
@@ -1142,15 +1144,17 @@
     if (hostedElsewhereBy()) { el.hidden = true; el.textContent = ''; el.dataset.state = 'hosted-elsewhere'; $('group-recovery-actions').hidden = true; return; }
     const admission = recoveryStatus?.admission ?? null, observation = recoveryStatus?.remote?.observation ?? null;
     let text = '', stateName = 'loading';
-    if (recoveryNotice) { text = `Recovery evidence could not be read: ${recoveryNotice} Nothing was executed.`; stateName = 'blocked'; }
-    else if (!recoveryStatus) text = 'Checking recovery evidence…';
-    else if (!admission) { text = 'No acknowledged local hosting reservation (recovery journal) is recorded for this world. Recovery is blocked on this PC; nothing was executed and no identifier was guessed.'; stateName = 'blocked'; }
-    else if (observation && observation.owner && observation.owner !== state?.deviceId) { text = 'Another PC currently holds this world at the relay. Recovery on this PC is refused; let the current holder finish, or reconcile the world with them.'; stateName = 'refused'; }
-    else if (admission.stopped && observation && observation.state !== 'stopped') { text = 'The last stop was not published to the group. Use the same-PC controls below: try Stop again, or hand the world to your always-on PC (Park). Nothing was executed automatically.'; stateName = 'publication-pending'; }
-    else if (!observation || observation.state === 'cancelled') { text = 'The relay has no usable reading for this world; recovery evidence is not confirmed. Nothing was executed.'; stateName = 'blocked'; }
-    else if (observation.reservation !== admission.revision.reservation || observation.generation !== admission.revision.generation || observation.snapshotId !== admission.revision.snapshotId || observation.lineage !== admission.revision.lineage) { text = 'The relay’s hosting evidence does not match this PC’s exact reservation. Recovery stays blocked; do not guess or force it.'; stateName = 'blocked'; }
-    else { text = 'Exact local admission and relay evidence match. Confirm every previous Java / server process is stopped, then use Confirm stopped & recover.'; stateName = 'ready'; }
-    el.hidden = false; el.textContent = text; el.dataset.state = stateName;
+    // Plain words only. While checking, and when this PC never hosted the world (nothing to recover here, the normal
+    // state of a group world), no line is shown at all: recovery stays blocked either way.
+    if (recoveryNotice) { text = `Couldn’t check whether this world needs recovering: ${recoveryNotice}`; stateName = 'blocked'; }
+    else if (!recoveryStatus) text = '';
+    else if (!admission) { text = ''; stateName = 'blocked'; }
+    else if (observation && observation.owner && observation.owner !== state?.deviceId) { text = 'Another PC has this world right now, so it can’t be recovered here. Let them finish, or sort it out with them.'; stateName = 'refused'; }
+    else if (admission.stopped && observation && observation.state !== 'stopped') { text = 'Your last stop didn’t reach the group. Try Stop again below, or hand the world to your always-on PC (Park).'; stateName = 'publication-pending'; }
+    else if (!observation || observation.state === 'cancelled') { text = 'The group couldn’t confirm who last hosted this world, so it can’t be recovered right now.'; stateName = 'blocked'; }
+    else if (observation.reservation !== admission.revision.reservation || observation.generation !== admission.revision.generation || observation.snapshotId !== admission.revision.snapshotId || observation.lineage !== admission.revision.lineage) { text = 'The group’s record of this world doesn’t match this PC’s, so it can’t be recovered here. Don’t force it.'; stateName = 'blocked'; }
+    else { text = 'This PC can recover the world. First make sure the old server has fully stopped (no Java still running), then click Confirm stopped & recover.'; stateName = 'ready'; }
+    el.hidden = !text; el.textContent = text; el.dataset.state = stateName;
     const pending = stateName === 'publication-pending';
     $('group-recovery-actions').hidden = !pending;
     $('recovery-stop').disabled = !pending || !bridgeReady || isBusy() || !isStopped();

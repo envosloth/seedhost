@@ -257,10 +257,12 @@ async function recoveryFixture(call,{server={id:id32('a'),group:{fingerprint:'f'
 }
 const revision=(over={})=>({generation:2,snapshotId:'d'.repeat(64),lineage:'lineage',reservation:'11111111-2222-3333-4444-555555555555',...over});
 
-test('a missing recovery journal is honestly blocked and offers no automatic action',async()=>{
+test('a missing recovery journal is honestly blocked, offers no automatic action and shows no jargon',async()=>{
   const {get,ctx}=await recoveryFixture(async()=>({serverId:id32('a'),groupFingerprint:'f'.repeat(64),admission:null,remote:null}));
   await vm.runInContext('refreshGroupRecovery()',ctx);
-  assert.match(get('group-recovery-status').textContent,/journal|blocked/i);
+  // Nothing to recover on this PC is the normal resting state of a group world: no line under the header.
+  assert.equal(get('group-recovery-status').hidden,true);
+  assert.equal(get('group-recovery-status').textContent,'');
   assert.equal(get('group-recovery-status').dataset.state,'blocked');
   assert.equal(get('group-recovery-actions').hidden,true);
 });
@@ -313,7 +315,7 @@ test('A→B→A selection returns ignore a stale recovery reading instead of aut
   release({serverId:id32('a'),groupFingerprint:'f'.repeat(64),admission:{stopped:true,revision:revision()},remote:{custody:null,observation:{owner:'peer'.padEnd(64,'a'),state:'hosting',...revision()}}});
   await pending;
   assert.equal(get('group-recovery-status').dataset.state,'blocked','the obsolete reading for A is ignored after A→B→A');
-  assert.match(get('group-recovery-status').textContent,/journal|blocked/i);
+  assert.equal(get('group-recovery-status').hidden,true);
 });
 
 test('the recovery click sends the captured world id, never auto-runs, and re-reads evidence after each attempt',async()=>{
