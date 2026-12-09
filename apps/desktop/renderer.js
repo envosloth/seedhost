@@ -1203,8 +1203,16 @@
     // back to this PC's old reserved address, which does not belong to the current host.
     const remoteJoin = remote && typeof relayStatus !== 'undefined' && relayStatus && relayStatus.state === 'transferred' && relayStatus.owner !== state?.deviceId && relayStatus.holderEndpoint && Number.isSafeInteger(relayStatus.holderEndpoint.verifiedAt) && relayStatus.holderEndpoint.verifiedAt > 0 && typeof relayStatus.holderEndpoint.address === 'string' && relayStatus.holderEndpoint.address ? relayStatus.holderEndpoint.address : null;
     const PROBLEM = ['missing-binding', 'route-changed', 'agent-failure'];
-    const own = !remote && reserved && ['reserved', 'reachable', 'pending'].includes(st) && !PROBLEM.includes(status?.readiness) ? reserved : null;
-    const shownAddress = live ?? remoteJoin ?? own;
+    // A hosting group with its one shared address: the same address on every member's PC, whoever hosts.
+    const groupShared = status?.groupShared === true && typeof status.address === 'string' && status.address ? status.address : null;
+    const sharedVerified = Boolean(groupShared && status.joinAddress === groupShared);
+    const own = !groupShared && !remote && reserved && ['reserved', 'reachable', 'pending'].includes(st) && !PROBLEM.includes(status?.readiness) ? reserved : null;
+    const shownAddress = live ?? groupShared ?? remoteJoin ?? own;
+    // A group world without a shared address keeps this PC's own address (as before v0.7.3): say what that means.
+    const groupOwnNote = state?.server?.group && own ? ' This is this PC’s own address for the group’s world: friends can join with it while this PC hosts. When another member hosts, friends need that member’s address instead. The group owner can set up one address for the whole group under “Advanced: use your own playit.gg agent” below.' : '';
+    const sharedDetail = () => sharedVerified ? 'Friends can join now. This is your hosting group’s one address: the same address on every member’s PC, answered by whichever PC hosts.'
+      : status?.hosting ? `This is your hosting group’s one address: the same address on every member’s PC. ${running ? 'This PC is hosting' : 'Someone is hosting'}, but Minecraft has not answered through it yet; Seed Hosting checks again automatically.`
+      : 'This is your hosting group’s one address: the same address on every member’s PC. It answers whenever someone in the group is hosting.';
     const numeric = own && typeof status?.numericAddress === 'string' && status.numericAddress ? status.numericAddress : null;
     const READINESS_DETAIL = {
       'dns-failure': 'This address is brand new: its name can take a few minutes to appear in DNS. Seed Hosting checks again automatically; nothing needs to be recreated.',
@@ -1215,18 +1223,19 @@
       'route-changed': 'The saved tunnel’s route changed. Review the provider binding before trusting any address.',
     };
     const ownDetail = () => {
-      if (!running) return 'This is your server’s own address, and it stays the same every time. Start the server so friends can join.';
-      if (st === 'pending') return 'playit is finishing your address (usually under a minute). You can already share it.';
+      if (!running) return groupOwnNote ? groupOwnNote.trim() + ' Start the server so friends can join.' : 'This is your server’s own address, and it stays the same every time. Start the server so friends can join.';
+      if (st === 'pending') return 'playit is finishing your address (usually under a minute). You can already share it.' + groupOwnNote;
       const readiness = status?.readiness;
-      if (readiness === 'dns-failure' || readiness === 'game-failure' || readiness === 'provider-failure') return READINESS_DETAIL[readiness];
-      return 'Checking that friends can reach your server through this address…';
+      if (readiness === 'dns-failure' || readiness === 'game-failure' || readiness === 'provider-failure') return READINESS_DETAIL[readiness] + groupOwnNote;
+      return 'Checking that friends can reach your server through this address…' + groupOwnNote;
     };
     card.dataset.state = st;
     card.hidden = st === 'unsupported';
-    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : parked && !remoteJoin ? 'Resting on the always-on PC' : remote && !working ? 'Hosted on another PC' : own ? 'Your server’s address' : working ? 'Setting up your address…' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
-    $('public-detail').textContent = live ? (status?.nameReady === false && numeric
-        ? 'Verified: friends can join now (Minecraft → Multiplayer → Add Server). The name is brand new; if it doesn’t connect for someone yet, they can use the number address below.'
-        : 'Verified on this PC. Friends put this in Minecraft → Multiplayer → Add Server. This local address does not follow multi-host handoffs.')
+    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : groupShared ? 'Your group’s address' : parked && !remoteJoin ? 'Resting on the always-on PC' : remote && !working ? 'Hosted on another PC' : own ? 'Your server’s address' : working ? 'Setting up your address…' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
+    $('public-detail').textContent = live ? (groupShared ? sharedDetail() : status?.nameReady === false && numeric
+        ? 'Verified: friends can join now (Minecraft → Multiplayer → Add Server). The name is brand new; if it doesn’t connect for someone yet, they can use the number address below.' + groupOwnNote
+        : 'Verified on this PC. Friends put this in Minecraft → Multiplayer → Add Server.' + (groupOwnNote || ' This local address does not follow multi-host handoffs.'))
+      : groupShared ? sharedDetail()
       : remoteJoin ? `Join at ${remoteJoin} — the address the current host published through the group. It changes when hosting moves to another PC.`
       : own ? ownDetail()
       : st === 'approve' ? 'Sign in to playit.gg in the window that opened (or make a free account), then press Approve. You only do this once on this PC; every new world gets its address automatically after that.'

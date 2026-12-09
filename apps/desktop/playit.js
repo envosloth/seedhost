@@ -42,10 +42,13 @@
       const row = Array.isArray(live?.servers) ? live.servers.find(entry => entry.active) : null;
       if (!row?.group) { groupStatus.textContent = 'This world is not part of a hosting group.'; groupValue.textContent = ''; groupButton.hidden = true; return; }
       groupButton.hidden = false;
-      const shared = row.publicJoinAddress;
+      // Only the group's own shared address counts here: a group without one shows this PC's own address on the
+      // Server page instead, and that is never presented as the group's.
+      const shared = row.publicJoinAddress?.shared === true ? row.publicJoinAddress : null;
       groupValue.textContent = shared?.address ?? '';
-      groupStatus.textContent = !shared ? 'No public address is shared with this group yet.'
-        : shared.reachability === 'verified' ? 'Live from the PC that is hosting right now.'
+      groupStatus.textContent = !shared ? 'No public address is shared with this group yet. Until the group owner sets one up, whoever hosts uses their own address (if they have one), so friends need the current host’s own address.'
+        : shared.reachability === 'verified' ? 'Verified: Minecraft answered through this address just now.'
+        : shared.hosting ? 'Someone is hosting; Minecraft has not answered through this address yet.'
         : 'Reserved for this group: it answers whenever someone is hosting.';
     } catch { /* a state read failure never blocks the rest of the panel */ }
   }

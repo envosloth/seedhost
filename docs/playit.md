@@ -52,8 +52,19 @@ agent key is on disk only for the first seconds of each agent start, in an owner
 
 ## One address for a whole hosting group
 
-A world shared in a hosting group has exactly **one** public address, and every member sees the same
-one. It is not a per-PC address, and it does not change when hosting moves.
+Once the group owner sets it up, a world shared in a hosting group has exactly **one** public address,
+and every member sees the same one. It is not a per-PC address, and it does not change when hosting moves.
+
+**Until then, nothing changes from v0.7.2.** A group without a shared address (every group created before
+v0.7.3, and any group whose owner has not set one up) keeps using the hosting PC's own playit address for
+the world, exactly like a solo world: it is restored at launch and set up on Start, Bedrock included. An
+upgrade never takes a working address away. The Server page says plainly that this is the PC's own address,
+so friends need the current host's address when another member hosts. When the owner then sets up the
+group's address, each PC's own address for that world is switched off (its tunnel stays in the playit
+account) so the group never advertises two addresses.
+
+The group's address is shown as working ("Friends can join now") only after Minecraft really answered
+through it (a status ping), never just because someone is hosting.
 
 1. **The group owner sets it up once.** On the group world's server page, **Set up the group's address**
    approves one dedicated playit agent for the group. This is one extra claim at playit.gg, deliberately
@@ -78,7 +89,9 @@ one. It is not a per-PC address, and it does not change when hosting moves.
 What makes this safe:
 
 - **The key travels only over the group's pinned TLS channel**, and only to the PC that currently holds
-  the hosting lease. A member that is merely in the group never receives it.
+  the group's world (the PC hosting it; the relay's custody record is the lease). A member that is merely in
+  the group never receives it. A member that checks the world out only to apply a mod or settings change
+  holds custody for those seconds too, but never fetches the key or starts the agent: only Start does.
 - **A PC keeps the key only while it hosts.** It is stored OS-encrypted through the same vault as every
   other credential, in the app's own group folder (never in the server folder, so it cannot reach a
   snapshot, a zip, a relay transfer, or a log line), and Stop deletes it. The owner's PC keeps it only
@@ -98,7 +111,7 @@ What makes this safe:
   picks it up the next time it looks. The server page never waits on the group's host PC: if it can't be
   reached, the page keeps showing the last known address while it checks again in the background.
 - Worlds that are **not** in a hosting group keep their current per-server automatic playit address. A
-  group world never gets a per-PC address of its own.
+  group world with a shared address never gets a per-PC address of its own; one without keeps the PC's own.
 - The group's address needs a group host PC running the desktop app (it keeps the key with the OS key
   store). A headless relay started with `dist/src/relay/cli.js` has no such store and refuses to keep it.
 
@@ -106,7 +119,7 @@ What makes this safe:
 
 When a world has **Let Bedrock players join** on (see [Bedrock players](bedrock.md)), the same playit agent also
 carries one **UDP** tunnel of type `minecraft-bedrock` next to the Java tunnel, pointed at Geyser's UDP port on the
-hosting PC (19132 when free). A Bedrock player needs the address **and** the port, so both are shown separately.
+hosting PC (the world's own UDP port, 19132 for a world on 25565). A Bedrock player needs the address **and** the port, so both are shown separately.
 
 - A world of your own gets its Bedrock tunnel when it starts on a PC whose agent is approved. It is created once,
   re-pointed (same address and port) if Geyser's local port changes, and deleted when Bedrock is turned off or the

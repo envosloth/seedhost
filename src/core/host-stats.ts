@@ -42,16 +42,20 @@ export function validHostStats(value: unknown): value is HostStats {
 
 /** Whole-machine CPU use from successive os.cpus() readings. */
 export class MachineCpu {
-  private previous: { idle: number; total: number } | null = null;
-  constructor(private readonly read: () => Array<{ times: Record<string, number> }> = cpus) {}
+  private previous: { idle: number; total: number; at: number } | null = null;
+  /**
+   * `maxGapMs`: a reading taken longer than this after the previous one only starts a new measurement. Otherwise
+   * the first number of a new viewing session would be the average since the last one (minutes or hours ago).
+   */
+  constructor(private readonly read: () => Array<{ times: Record<string, number> }> = cpus, private readonly now: () => number = Date.now, private readonly maxGapMs = 3 * HOST_STATS_INTERVAL_MS) {}
   sample(): number | null {
     let idle = 0, total = 0;
     for (const core of this.read()) {
       for (const [kind, value] of Object.entries(core.times)) { if (Number.isFinite(value)) { total += value; if (kind === 'idle') idle += value; } }
     }
-    const previous = this.previous;
-    this.previous = { idle, total };
-    if (!previous || total <= previous.total) return null;
+    const previous = this.previous, at = this.now();
+    this.previous = { idle, total, at };
+    if (!previous || total <= previous.total || at - previous.at > this.maxGapMs || at < previous.at) return null;
     const busy = 1 - (idle - previous.idle) / (total - previous.total);
     return Math.round(Math.min(1, Math.max(0, busy)) * 1000) / 10;
   }

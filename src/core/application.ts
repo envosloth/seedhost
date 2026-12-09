@@ -27,8 +27,8 @@ import { findAlwaysOnPC, normalizePairingCode, pairingInvite, type FoundAlwaysOn
 import { readGameGateway, saveGameGatewayConfig, validateGameGateway } from './game-gateway-config.js';
 import { gatewayStatus, startHostGameGateway } from './game-gateway.js';
 import { privateLanAddresses, readServerPort } from './network-info.js';
-import { GroupSharedAddress, groupAddressDir, type SharedAddressDeps, type SharedAddressStatus } from './group-address.js';
-import { GeyserDownloads, bedrockSupport, chooseBedrockPort, disableBedrock, enableBedrock, readBedrock, saveBedrockGroupAddress, withBedrockPort, type BedrockState } from './bedrock.js';
+import { GroupSharedAddress, groupAddressDir, groupMembershipRefused, type SharedAddressDeps, type SharedAddressStatus } from './group-address.js';
+import { GeyserDownloads, bedrockSupport, chooseBedrockPort, preferredBedrockPort, disableBedrock, enableBedrock, readBedrock, saveBedrockGroupAddress, withBedrockPort, type BedrockState } from './bedrock.js';
 import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
 import { hostname, totalmem } from 'node:os';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
@@ -367,6 +367,7 @@ export class SeedHostApplication {
         tickHealth: this.tickHealth.snapshot(this.process?.state === 'running'),
         crashAutoRestart: this.crashAutoRestartState(active.id),
         lastCrash: this.lastCrashByServer.get(active.id) ?? null,
+        ...(active.group ? { sharedGroupAddress: this.usesSharedGroupAddress(active) } : {}),
         bedrock: await this.bedrockView(active, target.loader) };
     }
     const relay = this.relayReadback();
@@ -390,7 +391,8 @@ export class SeedHostApplication {
         return { id: entry.id, name: entry.name, active: entry.id === this.saved.activeServerId, state, ownerName, configured: Boolean(entry.profile.executable && entry.profile.args.length), playerPort: await readServerPort(entry.serverDir),
           autoStart: this.serverHostingPrefs(entry.id).autoStart,
           ...(entry.installPending === true ? { installPending: true } : {}),
-          group: entry.group ? { fingerprint: entry.group.fingerprint, parkOnStop: entry.group.parkOnStop } : null };
+          group: entry.group ? { fingerprint: entry.group.fingerprint, parkOnStop: entry.group.parkOnStop } : null,
+          ...(entry.group ? { sharedGroupAddress: this.usesSharedGroupAddress(entry) } : {}) };
       })),
       relay,
       /** Groups joined without a local world yet; claimPendingGroup turns one into a new library server. */
@@ -823,6 +825,23 @@ export class SeedHostApplication {
 
   private readonly groupAddresses = new Map<string, GroupSharedAddress>();
   private readonly groupAddressViews = new Map<string, { at: number; view: SharedAddressStatus }>();
+  /** Whether each group has its one shared address, as last read from the group's host PC (unknown = not yet read). */
+  private readonly groupAddressConfigured = new Map<string, boolean>();
+
+  /**
+   * A group world uses the group's shared address only once this PC has seen that the group has one. Until then
+   * (every group from before shared addresses, and any group whose owner has not set one up) it keeps this PC's own
+   * playit address like any other world, so upgrading never takes a working address away.
+   */
+  private usesSharedGroupAddress(server: SavedServer): boolean {
+    return Boolean(server.group && this.groupAddressConfigured.get(server.group.fingerprint) === true);
+  }
+
+  private noteGroupAddressConfigured(fingerprint: string, configured: boolean): void {
+    if (this.groupAddressConfigured.get(fingerprint) === configured) return;
+    this.groupAddressConfigured.set(fingerprint, configured);
+    this.emitStateEvent();
+  }
 
   private groupAddressFor(fingerprint: string): GroupSharedAddress {
     const deps = this.options.groupAddress;
@@ -853,6 +872,13 @@ export class SeedHostApplication {
     return cached?.view ?? { configured: false, address: null, port: null, hosting: false, detail: 'Checking the group’s public address…' };
   }
 
+  /** The last answer read for this group world's address (no connection is made), or null. */
+  cachedGroupAddressStatus(serverId: string): SharedAddressStatus | null {
+    const fingerprint = this.saved.servers.find((entry) => entry.id === serverId)?.group?.fingerprint;
+    const cached = fingerprint ? this.groupAddressViews.get(fingerprint) : undefined;
+    return cached ? { ...cached.view } : null;
+  }
+
   private readonly groupAddressReads = new Map<string, Promise<SharedAddressStatus>>();
   private readonly groupAddressReadSequence = new Map<string, number>();
 
@@ -867,7 +893,9 @@ export class SeedHostApplication {
       if (this.groupAddressReadSequence.get(fingerprint) !== sequence) return view;
       const previous = this.groupAddressViews.get(fingerprint)?.view;
       this.groupAddressViews.set(fingerprint, { at: Date.now(), view });
-      if (JSON.stringify(previous) !== JSON.stringify(view)) this.emitStateEvent();
+      // A fresh answer through the address only matters to the UI when it changes verified/unverified.
+      const shown = (value?: SharedAddressStatus) => value && { ...value, verifiedAt: Boolean(value.verifiedAt) };
+      if (JSON.stringify(shown(previous)) !== JSON.stringify(shown(view))) this.emitStateEvent();
       return view;
     }).finally(() => { if (this.groupAddressReads.get(fingerprint) === read) this.groupAddressReads.delete(fingerprint); });
     this.groupAddressReads.set(fingerprint, read);
@@ -886,7 +914,7 @@ export class SeedHostApplication {
     let remote: Awaited<ReturnType<typeof relaySharedAddress>>;
     try { remote = await relaySharedAddress(this.identity, peer); }
     catch (error) {
-      if (/untrusted|Invite required|disband/i.test(String((error as Error)?.message ?? error))) {
+      if (groupMembershipRefused((error as Error)?.message ?? error)) {
         // This PC was removed from the group (or the group was disbanded): nothing it kept for the group's
         // address may stay here, even a leftover from a hosting session that never finished cleanly.
         if (!this.process?.pid) await this.purgeGroupAddress(fingerprint).catch(() => undefined);
@@ -895,9 +923,24 @@ export class SeedHostApplication {
       return { configured: false, address: null, port: null, hosting: false, detail: 'The group’s host PC can’t be reached right now, so its public address is unknown.' };
     }
     await this.adoptGroupName(fingerprint, remote.name);
-    if (!remote.configured || !remote.address) return { configured: false, address: null, port: null, hosting: false, detail: 'No public address is shared with this group yet.' };
-    return { configured: true, address: remote.address, port: remote.port, hosting: remote.hosting,
-      detail: remote.hosting ? 'Live from the PC that is hosting right now.' : 'Reserved for this group. It answers whenever someone is hosting.' };
+    this.noteGroupAddressConfigured(fingerprint, Boolean(remote.configured && remote.address));
+    if (!remote.configured || !remote.address) return { configured: false, address: null, port: null, hosting: false, detail: 'No public address is shared with this group yet.', verifiedAt: null };
+    // "Someone is hosting" is not proof that players get in: only a real Minecraft answer through the address is.
+    const verifiedAt = remote.hosting && await this.answersThrough(remote.address) ? Date.now() : null;
+    return { configured: true, address: remote.address, port: remote.port, hosting: remote.hosting, verifiedAt,
+      detail: !remote.hosting ? 'Reserved for this group. It answers whenever someone is hosting.'
+        : verifiedAt ? 'Verified: Minecraft answered through this address just now.'
+        : 'Someone is hosting, but Minecraft has not answered through this address yet. Seed Hosting checks again automatically.' };
+  }
+
+  /** One Minecraft status ping through a public address (the same check a solo world's address gets). */
+  private async answersThrough(address: string): Promise<boolean> {
+    const probe = this.options.groupAddress?.probe;
+    if (!probe) return false;
+    try {
+      const result = await probe({ host: address, port: 25565, serverName: address, direct: null });
+      return result === true || (typeof result === 'object' && result?.ok === true);
+    } catch { return false; }
   }
 
   /** The group's canonical server name (owner-authored on the group's host PC) replaces this PC's local title. */
@@ -956,11 +999,13 @@ export class SeedHostApplication {
     return this.operation('setUpGroupAddress', async () => {
       this.staleGroupAddressView(group.fingerprint);
       const existing = await relaySharedAddress(this.identity, peer);
+      this.noteGroupAddressConfigured(group.fingerprint, Boolean(existing.configured));
       if (existing.configured) return this.groupAddressStatus(server.id);
       if ((await relayFriends(this.identity, peer)).owner !== this.identity.fingerprint) throw new Error('Only the group owner can set up the group’s public address');
       const address = this.groupAddressFor(group.fingerprint);
       const { record, key } = await address.provision(port);
       await relaySetSharedAddress(this.identity, peer, record, key);
+      this.noteGroupAddressConfigured(group.fingerprint, true);
       // The group holds the key now; keep no copy here (this PC fetches it again whenever it hosts).
       await address.forget().catch(() => undefined);
       this.log(`The group’s public address is set: ${record.address}. Whoever hosts publishes it from their own PC.`, server.id);
@@ -977,6 +1022,7 @@ export class SeedHostApplication {
     this.staleGroupAddressView(group.fingerprint);
     try {
       const remote = await relaySharedAddress(this.identity, peer);
+      this.noteGroupAddressConfigured(group.fingerprint, Boolean(remote.configured));
       if (!remote.configured) return false;
       const port = await readServerPort(server.serverDir);
       // The relay hands the key only to the exact lease holder.
@@ -987,9 +1033,9 @@ export class SeedHostApplication {
       await address.startHosting(record, key, port, bedrockPort);
       if (bedrockPort !== null) {
         if (address.bedrockError) this.log('The group’s Bedrock address could not be published: ' + address.bedrockError, server.id);
-        const endpoint = address.bedrockEndpoint;
-        // Recorded in the world, so members that are not hosting still see the group's Bedrock address.
-        if (endpoint) await saveBedrockGroupAddress(server.serverDir, endpoint).catch(() => undefined);
+        // Recorded in the world, so members that are not hosting still see the group's Bedrock address. When it could
+        // not be published (or playit has not assigned it yet), the previous one is cleared instead of shown as current.
+        await saveBedrockGroupAddress(server.serverDir, address.bedrockEndpoint).catch(() => undefined);
       }
       // Starting the agent can take a while: confirm the lease again now that it runs, and watch it from here on.
       const confirmedAt = performance.now();
@@ -1115,6 +1161,7 @@ export class SeedHostApplication {
     const address = this.groupAddresses.get(fingerprint);
     this.groupAddresses.delete(fingerprint);
     this.groupAddressViews.delete(fingerprint);
+    this.groupAddressConfigured.delete(fingerprint);
     try { await address?.purge(); }
     catch { /* the folder removal below still runs; a stale credential is never used */ }
     await rm(groupAddressDir(this.root, fingerprint), { recursive: true, force: true });
@@ -2237,7 +2284,13 @@ export class SeedHostApplication {
         }
         // Bedrock on: Geyser listens on a free UDP port (19132 when free), passed as a JVM property.
         const bedrock = await readBedrock(approval.serverDir).catch(() => null);
-        const bedrockPort = bedrock?.enabled ? await chooseBedrockPort(this.options.bedrockPortFree) : null;
+        // Only when the installed Geyser build matches what this server type can load: a world later switched to a
+        // type Geyser cannot run on (or to another platform) never advertises Bedrock it cannot serve.
+        const bedrockLoader = bedrock?.enabled ? await readModIndex(approval.serverDir).then((index) => modTarget(approval.serverDir, index)).then((target) => target.loader).catch(() => null) : null;
+        const bedrockServable = Boolean(bedrock?.enabled && bedrock.platform && bedrockSupport(bedrockLoader).platform === bedrock.platform);
+        if (bedrock?.enabled && !bedrockServable) this.log('Bedrock players are switched on, but Geyser can’t run on this server type, so Bedrock players can’t join. Turn the Bedrock switch off and on again after choosing a Paper, Purpur, Fabric or NeoForge server.', server.id);
+        const wantedBedrockPort = preferredBedrockPort(await readServerPort(approval.serverDir).catch(() => null));
+        const bedrockPort = bedrockServable ? await chooseBedrockPort(this.options.bedrockPortFree, wantedBedrockPort) : null;
         // Launch profiles start Java; a non-Java fixture process never receives the JVM property.
         const launchArgs = withBedrockPort(aot.args, bedrockPort, approval.profile.executable);
         revalidate();
@@ -2251,7 +2304,7 @@ export class SeedHostApplication {
         this.process = launched;
         this.controlledProcess = launched;
         this.bedrockLaunch = bedrockPort === null ? undefined : { process: launched, serverId: server.id, port: bedrockPort };
-        if (bedrockPort !== null) this.log(`Bedrock players can join on UDP port ${bedrockPort}${bedrockPort === 19132 ? '' : ' (19132 is in use on this PC)'}.`, server.id);
+        if (bedrockPort !== null) this.log(`Bedrock players can join on UDP port ${bedrockPort}${bedrockPort === wantedBedrockPort ? '' : ` (${wantedBedrockPort} is in use on this PC)`}.`, server.id);
         launched.on('line', (line: string) => {
           this.tickHealth.ingestLine(line);
           this.log(line, server.id);

@@ -47,8 +47,10 @@ added are removed again.
 
 ## The Bedrock port
 
-Bedrock uses **UDP**, not TCP. Every start, Seed Hosting picks a free UDP port for Geyser on this PC: **19132**
-(Bedrock's usual port) when it is free, otherwise the next free one (19133, 19134, …). It is passed to Geyser as the
+Bedrock uses **UDP**, not TCP. Every world has its own UDP port for Geyser on this PC, derived from its Java port:
+**19132** (Bedrock's usual port) for a world on 25565, 19133 for 25566, and so on. Two worlds on one PC therefore
+never share a Bedrock port, so one world's public Bedrock address can never lead into another world while that one
+runs. When a world's port is busy, the next free one from 19132 up is used for that start. It is passed to Geyser as the
 JVM property `-DgeyserUdpPort=<port>`, which Geyser reads at start. The console shows
 *Bedrock players can join on UDP port N*, and **Server settings → Bedrock players** shows it while the server runs.
 

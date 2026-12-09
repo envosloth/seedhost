@@ -38,7 +38,7 @@ function provider() {
       origin: { type: 'agent', details: { agent_id: AGENT, config_data: { fields: [{ name: 'local_ip', value: '127.0.0.1' }, { name: 'local_port', value: String(PORT) }] } } },
       connect_addresses: [{ value: { address: ADDRESS } }],
     }],
-    creates: 0, adopted: 0, routes: [], approvals: 0, memberApprovals: 0, updates: [],
+    creates: 0, adopted: 0, routes: [], approvals: 0, memberApprovals: 0, updates: [], reachable: true, probes: [],
   };
 }
 
@@ -71,7 +71,7 @@ function playitDeps(state, binary, { approves = false } = {}) {
     adoptKey: async () => { if (!approves) { state.memberApprovals++; throw new Error('a member was asked to approve a playit agent'); } state.approvals++; return KEY; },
     claim: async () => { state.memberApprovals++; throw new Error('no browser approval expected in this test'); },
     openBrowser: async () => { state.memberApprovals++; throw new Error('no browser approval expected in this test'); },
-    probe: async () => true,
+    probe: async (target) => { state.probes.push(target); return state.reachable; },
     pollMs: 20,
     createVisibleMs: 2000,
     api: async (key, route, payload) => {
@@ -343,24 +343,110 @@ test('a member’s copy is the same server: same settings and mods, with only pe
   assert.equal((await member.getServerDashboard(memberState.id)).settings?.name ?? memberState.name, (await owner.getState()).server.name);
 });
 
-test('a group world never gets a second, per-PC playit address of its own', async (t) => {
+test('a group world with a shared address never gets a second, per-PC playit address of its own', async (t) => {
   const { root, owner, member, relay, peer, state } = await fixture(t);
   await owner.setUpGroupAddress();
   await owner.parkAtRelay(); await relay.settled();
   await member.joinHostingGroup({ code: (await owner.createInvite()).code, name: 'Member', serverId: null });
   await member.claimPendingGroup(peer.fingerprint); await relay.settled();
+  await member.groupAddressStatus();
   const entry = (await member.getState()).servers[0];
   assert.ok(entry.group, 'the world is bound to the group');
+  assert.equal(entry.sharedGroupAddress, true, 'the app knows this group has its one shared address');
   const perServer = new PerServerPublicAddresses(path.join(root, 'member-per-server'), {
     vault: vault(), binary: { url: 'https://github.com/playit-cloud/playit-agent/releases/download/v1.0.10/x.sh', sha256: 'a'.repeat(64), file: 'x.sh' },
     fetchBinary: async () => Buffer.from('#!/bin/sh\n'), claim: async () => { throw new Error('no approval'); }, probe: async () => true,
-    api: async () => { throw new Error('no provider call is expected for a group world'); },
+    api: async () => { throw new Error('no provider call is expected for a group world with a shared address'); },
   });
   t.after(() => perServer.close());
-  await assert.rejects(() => perServer.enable(entry, [entry]), /shared public address/i);
+  const status = await perServer.enable(entry, [entry]);
+  assert.equal(status.state, 'off');
+  assert.match(status.detail, /shared public address/i);
   assert.equal(perServer.status(entry).address, null);
   await perServer.restore([entry]);
   assert.equal(state.creates, 1, 'no per-PC tunnel was ever created');
+});
+
+/** A per-PC playit manager on its own fake account (the PC's personal agent, as v0.7.2 set it up). */
+const personalVault = vault();
+function personalPlayit(t, root) {
+  const account = { tunnels: [], creates: 0 };
+  const deps = {
+    vault: personalVault, externalAgent: true, adoptKey: async () => KEY, createVisibleMs: 200, pollMs: 5,
+    claim: async () => { throw new Error('no approval expected'); }, probe: async () => true,
+    api: async (key, route, payload) => {
+      if (route === '/v1/agents/rundata') return { agent_id: AGENT };
+      if (route === '/v1/tunnels/list') return { tunnels: account.tunnels };
+      if (route === '/tunnels/create') {
+        const id = `${String(++account.creates).padStart(8, '0')}-1111-4222-8333-444455556666`;
+        account.tunnels.push({ id, name: payload.name, tunnel_type: payload.tunnel_type, origin: { type: 'agent', details: { agent_id: AGENT, config_data: { fields: [{ name: 'local_ip', value: payload.origin.data.local_ip }, { name: 'local_port', value: String(payload.origin.data.local_port) }] } } },
+          connect_addresses: [{ value: payload.tunnel_type === 'minecraft-bedrock' ? { address: `own-bedrock-${account.creates}.ply.gg:19${account.creates}00` } : { address: `own-world-${account.creates}.tun.ply.gg` } }] });
+        return { id };
+      }
+      throw new Error('unexpected playit route ' + route);
+    },
+  };
+  const perServer = new PerServerPublicAddresses(root, deps);
+  t.after(() => perServer.close());
+  return { perServer, account };
+}
+
+async function settled(perServer, entry) {
+  for (let i = 0; i < 200; i++) {
+    await perServer.refresh(entry, true);
+    const status = perServer.status(entry);
+    if (['reachable', 'error'].includes(status.state)) return status;
+    await sleep(10);
+  }
+  return perServer.status(entry);
+}
+
+test('until the group has a shared address, a group world keeps this PC’s own playit address (the v0.7.2 one)', async (t) => {
+  const { root, owner } = await fixture(t);
+  // The user's case: a group world from v0.7.2, with no shared address set up yet.
+  const entry = (await owner.getState()).servers[0];
+  assert.ok(entry.group, 'the world is bound to the group');
+  assert.equal(entry.sharedGroupAddress, false, 'no shared address is known for this group');
+  const { perServer, account } = personalPlayit(t, path.join(root, 'owner'));
+  await perServer.enable({ ...entry, state: 'running' }, [entry]);
+  const status = await settled(perServer, { ...entry, state: 'running' });
+  assert.equal(status.state, 'reachable', status.detail);
+  assert.equal(status.address, 'own-world-1.tun.ply.gg');
+  assert.equal(account.creates, 1);
+  // After a restart, the saved address of the group world comes back on its own, like every other world's.
+  await perServer.close();
+  const again = personalPlayit(t, path.join(root, 'owner'));
+  again.account.tunnels.push(...account.tunnels); again.account.creates = account.creates;
+  await again.perServer.restore([{ ...entry, state: 'running' }]);
+  const restored = await settled(again.perServer, { ...entry, state: 'running' });
+  assert.equal(restored.address, 'own-world-1.tun.ply.gg', 'the same address after a restart');
+  assert.equal(again.account.creates, 1, 'no new tunnel');
+  // Bedrock players get this PC's own Bedrock tunnel too, until the group has its shared address.
+  const bedrock = await again.perServer.enableBedrock({ ...entry, state: 'running' }, 19132);
+  assert.equal(bedrock.state, 'ready', bedrock.detail);
+});
+
+test('the shared address is only called verified after Minecraft really answered through it', async (t) => {
+  const { owner, peer, relay, state } = await fixture(t);
+  await owner.setUpGroupAddress();
+  const id = (await owner.getState()).server.id;
+  state.reachable = false;
+  await owner.startGroup(peer.fingerprint, true);
+  const down = await owner.groupAddressStatus(id);
+  assert.equal(down.hosting, true);
+  assert.equal(down.verifiedAt, null, 'hosting alone is not proof that players can join');
+  const { sharedJoinRecord } = await import('../dist/src/core/group-address.js');
+  assert.equal(sharedJoinRecord(id, down).reachability, 'unverified');
+  state.reachable = true;
+  const up = await owner.groupAddressStatus(id);
+  assert.ok(Number.isSafeInteger(up.verifiedAt) && up.verifiedAt > 0, 'a real answer through the address verifies it');
+  assert.equal(sharedJoinRecord(id, up).reachability, 'verified');
+  assert.equal(sharedJoinRecord(id, up, up.verifiedAt + 31_000).reachability, 'unverified', 'an old answer is not a current one');
+  assert.equal(sharedJoinRecord(id, up).shared, true, 'the record says it is the group’s one address');
+  assert.ok(state.probes.every((target) => target.host === ADDRESS), 'only the group’s own address is probed');
+  await owner.stopServer(); await relay.settled();
+  const stopped = await owner.groupAddressStatus(id);
+  assert.equal(stopped.verifiedAt, null);
 });
 
 /** Every file under one PC's group-address folder (the only place the group key may ever live on a PC). */
@@ -594,4 +680,28 @@ test('a polling server page never waits on an unreachable group host PC: it show
   const view = await member.groupAddressStatus(id, 10);
   assert.ok(performance.now() - started < 1_000, `the polling read waited ${Math.round(performance.now() - started)} ms on an unreachable PC`);
   assert.equal(view.address, ADDRESS, 'the last known group address stays on the page');
+});
+
+test('only the group’s own refusal (removed or disbanded) deletes this PC’s group key, never a network error that mentions “untrusted”', async () => {
+  const { groupMembershipRefused } = await import('../dist/src/core/group-address.js');
+  assert.equal(groupMembershipRefused('Relay refused: Invite required; untrusted device refused'), true);
+  assert.equal(groupMembershipRefused('Relay refused: Invite required; untrusted request refused'), true);
+  assert.equal(groupMembershipRefused('Relay refused: This group is permanently disbanded'), true);
+  assert.equal(groupMembershipRefused('Relay refused: Invite has been revoked: group disbanded'), true);
+  for (const transient of ['self-signed certificate: untrusted root', 'connect ETIMEDOUT 10.0.0.2:47625', 'Server certificate fingerprint does not match the expected pin', 'Invite required (proxy said untrusted)']) {
+    assert.equal(groupMembershipRefused(transient), false, transient);
+  }
+});
+
+test('the group’s address is only reported as hosted for the session that matches the current revision', async (t) => {
+  const { owner, relay, peer } = await fixture(t);
+  await owner.setUpGroupAddress();
+  await owner.startGroup(peer.fingerprint, true);
+  assert.equal((await client.relaySharedAddress(owner.identity, peer)).hosting, true);
+  // A session left from an earlier revision (for example a host that crashed and is claiming the world again).
+  const session = relay.hostSessions.get(owner.identity.fingerprint);
+  session.generation -= 1;
+  assert.equal((await client.relaySharedAddress(owner.identity, peer)).hosting, false, 'a stale session is not “someone is hosting”');
+  session.generation += 1;
+  await owner.stopServer(); await relay.settled();
 });

@@ -840,8 +840,8 @@ export class RelayNode {
         }
         const shared = this.config.sharedAddress;
         const custody = await this.custody();
-        const session = custody?.state === 'transferred' ? this.hostSessions.get(custody.owner) : undefined;
-        const hosting = Boolean(shared && session && !session.socket.destroyed);
+        // Hosting means a live session for exactly the current revision (the same rule as `status` and host stats).
+        const hosting = Boolean(shared && this.currentHostSession(custody));
         if (request.op === 'shared-address') {
           // The group's canonical server name travels with it, so every member's page shows the owner's current name.
           await writeFrame(socket, { type: 'relay-shared-address', configured: Boolean(shared), address: shared?.address ?? null, port: shared?.port ?? null, hosting, name: this.config.serverMetadata?.name ?? null });

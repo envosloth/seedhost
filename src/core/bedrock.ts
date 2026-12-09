@@ -311,8 +311,19 @@ export function isUdpPortFree(port: number): Promise<boolean> {
   });
 }
 
-/** 19132 (Bedrock's usual port) when free, otherwise the next free UDP port close to it. */
-export async function chooseBedrockPort(isFree: (port: number) => Promise<boolean> = isUdpPortFree): Promise<number> {
+/**
+ * Each world's own Bedrock port, derived from its Java port (distinct per world on a PC): 19132 for a world on 25565,
+ * 19133 for 25566, and so on. A world's public Bedrock tunnel keeps pointing at its own port, so while another world
+ * runs, the first world's Bedrock address can never lead into it.
+ */
+export function preferredBedrockPort(javaPort: unknown): number {
+  if (!Number.isInteger(javaPort) || (javaPort as number) < 1 || (javaPort as number) > 65535) return DEFAULT_BEDROCK_PORT;
+  return DEFAULT_BEDROCK_PORT + ((((javaPort as number) - 25565) % 256) + 256) % 256;
+}
+
+/** The world's own Bedrock port when free (19132 by default), otherwise the next free UDP port close to it. */
+export async function chooseBedrockPort(isFree: (port: number) => Promise<boolean> = isUdpPortFree, preferred: number = DEFAULT_BEDROCK_PORT): Promise<number> {
+  if (Number.isInteger(preferred) && preferred >= 1 && preferred <= 65535 && preferred !== DEFAULT_BEDROCK_PORT && await isFree(preferred)) return preferred;
   for (let port = DEFAULT_BEDROCK_PORT; port < DEFAULT_BEDROCK_PORT + 64; port++) if (await isFree(port)) return port;
   throw new Error(`No free UDP port near ${DEFAULT_BEDROCK_PORT} for Bedrock players. Close the program using it and start again.`);
 }
