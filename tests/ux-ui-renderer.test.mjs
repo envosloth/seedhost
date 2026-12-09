@@ -64,7 +64,7 @@ test('incoming inline consent remains actionable while the receive operation hol
  const id='12345678-1234-4234-8234-123456789abc';
  const page=await renderer(t,appState(server()));
  await page.evaluate(id=>{window.fixture.state.busy='receiveSnapshot';window.fixture.state.incomingHandoff={id,source:'Trusted fixture PC',snapshotId:'b'.repeat(64)};},id);
- await page.waitForFunction(()=>document.querySelector('#activity-message').textContent==='Working: receiveSnapshot');
+ await page.waitForFunction(()=>document.querySelector('#activity-message').textContent==='Receiving the world…');
  assert.equal(await page.locator('#incoming-handoff-accept').isEnabled(),true,'the pending receive cannot disable the response that releases it');
  assert.equal(await page.locator('#create-snapshot').isDisabled(),true,'ordinary mutations remain locked');
  await page.evaluate(()=>{const old=window.seedhost.call;window.seedhost.call=async(m,p)=>{if(m==='respondIncomingHandoff'){window.fixture.calls.push({method:m,payload:p});return new Promise(resolve=>{window.finishResponse=()=>{window.fixture.state.incomingHandoff=null;window.fixture.state.busy=null;resolve({responded:true});};});}return old(m,p);};});

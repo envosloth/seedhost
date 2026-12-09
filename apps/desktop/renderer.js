@@ -33,7 +33,7 @@
     cleanUp: 'Freeing up space…', saveRelay: 'Saving…',
     setUpGroupAddress: 'Setting up the group’s address: sign in to playit.gg and press Approve in the window that opened…',
     syncGroupWorld: 'Getting the group’s latest mods and settings…', joinHostingGroup: 'Joining the group…', claimPendingGroup: 'Setting up the group’s world on this PC…',
-    createInviteFor: 'Creating an invitation…', createInviteForGroup: 'Creating an invitation…', disbandGroup: 'Closing the group…', removeFriend: 'Removing friend…',
+    createInviteFor: 'Creating an invitation…', createInviteForGroup: 'Creating an invitation…', disbandGroup: 'Disbanding the group…', removeFriend: 'Removing friend…',
     publishStoppedInitialGroup: 'Sharing the world with the group…', receiveSnapshot: 'Receiving the world…', recoverStopped: 'Recovering the stopped server…',
     recoverStuckHosting: 'Taking the world back…', withdrawDirectHandoff: 'Withdrawing the hand-off…', forceStopServer: 'Force-stopping the server…',
     processExit: 'Finishing up after the server stopped…', managePlayer: 'Updating the player…', saveServerSettings: 'Saving server settings…',
