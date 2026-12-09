@@ -40,6 +40,14 @@
     The other invitations stay put on screen.
   - Disbanding a group (or creating a new one in its place) withdraws the invitations already sent for it, and the
     app withdraws any left over from groups closed earlier when it starts. This never holds up or undoes a disband.
+- **Recovery buttons work again.** **Take the world back** (a stuck host) and **Withdraw the hand-off** were refused
+  with "Unknown method" since 0.7.1-alpha: the app's bridge did not expose them. They now reach the always-on PC, which
+  still enforces its own rules (owner only, ten minutes without contact, no live host session).
+- **Leaving never deletes anything outside Seed Hosting's own copy**, and once the relay has confirmed the leave (or a
+  disband), a local cleanup step that fails is logged instead of failing or undoing it; the closed group's
+  invitations are still withdrawn.
+- **Closed-group invitations are withdrawn once each.** The app remembers which closed groups it already withdrew,
+  so a PC with more than 20 closed groups reaches the rest on later starts instead of repeating the first 20.
 - **Account directory update needed for withdrawal.** The account directory gains a `retract` operation and lists
   invitations newest first; until the directory is updated, the friend-side cleanup above still applies.
 - **Every group member can change the world like its owner.** Members can add, remove and update mods, change the
