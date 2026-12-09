@@ -9,12 +9,16 @@ import { receiveSnapshot, sendSnapshot } from './transfers.js';
 import { pruneStore, syncDirectory } from './snapshots.js';
 import { RELAY_PROTOCOL_VERSION, validHostEndpoint, type HostEndpoint, type RelayCustody } from './relay-client.js';
 import { encodeInvite, USERNAME_INVITE_HOURS, type CreatedInvite } from './invites.js';
+import { validHostStats, HOST_STATS_SIGNAL_MS, type HostStats } from './host-stats.js';
 import { RelayGameGateway, type GameRoute, type GameGatewayOptions } from './game-gateway.js';
 import type { PublicAddress } from './public-address.js';
 import { validateSharedAddressRecord, type SharedAddressRecord } from './group-address.js';
 import type { IdentityVault } from './identity-store.js';
 import { durableJSON, fingerprintOK, friendName, validateServerMetadata, readRelayConfig, validAdvertise, withRelayLock,
   type FriendMember, type PendingInvite, type RelayConfig } from './relay-friends-store.js';
+
+/** A retained, authenticated host control session: liveness, the published join address and the latest live stats. */
+interface HostSession { socket: TLSSocket; generation: number; snapshotId: string; endpoint: HostEndpoint | null; since: number; stats: HostStats | null; statsAt: number; signalAt: number }
 
 export interface RelayOptions {
   name?: string;
@@ -97,7 +101,7 @@ export class RelayNode {
   /** Running same-PC owner application binding only; no file paths or remote commands on the wire. */
   publishStoppedInitial?: (group: string, owner: string) => Promise<void>;
   private initialPublication?: Promise<void>;
-  private hostSessions = new Map<string, { socket: TLSSocket; generation: number; snapshotId: string; endpoint: HostEndpoint | null }>();
+  private hostSessions = new Map<string, HostSession>();
   /** Last authenticated contact per device (epoch ms). Authoritative in memory; persisted to contacts.json. */
   private contacts: Record<string, number> = {};
   private contactsLoaded = false;
@@ -614,7 +618,7 @@ export class RelayNode {
   }
 
   /** Incremental length-prefixed (4-byte BE, 1..4096) frame reader for the retained host telemetry socket. */
-  private attachHostEndpointParser(session: { socket: TLSSocket; endpoint: HostEndpoint | null }, owner: string): void {
+  private attachHostEndpointParser(session: HostSession, owner: string): void {
     let buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
     session.socket.on('data', (chunk: Buffer) => {
       if (session.socket.destroyed) return;
@@ -625,19 +629,28 @@ export class RelayNode {
         const length = buffer.readUInt32BE(offset);
         if (length < 1 || length > 4096) { session.socket.destroy(); return; }
         if (buffer.length - offset < 4 + length) break;
-        this.acceptHostEndpointFrame(session, owner, buffer.subarray(offset + 4, offset + 4 + length));
+        this.acceptHostFrame(session, owner, buffer.subarray(offset + 4, offset + 4 + length));
         offset += 4 + length;
       }
       if (offset > 0) buffer = buffer.subarray(offset);
     });
   }
 
-  /** Accepts ONLY the exact three-key host-endpoint frame from the authenticated holder; anything else is ignored. */
-  private acceptHostEndpointFrame(session: { endpoint: HostEndpoint | null }, who: string, body: Buffer): void {
+  /** Accepts ONLY the exact host-endpoint and host-stats frames from the authenticated holder; anything else is ignored. */
+  private acceptHostFrame(session: HostSession, who: string, body: Buffer): void {
     let frame: unknown;
     try { frame = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)); }
     catch { this.log(`Relay ${who}: ignored malformed join-address frame.`); return; }
     const record = frame as Record<string, unknown>;
+    if (record && typeof frame === 'object' && !Array.isArray(frame) && record.type === 'host-stats') {
+      // Numbers only, exact keys; a bad sample is dropped quietly (it is sent every few seconds while viewed).
+      if (Object.keys(record).sort().join(',') !== 'stats,type' || !validHostStats(record.stats)) return;
+      const stats = record.stats;
+      session.stats = { cpuPercent: stats.cpuPercent, memoryUsedMiB: stats.memoryUsedMiB, memoryTotalMiB: stats.memoryTotalMiB, serverMemoryMiB: stats.serverMemoryMiB,
+        playersOnline: stats.playersOnline, playersMax: stats.playersMax, uptimeSeconds: stats.uptimeSeconds };
+      session.statsAt = Date.now();
+      return;
+    }
     if (!record || typeof frame !== 'object' || Array.isArray(frame) ||
         Object.keys(record).sort().join(',') !== 'address,type,verifiedAt' || record.type !== 'host-endpoint') {
       this.log(`Relay ${who}: ignored malformed join-address frame.`); return;
@@ -647,12 +660,29 @@ export class RelayNode {
     session.endpoint = { address: record.address, verifiedAt: record.verifiedAt };
   }
 
+  /** The live host session that matches the current custody exactly, as `status` reports it; otherwise null. */
+  private currentHostSession(custody: RelayCustody | null): { session: HostSession } | null {
+    if (!custody || custody.state !== 'transferred') return null;
+    const session = this.hostSessions.get(custody.owner);
+    if (!session || session.socket.destroyed || session.generation !== custody.generation || session.snapshotId !== custody.snapshotId) return null;
+    if (!this.config.trusted.some(member => member.fingerprint === custody.owner)) return null;
+    return { session };
+  }
+
+  /** Tell the host someone is viewing its stats: at most one small signal per session per HOST_STATS_SIGNAL_MS. */
+  private signalStatsWanted(current: { session: HostSession }): void {
+    const session = current.session, now = Date.now();
+    if (now - session.signalAt < HOST_STATS_SIGNAL_MS) return;
+    session.signalAt = now;
+    void writeFrame(session.socket, { type: 'stats-wanted' }).catch(() => {});
+  }
+
   private async handle(socket: TLSSocket, source: string): Promise<void> {
     const who = this.nameOf(source)!;
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key'].includes(request.op as string) ||
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats'].includes(request.op as string) ||
           Object.keys(request).length !== (['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'shared-address-set' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
@@ -744,8 +774,11 @@ export class RelayNode {
         this.queue = run.catch(() => {});
         await run;
         if (request.op === 'host-running') {
-          this.hostSessions.get(source)?.socket.destroy();
-          const session = { socket, generation: request.generation as number, snapshotId: request.snapshotId as string, endpoint: null as HostEndpoint | null };
+          const previous = this.hostSessions.get(source);
+          previous?.socket.destroy();
+          // A reconnecting session for the same revision keeps its "hosting since" time.
+          const since = previous && previous.generation === request.generation && previous.snapshotId === request.snapshotId ? previous.since : Date.now();
+          const session: HostSession = { socket, generation: request.generation as number, snapshotId: request.snapshotId as string, endpoint: null, since, stats: null, statsAt: 0, signalAt: 0 };
           this.hostSessions.set(source, session);
           const clear = () => { if (this.hostSessions.get(source) === session) this.hostSessions.delete(source); };
           socket.once('close', clear); socket.once('end', clear); socket.on('error', clear);
@@ -870,6 +903,17 @@ export class RelayNode {
           custody: !custody ? 'unknown' : custody.state === 'owned' ? 'parked' : custody.state === 'offered' ? 'pending' : 'held',
           holder: custody?.state === 'transferred' ? this.nameOf(custody.owner) : null,
           ...(this.config.serverMetadata ? { serverMetadata: this.config.serverMetadata } : {}) });
+        return;
+      }
+      if (request.op === 'host-stats') {
+        const custody = await withRelayLock(this.root, async () => { await this.reload(); this.requireMember(source); return this.custody(); });
+        const current = this.currentHostSession(custody);
+        if (current) this.signalStatsWanted(current);
+        const now = Date.now();
+        await writeFrame(socket, current && custody ? {
+          type: 'relay-host-stats', hosting: true, holder: custody.owner, holderName: this.nameOf(custody.owner), hostingForMs: Math.max(0, now - current.session.since),
+          endpoint: current.session.endpoint ? { ...current.session.endpoint } : null, stats: current.session.stats, statsAgeMs: current.session.stats ? Math.max(0, now - current.session.statsAt) : null,
+        } : { type: 'relay-host-stats', hosting: null, holder: null, holderName: null, hostingForMs: null, endpoint: null, stats: null, statsAgeMs: null });
         return;
       }
       if (request.op === 'status') {

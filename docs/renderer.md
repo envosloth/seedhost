@@ -47,6 +47,8 @@ The only privileged interface is `window.seedhost.call(method, payload)`, return
 | `getWindowState` / `windowMinimize` / `windowToggleFullscreen` | None; returns `{ fullScreen, maximized }` |
 | `windowClose` | None; same as closing the window (hides to tray) |
 | `quitApp` | None; runs main's safe-quit path (busy / hosting checks and native confirmation) |
+| `groupHostingOverview` | None; for each group world in the library, `{ serverId, hosting, holder, holderName, holderIsThisPc, error }` from the relay's status |
+| `groupHostStats` | `{ id }`; `{ serverId, hosting, holder, holderName, holderIsThisPc, hostingForMs, endpoint, stats, statsAgeMs }`. Asking is what makes the host sample |
 
 `getState` returns `{ version, deviceId, settings, server, peers, logs, peerEndpoint, busy }` as specified by the app contract. `deviceId` is displayed and copied verbatim as the device fingerprint; main must supply its public peer identity, never a private key. Ownership is expected to be a ledger object with `state` and `owner`; hosting and snapshots require `state === 'owned'` and `owner === deviceId`. Missing, uncertain, foreign, offered, or transferred ownership fails closed.
 
@@ -70,6 +72,34 @@ Process states recognized by the renderer are `offline`, `failed`, `starting`, `
 - No spam: nothing plays until the user's first click or key press, so app load (first state read, post-update toast, requests already pending) is silent. Background polling never calls in; a failed state read (`showError(..., 'state')`) is shown but silent, and a re-shown identical banner does not re-sound. Requests are keyed by id (`seedSounds.once`) and the first request sync after sign-in is a silent baseline. An update download sounds only if the user started it. The same cue fired twice within 400 ms (banner + toast for one failure) is heard once.
 - Settings → Appearance → **Sound**: on/off (default on) and volume 0–100 % (default 40 %, peak gain 0.28 × volume) persist in `localStorage` under `seedhost.sounds`, like `seedhost.appearance`, and fall back to defaults if unreadable. Muting disables the slider and silences every cue.
 - Tests: `tests/sounds-mapping.test.mjs` (pure table, gesture arming, dedupe, storage round-trip in a VM) and `tests/sounds-renderer.test.mjs` (real renderer in headless Chromium with a TEST-ONLY bridge and a recording `AudioContext`; not audio-hardware or Electron evidence).
+
+## Someone else is hosting
+
+- `apps/desktop/hosting.js` (`window.seedHosting`) owns the pure mapping and a small controller; `hosting.css` styles it.
+- **Home:** each card's state pill is `homeState(entry, remote, deviceId)`: **Running on this PC** (green), **Hosted by
+  <name>** (accent colour, tinted pill and a pulsing live ring, the card border picks up the accent), or **Stopped**
+  (grey). Only a group world whose relay reports a live host session for another PC is "hosted elsewhere"; an
+  unreachable relay is shown as Stopped, never as hosted. The overview (`groupHostingOverview`) is read every 5 s only
+  while Home is on screen and the window is visible.
+- **Server page:** `#hosted-elsewhere` sits in the shared server header (so it is on every section of that server). It
+  says who is hosting, since when, the published join address, and the host PC's CPU %, RAM used / total, server
+  memory, players online and uptime. `groupHostStats` is read every 5 s only while that server's page is open and
+  visible. `data-stats-state` is `live`, `stale` (older than 15 s: **Last updated Xs ago**, values dimmed), `waiting`
+  or `unavailable` (a plain message; the banner stays if Home already knows who hosts). The stat cells wrap onto a
+  second row (`auto-fit`) rather than cut a value off, so all five read in full at the minimum 1000 × 700 window.
+- **Server header agrees with the banner:** `seedHosting.hostedElsewhere(id)` returns the live remote host's name
+  (the page's own stats reply first, else Home's overview) and `seedhost-hosting-changed` fires when it changes.
+  While it names someone and this PC's copy is stopped, `renderer.js` shows the header pill as **Hosted by <name>**
+  (`.badge.is-elsewhere` with the same pulsing dot), replaces the "Press Start server to sync…" hint with
+  "<name> is hosting right now; you can host after they stop.", hides the group recovery line (the relay refusing
+  this PC's recovery read is the expected answer then, not an error) and gives the sidebar dot the accent colour.
+- Motion: the ring stops pulsing (a still ring remains) under `prefers-reduced-motion: reduce` and under the app's own
+  Motion setting (`data-motion="reduced"` / `"none"`).
+- Tests: `tests/hosting-indicator.test.mjs` (mapping in a VM; the real renderer in headless Chromium with a TEST-ONLY
+  bridge for Home, reduced motion, the banner's live / stale / unavailable states and poll scoping) and
+  `tests/host-stats-relay.test.mjs` (real in-process relay, real apps, the directory route). The visible Electron check
+  is `node tools/desktop-hosting-indicator-check.mjs --profile-root=<disposable dir>` (real relay, a real hosting app
+  with the fixture server process, Alice's real Electron app; writes screenshots of both pages).
 
 ## Validation and security
 

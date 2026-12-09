@@ -17,7 +17,7 @@ import { addMods, addModBatch, exportClientPack, isModKind, isModName, modsDirec
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
-import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession } from './relay-client.js';
+import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayHostStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
 import { initializeOnboardingScope, readOnboarding, saveOnboarding, validateOnboarding, onboardingChecks, type SetupConfiguration } from './onboarding.js';
@@ -33,6 +33,7 @@ import { hostname, totalmem } from 'node:os';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
 import { assertServerFileTransactionsComplete } from './server-file-recovery.js';
 import { ServerMetrics } from './server-metrics.js';
+import { HOST_STATS_DEMAND_MS, HOST_STATS_INTERVAL_MS, MachineCpu, hostStatsRecord, machineMemory, type HostStats } from './host-stats.js';
 import { queryLocalMinecraft, type MinecraftStatusResult } from './minecraft-status.js';
 import { computeNextScheduleRun, createSchedule, readScheduleSnapshot, writeSchedules, validateScheduleInput, type ServerSchedule } from './server-scheduler.js';
 import { patchServerProperties, readServerProperties, validateServerProperties } from './server-properties.js';
@@ -99,6 +100,8 @@ interface ApplicationOptions {
   groupLeaseGraceMs?: number;
   /** How often that PC confirms its lease while it runs the group's agent. Default 15 s (a quarter of a shorter grace). */
   groupLeaseCheckMs?: number;
+  /** Live host-stats sampling cadence; defaults are HOST_STATS_INTERVAL_MS / HOST_STATS_DEMAND_MS. Tests shorten them. */
+  hostStatsTiming?: { intervalMs?: number; demandMs?: number };
 }
 
 const DEFAULT_GROUP_LEASE_GRACE_MS = 2 * 60_000;
@@ -199,6 +202,14 @@ export class SeedHostApplication {
   private opened = false;
   private saved: SavedState = { version: 2, settings: defaultSettings(), servers: [], activeServerId: null, peers: [], pendingGroups: [], activation: null };
   private groupHostSession?: RelayHostSession;
+  /** Live stats are sampled only while a group member is viewing them (the relay forwards their requests). */
+  private hostStatsWantedUntil = 0;
+  private hostStatsTimer?: NodeJS.Timeout;
+  private hostStatsRunning = false;
+  private hostStatsCount = 0;
+  private hostStatsFailureLogged = false;
+  private readonly machineCpu = new MachineCpu();
+  private hostingOverviewInFlight?: Promise<Array<{ serverId: string; hosting: boolean | null; holder: string | null; holderName: string | null; holderIsThisPc: boolean; error: string | null }>>;
   private groupHostReservation?: AdmissionJournal;
   private gatewayTunnel?: { close: () => Promise<void> };
   private gatewayEpoch = 0;
@@ -2236,7 +2247,7 @@ export class SeedHostApplication {
           const authority = await ledger.status();
           if (!authority.lineage) throw new Error('Group hosting requires verified lineage');
           try {
-            this.groupHostSession = await openRelayHostSession(this.identity, this.requireRelay(), revision!);
+            this.groupHostSession = await openRelayHostSession(this.identity, this.requireRelay(), revision!, { onStatsWanted: () => this.hostStatsWanted() });
           } catch (error) {
             // Execution was already admitted and the tracked process is running. Lost telemetry is UNKNOWN,
             // not a failed launch or released authority; keep the hosting ledger so orderly Stop can publish.
@@ -3551,6 +3562,94 @@ export class SeedHostApplication {
     }
   }
 
+  /** Sampling cadence actually in use (diagnostics and tests). */
+  hostStatsTiming(): { intervalMs: number; demandMs: number } {
+    const timing = this.options.hostStatsTiming ?? {};
+    const ok = (value: unknown, fallback: number) => Number.isSafeInteger(value) && (value as number) >= 100 && (value as number) <= 600000 ? value as number : fallback;
+    return { intervalMs: ok(timing.intervalMs, HOST_STATS_INTERVAL_MS), demandMs: ok(timing.demandMs, HOST_STATS_DEMAND_MS) };
+  }
+
+  /** How many live stats samples this PC has published as a host (diagnostics and tests). */
+  hostStatsPublished(): number { return this.hostStatsCount; }
+
+  /** A group member is viewing this host's stats: sample now and every interval until the demand window lapses. */
+  private hostStatsWanted(): void {
+    const { intervalMs, demandMs } = this.hostStatsTiming();
+    this.hostStatsWantedUntil = Date.now() + demandMs;
+    if (this.hostStatsRunning) return;
+    this.hostStatsRunning = true;
+    const tick = async () => {
+      this.hostStatsTimer = undefined;
+      const session = this.groupHostSession;
+      if (!session || !this.opened || Date.now() > this.hostStatsWantedUntil) { this.hostStatsRunning = false; return; }
+      try {
+        await session.sendStats(await this.sampleHostStats());
+        this.hostStatsCount++;
+        this.hostStatsFailureLogged = false;
+      } catch (error) {
+        if (!this.hostStatsFailureLogged) this.log('Live host stats could not be shared with the group: ' + String((error as Error)?.message ?? error).slice(0, 200));
+        this.hostStatsFailureLogged = true;
+      }
+      if (this.groupHostSession !== session || !this.opened || Date.now() > this.hostStatsWantedUntil) { this.hostStatsRunning = false; return; }
+      this.hostStatsTimer = setTimeout(() => { void tick(); }, intervalMs);
+      this.hostStatsTimer.unref?.();
+    };
+    void tick();
+  }
+
+  /** Numbers only: whole-PC CPU and memory, the hosted server's memory, uptime and player counts. */
+  private async sampleHostStats(): Promise<HostStats> {
+    const hosted = this.process;
+    const pid = hosted?.state === 'running' ? hosted.pid : undefined;
+    const server = this.activeServer();
+    const performance = pid !== undefined ? await this.metrics.sample(pid) : null;
+    let playersOnline: number | null = null, playersMax: number | null = null;
+    if (pid !== undefined && server) {
+      try {
+        const players = await this.samplePlayers(server.id, await readServerPort(server.serverDir), pid);
+        // Same rule as the dashboard: "0 online, no limit" means the process is not answering status, not an empty server.
+        if (!players.error && !(players.online === 0 && players.max === null)) { playersOnline = players.online; playersMax = players.max; }
+      } catch { /* unknown player count stays null */ }
+    }
+    return hostStatsRecord({ cpuPercent: this.machineCpu.sample(), ...machineMemory(), serverMemoryMiB: performance?.memoryMiB ?? null,
+      playersOnline, playersMax, uptimeSeconds: performance?.uptimeSeconds ?? null });
+  }
+
+  private groupPeer(serverId: string): { server: SavedServer; peer: SavedPeer } {
+    if (!isServerId(serverId)) throw new Error('Invalid server id');
+    const server = this.saved.servers.find((entry) => entry.id === serverId);
+    if (!server) throw new Error('That server is no longer in the library. Refresh and try again.');
+    if (!server.group) throw new Error('This server is not shared with a hosting group.');
+    const peer = this.saved.peers.find((entry) => entry.fingerprint === server.group!.fingerprint);
+    if (!peer) throw new Error('This hosting group’s always-on PC is missing from trusted peers.');
+    return { server, peer };
+  }
+
+  /** Who is hosting this group server right now, since when, at which address, and that PC's live stats. Read-only. */
+  async groupHostStats(serverId: string) {
+    const { peer } = this.groupPeer(serverId);
+    const reply = await relayHostStats(this.identity, peer);
+    return { serverId, ...reply, holderIsThisPc: reply.holder === this.identity.fingerprint };
+  }
+
+  /** Home: for every group server in the library, whether some PC is hosting it right now and who. Read-only. */
+  async groupHostingOverview() {
+    if (this.hostingOverviewInFlight) return this.hostingOverviewInFlight;
+    const run = Promise.all(this.saved.servers.filter((entry) => entry.group).map(async (entry) => {
+      try {
+        const { peer } = this.groupPeer(entry.id);
+        const status = await relayStatus(this.identity, peer);
+        const hosting = status?.hosting === true;
+        return { serverId: entry.id, hosting, holder: hosting ? status!.owner : null, holderName: hosting ? status!.ownerName : null,
+          holderIsThisPc: hosting && status!.owner === this.identity.fingerprint, error: null };
+      } catch (error) {
+        return { serverId: entry.id, hosting: null, holder: null, holderName: null, holderIsThisPc: false, error: String((error as Error)?.message ?? error).slice(0, 200) };
+      }
+    }));
+    this.hostingOverviewInFlight = run;
+    try { return await run; } finally { if (this.hostingOverviewInFlight === run) this.hostingOverviewInFlight = undefined; }
+  }
+
   private async park(): Promise<void> {
     await this.transferOwnership(this.requireRelay());
   }
@@ -4172,6 +4271,7 @@ export class SeedHostApplication {
     await this.stopGroupSharedAddress().catch(() => undefined);
     if (this.listener) { await this.listener.close(); this.listener = undefined; }
     this.groupHostSession?.close(); this.groupHostSession = undefined;
+    clearTimeout(this.hostStatsTimer); this.hostStatsTimer = undefined; this.hostStatsWantedUntil = 0; this.hostStatsRunning = false;
     if (this.installs.size) await Promise.allSettled([...this.installs.values()]);
     this.opened = false;
   }
