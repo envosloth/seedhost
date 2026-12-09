@@ -205,20 +205,32 @@
     return match ? Number(match[1]) * (match[2].toLowerCase() === 'g' ? 1024 : 1) : null;
   }
   // Keep unusual imported values exact. Opening the guide never rewrites the launch profile.
+  // The slider ends at this PC's memory (state.system); dashboard.js owns the shared memory guide and zone colours.
+  const SETUP_MEMORY_HELP = '512 MiB–64 GB · 2–4 GB suits most small groups. Save changes to apply; nothing starts automatically.';
+  const setupMemoryGuide = () => window.seedDashboard.memory.guide(state?.system);
+  function applySetupMemoryLimit() {
+    const slider = $('setup-runtime-memory'), max = String(setupMemoryGuide().max);
+    if (slider.max !== max) slider.max = max;
+  }
   function fillMemory(id, selected) {
+    applySetupMemoryLimit();
     $(id).step = Number.isSafeInteger(selected) && selected % 512 !== 0 ? '1' : '512';
     $(id).value = String(Number.isSafeInteger(selected) ? selected : 2048);
     renderMemoryValue();
   }
   function renderMemoryValue() {
-    const slider = $('setup-runtime-memory');
+    applySetupMemoryLimit();
+    const slider = $('setup-runtime-memory'), ram = window.seedDashboard.memory, guide = setupMemoryGuide();
     const memory = Number(slider.value);
-    const min = Number(slider.min) || 512, max = Number(slider.max) || 65536;
+    const min = Number(slider.min) || 512, max = guide.max;
     const pct = Math.max(0, Math.min(100, ((memory - min) / (max - min)) * 100));
     slider.style.setProperty('--range-pct', pct.toFixed(1) + '%');
+    const zone = ram.paint(slider, $('setup-memory-zone'), guide, memory);
     const label = `${formatMemory(memory)} (${memory.toLocaleString()} MiB)`;
     $('setup-memory-value').textContent = label;
-    slider.setAttribute('aria-valuetext', label);
+    slider.setAttribute('aria-valuetext', zone ? `${label}, ${ram.zoneName(zone).toLowerCase()}` : label);
+    const help = ram.help(guide);
+    $('setup-memory-help').textContent = help ? `${help} Save changes to apply; nothing starts automatically.` : SETUP_MEMORY_HELP;
     const presets = document.querySelector('.ram-presets[data-ram-target="setup-runtime-memory"]');
     if (presets) for (const btn of presets.querySelectorAll('button[data-ram]')) btn.classList.toggle('is-selected', Number(btn.dataset.ram) === memory);
   }
@@ -407,7 +419,8 @@
     const runtimeLocked = blocked || !server || !isStopped() || !ownsServer() || Boolean(server.modInstallError);
     for (const id of ['setup-runtime-java', 'setup-runtime-memory', 'setup-custom-java-args', 'setup-runtime-pick', 'setup-profile-save']) $(id).disabled = runtimeLocked;
     const setupPresets = document.querySelector('.ram-presets[data-ram-target="setup-runtime-memory"]');
-    if (setupPresets) for (const btn of setupPresets.querySelectorAll('button[data-ram]')) btn.disabled = runtimeLocked;
+    window.seedDashboard.memory.presets(setupPresets, setupMemoryGuide(), runtimeLocked);
+    renderMemoryValue();
     $('setup-runtime-feedback').textContent = !server ? 'Create or import a server first.' : !isStopped() ? 'Stop the server before changing Java or memory.' : !ownsServer() ? 'Ownership is not confirmed on this PC. Recover local ownership or check the group before changing settings.' : server.modInstallError ? server.modInstallError : $('setup-runtime-feedback').textContent || '';
     renderSetupAddress(blocked);
     // Always-on PC stage.
@@ -746,7 +759,7 @@
     event.preventDefault(); if (!$('setup-dialog').open || setupDraft?.step !== 'runtime' || $('setup-profile-save').disabled) return;
     const javaExecutable = $('setup-runtime-java').value, memoryMiB = Number($('setup-runtime-memory').value);
     if (!javaExecutable) return invalid('setup-runtime-java', 'Choose which Java to use.');
-    if (!Number.isSafeInteger(memoryMiB) || memoryMiB < 512 || memoryMiB > 65536) return invalid('setup-runtime-memory', 'Choose an amount of memory.');
+    if (!Number.isSafeInteger(memoryMiB) || memoryMiB < 512 || memoryMiB > setupMemoryGuide().max) return invalid('setup-runtime-memory', 'Choose an amount of memory.');
     let customJavaArgs;
     if (setupCustomJavaDirty) {
       try { customJavaArgs = JSON.parse($('setup-custom-java-args').value); }
@@ -804,7 +817,7 @@
     const draft = setupPayload().draft;
     if (!draft.name.trim() || /[\0\r\n]/.test(draft.name)) return invalid('setup-name', 'Give your server a name.');
     if (!draft.gameVersion) return invalid('setup-version', 'Choose a Minecraft version.');
-    if (!Number.isSafeInteger(draft.memoryMiB) || draft.memoryMiB < 512 || draft.memoryMiB > 65536) return invalid('setup-runtime-memory', 'Choose an amount of memory on the Memory step.');
+    if (!Number.isSafeInteger(draft.memoryMiB) || draft.memoryMiB < 512 || draft.memoryMiB > setupMemoryGuide().max) return invalid('setup-runtime-memory', 'Choose an amount of memory on the Memory step.');
     $('setup-error').hidden = true;
     // Empty Java = automatic. Pressing Create is the EULA agreement shown beside the button.
     if (!await createOrImportForGuide('createServer', { ...draft, javaExecutable: '', eulaAccepted: true })) return;
@@ -1002,7 +1015,7 @@
     if (!name || /[\x00\x0d\x0a]/.test(name)) return invalid('setup-modpack-name', 'Give your modpack world a name.');
     $('setup-error').hidden = true;
     const payload = {
-      name, javaExecutable: '', memoryMiB: 4096, eulaAccepted: true,
+      name, javaExecutable: '', memoryMiB: Math.min(4096, setupMemoryGuide().max), eulaAccepted: true,
       source: setupModpackSelected.source,
       ...(setupModpackSelected.source === 'modrinth' ? { projectId: setupModpackSelected.projectId } : { token: setupModpackSelected.token }),
     };
@@ -1011,7 +1024,7 @@
     const current = () => generation === setupGeneration && setupServerId === serverId && state.server?.id === serverId && $('setup-dialog').open;
     if (current() && setupServer()) {
       setupModpackSelected = null;
-      fillMemory('setup-runtime-memory', profileMemoryMiB(setupServer()) ?? 4096);
+      fillMemory('setup-runtime-memory', profileMemoryMiB(setupServer()) ?? payload.memoryMiB);
       $('setup-runtime-feedback').textContent = 'Ready — Java, loader, mods, and memory are set up.';
       await loadSetupMetadata();
       if (current() && await saveSetup('address', false, false, generation)) await clearCreatedDraft(generation, serverId);

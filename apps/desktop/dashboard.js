@@ -221,8 +221,51 @@
     const ok = await panelAction('saveServerSettings', { settings: changed }, 'properties-feedback', d => !d.settingsError && Object.entries(changed).every(([k, v]) => propertyValue(k, d.settings) === v), 'Verified saved properties against the server read-back.');
     if (ok) { for (const field of Object.keys(changed)) if (propertyRevisions.get(field) === revisions.get(field)) propertiesDirty.delete(field); renderProperties(); window.seedToast?.('Server properties saved', 'success'); }
   });
+  // One memory guide for the setup guide and Settings. A slider ends at this PC's memory, and its track shows too
+  // little (under 2 GB), recommended (up to about half of this PC, leaving the rest for the PC and your own game) and
+  // too much. Without a reading from this PC the sliders keep their previous 512 MiB–64 GB range and plain track.
+  const RAM_MIN = 512, RAM_STEP = 512, RAM_FALLBACK_MAX = 65536, RAM_ENOUGH = 2048;
+  const ramGB = mib => mib % 1024 === 0 ? String(mib / 1024) : (mib / 1024).toFixed(1);
+  const RAM_ZONE_NAMES = { low: 'Too little', good: 'Recommended', high: 'Too much' };
+  function memoryGuide(system, fallbackMax = RAM_FALLBACK_MAX) {
+    const total = system?.totalMemoryMiB;
+    if (!Number.isSafeInteger(total) || total < RAM_MIN + RAM_STEP) return { total: null, max: fallbackMax, low: RAM_ENOUGH, high: null };
+    const max = Math.floor(total / RAM_STEP) * RAM_STEP;
+    const high = Math.min(max, Math.max(RAM_MIN, Math.round(total / 2 / RAM_STEP) * RAM_STEP));
+    return { total, max, low: Math.min(RAM_ENOUGH, high), high };
+  }
+  const memoryZone = (guide, mib) => guide.high === null ? null : mib < guide.low ? 'low' : mib > guide.high ? 'high' : 'good';
+  const memoryRange = guide => guide.low === guide.high ? `${ramGB(guide.low)} GB` : `${ramGB(guide.low)}–${ramGB(guide.high)} GB`;
+  function memoryHelp(guide) {
+    return guide.total === null ? null : `This PC has ${ramGB(guide.total)} GB. Recommended: ${memoryRange(guide)}, which leaves the rest for this PC and your own game.`;
+  }
+  function memoryZoneText(guide, zone) {
+    if (zone === 'low') return `Too little · under ${ramGB(guide.low)} GB a server can lag or run out of memory`;
+    if (zone === 'high') return `Too much · leaves too little memory for this PC (${ramGB(guide.total)} GB in total)`;
+    return `Recommended · ${memoryRange(guide)} on this PC`;
+  }
+  // Paints a slider track's zones and its zone label; returns the zone for the chosen amount (null without a reading).
+  function paintMemoryGuide(slider, label, guide, mib) {
+    const zone = memoryZone(guide, mib);
+    const min = Number(slider.min) || RAM_MIN, at = value => Math.max(0, Math.min(100, ((value - min) / (guide.max - min)) * 100)).toFixed(1) + '%';
+    slider.classList.toggle('has-zones', zone !== null); slider.dataset.zone = zone ?? '';
+    if (zone) { slider.style?.setProperty?.('--ram-low-end', at(guide.low)); slider.style?.setProperty?.('--ram-high-start', at(guide.high)); }
+    else { slider.style?.removeProperty?.('--ram-low-end'); slider.style?.removeProperty?.('--ram-high-start'); }
+    if (label) { label.hidden = zone === null; label.dataset.zone = zone ?? ''; label.textContent = zone ? memoryZoneText(guide, zone) : ''; }
+    return zone;
+  }
+  // Presets beyond this PC's memory stay visible but cannot be chosen; each preset carries its zone colour.
+  function guideMemoryPresets(container, guide, locked) {
+    for (const btn of container?.querySelectorAll('button[data-ram]') ?? []) {
+      const mib = Number(btn.dataset.ram), tooBig = mib > guide.max;
+      btn.disabled = locked || tooBig;
+      btn.title = tooBig ? `More than this PC has (${ramGB(guide.total)} GB)` : '';
+      btn.dataset.zone = memoryZone(guide, mib) ?? '';
+    }
+  }
+  const memory = Object.freeze({ guide: memoryGuide, zone: memoryZone, zoneName: zone => RAM_ZONE_NAMES[zone] ?? '', help: memoryHelp, paint: paintMemoryGuide, presets: guideMemoryPresets });
   const memoryCard = el('section', 'card dashboard-card'); memoryCard.id = 'server-memory-card';
-  memoryCard.innerHTML = '<div class="memory-card-head"><h2>Memory allocation</h2><output id="settings-memory-value" class="ram-value-readout" for="settings-memory-slider">2 GB (2,048 MiB)</output></div><p id="settings-memory-help" class="field-help">Adjust Java heap (-Xmx). 4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.</p><label class="sr-only" for="settings-memory-slider">Server memory allocation</label><input id="settings-memory-slider" class="ram-slider" type="range" min="512" max="32768" step="512" value="2048"><div id="settings-memory-presets" class="ram-presets" role="group" aria-label="Memory presets"><button type="button" class="button button-small ram-preset" data-ram="2048">2 GB</button><button type="button" class="button button-small ram-preset" data-ram="4096">4 GB</button><button type="button" class="button button-small ram-preset" data-ram="6144">6 GB</button><button type="button" class="button button-small ram-preset" data-ram="8192">8 GB</button><button type="button" class="button button-small ram-preset" data-ram="12288">12 GB</button></div><div class="memory-card-actions"><span id="settings-memory-feedback" class="field-help" role="status"></span><button id="settings-memory-save" type="button" class="button button-small button-primary" disabled>Save memory</button></div>';
+  memoryCard.innerHTML = '<div class="memory-card-head"><h2>Memory allocation</h2><output id="settings-memory-value" class="ram-value-readout" for="settings-memory-slider">2 GB (2,048 MiB)</output></div><p id="settings-memory-help" class="field-help">Adjust Java heap (-Xmx). 4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.</p><label class="sr-only" for="settings-memory-slider">Server memory allocation</label><input id="settings-memory-slider" class="ram-slider" type="range" min="512" max="32768" step="512" value="2048" aria-describedby="settings-memory-help settings-memory-zone"><p id="settings-memory-zone" class="ram-zone" hidden></p><div id="settings-memory-presets" class="ram-presets" role="group" aria-label="Memory presets"><button type="button" class="button button-small ram-preset" data-ram="2048">2 GB</button><button type="button" class="button button-small ram-preset" data-ram="4096">4 GB</button><button type="button" class="button button-small ram-preset" data-ram="6144">6 GB</button><button type="button" class="button button-small ram-preset" data-ram="8192">8 GB</button><button type="button" class="button button-small ram-preset" data-ram="12288">12 GB</button></div><div class="memory-card-actions"><span id="settings-memory-feedback" class="field-help" role="status"></span><button id="settings-memory-save" type="button" class="button button-small button-primary" disabled>Save memory</button></div>';
   settingsBody.append(memoryCard);
   let memoryDirty = false;
   const formatRam = mib => mib % 1024 === 0 ? `${mib / 1024} GB` : `${(mib / 1024).toFixed(1)} GB`;
@@ -231,17 +274,22 @@
     const m = flag && /^-Xmx(\d+)([mMgG])$/.exec(flag);
     return m ? Number(m[1]) * (m[2].toLowerCase() === 'g' ? 1024 : 1) : null;
   }
+  const SETTINGS_RAM_FALLBACK_MAX = 32768, settingsMemoryHelp = 'Adjust Java heap (-Xmx). ';
+  const settingsGuide = () => memoryGuide(state?.system, SETTINGS_RAM_FALLBACK_MAX);
   function paintMemorySlider(mib) {
-    const slider = $('settings-memory-slider');
-    const min = Number(slider.min), max = Number(slider.max);
+    const slider = $('settings-memory-slider'), guide = settingsGuide();
+    if (slider.max !== String(guide.max)) slider.max = String(guide.max);
+    const min = Number(slider.min) || RAM_MIN, max = guide.max;
     const clamped = Math.min(max, Math.max(min, Number.isFinite(mib) ? mib : 2048));
     slider.step = clamped % 512 !== 0 ? '1' : '512';
     slider.value = String(clamped);
     const pct = Math.max(0, Math.min(100, ((clamped - min) / (max - min)) * 100));
     slider.style?.setProperty?.('--range-pct', pct.toFixed(1) + '%');
+    const zone = paintMemoryGuide(slider, $('settings-memory-zone'), guide, clamped);
     const label = `${formatRam(clamped)} (${clamped.toLocaleString()} MiB)`;
     $('settings-memory-value').textContent = label;
-    slider.setAttribute('aria-valuetext', label);
+    slider.setAttribute('aria-valuetext', zone ? `${label}, ${RAM_ZONE_NAMES[zone].toLowerCase()}` : label);
+    $('settings-memory-help').textContent = settingsMemoryHelp + (memoryHelp(guide) ?? '4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.');
     for (const btn of $('settings-memory-presets').querySelectorAll('[data-ram]')) btn.classList.toggle('is-selected', Number(btn.dataset.ram) === clamped);
   }
   function renderMemoryCard() {
@@ -250,12 +298,12 @@
     const current = currentServerMemoryMiB();
     if (!memoryDirty) paintMemorySlider(current ?? 2048);
     $('settings-memory-slider').disabled = !editable;
-    for (const btn of $('settings-memory-presets').querySelectorAll('[data-ram]')) btn.disabled = !editable;
+    guideMemoryPresets($('settings-memory-presets'), settingsGuide(), !editable);
     const chosen = Number($('settings-memory-slider').value);
     $('settings-memory-save').disabled = !editable || (!memoryDirty && chosen === current);
     if (!server?.profile?.executable) $('settings-memory-feedback').textContent = 'Set a Java executable in Advanced launch settings or Setup guide first.';
     else if (!stoppedOwned()) $('settings-memory-feedback').textContent = 'Stop this owned server to change memory.';
-    else if (!memoryDirty) $('settings-memory-feedback').textContent = current ? `Configured: ${formatRam(current)}` : 'No -Xmx flag detected; saving applies the selected heap.';
+    else if (!memoryDirty) $('settings-memory-feedback').textContent = current ? `Configured: ${formatRam(current)}${current > settingsGuide().max ? ', more than this PC has. Choose less and save.' : ''}` : 'No -Xmx flag detected; saving applies the selected heap.';
   }
   $('settings-memory-slider').addEventListener('input', () => { memoryDirty = true; paintMemorySlider(Number($('settings-memory-slider').value)); renderMemoryCard(); $('settings-memory-feedback').textContent = 'Unsaved memory change.'; });
   $('settings-memory-presets').addEventListener('click', event => {
@@ -265,7 +313,7 @@
   $('settings-memory-save').addEventListener('click', async () => {
     if ($('settings-memory-save').disabled || !hooks) return;
     const javaExecutable = state?.server?.profile?.executable; const memoryMiB = Number($('settings-memory-slider').value);
-    if (!javaExecutable || !Number.isSafeInteger(memoryMiB) || memoryMiB < 512 || memoryMiB > 65536) return;
+    if (!javaExecutable || !Number.isSafeInteger(memoryMiB) || memoryMiB < 512 || memoryMiB > settingsGuide().max) return;
     $('settings-memory-feedback').textContent = 'Saving memory…';
     const ok = await hooks.runAction('configureSimpleProfile', { javaExecutable, memoryMiB });
     if (ok) { memoryDirty = false; renderMemoryCard(); $('settings-memory-feedback').textContent = `Saved · ${formatRam(memoryMiB)} allocated.`; window.seedToast?.(`Memory set to ${formatRam(memoryMiB)}`, 'success'); }
@@ -405,33 +453,63 @@
   const groupDanger = el('section', 'card dashboard-card'); groupDanger.innerHTML = '<h2>Disband hosting group</h2><p class="field-help">Group-wide revocation requires the group owner, an online updated relay, and this stopped world safely owned here. Older relays cannot verify disbanding; this never substitutes a local disconnect. Every member and outstanding invitation loses group access. Worlds, backups, accounts, friendships and Playit routes are kept; copies already held elsewhere cannot be erased. This group identity cannot be reused.</p><button id="disband-group" type="button" class="button button-danger">Disband group…</button><p id="disband-feedback" class="field-help" role="status"></p>'; multiBody.append(groupDanger);
   let groupMembership = null;
   function updateGroupMembership(value) { groupMembership = value; renderGroupActions(); }
-  const leave = button('Leave group', 'button'); leave.id = 'leave-group'; leave.hidden = true; $('disband-group').before(leave);
+  const leave = button('Leave group…', 'button'); leave.id = 'leave-group'; leave.hidden = true; $('disband-group').before(leave);
+  // Leaving deletes this PC's copy of the world, so it takes a deliberate second click in the app (no native popup).
+  const leaveConfirm = el('div', 'inline-confirm'); leaveConfirm.id = 'leave-confirm'; leaveConfirm.hidden = true;
+  leaveConfirm.setAttribute('role', 'alertdialog'); leaveConfirm.setAttribute('aria-labelledby', 'leave-confirm-title'); leaveConfirm.setAttribute('aria-describedby', 'leave-confirm-text');
+  leaveConfirm.innerHTML = '<strong id="leave-confirm-title" class="inline-confirm-title"></strong><p id="leave-confirm-text" class="field-help"></p><div class="inline-confirm-actions"><button id="leave-confirm-yes" type="button" class="button button-danger">Leave and delete from this PC</button><button id="leave-confirm-no" type="button" class="button button-small">Cancel</button></div>';
+  $('disband-feedback').before(leaveConfirm);
+  let pendingLeave = null;
+  function clearLeaveConfirm() { pendingLeave = null; leaveConfirm.hidden = true; }
   const ownerGroupHelp = groupDanger.querySelector('.field-help').textContent;
   function renderGroupActions() {
     const matched = groupMembership?.id === selectedId() && groupMembership?.fingerprint === state?.relay?.fingerprint;
     const owner = matched && groupMembership.owner === true;
     const member = matched && groupMembership.member === true;
     groupDanger.querySelector('h2').textContent = owner ? 'Disband hosting group' : member ? 'Leave hosting group' : 'Hosting group membership';
-    groupDanger.querySelector('.field-help').textContent = owner ? ownerGroupHelp : member ? 'Leave only your membership. Other members, your local world and account friendships stay intact. Stop and publish or hand off the latest world before leaving. The relay must be online to verify removal.' : 'Refresh group members to verify which actions are available to you.';
+    groupDanger.querySelector('.field-help').textContent = owner ? ownerGroupHelp : member ? 'Leaving removes your copy of this world from this PC. The group keeps the world with every change you handed back, and other members and your account friendships stay. Stop the world so it is handed back to the group before leaving; the relay must be online to verify removal.' : 'Refresh group members to verify which actions are available to you.';
     $('disband-group').hidden = !owner;
     $('disband-group').disabled = !owner || !stoppedOwned() || !state?.relay?.fingerprint;
     leave.hidden = !member;
     leave.disabled = !member || blocked || !['offline','failed'].includes(state?.server?.state) || state?.server?.ownership?.state !== 'transferred';
-    leave.title = leave.disabled ? 'Stop and publish or hand off the world before leaving.' : 'Leave this group; keep your local world and account friendships.';
+    leave.title = leave.disabled ? 'Stop and publish or hand off the world before leaving.' : 'Leave this group and remove your copy of this world from this PC.';
+    if (pendingLeave && (leave.hidden || pendingLeave.id !== selectedId() || pendingLeave.fingerprint !== state?.relay?.fingerprint)) clearLeaveConfirm();
   }
-  leave.addEventListener('click', async () => {
-    if (leave.disabled) return;
-    const id = selectedId(), fingerprint = state.relay.fingerprint, generation = selectionGeneration;
+  leave.addEventListener('click', () => {
+    if (leave.disabled || !state?.relay?.fingerprint) return;
+    pendingLeave = { id: selectedId(), fingerprint: state.relay.fingerprint, name: state.server?.name || 'This world', generation: selectionGeneration };
+    $('leave-confirm-title').textContent = `Leave “${state.relay.name || 'this hosting group'}” and delete this world from this PC?`;
+    $('leave-confirm-text').textContent = `“${pendingLeave.name}” and its SeedHost backups will be deleted from this PC. The group keeps the world with every change you handed back, so other members can keep playing and you can be invited again later.`;
+    leaveConfirm.hidden = false;
+    $('disband-feedback').textContent = '';
+    $('leave-confirm-no').focus();
+  });
+  $('leave-confirm-no').addEventListener('click', () => { clearLeaveConfirm(); $('disband-feedback').textContent = 'Leave cancelled. Nothing changed.'; leave.focus(); });
+  leaveConfirm.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); $('leave-confirm-no').click(); } });
+  $('leave-confirm-yes').addEventListener('click', async () => {
+    const pending = pendingLeave; clearLeaveConfirm();
+    if (!pending || leave.disabled || pending.id !== selectedId() || pending.generation !== selectionGeneration || pending.fingerprint !== state?.relay?.fingerprint) return;
+    const {id, fingerprint, name, generation} = pending;
     const current = () => selectedId() === id && generation === selectionGeneration;
     $('disband-feedback').textContent = 'Leaving this group and verifying membership removal…';
     let result;
     const ok = await hooks.runAction('leaveGroup', {id,fingerprint}, value => {result=value;});
+    const answered = ok && result?.left === true && result.serverId === id && result.fingerprint === fingerprint;
+    if (answered && result.deleted === true) {
+      // This PC's copy is gone, so no workspace is left to show: confirm from a fresh read, then return to the library.
+      const saved = await window.seedhost.call('getState').catch(()=>null);
+      const gone = Array.isArray(saved?.servers) && !saved.servers.some(entry=>entry.id===id) && saved.server?.id !== id && saved.relay?.fingerprint !== fingerprint && Array.isArray(saved.pendingGroups) && !saved.pendingGroups.some(group=>group.fingerprint===fingerprint);
+      if (gone) { selectPage('home'); window.seedToast?.(`Left the group. “${name}” was removed from this PC.`, 'success'); return; }
+      if (current()) $('disband-feedback').textContent = 'Group removal could not be confirmed. Refresh before retrying.';
+      else hooks.showError?.('Leaving the group could not be confirmed. Refresh before retrying.');
+      return;
+    }
     if (!current()) return;
     if (!ok) { $('disband-feedback').textContent = 'Leave not verified. Keep the local group and retry when the relay is available; stop and publish first if you hold the world.'; return; }
     const saved = await window.seedhost.call('getState').catch(()=>null);
     if (!current()) return;
     const removed = saved?.server?.id === id && saved.server.group === null && saved.relay === null && Array.isArray(saved.pendingGroups) && !saved.pendingGroups.some(group=>group.fingerprint===fingerprint);
-    $('disband-feedback').textContent = result?.left === true && result.serverId === id && result.fingerprint === fingerprint && removed ? 'Verified leave. Your local world and account friendships are kept.' : 'Group removal could not be confirmed. Refresh before retrying.';
+    $('disband-feedback').textContent = answered && removed ? 'Verified leave. Your local world is kept because this PC still records it as its own, and so are your account friendships.' : 'Group removal could not be confirmed. Refresh before retrying.';
   });
   $('disband-group').addEventListener('click', async () => {
     if ($('disband-group').disabled) return;
@@ -1096,7 +1174,7 @@
       selectionGeneration++;
       memoryDirty = false; renderedConsoleKey = null;
       dismissedCrashAt = null; liveCrashOverride = null;
-      dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; renderDashboard();
+      dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); clearLeaveConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; renderDashboard();
     }
     syncRoute();
     renderFacts();
@@ -1104,5 +1182,5 @@
     if (dashboardPages.has(currentPage) && !blocked && !dashboardInFlight && Date.now() - requestedAt >= DASHBOARD_SAMPLE_INTERVAL) void refreshDashboard();
     renderConsole();
   }
-  window.seedDashboard = Object.freeze({ bind, update, renderServers, selectPage, logsFor, updateGroupMembership, renderConsole, appendLogLine, notifyCrash });
+  window.seedDashboard = Object.freeze({ bind, update, renderServers, selectPage, logsFor, updateGroupMembership, renderConsole, appendLogLine, notifyCrash, memory });
 })();

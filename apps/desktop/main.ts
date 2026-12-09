@@ -370,7 +370,19 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'accountFriendAccept':return accounts.socialAccept(p.id);
         case 'accountFriendDecline':return accounts.socialDecline(p.id);
         case 'accountFriendRemove':return accounts.socialRemove(p.username);
-        case 'leaveGroup':return backend.leaveGroup(p.id,p.fingerprint);
+        case 'leaveGroup':{
+          const left=await backend.leaveGroup(p.id,p.fingerprint);
+          // Leaving deleted this PC's handed-back copy: like Delete, it keeps no playit tunnel (slot and port are freed).
+          if(left.deleted===true&&p.id){
+            try{
+              const release=await publicAddress.release(p.id);
+              if(!release.released)appNotice='You left the group and this PC’s copy was deleted. '+release.detail;
+            }catch(error){
+              appNotice='You left the group and this PC’s copy was deleted, but its playit address could not be removed yet ('+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200)+'). Seed Hosting retries automatically next time it opens.';
+            }
+          }
+          return left;
+        }
         case 'disbandGroup':{
           const epoch=publicSelectionEpoch,state=await backend.getState();
           if(!state.server||state.server.id!==p.id||state.relay?.fingerprint!==p.fingerprint)throw new Error('The selected server or group changed. Refresh before continuing.');

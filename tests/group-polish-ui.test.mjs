@@ -88,10 +88,35 @@ test('group actions show Leave only to members and Disband only to the verified 
   assert.equal(await page.locator('#disband-group').isVisible(),false);
   assert.equal(await page.locator('#leave-group').isEnabled(),true);
   assert.equal(await page.locator('#leave-group').locator('..').locator('h2').textContent(),'Leave hosting group');
+  assert.match(await page.locator('#leave-group').locator('..').locator('.field-help').first().textContent(),/removes your copy of this world from this PC/);
+  // Leaving deletes this PC's copy, so it asks first, inside the app.
   await click('#leave-group');
+  assert.equal(await page.locator('#leave-confirm').isVisible(),true);
+  assert.match(await page.locator('#leave-confirm').textContent(),/Mossy Hollow.*deleted from this PC.*group keeps/s);
+  assert.equal((await read()).calls.some(c=>c.method==='leaveGroup'),false,'nothing happens before confirming');
+  await click('#leave-confirm-yes');
   await page.waitForFunction(()=>window.dashboardFixture.read().calls.some(c=>c.method==='leaveGroup'));
-  await page.waitForFunction(()=>document.getElementById('disband-feedback').textContent.includes('Verified leave'));
-  assert.equal((await read()).state.server.group,null);
+  await page.waitForFunction(()=>!document.getElementById('home-panel').hidden);
+  assert.equal((await read()).state.servers.some(entry=>entry.id==='alpha'),false,'the left world is gone from the library');
+  assert.equal(await page.locator('#server-list [data-id="alpha"]').count(),0);
+});
+
+test('Cancel keeps the group and the world', async () => {
+  await reset();
+  await page.evaluate(()=>{
+    const f=window.dashboardFixture.read(),pin='c'.repeat(64);
+    f.state.relay={name:'Group',fingerprint:pin,parkOnStop:true};
+    f.state.server.group={name:'Group',fingerprint:pin,parkOnStop:true};
+    f.state.server.ownership={state:'transferred',owner:pin};f.state.pendingGroups=[];
+    window.dashboardFixture.set({state:f.state,friends:{members:[{name:'Member',fingerprint:f.state.deviceId,you:true}],canManage:false,owner:'d'.repeat(64),custody:'parked',holder:null}});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await page.waitForFunction(()=>!document.getElementById('leave-group').hidden);
+  await click('#leave-group'); await click('#leave-confirm-no');
+  assert.equal(await page.locator('#leave-confirm').isVisible(),false);
+  assert.equal((await read()).calls.some(c=>c.method==='leaveGroup'),false);
+  assert.equal((await read()).state.server.group.fingerprint,'c'.repeat(64));
 });
 
 test('Leave never reports success when local group removal cannot be read back', async () => {
@@ -106,7 +131,7 @@ test('Leave never reports success when local group removal cannot be read back',
   });
   await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
   await page.waitForFunction(()=>!document.getElementById('leave-group').hidden);
-  await click('#leave-group');
+  await click('#leave-group'); await click('#leave-confirm-yes');
   await page.waitForFunction(()=>document.getElementById('disband-feedback').textContent.includes('could not be confirmed'));
   assert.doesNotMatch(await page.locator('#disband-feedback').textContent(),/Verified leave/);
   assert.equal((await read()).state.server.group.fingerprint,'c'.repeat(64));

@@ -27,7 +27,7 @@ import { findAlwaysOnPC, normalizePairingCode, pairingInvite, type FoundAlwaysOn
 import { readGameGateway, saveGameGatewayConfig, validateGameGateway } from './game-gateway-config.js';
 import { gatewayStatus, startHostGameGateway } from './game-gateway.js';
 import { privateLanAddresses, readServerPort } from './network-info.js';
-import { hostname } from 'node:os';
+import { hostname, totalmem } from 'node:os';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
 import { assertServerFileTransactionsComplete } from './server-file-recovery.js';
 import { ServerMetrics } from './server-metrics.js';
@@ -69,6 +69,14 @@ export interface ServerGroupInfo {
 }
 /** Result of accepting an invitation through joinHostingGroup: which local world (if any) the group now belongs to. */
 export interface HostingGroupJoinResult { relayName: string; fingerprint: string; serverId: string | null; pending: boolean }
+/** Physical memory of this PC in MiB: the ceiling for any server's Java heap on it. */
+export function systemMemoryMiB(): number { return Math.floor(totalmem() / 1048576); }
+function assertMemoryFitsThisPC(memoryMiB: unknown): void {
+  const total = systemMemoryMiB();
+  if (typeof memoryMiB !== 'number' || !Number.isFinite(memoryMiB) || total <= 0 || memoryMiB <= total) return;
+  const gb = total % 1024 === 0 ? String(total / 1024) : (total / 1024).toFixed(1);
+  throw new Error(`This PC has ${gb} GB of memory. Choose ${gb} GB or less for this server.`);
+}
 interface ApplicationOptions {
   /** Fail-closed route ownership check, inside the ordinary launch operation lock. */
   beforeServerStart?: (server: { id: string; playerPort: number }) => Promise<void>;
@@ -319,6 +327,7 @@ export class SeedHostApplication {
       deviceId: this.identity.fingerprint,
       settings: { ...this.saved.settings },
       appPrefs: { startMinimizedToTray: this.hostingPrefs.startMinimizedToTray },
+      system: { totalMemoryMiB: systemMemoryMiB() },
       server,
       servers: await Promise.all(this.saved.servers.map(async (entry) => {
         let ownerName: string | null = null;
@@ -664,24 +673,30 @@ export class SeedHostApplication {
       this.saved.servers.splice(index, 1);
       if (this.saved.activeServerId === id) this.saved.activeServerId = this.saved.servers[0]?.id ?? null;
       await this.persist();
-      const leftover: string[] = [];
-      // The execution folder and the ownership record belong to this server alone.
-      try { await rm(entry.serverDir, { recursive: true, force: true }); } catch { leftover.push(entry.serverDir); }
-      try { await rm(entry.ledgerFile, { force: true }); } catch { leftover.push(entry.ledgerFile); }
-      // The object store is shared by every server here: only its now-unreferenced revisions go.
-      let pruned = null;
-      try { pruned = await pruneStore(entry.storeDir, { keep: await this.retainedRevisions(), ancestors: CLEANUP_ANCESTORS }); }
-      catch (error) { this.log('Deleted ' + entry.name + ', but its backups could not be pruned: ' + String((error as Error).message)); }
-      if (leftover.length) this.log('Removed ' + entry.name + ' from the app, but some files could not be deleted: ' + leftover.join(', '));
-      else this.log('Deleted ' + entry.name + ', its managed copy and its own backups' + (pruned ? ' (' + (pruned.bytesFreed / 1024 ** 2).toFixed(1) + ' MiB freed)' : '') + '. Other servers and your original folder were not touched.');
-      this.lastCrashByServer.delete(id);
-      this.crashRestartTimes.delete(id);
-      this.crashRestartPaused.delete(id);
-      if (this.hostingPrefs.servers[id]) {
-        delete this.hostingPrefs.servers[id];
-        await writeHostingPrefs(this.root, this.hostingPrefs).catch(() => undefined);
-      }
+      await this.removeServerFiles(entry);
     });
+  }
+
+  /** Deletes a server's own files after it has already been dropped from the saved library. */
+  private async removeServerFiles(entry: SavedServer): Promise<void> {
+    const id = entry.id;
+    const leftover: string[] = [];
+    // The execution folder and the ownership record belong to this server alone.
+    try { await rm(entry.serverDir, { recursive: true, force: true }); } catch { leftover.push(entry.serverDir); }
+    try { await rm(entry.ledgerFile, { force: true }); } catch { leftover.push(entry.ledgerFile); }
+    // The object store is shared by every server here: only its now-unreferenced revisions go.
+    let pruned = null;
+    try { pruned = await pruneStore(entry.storeDir, { keep: await this.retainedRevisions(), ancestors: CLEANUP_ANCESTORS }); }
+    catch (error) { this.log('Deleted ' + entry.name + ', but its backups could not be pruned: ' + String((error as Error).message)); }
+    if (leftover.length) this.log('Removed ' + entry.name + ' from the app, but some files could not be deleted: ' + leftover.join(', '));
+    else this.log('Deleted ' + entry.name + ', its managed copy and its own backups' + (pruned ? ' (' + (pruned.bytesFreed / 1024 ** 2).toFixed(1) + ' MiB freed)' : '') + '. Other servers and your original folder were not touched.');
+    this.lastCrashByServer.delete(id);
+    this.crashRestartTimes.delete(id);
+    this.crashRestartPaused.delete(id);
+    if (this.hostingPrefs.servers[id]) {
+      delete this.hostingPrefs.servers[id];
+      await writeHostingPrefs(this.root, this.hostingPrefs).catch(() => undefined);
+    }
   }
 
   /** Human name for an ownership fingerprint, for status lines and errors. */
@@ -1283,6 +1298,7 @@ export class SeedHostApplication {
   async createServer(input: CreateServerInput, downloadParent?: string): Promise<{ serverId: string }> {
     this.assertStopped();
     if (!input || input.eulaAccepted !== true) throw new Error('Explicit Minecraft EULA acceptance is required before creating a server');
+    assertMemoryFitsThisPC(input.memoryMiB);
     input = { ...input }; // Capture consent before the lock's first asynchronous fence.
     return this.operation('createServer', async () => {
       this.assertCapacity(1);
@@ -1349,6 +1365,7 @@ export class SeedHostApplication {
   }): Promise<{ serverId: string; inspection: MrpackInspection; filesInstalled: { serverFiles: number; clientMods: number; overridesApplied: number } }> {
     this.assertStopped();
     if (!input || input.eulaAccepted !== true) throw new Error('Explicit Minecraft EULA acceptance is required before creating a server');
+    assertMemoryFitsThisPC(input.memoryMiB);
     const captured = { ...input };
     return this.operation('createServerFromMrpack', async () => {
       this.assertCapacity(1);
@@ -1553,6 +1570,7 @@ export class SeedHostApplication {
   async configureSimpleProfile(input: SimpleProfileInput): Promise<void> {
     this.assertStopped();
     input = validateSimpleProfileInput(input);
+    assertMemoryFitsThisPC(input.memoryMiB);
     await this.operation('configureSimpleProfile', async () => {
       const server = this.activeServer();
       if (!server) throw new Error('No server imported');
@@ -2807,27 +2825,40 @@ export class SeedHostApplication {
       if (bound.length > 1) throw new Error('Another local server uses this group; leave is blocked');
       const server = id === null ? null : this.selectedServer(id);
       if (server ? server.group?.fingerprint !== fingerprint : bound.length !== 0 || !this.saved.pendingGroups.some(group => group.fingerprint === fingerprint)) throw new Error('The server or pending group changed; refresh before leaving');
+      let handedBack = false;
       if (server) {
         const custody = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).status();
         // Safely held ('owned') or already handed off ('transferred') local custody is settled; only an
         // in-flight offer or a fenced/uncertain record must be resolved before this PC leaves the group.
         if (!['owned', 'transferred'].includes(custody.state)) throw new Error('Stop and publish or hand off this world before leaving; local custody is unresolved');
+        handedBack = custody.state === 'transferred';
       }
       const peer = this.saved.peers.find(entry => entry.fingerprint === fingerprint);
       if (!peer) throw new Error('Pinned group relay is unavailable; local membership retained');
-      const previous = server?.group, previousPending = this.saved.pendingGroups;
+      const previous = server?.group, previousPending = this.saved.pendingGroups, previousActive = this.saved.activeServerId;
       await relayLeaveGroup(this.identity, peer);
       if (server && (this.selectedServer(id!) !== server || server.group !== previous)) throw new Error('The selected group changed after leave; refresh to finish cleanup');
+      // The relay refuses to let the holder of the newest world leave, so the group keeps every change. A copy this
+      // PC has handed back is only a stale local copy of the group's world, and leaving removes it from this PC.
+      // A copy this PC still records as its own ('owned') is kept: fail closed when the two records disagree.
+      const deleteCopy = server !== null && handedBack;
+      const index = server ? this.saved.servers.indexOf(server) : -1;
       if (server) server.group = null;
+      if (deleteCopy) {
+        this.saved.servers.splice(index, 1);
+        if (this.saved.activeServerId === id) this.saved.activeServerId = this.saved.servers[0]?.id ?? null;
+      }
       this.saved.pendingGroups = previousPending.filter(group => group.fingerprint !== fingerprint);
       try { await this.persist(); }
       catch (error) {
         if (server) server.group = previous!;
+        if (deleteCopy) { this.saved.servers.splice(index, 0, server!); this.saved.activeServerId = previousActive; }
         this.saved.pendingGroups = previousPending;
         throw new Error('Membership was revoked, but local cleanup could not be saved. Retry Leave on this PC.', {cause:error});
       }
       if (server) await this.closeGameGateway();
-      return {left:true,serverId:id,fingerprint};
+      if (deleteCopy) await this.removeServerFiles(server!);
+      return {left:true,serverId:id,fingerprint,deleted:deleteCopy};
     });
   }
 
