@@ -90,6 +90,41 @@ friends take turns, and it happens even when the relay is the only PC that stays
 
 `node dist/src/relay/cli.js status --root ~/seedhost-relay` shows what the relay holds and whom it trusts.
 
+## One public address for the group
+
+A group's world has **one** playit.gg address, not one per PC. The group owner approves a dedicated agent
+for the group once (**Set up the group's address** on the world's server page), and the relay stores that
+agent's binding — tunnel id, address, Minecraft port — plus the key in encrypted form.
+
+From then on:
+
+- Whoever holds the hosting lease starts the group's playit agent on their own PC, so players connect
+  directly to the PC that is hosting. The owner's PC does not relay their traffic.
+- The relay gives the agent key to **only** the device named by the current custody record. Every other
+  member, and any PC that merely belongs to the group, is refused. That single rule is what makes "two
+  PCs never run the shared agent" hold even while custody is moving.
+- Stopping the world (or a crash, or any handoff) stops the group's agent and deletes the key on that PC
+  before the world can move, so a handoff never leaves two agents running.
+- A hosting PC that cannot confirm its lease with the relay for two minutes (it re-confirms about every
+  15 seconds; both are options of `SeedHostApplication`, `groupLeaseGraceMs` and `groupLeaseCheckMs`, and
+  the grace is capped at half of `STUCK_HOST_TIMEOUT_MS`) stops the group's agent and deletes the key.
+  Every confirmation is contact the relay records, and stuck-host recovery needs ten minutes without
+  contact, so a cut-off PC's agent is gone before the owner may hand the world to anyone else. A relay
+  that names another holder, or refuses the PC, stops the agent at once; the agent restarts on its own
+  only after a fresh confirmation that the PC still holds the world.
+- If the hosting PC's copy listens on a different Minecraft port, it re-points the group's one tunnel to
+  that port through playit's API; the address stays the same.
+- Every member's server page shows the same address, whether or not that PC is the one hosting, and no
+  member needs a playit.gg account. The same answer carries the group's server name, so an owner's rename
+  reaches every member.
+- Leaving, being removed, or disbanding deletes that PC's copy of the key; removing or re-appointing the
+  owner, or disbanding, drops the group's address on the relay.
+- The relay keeps the key encrypted with its PC's OS key store, so the group's address needs a group
+  host PC running the desktop app. The headless `relay/cli.js` relay has no key store and refuses it.
+
+The key never appears in a snapshot, a relay transfer, a world folder or a log; see
+[public addresses](playit.md#one-address-for-a-whole-hosting-group).
+
 ## Day to day
 
 - **Done playing:** **Stop**. SeedHost saves the world and hands it to the always-on PC. If that hand-off cannot

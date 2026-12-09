@@ -17,7 +17,7 @@ import { addMods, addModBatch, exportClientPack, isModKind, isModName, modsDirec
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
-import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, type RelayHostSession } from './relay-client.js';
+import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
 import { initializeOnboardingScope, readOnboarding, saveOnboarding, validateOnboarding, onboardingChecks, type SetupConfiguration } from './onboarding.js';
@@ -27,6 +27,8 @@ import { findAlwaysOnPC, normalizePairingCode, pairingInvite, type FoundAlwaysOn
 import { readGameGateway, saveGameGatewayConfig, validateGameGateway } from './game-gateway-config.js';
 import { gatewayStatus, startHostGameGateway } from './game-gateway.js';
 import { privateLanAddresses, readServerPort } from './network-info.js';
+import { GroupSharedAddress, groupAddressDir, type SharedAddressDeps, type SharedAddressStatus } from './group-address.js';
+import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
 import { hostname, totalmem } from 'node:os';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
 import { assertServerFileTransactionsComplete } from './server-file-recovery.js';
@@ -87,6 +89,23 @@ interface ApplicationOptions {
   chooseServerPort?: (id: string, occupied: number[]) => Promise<number>;
   modrinth?: ModrinthClient;
   confirmIncomingHandoff?: (source: string, snapshot: SnapshotManifest, offer: TransferOffer) => Promise<boolean>;
+  /** playit vault/API seam for the group's one shared public address (a fake agent in tests). */
+  groupAddress?: SharedAddressDeps;
+  /**
+   * How long a PC running the group's playit agent may go without confirming its hosting lease with the group's
+   * host PC before it stops the agent and deletes the key. At most half the relay's stuck-host window, so the agent
+   * is always gone before the owner is allowed to take the world over. Default two minutes.
+   */
+  groupLeaseGraceMs?: number;
+  /** How often that PC confirms its lease while it runs the group's agent. Default 15 s (a quarter of a shorter grace). */
+  groupLeaseCheckMs?: number;
+}
+
+const DEFAULT_GROUP_LEASE_GRACE_MS = 2 * 60_000;
+/** The hosting lease behind the group's running playit agent on this PC (see armGroupLease). */
+interface GroupLease {
+  serverId: string; fingerprint: string; confirmedAt: number; probing: boolean;
+  state: 'running' | 'lost' | 'revoked'; check?: NodeJS.Timeout; deadline?: NodeJS.Timeout; action: Promise<void>;
 }
 
 /** Revisions kept by cleanup: the current one plus this many ancestors. */
@@ -212,7 +231,17 @@ export class SeedHostApplication {
   private crashRestartTimer?: ReturnType<typeof setTimeout>;
   private crashRestartPending: { serverId: string; at: number; attempt: number } | null = null;
 
-  constructor(readonly root: string, readonly identity: PeerIdentity, private readonly options: ApplicationOptions = {}) {}
+  private readonly groupLeaseGraceMs: number;
+  private readonly groupLeaseCheckMs: number;
+
+  constructor(readonly root: string, readonly identity: PeerIdentity, private readonly options: ApplicationOptions = {}) {
+    const grace = options.groupLeaseGraceMs ?? DEFAULT_GROUP_LEASE_GRACE_MS;
+    if (!Number.isSafeInteger(grace) || grace < 1 || grace > STUCK_HOST_TIMEOUT_MS / 2) throw new Error('The group lease grace period must be a whole number of milliseconds, at most half the relay’s stuck-host window');
+    const check = options.groupLeaseCheckMs ?? Math.min(15_000, Math.max(1, Math.floor(grace / 4)));
+    if (!Number.isSafeInteger(check) || check < 1 || check > grace) throw new Error('The group lease check interval must be between 1 ms and the grace period');
+    this.groupLeaseGraceMs = grace;
+    this.groupLeaseCheckMs = check;
+  }
 
   // ---------------------------------------------------------------- state and locking
 
@@ -236,6 +265,8 @@ export class SeedHostApplication {
       try { await this.reconcileActivation(); }
       catch (error) { this.log('An interrupted claim could not be reconciled yet; the journal is kept for a later attempt. ' + String(error)); }
     }
+    try { await this.sweepGroupAddresses(); }
+    catch { this.log('A leftover copy of a hosting group’s playit key could not be deleted yet; it is never used and is retried at the next start.'); }
     this.legacyOnboardingScope = null;
     try {
       const active = this.activeServer();
@@ -762,6 +793,321 @@ export class SeedHostApplication {
     const server = this.saved.servers.find((entry) => entry.id === serverId);
     if (!server) throw new Error('That server is no longer in the library. Refresh and try again.');
     return { serverId, bound: Boolean(server.group), relay: server.group ? this.groupReadback(server.group) : null };
+  }
+
+  // ---------------------------------------------------------------- one public address per hosting group
+
+  private readonly groupAddresses = new Map<string, GroupSharedAddress>();
+  private readonly groupAddressViews = new Map<string, { at: number; view: SharedAddressStatus }>();
+
+  private groupAddressFor(fingerprint: string): GroupSharedAddress {
+    const deps = this.options.groupAddress;
+    if (!deps) throw new Error('Public addresses are not available in this build of Seed Hosting');
+    let address = this.groupAddresses.get(fingerprint);
+    if (!address) { address = new GroupSharedAddress(this.root, fingerprint, deps); this.groupAddresses.set(fingerprint, address); }
+    return address;
+  }
+
+  /**
+   * The group's public address as the group's host PC publishes it: the same on every member's PC, and readable
+   * without a playit account. Reading it also brings the group's server name up to date on this PC, so an owner's
+   * rename reaches every member without anyone re-downloading the world. `maxAgeMs` lets a polling UI reuse a
+   * recent answer instead of opening a connection on every refresh.
+   */
+  async groupAddressStatus(serverId?: string | null, maxAgeMs = 0): Promise<SharedAddressStatus> {
+    const server = serverId ? this.saved.servers.find((entry) => entry.id === serverId) : this.activeServer();
+    const fingerprint = server?.group?.fingerprint ?? (serverId ? null : this.saved.pendingGroups[0]?.fingerprint ?? null);
+    if (!fingerprint) return { configured: false, address: null, port: null, hosting: false, detail: 'This world is not part of a hosting group.' };
+    const cached = this.groupAddressViews.get(fingerprint);
+    if (cached && maxAgeMs > 0 && Date.now() - cached.at < maxAgeMs) return cached.view;
+    // A direct read (after Start, Stop, setup or rename) always asks afresh; polls share one read in flight.
+    const read = this.refreshGroupAddress(fingerprint, maxAgeMs <= 0);
+    if (maxAgeMs <= 0) return read;
+    // A polling page never waits on the group's host PC (an unreachable one would hold every refresh for the
+    // connection timeout): it gets the last known answer now, and a state event once the fresh one arrives.
+    void read.catch(() => undefined);
+    return cached?.view ?? { configured: false, address: null, port: null, hosting: false, detail: 'Checking the group’s public address…' };
+  }
+
+  private readonly groupAddressReads = new Map<string, Promise<SharedAddressStatus>>();
+  private readonly groupAddressReadSequence = new Map<string, number>();
+
+  /** One read of the group's address at a time per group; a changed answer refreshes the UI. */
+  private refreshGroupAddress(fingerprint: string, fresh: boolean): Promise<SharedAddressStatus> {
+    let read = this.groupAddressReads.get(fingerprint);
+    if (read && !fresh) return read;
+    const sequence = (this.groupAddressReadSequence.get(fingerprint) ?? 0) + 1;
+    this.groupAddressReadSequence.set(fingerprint, sequence);
+    read = this.readGroupAddress(fingerprint).then((view) => {
+      // An older read that finishes late never replaces a newer answer.
+      if (this.groupAddressReadSequence.get(fingerprint) !== sequence) return view;
+      const previous = this.groupAddressViews.get(fingerprint)?.view;
+      this.groupAddressViews.set(fingerprint, { at: Date.now(), view });
+      if (JSON.stringify(previous) !== JSON.stringify(view)) this.emitStateEvent();
+      return view;
+    }).finally(() => { if (this.groupAddressReads.get(fingerprint) === read) this.groupAddressReads.delete(fingerprint); });
+    this.groupAddressReads.set(fingerprint, read);
+    return read;
+  }
+
+  /** The group's address may have changed (hosting started, stopped or moved): re-read it on the next look. */
+  private staleGroupAddressView(fingerprint: string): void {
+    const cached = this.groupAddressViews.get(fingerprint);
+    if (cached) cached.at = 0;
+  }
+
+  private async readGroupAddress(fingerprint: string): Promise<SharedAddressStatus> {
+    const peer = this.saved.peers.find((entry) => entry.fingerprint === fingerprint);
+    if (!peer) return { configured: false, address: null, port: null, hosting: false, detail: 'The group’s host PC is not saved on this PC anymore.' };
+    let remote: Awaited<ReturnType<typeof relaySharedAddress>>;
+    try { remote = await relaySharedAddress(this.identity, peer); }
+    catch (error) {
+      if (/untrusted|Invite required|disband/i.test(String((error as Error)?.message ?? error))) {
+        // This PC was removed from the group (or the group was disbanded): nothing it kept for the group's
+        // address may stay here, even a leftover from a hosting session that never finished cleanly.
+        if (!this.process?.pid) await this.purgeGroupAddress(fingerprint).catch(() => undefined);
+        return { configured: false, address: null, port: null, hosting: false, detail: 'This PC is no longer in this hosting group.' };
+      }
+      return { configured: false, address: null, port: null, hosting: false, detail: 'The group’s host PC can’t be reached right now, so its public address is unknown.' };
+    }
+    await this.adoptGroupName(fingerprint, remote.name);
+    if (!remote.configured || !remote.address) return { configured: false, address: null, port: null, hosting: false, detail: 'No public address is shared with this group yet.' };
+    return { configured: true, address: remote.address, port: remote.port, hosting: remote.hosting,
+      detail: remote.hosting ? 'Live from the PC that is hosting right now.' : 'Reserved for this group. It answers whenever someone is hosting.' };
+  }
+
+  /** The group's canonical server name (owner-authored on the group's host PC) replaces this PC's local title. */
+  private async adoptGroupName(fingerprint: string, name: string | null): Promise<void> {
+    // Never write state underneath a running operation; the next look picks the name up.
+    if (!name || this.busy) return;
+    const server = this.saved.servers.find((entry) => entry.group?.fingerprint === fingerprint);
+    if (!server || server.name === name) return;
+    const previous = server.name;
+    server.name = name;
+    try { await this.persist(); this.emitStateEvent(); }
+    catch { server.name = previous; }
+  }
+
+  /**
+   * Rename a server. A group server's name belongs to the group: only the group owner can rename it, the new name
+   * is saved on the group's host PC first, and every member picks it up from there.
+   */
+  async renameServer(id: string, name: unknown): Promise<{ serverId: string; name: string }> {
+    if (typeof name !== 'string' || !name.trim() || name.length > 100 || Buffer.byteLength(name.trim()) > 100 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('Enter a server name of up to 100 characters');
+    const title = name.trim();
+    const server = this.selectedServer(id);
+    return this.operation('renameServer', async () => {
+      const group = server.group;
+      if (group) {
+        const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
+        if (!peer) throw new Error('The group’s host PC is not saved on this PC anymore.');
+        const members = await relayFriends(this.identity, peer);
+        if (members.owner !== this.identity.fingerprint) throw new Error('Only the group owner can rename the group’s server');
+        await relaySetServerName(this.identity, peer, title);
+        this.staleGroupAddressView(group.fingerprint);
+      }
+      const previous = server.name;
+      server.name = title;
+      try { await this.persist(); }
+      catch (error) { server.name = previous; throw error; }
+      this.emitStateEvent();
+      return { serverId: server.id, name: title };
+    });
+  }
+
+  /**
+   * Owner action, done once per group: approve ONE dedicated playit agent for the group (so the owner's personal
+   * agent key is never shared), create the single tunnel every member will use, and save it with the group. The
+   * agent is stopped again right afterwards; it only runs on the PC that currently holds the hosting lease, and
+   * once the group holds the key this PC keeps no copy of its own.
+   */
+  async setUpGroupAddress(serverId?: string | null): Promise<SharedAddressStatus> {
+    this.assertStopped();
+    const server = serverId ? this.selectedServer(serverId) : this.requireActive();
+    const group = server.group;
+    if (!group) throw new Error('Join a hosting group before setting up its public address');
+    const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
+    if (!peer) throw new Error('The group’s host PC is not saved on this PC anymore.');
+    const port = await readServerPort(server.serverDir);
+    return this.operation('setUpGroupAddress', async () => {
+      this.staleGroupAddressView(group.fingerprint);
+      const existing = await relaySharedAddress(this.identity, peer);
+      if (existing.configured) return this.groupAddressStatus(server.id);
+      if ((await relayFriends(this.identity, peer)).owner !== this.identity.fingerprint) throw new Error('Only the group owner can set up the group’s public address');
+      const address = this.groupAddressFor(group.fingerprint);
+      const { record, key } = await address.provision(port);
+      await relaySetSharedAddress(this.identity, peer, record, key);
+      // The group holds the key now; keep no copy here (this PC fetches it again whenever it hosts).
+      await address.forget().catch(() => undefined);
+      this.log(`The group’s public address is set: ${record.address}. Whoever hosts publishes it from their own PC.`, server.id);
+      return this.groupAddressStatus(server.id);
+    });
+  }
+
+  /** Lease holder only: run the group's agent here so the shared address answers from this PC. */
+  private async startGroupSharedAddress(server: SavedServer): Promise<boolean> {
+    const group = server.group;
+    if (!group || !this.options.groupAddress) return false;
+    const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
+    if (!peer) return false;
+    this.staleGroupAddressView(group.fingerprint);
+    try {
+      const remote = await relaySharedAddress(this.identity, peer);
+      if (!remote.configured) return false;
+      const port = await readServerPort(server.serverDir);
+      // The relay hands the key only to the exact lease holder.
+      const { record, key } = await relaySharedAddressKey(this.identity, peer);
+      const address = this.groupAddressFor(group.fingerprint);
+      await address.startHosting(record, key, port);
+      // Starting the agent can take a while: confirm the lease again now that it runs, and watch it from here on.
+      const confirmedAt = performance.now();
+      let status: RelayStatus | null;
+      try { status = await relayStatus(this.identity, peer); }
+      catch (error) { await address.stopHosting(); throw error; }
+      if (status?.state !== 'transferred' || status.owner !== this.identity.fingerprint) {
+        await address.stopHosting();
+        throw new Error('This PC no longer holds the group’s world');
+      }
+      this.armGroupLease(server.id, group.fingerprint, confirmedAt);
+      this.log(`The group’s public address ${record.address} is live from this PC.`, server.id);
+      return true;
+    } catch (error) {
+      this.log('The group’s shared public address could not start on this PC: ' + String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300), server.id);
+      return false;
+    }
+  }
+
+  /**
+   * Hosting stopped or is about to move: the group agent stops here first and the key is deleted. A failure to stop
+   * the agent propagates, so the world is not handed on while this PC might still answer the group's address.
+   */
+  private async stopGroupSharedAddress(): Promise<void> {
+    const lease = this.groupLease;
+    this.disarmGroupLease();
+    // A lease check that is already releasing (or restarting) the agent finishes first; then nothing may restart it.
+    await lease?.action;
+    this.disarmGroupLease();
+    for (const [fingerprint, address] of this.groupAddresses) { this.staleGroupAddressView(fingerprint); await address.stopHosting(); }
+  }
+
+  /**
+   * While this PC runs the group's agent it keeps confirming, over the pinned group channel, that it still holds the
+   * hosting lease. Every confirmation is also contact the relay records, and the owner may only take the world over
+   * after STUCK_HOST_TIMEOUT_MS without contact. So when this PC cannot confirm its lease for `groupLeaseGraceMs`
+   * (at most half that window) it stops the agent and deletes the key, well before any other PC may start it. When
+   * the relay names another holder (or refuses this PC), the agent stops at once. Minecraft itself keeps running;
+   * the address comes back only after a fresh confirmation that this PC still holds the lease.
+   */
+  private groupLease?: GroupLease;
+
+  private armGroupLease(serverId: string, fingerprint: string, confirmedAt: number): void {
+    this.disarmGroupLease();
+    const lease: GroupLease = { serverId, fingerprint, confirmedAt, probing: false, state: 'running', action: Promise.resolve() };
+    this.groupLease = lease;
+    const current = () => this.groupLease === lease;
+    const schedule = () => {
+      clearTimeout(lease.deadline);
+      const left = Math.max(0, this.groupLeaseGraceMs - (performance.now() - lease.confirmedAt));
+      lease.deadline = setTimeout(() => { void release('lost'); }, left);
+      lease.deadline.unref?.();
+    };
+    const release = (why: 'lost' | 'revoked'): Promise<void> => {
+      if (!current() || lease.state === 'revoked' || (lease.state === 'lost' && why === 'lost')) return lease.action;
+      const wasRunning = lease.state === 'running';
+      lease.state = why;
+      clearTimeout(lease.deadline);
+      if (!wasRunning) return lease.action;
+      lease.action = lease.action.then(() => this.releaseGroupAgent(lease, why));
+      return lease.action;
+    };
+    const probe = async () => {
+      if (lease.probing || !current()) return;
+      lease.probing = true;
+      // Contact is recorded by the relay while the request is in flight; counting from its start is conservative.
+      const startedAt = performance.now();
+      try {
+        const relay = this.saved.peers.find((entry) => entry.fingerprint === fingerprint);
+        if (!relay) { await release('revoked'); return; }
+        let status: RelayStatus | null;
+        try { status = await relayStatus(this.identity, relay); }
+        catch (error) {
+          // A relay that answers but refuses (removed, disbanded, untrusted) is not a lease; a silent one is unknown.
+          if (/^Relay refused|untrusted|Invite required|disband/i.test(String((error as Error)?.message ?? error))) await release('revoked');
+          return;
+        }
+        if (!current()) return;
+        if (status?.state !== 'transferred' || status.owner !== this.identity.fingerprint) { await release('revoked'); return; }
+        lease.confirmedAt = Math.max(lease.confirmedAt, startedAt);
+        if (lease.state === 'running') { schedule(); return; }
+        if (lease.state === 'lost' && !this.busy && this.process?.pid && this.activeServer()?.id === serverId) {
+          lease.action = lease.action.then(async () => {
+            const server = this.saved.servers.find((entry) => entry.id === serverId);
+            if (!current() || lease.state !== 'lost' || this.busy || !this.process?.pid || !server) return;
+            this.log('Contact with the group is back and this PC still holds the world, so the group’s public address is starting here again.', serverId);
+            // One attempt per loss: a failure is logged once and the address stays off until the next Start.
+            if (!await this.startGroupSharedAddress(server) && current()) lease.state = 'revoked';
+          });
+          await lease.action;
+        }
+      } finally { lease.probing = false; }
+    };
+    schedule();
+    lease.check = setInterval(() => { void probe().catch(() => undefined); }, this.groupLeaseCheckMs);
+    lease.check.unref?.();
+  }
+
+  private disarmGroupLease(): void {
+    const lease = this.groupLease;
+    if (!lease) return;
+    this.groupLease = undefined;
+    clearInterval(lease.check);
+    clearTimeout(lease.deadline);
+  }
+
+  private async releaseGroupAgent(lease: GroupLease, why: 'lost' | 'revoked'): Promise<void> {
+    const address = this.groupAddresses.get(lease.fingerprint);
+    this.staleGroupAddressView(lease.fingerprint);
+    try {
+      await address?.stopHosting();
+      this.log(why === 'lost'
+        ? `This PC could not reach the group’s host PC for ${Math.round(this.groupLeaseGraceMs / 1000)} seconds, so it stopped publishing the group’s public address and deleted its key, before any other PC may take hosting over. Minecraft keeps running here; the address comes back if contact returns while this PC still holds the world.`
+        : 'The group says this PC no longer holds the world, so this PC stopped publishing the group’s public address and deleted its key.', lease.serverId);
+    } catch (error) {
+      this.log('The group’s playit agent could not be stopped on this PC: ' + String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300) + ' Press Stop before anyone else hosts.', lease.serverId);
+    }
+  }
+
+  /** Leaving or being removed from the group deletes this PC's every copy of the group credential. */
+  private async purgeGroupAddress(fingerprint: string): Promise<void> {
+    if (this.groupLease?.fingerprint === fingerprint) this.disarmGroupLease();
+    const address = this.groupAddresses.get(fingerprint);
+    this.groupAddresses.delete(fingerprint);
+    this.groupAddressViews.delete(fingerprint);
+    try { await address?.purge(); }
+    catch { /* the folder removal below still runs; a stale credential is never used */ }
+    await rm(groupAddressDir(this.root, fingerprint), { recursive: true, force: true });
+  }
+
+  /**
+   * At startup nothing is hosting yet, so no group key may be on this PC: delete leftovers of a hosting session
+   * that never finished cleanly and anything kept for a group this PC no longer belongs to. Only the owner's
+   * approved-but-unsaved setup for a current group is kept, so setting up never needs a second playit approval.
+   */
+  private async sweepGroupAddresses(): Promise<void> {
+    const base = path.join(this.root, 'group-address');
+    let names: string[];
+    try { names = await readdir(base); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
+    const groups = new Map<string, string>();
+    for (const fingerprint of [...this.saved.servers.map((entry) => entry.group?.fingerprint), ...this.saved.pendingGroups.map((entry) => entry.fingerprint)]) {
+      if (fingerprint && fingerprintOK(fingerprint)) groups.set(path.basename(groupAddressDir(this.root, fingerprint)), fingerprint);
+    }
+    for (const name of names) {
+      const fingerprint = groups.get(name);
+      if (!fingerprint) { await rm(path.join(base, name), { recursive: true, force: true }); continue; }
+      const address = new GroupSharedAddress(this.root, fingerprint, this.options.groupAddress ?? ({} as SharedAddressDeps));
+      const stored = await address.read().catch(() => null);
+      if (!stored || stored.hosting) await address.forget();
+    }
   }
 
   onEvent(listener: (event: AppPushEvent) => void): () => void {
@@ -1769,6 +2115,8 @@ export class SeedHostApplication {
       if (JSON.stringify(server.profile) !== beforeProfile) await this.persist();
       this.setBusy('startGroup: starting');
       await this.launchInsideOperation(confirm);
+      // The lease is ours and Minecraft is up: publish the group's own address from this PC.
+      await this.startGroupSharedAddress(server);
     });
   }
 
@@ -1918,6 +2266,9 @@ export class SeedHostApplication {
 
   /** Diagnose unexpected exits from crash-reports/ or recent console lines, and schedule bounded auto-restart if enabled. */
   private async handleUnexpectedCrash(serverId: string, serverDir: string, isGroup: boolean): Promise<void> {
+    // Minecraft is gone, so the group's address must not answer from this PC anymore (nor be left running while
+    // the world is later handed on).
+    if (isGroup) await this.stopGroupSharedAddress().catch(() => this.log('The group’s playit agent could not be stopped after the crash. Press Stop to retry before anyone else hosts.', serverId));
     let filename: string | null = null;
     let diagnosis: CrashDiagnosis = diagnoseConsoleLines(this.serverLogs(serverId)) ?? {
       category: 'unknown',
@@ -2107,6 +2458,7 @@ export class SeedHostApplication {
         this.assertStopped();
         if (!server.group) throw new Error('No owned process is running');
         this.setBusy('stopServer: retrying publication');
+        await this.stopGroupSharedAddress();
         await this.publishStoppedGroupWorld(server);
         await this.retainCompletedBackup(server);
         return;
@@ -2145,6 +2497,8 @@ export class SeedHostApplication {
       if (server.group) {
         // A captured group Stop includes publication. Failure leaves custody unavailable and is not success.
         this.setBusy('stopServer: publishing');
+        // The group agent stops here, before the world is published, so two PCs never run it at once.
+        await this.stopGroupSharedAddress();
         await this.publishStoppedGroupWorld(server);
       }
       await this.retainCompletedBackup(server);
@@ -2856,6 +3210,7 @@ export class SeedHostApplication {
         this.saved.pendingGroups = previousPending;
         throw new Error('Membership was revoked, but local cleanup could not be saved. Retry Leave on this PC.', {cause:error});
       }
+      await this.purgeGroupAddress(fingerprint);
       if (server) await this.closeGameGateway();
       if (deleteCopy) await this.removeServerFiles(server!);
       return {left:true,serverId:id,fingerprint,deleted:deleteCopy};
@@ -2889,6 +3244,7 @@ export class SeedHostApplication {
       this.saved.pendingGroups = previousPending.filter(group => group.fingerprint !== fingerprint);
       try { await this.persist(); }
       catch (error) { server.group = previous; this.saved.pendingGroups = previousPending; throw new Error('The group is revoked, but its local association could not be saved. Retry to verify revocation and finish local cleanup.', { cause: error }); }
+      await this.purgeGroupAddress(fingerprint);
       await this.closeGameGateway();
       return { disbanded: true, serverId: id, fingerprint };
     });
@@ -3090,6 +3446,8 @@ export class SeedHostApplication {
   private async transferOwnership(peer: SavedPeer): Promise<void> {
     const server = this.activeServer();
     if (!server) throw new Error('Missing peer or imported server');
+    // Any handoff: the group's agent stops (and its key leaves this PC) before the world can move.
+    await this.stopGroupSharedAddress();
     const relay = this.isRelay(peer);
     // Capture the selected server and its title before any await. Hosting members cannot overwrite the owner title.
     const canonicalName = server.name;
@@ -3685,6 +4043,7 @@ export class SeedHostApplication {
     if (this.scheduleTick) await this.scheduleTick;
     await this.closeGameGateway();
     if (this.process?.pid) await this.stopServer();
+    await this.stopGroupSharedAddress().catch(() => undefined);
     if (this.listener) { await this.listener.close(); this.listener = undefined; }
     this.groupHostSession?.close(); this.groupHostSession = undefined;
     if (this.installs.size) await Promise.allSettled([...this.installs.values()]);

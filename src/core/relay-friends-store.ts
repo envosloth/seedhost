@@ -4,8 +4,11 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { syncDirectory } from './snapshots.js';
 import { isValidEndpointHost } from './endpoints.js';
+import { validateSharedAddressRecord, type SharedAddressRecord } from './group-address.js';
 
 export interface FriendMember { name: string; fingerprint: string }
+/** The group's one public playit address: a dedicated agent approved by the owner, usable only by the lease holder. */
+export interface RelaySharedAddress extends SharedAddressRecord { owner: string; keyEncrypted: string }
 export interface RelayConfig {
   version: 1;
   trusted: FriendMember[];
@@ -16,6 +19,8 @@ export interface RelayConfig {
   owner?: string;
   /** Canonical world title, appointed-owner-authored; never local aliases or executable settings. */
   serverMetadata?: { owner: string; name: string };
+  /** One public address for the whole group; the key is vault-encrypted at rest and handed only to the lease holder. */
+  sharedAddress?: RelaySharedAddress;
   /** Permanent revocation tombstone; only this former owner may read disband status. */
   disbandedBy?: string;
   /** Certificate-bound durable self-leave receipts; never confer group authority. */
@@ -42,6 +47,19 @@ export function validAdvertise(value: unknown): value is { host: string; port: n
   const endpoint = value as { host: string; port: number } | undefined;
   return !!endpoint && isValidEndpointHost(endpoint.host) && endpoint.host !== '0.0.0.0' && Number.isInteger(endpoint.port) && endpoint.port >= 1 && endpoint.port <= 65535;
 }
+/** The group's shared address must be the exact owner-approved binding; a damaged one is never used. */
+export function validRelaySharedAddress(value: unknown, config: { owner?: string; trusted?: FriendMember[] }): value is RelaySharedAddress {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  if (Object.keys(row).sort().join(',') !== 'address,agentId,keyEncrypted,owner,port,tunnelId,tunnelName,version') return false;
+  if (!fingerprintOK(row.owner) || (config.owner !== undefined && row.owner !== config.owner) ||
+      !(config.trusted ?? []).some((member) => member.fingerprint === row.owner)) return false;
+  // Only the vault's ciphertext is stored; a plain hexadecimal agent key is refused here.
+  if (typeof row.keyEncrypted !== 'string' || row.keyEncrypted.length < 16 || row.keyEncrypted.length > 8192 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(row.keyEncrypted)) return false;
+  try { validateSharedAddressRecord({ ...row, version: row.version }); } catch { return false; }
+  return true;
+}
 export async function readRelayConfig(root: string, defaultName: string): Promise<RelayConfig> {
   let value: RelayConfig;
   try { value = JSON.parse(await readFile(path.join(root, 'relay.json'), 'utf8')) as RelayConfig; }
@@ -60,6 +78,7 @@ export async function readRelayConfig(root: string, defaultName: string): Promis
         (value.disbandedBy !== undefined && (!fingerprintOK(value.disbandedBy) || value.trusted.length !== 0 || value.owner !== undefined)) ||
         (value.leftMembers !== undefined && (!Array.isArray(value.leftMembers) || value.leftMembers.some(id => !fingerprintOK(id) || value.trusted.some(m => m.fingerprint === id)) || new Set(value.leftMembers).size !== value.leftMembers.length)) ||
         (value.serverMetadata !== undefined && !validateServerMetadata(value.serverMetadata, value.owner ?? value.disbandedBy)) ||
+        (value.sharedAddress !== undefined && !validRelaySharedAddress(value.sharedAddress, value)) ||
         (value.advertise !== undefined && !validAdvertise(value.advertise)) ||
         (value.redeemed !== undefined && (!value.redeemed || Array.isArray(value.redeemed) || typeof value.redeemed !== 'object' ||
           Object.entries(value.redeemed).some(([hash, entry]) => !fingerprintOK(hash) || !fingerprintOK(entry?.fingerprint) || !Number.isSafeInteger(entry.expiresAt))))) throw new Error();

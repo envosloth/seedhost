@@ -11,6 +11,8 @@ import { RELAY_PROTOCOL_VERSION, validHostEndpoint, type HostEndpoint, type Rela
 import { encodeInvite, USERNAME_INVITE_HOURS, type CreatedInvite } from './invites.js';
 import { RelayGameGateway, type GameRoute, type GameGatewayOptions } from './game-gateway.js';
 import type { PublicAddress } from './public-address.js';
+import { validateSharedAddressRecord, type SharedAddressRecord } from './group-address.js';
+import type { IdentityVault } from './identity-store.js';
 import { durableJSON, fingerprintOK, friendName, validateServerMetadata, readRelayConfig, validAdvertise, withRelayLock,
   type FriendMember, type PendingInvite, type RelayConfig } from './relay-friends-store.js';
 
@@ -19,6 +21,8 @@ export interface RelayOptions {
   /** Received revisions to keep (the held revision is always kept). Default 10. */
   keepRevisions?: number;
   log?: (line: string) => void;
+  /** OS-backed vault for the group's shared playit key. Without it no shared address can be stored here. */
+  vault?: IdentityVault;
 }
 
 
@@ -104,11 +108,13 @@ export class RelayNode {
   private readonly keepRevisions: number;
   private readonly log: (line: string) => void;
   private readonly defaultName: string;
+  private readonly vault?: IdentityVault;
 
   constructor(readonly root: string, readonly identity: PeerIdentity, options: RelayOptions = {}) {
     this.keepRevisions = options.keepRevisions ?? 10;
     if (!Number.isInteger(this.keepRevisions) || this.keepRevisions < 1) throw new RangeError('keepRevisions must be a positive integer');
     this.log = options.log ?? ((line) => console.log(line));
+    this.vault = options.vault;
     this.defaultName = friendName(options.name ?? 'SeedHost relay', 100);
     if (Buffer.byteLength(this.defaultName) > 100) throw new Error('Relay name must fit in 100 UTF-8 bytes');
   }
@@ -263,7 +269,7 @@ export class RelayNode {
   /** Local administration only; the wire protocol has no appoint-owner operation. */
   async setOwner(fingerprint: string): Promise<void> {
     if (!fingerprintOK(fingerprint)) throw new Error('Invalid owner');
-    await this.mutate(async config => { this.requireMember(fingerprint, config); if (config.owner !== fingerprint) delete config.serverMetadata; config.owner = fingerprint; });
+    await this.mutate(async config => { this.requireMember(fingerprint, config); if (config.owner !== fingerprint) { delete config.serverMetadata; delete config.sharedAddress; } config.owner = fingerprint; });
   }
 
   /** Permanent group-wide revocation, serialized with park/claim. Retains every world revision and ledger; the owner's
@@ -283,6 +289,7 @@ export class RelayNode {
       config.redeemed = {};
       config.memberInvites = false;
       delete config.owner;
+      delete config.sharedAddress;
     }));
     this.queue = run.catch(() => {});
     await run;
@@ -415,6 +422,7 @@ export class RelayNode {
       if (config.owner === fingerprint) {
         delete config.owner;
         delete config.serverMetadata;
+        delete config.sharedAddress;
       }
       // Keep used-token tombstones: removing a friend must not revive a consumed token after a crash.
       await this.removeInvites((record) => record.issuer === fingerprint || record.recipient === fingerprint);
@@ -644,8 +652,8 @@ export class RelayNode {
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata'].includes(request.op as string) ||
-          Object.keys(request).length !== (['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' ? 4 : 3)) {
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key'].includes(request.op as string) ||
+          Object.keys(request).length !== (['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'shared-address-set' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
       if (request.op === 'join') {
@@ -775,6 +783,43 @@ export class RelayNode {
       if (request.op === 'disband') {
         await this.disbandGroup(source);
         await writeFrame(socket, { type: 'relay-disbanded', owner: source });
+        return;
+      }
+      if (request.op === 'shared-address' || request.op === 'shared-address-key' || request.op === 'shared-address-set') {
+        await this.reload();
+        this.requireMember(source);
+        if (request.op === 'shared-address-set') {
+          // The owner appoints the group's ONE address; only the ciphertext is kept, and nothing is advertised here.
+          if (this.config.owner !== source) throw new Error('Only the group owner can set the group’s public address');
+          if (!this.vault) throw new Error('This always-on PC cannot protect the group’s playit key; the shared address was not saved');
+          const raw = (request.record ?? {}) as Record<string, unknown>;
+          const record: SharedAddressRecord = validateSharedAddressRecord(raw);
+          const key = raw.key;
+          if (typeof key !== 'string' || !/^[a-fA-F0-9]{32,256}$/.test(key)) throw new Error('Invalid playit agent key');
+          const keyEncrypted = this.vault.encrypt(key).toString('base64');
+          await this.mutate(async config => {
+            this.requireMember(source, config);
+            if (config.owner !== source) throw new Error('Only the group owner can set the group’s public address');
+            config.sharedAddress = { ...record, owner: source, keyEncrypted };
+          });
+          await writeFrame(socket, { type: 'relay-shared-address-saved' });
+          return;
+        }
+        const shared = this.config.sharedAddress;
+        const custody = await this.custody();
+        const session = custody?.state === 'transferred' ? this.hostSessions.get(custody.owner) : undefined;
+        const hosting = Boolean(shared && session && !session.socket.destroyed);
+        if (request.op === 'shared-address') {
+          // The group's canonical server name travels with it, so every member's page shows the owner's current name.
+          await writeFrame(socket, { type: 'relay-shared-address', configured: Boolean(shared), address: shared?.address ?? null, port: shared?.port ?? null, hosting, name: this.config.serverMetadata?.name ?? null });
+          return;
+        }
+        // The agent key itself: only the exact PC holding the hosting lease may ask for it, and only over the pinned
+        // group channel. A member that merely belongs to the group never receives it.
+        if (!shared || !this.vault) throw new Error('This group has no shared public address yet');
+        if (custody?.state !== 'transferred' || custody.owner !== source) throw new Error('Only the PC that holds the hosting lease can run the group’s public address');
+        const key = this.vault.decrypt(Buffer.from(shared.keyEncrypted, 'base64'));
+        await writeFrame(socket, { type: 'relay-shared-key', record: { version: 1, agentId: shared.agentId, tunnelId: shared.tunnelId, tunnelName: shared.tunnelName, address: shared.address, port: shared.port }, key });
         return;
       }
       if (request.op === 'public-status' || request.op === 'public-enable' || request.op === 'public-disable') {
