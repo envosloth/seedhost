@@ -1209,9 +1209,9 @@
     const own = !groupShared && !remote && reserved && ['reserved', 'reachable', 'pending'].includes(st) && !PROBLEM.includes(status?.readiness) ? reserved : null;
     const shownAddress = live ?? groupShared ?? remoteJoin ?? own;
     // A group world without a shared address keeps this PC's own address (as before v0.7.3): say what that means.
-    const groupOwnNote = state?.server?.group && own ? ' This is this PC’s own address for the group’s world: friends can join with it while this PC hosts. When another member hosts, friends need that member’s address instead. The group owner can set up one address for the whole group under “Advanced” below.' : '';
+    const groupOwnNote = state?.server?.group && own ? ' This is this PC’s own address for the group’s world: friends can join with it while this PC hosts. When another member hosts, friends need that member’s address instead. The group owner can set up one address for the whole group under “Advanced: use your own playit.gg agent” below.' : '';
     const sharedDetail = () => sharedVerified ? 'Friends can join now. This is your hosting group’s one address: the same address on every member’s PC, answered by whichever PC hosts.'
-      : status?.hosting ? 'This is your hosting group’s one address: the same address on every member’s PC. Someone is hosting, but Minecraft has not answered through it yet; Seed Hosting checks again automatically.'
+      : status?.hosting ? `This is your hosting group’s one address: the same address on every member’s PC. ${running ? 'This PC is hosting' : 'Someone is hosting'}, but Minecraft has not answered through it yet; Seed Hosting checks again automatically.`
       : 'This is your hosting group’s one address: the same address on every member’s PC. It answers whenever someone in the group is hosting.';
     const numeric = own && typeof status?.numericAddress === 'string' && status.numericAddress ? status.numericAddress : null;
     const READINESS_DETAIL = {
@@ -1223,7 +1223,7 @@
       'route-changed': 'The saved tunnel’s route changed. Review the provider binding before trusting any address.',
     };
     const ownDetail = () => {
-      if (!running) return 'This is your server’s own address, and it stays the same every time. Start the server so friends can join.' + groupOwnNote;
+      if (!running) return groupOwnNote ? groupOwnNote.trim() + ' Start the server so friends can join.' : 'This is your server’s own address, and it stays the same every time. Start the server so friends can join.';
       if (st === 'pending') return 'playit is finishing your address (usually under a minute). You can already share it.' + groupOwnNote;
       const readiness = status?.readiness;
       if (readiness === 'dns-failure' || readiness === 'game-failure' || readiness === 'provider-failure') return READINESS_DETAIL[readiness] + groupOwnNote;
