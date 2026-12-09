@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { AlwaysOnHost, type AlwaysOnStatus } from '../../src/core/always-on.js';
 import { readRelayConfig } from '../../src/core/relay-friends-store.js';
+import { readIdentityFingerprint } from '../../src/core/identity-store.js';
 import type { PeerIdentity } from '../../src/core/peer-transport.js';
 import type { AccountEndpoint } from '../../src/core/accounts.js';
 
@@ -136,6 +137,30 @@ export class GroupHelpers {
 
   list(): GroupHelper[] { return [...this.entries.values()]; }
   primary(): GroupHelper | undefined { return this.list().find((entry) => entry.root === this.baseRoot); }
+
+  /**
+   * Every group served from this PC whose relay was disbanded, including replaced generations nested under a helper,
+   * read straight from disk. Read-only: no identity key is loaded or created and no listener opens. An unreadable
+   * group store is skipped (its own recovery path reports it); the walk is bounded.
+   */
+  async disbandedGroupFingerprints(): Promise<string[]> {
+    const found: string[] = [];
+    let visited = 0;
+    const visit = async (root: string, depth: number): Promise<void> => {
+      if (depth > 20 || ++visited > 500) return;
+      try {
+        if ((await readRelayConfig(root, 'Always-on PC')).disbandedBy) {
+          const fingerprint = await readIdentityFingerprint(root);
+          if (fingerprint && !found.includes(fingerprint)) found.push(fingerprint);
+        }
+      } catch { /* left for its own recovery path */ }
+      let names: string[];
+      try { names = await readdir(path.join(root, 'groups')); } catch { return; }
+      for (const name of names.sort()) await visit(path.join(root, 'groups', name), depth + 1);
+    };
+    await visit(this.baseRoot, 0);
+    return found;
+  }
   forFingerprint(fingerprint: string | undefined | null): GroupHelper | undefined {
     return fingerprint ? this.entries.get(fingerprint) ?? this.list().find(entry => entry.host.localGroupFingerprints().includes(fingerprint)) : undefined;
   }

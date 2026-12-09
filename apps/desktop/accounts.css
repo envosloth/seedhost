@@ -20,6 +20,9 @@
 #hosting-group-list .account-request { animation:none; }
 .account-request p { margin:0 0 5px; font-weight:600; }
 .account-request .field-help { display:block; }
+/* When an invitation was sent and which of a friend's invitations is newest: tells same-named groups apart. */
+.account-request p.invitation-sent { margin-top:2px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.account-request .invitation-sent[hidden] { display:none; }
 .friend-remove { color:var(--danger); margin-left:auto; }
 @keyframes account-enter { from {opacity:0;transform:translateY(10px);} to {opacity:1;transform:translateY(0);} }
 @media (prefers-reduced-motion:reduce) { .account-dialog[open],.account-request {animation:none;} }

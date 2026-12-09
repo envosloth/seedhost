@@ -258,6 +258,12 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         helpers.restoreAll(fingerprint=>initialState.servers.some(entry=>entry.group?.fingerprint===fingerprint)||initialState.pendingGroups.some(entry=>entry.fingerprint===fingerprint)),
         publicAddress.restore(initialState.servers),
       ]);
+      // Once per start, in the background: withdraw invitations still delivered for groups closed on this PC (closed
+      // before this version, or while the directory was unreachable). Friends' apps also drop one their group refuses.
+      void helpers.disbandedGroupFingerprints().then(closed=>accounts.retractClosedGroups(closed)).then(results=>{
+        const withdrawn=results.reduce((total,result)=>total+(result.retracted??0),0);
+        if(withdrawn)console.log('Withdrew '+withdrawn+' invitation(s) for closed hosting groups.');
+      }).catch(error=>console.log('Closed-group invitation cleanup: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200)));
       // Addresses of servers deleted earlier (or whose deletion playit could not confirm) are removed in the
       // background, freeing their playit tunnel slots and Minecraft ports. Failures retry on the next launch.
       if(process.env.SEEDHOST_TEST_LOOPBACK!=='1')void publicAddress.releaseOrphans(initialState.servers.map(entry=>entry.id)).then(results=>{
@@ -317,6 +323,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           const invite=await helper.host.ownerInvite(a.username,identity.fingerprint);
           // Bind the group to the selected world when there is one; otherwise it is stored as this PC's group to use.
           await backend.joinHostingGroup({code:invite.code,name:a.username,serverId:state.server?.id??null,parkOnStop:role.enabled,adoptable:true});
+          // A new group replaces any closed one: withdraw invitations still delivered for closed groups (background, best effort).
+          void helpers.disbandedGroupFingerprints().then(closed=>accounts.retractClosedGroups(closed)).catch(()=>undefined);
           return {created:true};
         }
         case 'getHostingControlRoute':case 'setHostingControlRoute':case 'setGroupMemberInvites':{
@@ -391,7 +399,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
 
           const latest=await backend.getState();
           if(epoch!==publicSelectionEpoch||latest.server?.id!==p.id||latest.relay?.fingerprint!==p.fingerprint)throw new Error('The selected server or group changed. Refresh before continuing.');
-          return backend.disbandGroup(p.id,p.fingerprint);
+          // Verified disband, then a bounded best-effort withdrawal of the invitations already delivered for that group.
+          return accounts.disbandGroup(p.id,p.fingerprint);
         }
         case 'removeFriend':{
           const friends=await backend.listFriends(),target=friends.members.find(m=>m.fingerprint===p.fingerprint);

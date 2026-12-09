@@ -17,6 +17,18 @@
   the world that will be deleted. The group keeps the world with every change you handed back; the relay still
   refuses a leave while this PC holds the newest copy, so nothing is lost. The copy's SeedHost backups and its playit
   address are removed too, exactly as with Delete. A copy this PC still records as its own is never deleted.
+- **Invitations for a closed group no longer block a friend.** After a group was disbanded and recreated, a friend
+  could see two invitations with the same name and the older one, for the closed group, was listed first; accepting it
+  only said the always-on PC refused it. Now:
+  - Invitations are listed newest first, and each says when it was sent and, if several are from the same friend,
+    which one is newest.
+  - When Accept is refused because the group was closed, the app removes that invitation and says so: “That
+    invitation was for a group @owner has since closed, so it was removed. Accept the newer invitation from @owner.”
+    The other invitations stay put on screen.
+  - Disbanding a group (or creating a new one in its place) withdraws the invitations already sent for it, and the
+    app withdraws any left over from groups closed earlier when it starts. This never holds up or undoes a disband.
+- **Account directory update needed for withdrawal.** The account directory gains a `retract` operation and lists
+  invitations newest first; until the directory is updated, the friend-side cleanup above still applies.
 
 ## 0.7.2-alpha
 

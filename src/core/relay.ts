@@ -8,7 +8,7 @@ import { OwnershipLedger, canAcceptOffer } from './ownership.js';
 import { receiveSnapshot, sendSnapshot } from './transfers.js';
 import { pruneStore, syncDirectory } from './snapshots.js';
 import { RELAY_PROTOCOL_VERSION, validHostEndpoint, type HostEndpoint, type RelayCustody } from './relay-client.js';
-import { encodeInvite, type CreatedInvite } from './invites.js';
+import { encodeInvite, USERNAME_INVITE_HOURS, type CreatedInvite } from './invites.js';
 import { RelayGameGateway, type GameRoute, type GameGatewayOptions } from './game-gateway.js';
 import type { PublicAddress } from './public-address.js';
 import { durableJSON, fingerprintOK, friendName, validateServerMetadata, readRelayConfig, validAdvertise, withRelayLock,
@@ -805,7 +805,7 @@ export class RelayNode {
         return;
       }
       if (request.op === 'invite-for') {
-        const invite = await this.issueInvite(24, undefined, source, undefined, request.fingerprint as string);
+        const invite = await this.issueInvite(USERNAME_INVITE_HOURS, undefined, source, undefined, request.fingerprint as string);
         await writeFrame(socket, { type: 'relay-invite', ...invite });
         return;
       }

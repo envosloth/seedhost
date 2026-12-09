@@ -236,29 +236,55 @@
     });
     return inviteNodes.length?inviteNodes:[friendEmpty(signedIn?'No friends yet. Add a friend by username above.':'Sign in to invite friends to host.')];});
     // Hosting invitations stay separate from ordinary friend requests and keep the endpoint/consent explanations.
-    const online=Boolean(status?.online);
-    renderList('hosting-request-list',JSON.stringify([signedIn,online,hostingRequests]),()=>{const requestNodes=hostingRequests.map(r=>{
-      const li=element('li','account-request'); li.dataset.hostingRequest=r.id;
-      li.append(element('p','','@'+r.from+' invited you to host a shared world with '+r.group+'.'));
-      li.append(element('p','field-help','Accepting shares hosting control and world-file access with their group. Only accept people you trust.'));
-      const route=element('p','field-help invitation-route');
-      const endpoint=r.controlEndpoint;
-      route.textContent=endpoint?`Group connection: ${endpoint.host}:${endpoint.port}${endpoint.privateRoute?' (a private route for the same network or VPN)':''}. If your PC can’t reach it directly, Seed Hosting connects through the SeedHost directory instead, encrypted end to end.`:'Seed Hosting connects to the group directly when it can, otherwise through the SeedHost directory, encrypted end to end.';
-      li.append(route);
-      if(endpoint&&/^(localhost|127(?:\.[0-9]{1,3}){3}|\[?::1\]?)$/i.test(endpoint.host))li.append(element('p','warning-copy','Same-PC only: this loopback route cannot connect a friend on another PC. The online account directory does not provide hosting transport. Ask the owner for a new invitation using a reachable LAN/VPN hosting control endpoint. Only proceed here for a deliberate same-PC test.'));
-      li.append(element('p','field-help','The owner’s PC must have Seed Hosting open while you accept. If accepting fails, check that it is open, then press Accept again.'));
-      const actions=element('div','account-input-row');
-      const accept=element('button','button button-primary','Accept'); accept.type='button'; accept.dataset.accountAccept=r.id;
-      accept.addEventListener('click',()=>{ if(!accept.disabled) void acceptHostingRequest(r); });
-      const decline=element('button','text-button','Decline'); decline.type='button'; decline.dataset.accountDecline=r.id;
-      decline.addEventListener('click',()=>{ if(!decline.disabled) void declineHostingRequest(r); });
-      actions.append(accept,decline); li.append(actions); return li;
-    });
-    return requestNodes.length?requestNodes:[friendEmpty(signedIn&&online?'No hosting invitations waiting.':'Sign in to see hosting invitations.')];});
+    renderHostingRequests(signedIn,Boolean(status?.online));
     // Rebuilt buttons start enabled; apply the current busy/online state right away.
     const interactive=Boolean(status?.online)&&!working;
     for(const b of $('hosting-request-list').querySelectorAll('button'))b.disabled=!interactive;
     for(const b of $('hosting-friend-list').querySelectorAll('button'))b.disabled=!interactive||!hasGroup;
+  }
+  const HOUR=3600000;
+  const ago=ms=>ms<60000?'just now':ms<HOUR?`${Math.floor(ms/60000)} min ago`:ms<24*HOUR?`${Math.floor(ms/HOUR)} h ago`:`${Math.floor(ms/(24*HOUR))} d ago`;
+  // Two invitations from one friend can name the same group (a closed one and its replacement): say when each was
+  // sent and which is the newest.
+  function invitationWhen(r){
+    const sent=typeof r.sentAt==='number'&&Number.isFinite(r.sentAt)?`Sent ${ago(Math.max(0,Date.now()-r.sentAt))}`:'';
+    const same=hostingRequests.filter(q=>q.from===r.from);
+    const newest=same.reduce((a,b)=>(Number(b.expiresAt)>Number(a.expiresAt)?b:a),same[0]);
+    const rank=same.length>1?(newest===r?`newest of ${same.length} invitations from @${r.from}`:`older invitation from @${r.from}`):'';
+    return [sent,rank].filter(Boolean).join(' · ');
+  }
+  function hostingRequestCard(r,key){
+    const li=element('li','account-request'); li.dataset.hostingRequest=r.id; li.dataset.cardKey=key;
+    li.append(element('p','','@'+r.from+' invited you to host a shared world with '+r.group+'.'));
+    const when=element('p','field-help invitation-sent'); when.hidden=true; li.append(when);
+    li.append(element('p','field-help','Accepting shares hosting control and world-file access with their group. Only accept people you trust.'));
+    const route=element('p','field-help invitation-route');
+    const endpoint=r.controlEndpoint;
+    route.textContent=endpoint?`Group connection: ${endpoint.host}:${endpoint.port}${endpoint.privateRoute?' (a private route for the same network or VPN)':''}. If your PC can’t reach it directly, Seed Hosting connects through the SeedHost directory instead, encrypted end to end.`:'Seed Hosting connects to the group directly when it can, otherwise through the SeedHost directory, encrypted end to end.';
+    li.append(route);
+    if(endpoint&&/^(localhost|127(?:\.[0-9]{1,3}){3}|\[?::1\]?)$/i.test(endpoint.host))li.append(element('p','warning-copy','Same-PC only: this loopback route cannot connect a friend on another PC. The online account directory does not provide hosting transport. Ask the owner for a new invitation using a reachable LAN/VPN hosting control endpoint. Only proceed here for a deliberate same-PC test.'));
+    li.append(element('p','field-help','The owner’s PC must have Seed Hosting open while you accept. If accepting fails, check that it is open, then press Accept again.'));
+    const actions=element('div','account-input-row');
+    const accept=element('button','button button-primary','Accept'); accept.type='button'; accept.dataset.accountAccept=r.id;
+    accept.addEventListener('click',()=>{ if(!accept.disabled) void acceptHostingRequest(r); });
+    const decline=element('button','text-button','Decline'); decline.type='button'; decline.dataset.accountDecline=r.id;
+    decline.addEventListener('click',()=>{ if(!decline.disabled) void declineHostingRequest(r); });
+    actions.append(accept,decline); li.append(actions); return li;
+  }
+  // Keyed per invitation: an unchanged card keeps its node (no rebuild, no entry animation, no Accept button swapped
+  // mid-click), a removed one leaves in place and only a new one enters. Time and newest labels update inside cards.
+  function renderHostingRequests(signedIn,online){
+    const list=$('hosting-request-list');
+    if(!hostingRequests.length){
+      const text=signedIn&&online?'No hosting invitations waiting.':'Sign in to see hosting invitations.';
+      if(list.childElementCount!==1||list.firstElementChild.dataset.cardKey||list.firstElementChild.textContent!==text)list.replaceChildren(friendEmpty(text));
+      return;
+    }
+    const existing=new Map();for(const node of list.children)if(node.dataset.cardKey)existing.set(node.dataset.cardKey,node);
+    const cards=hostingRequests.map(r=>{const key=JSON.stringify([r.id,r.from,r.group,r.controlEndpoint??null]);return existing.get(key)??hostingRequestCard(r,key);});
+    for(const node of [...list.children])if(!cards.includes(node))node.remove();
+    cards.forEach((node,index)=>{if(list.children[index]!==node)list.insertBefore(node,list.children[index]??null);});
+    cards.forEach((node,index)=>{const label=node.querySelector('.invitation-sent'),text=invitationWhen(hostingRequests[index]);if(label.textContent!==text)label.textContent=text;label.hidden=!text;});
   }
   // Every mutation runs with a context + token guard: a sign-out, newer operation, or stale reply never renders.
   async function withOp(feedbackId, work){
@@ -355,9 +381,20 @@
       $('hosting-friend-feedback').textContent=`Hosting invitation sent to @${username} for “${targetName||'this server'}”. They accept it in their app; accepting shares hosting and world-file access with your group.`;
     });
   }
+  async function readHostingRequests(current){
+    const requests=await window.seedhost.call('accountRequests');
+    if(current()&&Array.isArray(requests)){hostingRequests=requests;renderHostingLists();}
+  }
   async function acceptHostingRequest(r){
     await withOp('hosting-request-feedback', async current=>{
-      const result=await window.seedhost.call('accountAccept',{id:r.id});
+      let result;
+      try{result=await window.seedhost.call('accountAccept',{id:r.id});}
+      catch(error){
+        // An invitation refused by its closed group was removed from the directory: show the inbox as it is now, in
+        // place (only that card leaves), then the reason.
+        if(current())await readHostingRequests(current).catch(()=>undefined);
+        throw error;
+      }
       if(!current())return;
       const saved=await window.seedhost.call('getState');
       if(!current())return;

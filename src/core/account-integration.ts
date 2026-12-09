@@ -2,7 +2,7 @@ import { readFile, mkdir, open, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { AccountClient, AccountOperationError, accountUsername, accountPassword, type AccountEndpoint } from './accounts.js';
-import { decodeInvite, inviteRoutes } from './invites.js';
+import { decodeInvite, inviteRoutes, USERNAME_INVITE_HOURS } from './invites.js';
 import { isPrivateEndpointHost } from './endpoints.js';
 import { fingerprintOK } from './relay-friends-store.js';
 import { syncDirectory } from './snapshots.js';
@@ -12,9 +12,20 @@ import type { SeedHostApplication } from './application.js';
 
 interface Vault { encrypt(value:string):Buffer; decrypt(value:Buffer):string }
 interface Session { username:string; token:string; expiresAt:number; service:AccountEndpoint }
+interface InvitationPreview { id:string; from:string; expiresAt:number }
+const HOUR=3600000;
+/** A relay's clock may run a little ahead of this PC's; an expiry beyond this did not come from a username invitation. */
+const SENT_SKEW=5*60*1000;
+/** Closed groups withdrawn per sweep; the directory allows 30 withdrawals a minute per account. */
+const MAX_RETRACT=20;
+const REFUSED_INVITATION='The always-on PC refused this invitation (it may have expired or been replaced). Ask your friend for a new one, then accept it.';
 export class AccountIntegration {
   private client?:AccountClient;
   private busy=false;
+  /** How long a disband waits for its best-effort invitation withdrawal before replying; the withdrawal carries on. */
+  retractWaitMs=4000;
+  /** Closed groups whose delivered invitations were withdrawn during this run. A closed group never gets new ones. */
+  private readonly retracted=new Set<string>();
   constructor(private root:string,private readonly identity:PeerIdentity,private vault:Vault,private app:SeedHostApplication,endpoint?:AccountEndpoint){if(endpoint)this.client=new AccountClient(identity,endpoint);}
   private get file(){return path.join(this.root,'account.enc');}
   private async load():Promise<Session|null>{
@@ -182,18 +193,24 @@ export class AccountIntegration {
   private validateRequest(r:any){
     if(!r||typeof r.id!=='string'||!/^[a-f0-9-]{36}$/.test(r.id)||accountUsername(r.from)!==r.from||typeof r.code!=='string'||r.code.length>1500||!Number.isSafeInteger(r.expiresAt))throw new Error('Invalid friend request reply');
     const invite=decodeInvite(r.code);if(invite.expiresAt*1000!==r.expiresAt)throw new Error('Invalid friend request expiry');
-    return {id:r.id,from:r.from,group:invite.relayName,expiresAt:r.expiresAt,
+    // Username invitations have one fixed lifetime, so the expiry tells when each was sent; any other expiry is unknown.
+    const sent=r.expiresAt-USERNAME_INVITE_HOURS*HOUR;
+    return {id:r.id,from:r.from,group:invite.relayName,expiresAt:r.expiresAt,sentAt:sent<=Date.now()+SENT_SKEW?sent:null,
       controlEndpoint:{host:invite.host,port:invite.port,privateRoute:inviteRoutes(invite).every(h=>isPrivateEndpointHost(h)),reachability:'unverified' as const,...(invite.alternateHost?{alternateHost:invite.alternateHost}:{})}};
   }
-  async requests(){const reply=await this.call('inbox');if(!Array.isArray(reply.requests)||reply.requests.length>100)throw new Error('Invalid invitation inbox');return reply.requests.map((r:any)=>this.validateRequest(r));}
+  async requests(){
+    const reply=await this.call('inbox');if(!Array.isArray(reply.requests)||reply.requests.length>100)throw new Error('Invalid invitation inbox');
+    // Newest first, whatever order the directory used (directories before this version list the oldest first).
+    return reply.requests.map((r:any)=>this.validateRequest(r)).sort((a:InvitationPreview,b:InvitationPreview)=>b.expiresAt-a.expiresAt);
+  }
   async accept(id:string){return this.exclusive(async()=>{
     const r=await this.call('request',{id});this.validateRequest(r);if(r.id!==id)throw new Error('Invalid friend request');
     const invitation=decodeInvite(r.code);
     const s=(await this.load())!;
     // Per-server hosting: without a serverId this records membership only — bound to the selected world when one
     // exists, otherwise as a separate pending group. No world is created, downloaded or started here.
-    const joined=await this.app.joinHostingGroup({code:r.code,name:s.username}).catch((error:unknown)=>{
-      if((error as {code?:unknown})?.code==='PEER_AUTHORIZATION_DENIED')throw new Error('The always-on PC refused this invitation (it may have expired or been replaced). Ask your friend for a new one, then accept it.');
+    const joined=await this.app.joinHostingGroup({code:r.code,name:s.username}).catch(async(error:unknown)=>{
+      if((error as {code?:unknown})?.code==='PEER_AUTHORIZATION_DENIED')throw await this.refusedInvitation({id:r.id,from:r.from,expiresAt:r.expiresAt});
       throw error;
     });
     if(joined.fingerprint!==invitation.relayFingerprint||joined.pending!==(joined.serverId===null))throw new Error('Group membership for the exact invitation could not be verified. Any durably saved membership was retained; refresh Friends before retrying.');
@@ -208,13 +225,64 @@ export class AccountIntegration {
     if(!relayPeer||!inviteRoutes(invitation).includes(relayPeer.host)||relayPeer.port!==invitation.port||!(await relayFriends(this.identity,relayPeer)).members.some((m)=>m.you&&m.fingerprint===this.identity.fingerprint))throw new Error('Group membership could not be verified. Any durably saved membership was retained; refresh Friends before retrying.');
     await this.dismissRequest(id);return {joined:true,group:joined.relayName,fingerprint:joined.fingerprint,serverId:joined.serverId,requestId:id};
   });}
-  private async dismissRequest(id:string){
+  /** The invitation's pinned relay refused admission outright. A relay does that only when its group was disbanded, or
+   *  it holds no pending invitation or receipt for anyone, so this invitation can never be accepted: remove it from
+   *  the directory and point at what is still waiting from the same friend. Unverified removal keeps it listed. */
+  private async refusedInvitation(request:InvitationPreview):Promise<Error>{
+    let remaining:InvitationPreview[];
+    try{remaining=await this.dismissRequest(request.id);}
+    catch(error){
+      // Already withdrawn (its owner closed the group a moment ago): still confirm against the exact inbox.
+      if(!(error instanceof AccountOperationError&&error.message==='Invitation not found'))return new Error(REFUSED_INVITATION);
+      try{remaining=await this.requests();}catch{return new Error(REFUSED_INVITATION);}
+      if(remaining.some(r=>r.id===request.id))return new Error(REFUSED_INVITATION);
+    }
+    const sender='@'+request.from,others=remaining.filter(r=>r.from===request.from);
+    const next=!others.length?`Ask ${sender} to send a new invitation.`
+      :others.some(r=>r.expiresAt>request.expiresAt)?`Accept the newer invitation from ${sender}.`:`Accept the other invitation from ${sender}.`;
+    return new Error(`That invitation was for a group ${sender} has since closed, so it was removed. ${next}`);
+  }
+  private async dismissRequest(id:string):Promise<InvitationPreview[]>{
     let uncertain:unknown;
     try{await this.call('dismiss',{id});}
     catch(error){if(!isRetryablePeerError(error))throw error;uncertain=error;}
     // A lost reply does not mean the directory failed to commit. Read the exact recipient/device
     // inbox before reporting success; never replay authentication or discard an unverified request.
-    if((await this.requests()).some((r:any)=>r.id===id))throw uncertain ?? new Error('Invitation dismissal could not be verified');
+    const remaining=await this.requests();
+    if(remaining.some((r:InvitationPreview)=>r.id===id))throw uncertain ?? new Error('Invitation dismissal could not be verified');
+    return remaining;
   }
-  async decline(id:string){return this.exclusive(()=>this.dismissRequest(id));}
+  async decline(id:string){return this.exclusive(async()=>{await this.dismissRequest(id);});}
+  /**
+   * Best effort and never throws: withdraw the invitations this account already delivered for hosting groups that
+   * were disbanded or replaced, so friends never see them again. The first failure ends the sweep (a directory from
+   * before `retract` answers "Unsupported account operation"; offline, signed out and rate limits fail alike); a
+   * friend's app then removes such an invitation itself when its closed group refuses it.
+   */
+  async retractClosedGroups(fingerprints:Iterable<string>):Promise<{fingerprint:string;retracted:number|null}[]>{
+    const wanted=[...new Set([...fingerprints].filter(fp=>fingerprintOK(fp)&&!this.retracted.has(fp)))].slice(0,MAX_RETRACT);
+    if(!wanted.length||!this.client)return [];
+    let session:Session|null;
+    try{session=await this.load();}catch{return [];}
+    if(!session||session.expiresAt<=Date.now())return [];
+    const results:{fingerprint:string;retracted:number|null}[]=[];
+    for(const fingerprint of wanted){
+      if(results.some(r=>r.retracted===null)){results.push({fingerprint,retracted:null});continue;}
+      try{
+        const reply=await this.client.call('retract',{token:session.token,relayFingerprint:fingerprint});
+        if(!reply||Object.keys(reply).join(',')!=='retracted'||!Number.isSafeInteger(reply.retracted)||reply.retracted<0)throw new Error('Invalid account service reply');
+        this.retracted.add(fingerprint);results.push({fingerprint,retracted:reply.retracted});
+      }catch{results.push({fingerprint,retracted:null});}
+    }
+    return results;
+  }
+  /** Disband exactly as the application does, then withdraw the invitations already delivered for that group. The
+   *  withdrawal is best effort and bounded: it never fails, undoes or holds up a verified disband. */
+  async disbandGroup(id:string,fingerprint:string){
+    const result=await this.app.disbandGroup(id,fingerprint);
+    let timer:NodeJS.Timeout|undefined;
+    await Promise.race([this.retractClosedGroups([fingerprint]),new Promise<void>(resolve=>{timer=setTimeout(resolve,this.retractWaitMs);timer.unref?.();})]);
+    clearTimeout(timer);
+    return result;
+  }
 }

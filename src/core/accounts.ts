@@ -264,13 +264,29 @@ export class AccountService {
       }catch(error){db.exec('ROLLBACK');throw error;}
       return {id};
     }
+    if(op==='retract') {
+      // A disbanded or replaced group can never admit anyone again: its owner withdraws the invitations already
+      // delivered for it. Sender-scoped: only the signed-in account's own requests for that exact group are removed,
+      // for every recipient; nobody can withdraw another sender's invitation or one they received.
+      if(Object.keys(p).sort().join(',')!=='relayFingerprint,token'||!fingerprintOK(p.relayFingerprint))throw new Error('Invalid account request');
+      this.limit('retract:'+username,30);
+      const ids=db.prepare('SELECT id,code FROM requests WHERE sender=?').all(username)
+        .filter(row=>{try{return decodeInvite(row.code as string).relayFingerprint===p.relayFingerprint}catch{return false}}).map(row=>row.id as string);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for(const id of ids)db.prepare('DELETE FROM requests WHERE id=? AND sender=?').run(id,username);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
+      return {retracted:ids.length};
+    }
     if(op==='sent') {
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
       return {ids:db.prepare('SELECT id FROM requests WHERE sender=?').all(username).map(r=>r.id)};
     }
     if(op==='inbox') {
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
-      const requests=db.prepare('SELECT id,sender AS "from",code,expires AS expiresAt FROM requests WHERE recipient=? AND fingerprint=? ORDER BY expires').all(username,fp);
+      // Newest first: an invitation for a group the sender has since replaced must not be the one on top.
+      const requests=db.prepare('SELECT id,sender AS "from",code,expires AS expiresAt FROM requests WHERE recipient=? AND fingerprint=? ORDER BY expires DESC,id').all(username,fp);
       return {requests};
     }
     if(op==='request'||op==='dismiss') {
