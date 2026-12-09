@@ -35,7 +35,9 @@ async function layout(page, selectors) {
       if (!el.getClientRects().length) continue;
       const r = el.getBoundingClientRect();
       if (r.left < 0 || r.right > width + 1) out.push(`${selector} outside the window (${Math.round(r.left)}..${Math.round(r.right)})`);
-      if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow !== 'ellipsis') out.push(`${selector} clips "${el.textContent.trim().slice(0, 40)}"`);
+      // An ellipsis is fine for long names, never for a stat value or the header pill: those must read in full.
+      const mustBeWhole = el.matches('#hosted-elsewhere-stats dd, #server-status');
+      if (el.scrollWidth > el.clientWidth + 1 && (mustBeWhole || getComputedStyle(el).textOverflow !== 'ellipsis')) out.push(`${selector} ${mustBeWhole ? 'cuts off' : 'clips'} "${el.textContent.trim().slice(0, 40)}"`);
     }
     const banner = document.querySelector('#hosted-elsewhere'), identity = document.querySelector('.server-identity');
     if (banner && identity && banner.getClientRects().length && identity.getClientRects().length) {
@@ -45,6 +47,26 @@ async function layout(page, selectors) {
     return out;
   }, selectors);
   assert.deepEqual(problems, [], 'layout');
+}
+// The server header agrees with the banner: the pill names the host (never "Stopped"), no "host it here" hint and
+// no raw recovery refusal (that refusal is the expected answer while another PC holds the world).
+async function headerAgrees(page) {
+  const header = await page.evaluate(() => ({
+    pill: document.querySelector('#server-status').textContent.trim(), pillElsewhere: document.querySelector('#server-status').classList.contains('is-elsewhere'),
+    pulse: document.querySelector('#server-status .hosting-dot') ? getComputedStyle(document.querySelector('#server-status .hosting-dot'), '::after').animationName : null,
+    hint: document.querySelector('#server-action-hint').hidden ? '' : document.querySelector('#server-action-hint').textContent.trim(),
+    led: document.querySelector('#nav-server-led').className, bannerVisible: Boolean(document.querySelector('#hosted-elsewhere').getClientRects().length),
+    refusal: /Recovery evidence could not be read|Relay refused|exact current holder/.test(document.body.innerText),
+  }));
+  console.log('OBSERVED HEADER ' + JSON.stringify(header));
+  assert.equal(header.bannerVisible, true);
+  assert.equal(header.pill, 'Hosted by Bob', 'the header pill is not "Stopped" while the banner is visible');
+  assert.equal(header.pillElsewhere, true);
+  assert.notEqual(header.pulse, 'none', 'the header pill pulses like Home');
+  assert.doesNotMatch(header.hint, /Press Start server to sync|host it here/);
+  assert.equal(header.hint, 'Bob is hosting right now; you can host after they stop.');
+  assert.match(header.led, /led-elsewhere/);
+  assert.equal(header.refusal, false, 'no raw recovery refusal while Bob hosts');
 }
 const shot = async (page, name) => { const file = path.join(root, name + '.png'); await page.screenshot({ path: file }); console.log('SCREENSHOT ' + file); };
 
@@ -112,13 +134,21 @@ try {
   // CPU needs two readings on Bob's PC, about one refresh apart.
   await page.locator('#hosted-elsewhere-cpu').filter({ hasText: /%$/ }).waitFor({ timeout: 20000 });
   console.log('OBSERVED CPU ' + await page.locator('#hosted-elsewhere-cpu').textContent());
-  await layout(page, ['#hosted-elsewhere', '#hosted-elsewhere strong', '.hosted-elsewhere-meta', '#hosted-elsewhere dd', '#hosted-elsewhere dt', '#hosted-elsewhere-updated']);
+  await page.locator('#server-status').filter({ hasText: 'Hosted by Bob' }).waitFor({ timeout: 10000 });
+  await until(() => page.evaluate(() => !/Recovery evidence could not be read/.test(document.body.innerText) && !document.querySelector('#server-action-hint').textContent.includes('Press Start server')), 'header settled', 10000);
+  await page.waitForTimeout(1500); // let a recovery-status read and a state poll land, then re-check nothing regressed
+  await headerAgrees(page);
+  await layout(page, ['#hosted-elsewhere', '#hosted-elsewhere strong', '.hosted-elsewhere-meta', '#hosted-elsewhere dd', '#hosted-elsewhere dt', '#hosted-elsewhere-updated', '#server-status']);
   await page.waitForTimeout(400);
   await shot(page, '02-server-page-host-stats');
   step('The banner also fits the minimum 1000 × 700 window.');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 700));
   await page.waitForFunction(() => innerWidth <= 1000);
-  await layout(page, ['#hosted-elsewhere', '#hosted-elsewhere strong', '.hosted-elsewhere-meta', '#hosted-elsewhere dd', '#hosted-elsewhere dt', '#hosted-elsewhere-updated']);
+  await page.waitForTimeout(300);
+  const values = await page.evaluate(() => [...document.querySelectorAll('#hosted-elsewhere-stats dd')].map(dd => ({ text: dd.textContent, scroll: dd.scrollWidth, client: dd.clientWidth })));
+  console.log('OBSERVED MIN-WINDOW VALUES ' + JSON.stringify(values));
+  await headerAgrees(page);
+  await layout(page, ['#hosted-elsewhere', '#hosted-elsewhere strong', '.hosted-elsewhere-meta', '#hosted-elsewhere dd', '#hosted-elsewhere dt', '#hosted-elsewhere-updated', '#server-status']);
   await shot(page, '02b-server-page-min-window');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 820));
 
@@ -130,6 +160,7 @@ try {
   step('Bob stops: the banner goes away and Home says Stopped.');
   await bob.stopServer();
   await page.locator('#hosted-elsewhere').waitFor({ state: 'hidden', timeout: 20000 });
+  await page.locator('#server-status').filter({ hasText: /^Stopped$/ }).waitFor({ timeout: 15000 });
   await page.locator('#home-tab').click();
   await page.locator('#server-list .hosting-indicator.is-stopped').waitFor({ timeout: 15000 });
   await shot(page, '03-home-after-bob-stopped');

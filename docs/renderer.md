@@ -84,7 +84,14 @@ Process states recognized by the renderer are `offline`, `failed`, `starting`, `
   says who is hosting, since when, the published join address, and the host PC's CPU %, RAM used / total, server
   memory, players online and uptime. `groupHostStats` is read every 5 s only while that server's page is open and
   visible. `data-stats-state` is `live`, `stale` (older than 15 s: **Last updated Xs ago**, values dimmed), `waiting`
-  or `unavailable` (a plain message; the banner stays if Home already knows who hosts).
+  or `unavailable` (a plain message; the banner stays if Home already knows who hosts). The stat cells wrap onto a
+  second row (`auto-fit`) rather than cut a value off, so all five read in full at the minimum 1000 × 700 window.
+- **Server header agrees with the banner:** `seedHosting.hostedElsewhere(id)` returns the live remote host's name
+  (the page's own stats reply first, else Home's overview) and `seedhost-hosting-changed` fires when it changes.
+  While it names someone and this PC's copy is stopped, `renderer.js` shows the header pill as **Hosted by <name>**
+  (`.badge.is-elsewhere` with the same pulsing dot), replaces the "Press Start server to sync…" hint with
+  "<name> is hosting right now; you can host after they stop.", hides the group recovery line (the relay refusing
+  this PC's recovery read is the expected answer then, not an error) and gives the sidebar dot the accent colour.
 - Motion: the ring stops pulsing (a still ring remains) under `prefers-reduced-motion: reduce` and under the app's own
   Motion setting (`data-motion="reduced"` / `"none"`).
 - Tests: `tests/hosting-indicator.test.mjs` (mapping in a VM; the real renderer in headless Chromium with a TEST-ONLY

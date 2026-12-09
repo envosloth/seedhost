@@ -75,6 +75,26 @@
   const serverOpen = () => Boolean(document.body?.classList.contains('in-workspace')) && Boolean(state?.server?.group) && visible();
 
   function remoteFor(id) { return overview.get(id) ?? null; }
+  /** The name of the other PC that is live-hosting this group server right now, or null. The server page's own stats
+   * reply wins once it has one (it is fresher); until then Home's overview answers. Unknown is never "hosted". */
+  function hostedElsewhere(id) {
+    if (typeof id !== 'string' || !id) return null;
+    if (statsFor === id && snapshot && snapshot.reply) {
+      const reply = snapshot.reply;
+      return reply.hosting === true && reply.holderIsThisPc !== true ? nameOf(reply.holderName) : null;
+    }
+    const remote = remoteFor(id);
+    return remote && remote.hosting === true && remote.holderIsThisPc !== true && (typeof remote.holder !== 'string' || remote.holder !== state?.deviceId) ? nameOf(remote.holderName) : null;
+  }
+  // The server header (renderer.js) reads hostedElsewhere(); tell it when the answer for the open server changes.
+  let announced = null;
+  function announce() {
+    const id = state?.server?.id ?? null, holder = id ? hostedElsewhere(id) : null, key = JSON.stringify([id, holder]);
+    if (key === announced) return;
+    const first = announced === null; announced = key;
+    if (first && !holder) return;
+    window.dispatchEvent(new CustomEvent('seedhost-hosting-changed', { detail: { serverId: id, holderName: holder } }));
+  }
 
   async function fetchOverview() {
     overviewInFlight = true;
@@ -85,7 +105,7 @@
     finally {
       overviewInFlight = false;
       const signature = JSON.stringify([...overview.entries()].map(([id, e]) => [id, e.hosting, e.holder, e.holderName, e.holderIsThisPc]));
-      if (signature !== overviewSignature) { overviewSignature = signature; window.seedDashboard?.refreshServers?.(); }
+      if (signature !== overviewSignature) { overviewSignature = signature; window.seedDashboard?.refreshServers?.(); announce(); }
       overviewTimer = setTimeout(() => { overviewTimer = null; sync(); }, POLL_MS);
     }
   }
@@ -100,7 +120,7 @@
     } catch (error) { if (statsFor === id) snapshot.error = reason(error); }
     finally {
       statsInFlight = false;
-      if (statsFor === id) { renderBanner(); statsTimer = setTimeout(() => { statsTimer = null; sync(); }, POLL_MS); }
+      if (statsFor === id) { renderBanner(); announce(); statsTimer = setTimeout(() => { statsTimer = null; sync(); }, POLL_MS); }
     }
   }
   function stopStats() { statsFor = null; snapshot = null; clearTimeout(statsTimer); statsTimer = null; }
@@ -114,6 +134,7 @@
       if (!statsTimer && !statsInFlight) void fetchStats();
     } else if (statsFor !== null) stopStats();
     renderBanner();
+    announce();
   }
 
   function element(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
@@ -149,13 +170,11 @@
     if (!banner) return;
     const now = Date.now();
     let view = statsFor && snapshot ? statsView(snapshot, now) : null;
-    const remote = statsFor ? remoteFor(statsFor) : null;
-    const remoteHost = remote && remote.hosting === true && remote.holderIsThisPc !== true ? nameOf(remote.holderName) : null;
     let holder = null;
     if (view && view.kind !== 'not-hosting' && view.holderName) holder = view.holderName;
     // Before the first stats reply, Home's overview already knows who hosts: show the banner straight away.
-    else if (view && !snapshot.reply && remoteHost) {
-      holder = remoteHost;
+    else if (view && !snapshot.reply && hostedElsewhere(statsFor)) {
+      holder = hostedElsewhere(statsFor);
       view = { ...view, address: null, sinceAt: null, hostingForMs: null, message: view.kind === 'waiting' ? `Asking ${holder}’s PC for live stats…` : view.message };
     }
     banner.hidden = !holder || !serverOpen();
@@ -182,7 +201,7 @@
     document.addEventListener('visibilitychange', sync);
   }
 
-  window.seedHosting = Object.freeze({ homeState, statsView, remoteFor, POLL_MS, STALE_MS });
+  window.seedHosting = Object.freeze({ homeState, statsView, remoteFor, hostedElsewhere, POLL_MS, STALE_MS });
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     // Deferred scripts run while readyState is 'interactive', before dashboard.js has built the server header.
     if (document.readyState === 'complete') start(); else document.addEventListener('DOMContentLoaded', start, { once: true });

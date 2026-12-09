@@ -1071,9 +1071,17 @@
     }
     renderGroupRecovery();
   }
+  // Another PC is live-hosting this stopped group world right now (hosting.js asks the relay); null when unknown.
+  function hostedElsewhereBy() {
+    const server = state?.server;
+    if (!server?.group || server.state !== 'offline' || server.stopRecovery || (typeof state?.busy === 'string' && state.busy.startsWith('stopServer'))) return null;
+    try { return window.seedHosting?.hostedElsewhere?.(server.id) ?? null; } catch { return null; }
+  }
   function renderGroupRecovery() {
     const el = $('group-recovery-status'), server = state?.server;
     if (!server?.group) { el.hidden = true; el.textContent = ''; el.dataset.state = 'off'; $('group-recovery-actions').hidden = true; return; }
+    // While someone else hosts, the relay refusing this PC's recovery read is the expected answer, not an error.
+    if (hostedElsewhereBy()) { el.hidden = true; el.textContent = ''; el.dataset.state = 'hosted-elsewhere'; $('group-recovery-actions').hidden = true; return; }
     const admission = recoveryStatus?.admission ?? null, observation = recoveryStatus?.remote?.observation ?? null;
     let text = '', stateName = 'loading';
     if (recoveryNotice) { text = `Recovery evidence could not be read: ${recoveryNotice} Nothing was executed.`; stateName = 'blocked'; }
@@ -1518,6 +1526,8 @@
     if (state?.incomingHandoff?.id === id) $('incoming-handoff-feedback').textContent = ok ? 'Response sent; waiting for the pending handoff state to clear.' : 'Could not confirm your response. Check the error and retry.';
     else $('incoming-handoff-feedback').textContent = '';
   });
+  // hosting.js learned that another PC started or stopped hosting the open group server: redraw the header.
+  window.addEventListener('seedhost-hosting-changed', () => { if (state) render(); });
   function render() {
     const server = state?.server;
     const blocked = !bridgeReady || isBusy();
@@ -1556,6 +1566,12 @@
     $('server-status').classList.toggle('is-running', server?.state === 'running');
     $('server-status').classList.toggle('is-working', ['starting', 'stopping'].includes(server?.state));
     $('server-status').classList.toggle('is-failed', server?.state === 'failed');
+    const hostedBy = active ? null : hostedElsewhereBy();
+    if (hostedBy) {
+      const dot = document.createElement('span'); dot.className = 'hosting-dot'; dot.setAttribute('aria-hidden', 'true');
+      $('server-status').replaceChildren(dot, document.createTextNode('Hosted by ' + hostedBy));
+      $('server-status').classList.add('is-elsewhere');
+    }
     $('import-server').disabled = blocked || active;
     $('start-server').disabled = blocked || !server || Boolean(server.modInstallError) || active || profileDirty || (!server.group && (!ownsServer() || !server.profile?.executable || !Array.isArray(server.profile?.args)));
     $('stop-server').disabled = blocked || !server || Boolean(stopRecovery) || (!(server.processAlive ?? ['running', 'starting'].includes(server.state)) && !(server.group && isStopped() && ownership?.owner === state?.deviceId && ['owned', 'offered'].includes(ownership?.state)));
@@ -1582,7 +1598,7 @@
       $('stop-timeout').value = server?.profile?.stopTimeoutSeconds ?? '';
     }
     $('profile-feedback').textContent = !server ? 'Create or import a server first.' : profileDirty ? 'Unsaved changes · save before starting.' : active ? 'Stop the server to edit these settings.' : 'Saved.';
-    const hint = !server ? '' : !bridgeReady ? 'Seed Hosting can’t reach its background service; buttons are paused.' : isBusy() ? '' : active ? '' : server.modInstallError ? `${server.modInstallError}. Repair the mod files before starting.` : pendingOffer() ? 'Your world is being handed to another PC. Use Retry on that PC if it didn’t finish; if they decline, it comes back here.' : !ownsServer() ? ownership?.state === 'uncertain' && ownership.owner === state.deviceId ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership before starting.' : server.group ? 'Press Start server to sync the latest world from the group and host it here.' : 'This PC does not hold the latest copy of this world. Check the hand-over status before starting.' : profileDirty ? 'Save your launch settings before starting.' : '';
+    const hint = !server ? '' : !bridgeReady ? 'Seed Hosting can’t reach its background service; buttons are paused.' : isBusy() ? '' : active ? '' : hostedBy ? `${hostedBy} is hosting right now; you can host after they stop.` : server.modInstallError ? `${server.modInstallError}. Repair the mod files before starting.` : pendingOffer() ? 'Your world is being handed to another PC. Use Retry on that PC if it didn’t finish; if they decline, it comes back here.' : !ownsServer() ? ownership?.state === 'uncertain' && ownership.owner === state.deviceId ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership before starting.' : server.group ? 'Press Start server to sync the latest world from the group and host it here.' : 'This PC does not hold the latest copy of this world. Check the hand-over status before starting.' : profileDirty ? 'Save your launch settings before starting.' : '';
     const needsJava = Boolean(server) && !hint && !active && (!server.profile?.executable || !server.profile?.args?.length);
     $('server-action-hint').textContent = needsJava ? 'Choose Java before starting: open the Setup guide → Memory → Advanced: change Java.' : hint; $('server-action-hint').hidden = !needsJava && !hint;
     renderPublishPending(blocked);
@@ -1608,7 +1624,7 @@
     const localOnly = ['127.0.0.1', '::1', 'localhost'].includes(state?.peerEndpoint?.host);
     $('listener-help').textContent = state?.peerEndpoint ? localOnly ? 'Loopback only: other computers cannot reach this endpoint. No router or firewall configuration is changed.' : 'This is the actual listener endpoint, not proof of public reachability. No automatic NAT traversal.' : 'Start the listener to see the actual endpoint. An endpoint is not proof of public reachability.';
     // Status LEDs mirror authoritative state only: they never imply reachability beyond what is known.
-    $('nav-server-led').className = server?.state === 'running' ? 'led led-ok' : ['starting', 'stopping'].includes(server?.state) ? 'led led-work' : server?.state === 'failed' ? 'led led-bad' : 'led';
+    $('nav-server-led').className = server?.state === 'running' ? 'led led-ok' : ['starting', 'stopping'].includes(server?.state) ? 'led led-work' : server?.state === 'failed' ? 'led led-bad' : hostedBy ? 'led led-elsewhere' : 'led';
     $('device-led').className = bridgeReady ? 'led led-ok' : 'led led-bad';
     $('listener-led').className = state?.peerEndpoint ? 'led led-info' : 'led';
     renderPeerList();

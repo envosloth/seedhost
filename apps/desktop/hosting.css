@@ -26,18 +26,27 @@
 .hosted-elsewhere-updated { flex-shrink: 0; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .hosted-elsewhere[data-stats-state="stale"] .hosted-elsewhere-updated { color: var(--warning); }
 .hosted-elsewhere[data-stats-state="unavailable"] .hosted-elsewhere-updated { color: var(--danger); }
-.hosted-elsewhere-stats { margin: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+/* Cells wrap onto a second row before any value would be cut off (the minimum 1000 × 700 window included). */
+.hosted-elsewhere-stats { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; }
 .hosted-elsewhere-stats[hidden] { display: none; }
 .hosted-elsewhere-stats .metric { min-width: 0; padding: 8px 10px; border-radius: var(--radius-sm); }
 .hosted-elsewhere-stats dt { color: var(--muted); font-size: 11px; }
-.hosted-elsewhere-stats dd { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; font-variant-numeric: tabular-nums; }
+.hosted-elsewhere-stats dd { margin: 2px 0 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .hosted-elsewhere[data-stats-state="stale"] .hosted-elsewhere-stats dd { opacity: .6; }
 .hosted-elsewhere-message { margin: 0; }
 .hosted-elsewhere-message[hidden] { display: none; }
 
+/* The server header pill while another PC hosts: same accent and pulsing ring as Home (the dot replaces ::before). */
+.badge.is-elsewhere { color: var(--accent-text); background: var(--tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-text) 45%, transparent); }
+.badge.is-elsewhere::before { display: none; }
+.badge.is-elsewhere .hosting-dot { background: var(--accent-text); color: var(--accent-text); }
+.badge.is-elsewhere .hosting-dot::after { animation: hosting-pulse 1.8s ease-out infinite; }
+.led.led-elsewhere { --led: var(--accent-text); }
+
 /* Reduced motion: a still ring instead of a pulse (OS preference or Settings > Appearance > Motion). */
 @media (prefers-reduced-motion: reduce) {
-  .hosting-indicator.is-elsewhere .hosting-dot::after, .hosted-elsewhere .hosting-dot::after { animation: none !important; transform: scale(1.35); opacity: .5; }
+  .hosting-indicator.is-elsewhere .hosting-dot::after, .hosted-elsewhere .hosting-dot::after, .badge.is-elsewhere .hosting-dot::after { animation: none !important; transform: scale(1.35); opacity: .5; }
 }
 :root[data-motion="reduced"] .hosting-indicator.is-elsewhere .hosting-dot::after, :root[data-motion="reduced"] .hosted-elsewhere .hosting-dot::after,
-:root[data-motion="none"] .hosting-indicator.is-elsewhere .hosting-dot::after, :root[data-motion="none"] .hosted-elsewhere .hosting-dot::after { animation: none !important; transform: scale(1.35); opacity: .5; }
+:root[data-motion="none"] .hosting-indicator.is-elsewhere .hosting-dot::after, :root[data-motion="none"] .hosted-elsewhere .hosting-dot::after,
+:root[data-motion="reduced"] .badge.is-elsewhere .hosting-dot::after, :root[data-motion="none"] .badge.is-elsewhere .hosting-dot::after { animation: none !important; transform: scale(1.35); opacity: .5; }

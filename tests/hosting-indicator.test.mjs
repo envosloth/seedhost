@@ -108,8 +108,8 @@ function appState() {
   };
 }
 const STATS = { cpuPercent: 42, memoryUsedMiB: 8192, memoryTotalMiB: 16384, serverMemoryMiB: 3584, playersOnline: 3, playersMax: 20, uptimeSeconds: 5400 };
-async function openApp(t, { reducedMotion = 'no-preference', motionSetting = null } = {}) {
-  const page = await browser.newPage({ viewport: { width: 1240, height: 860 }, reducedMotion });
+async function openApp(t, { reducedMotion = 'no-preference', motionSetting = null, viewport = { width: 1240, height: 860 } } = {}) {
+  const page = await browser.newPage({ viewport, reducedMotion });
   t.after(async () => {
     if (!page.isClosed() && process.env.TMPDIR) await page.screenshot({ path: process.env.TMPDIR + '/seedhost-hosting-' + t.name.replace(/[^a-z0-9]+/gi, '-').slice(0, 70) + '.png' });
     await page.close();
@@ -121,11 +121,12 @@ async function openApp(t, { reducedMotion = 'no-preference', motionSetting = nul
   await page.addInitScript(({ state, ME, BOB, STATS }) => {
     window.fixture = { state, calls: [], overview: [{ serverId: state.servers[0].id, hosting: true, holder: BOB, holderName: 'Bob', holderIsThisPc: false, error: null }],
       stats: { serverId: state.servers[0].id, hosting: true, holder: BOB, holderName: 'Bob', holderIsThisPc: false, hostingForMs: 1500000, endpoint: { address: 'bob-smp.tun.ply.gg', verifiedAt: 9 }, stats: STATS, statsAgeMs: 800 },
-      statsError: null };
+      statsError: null, recoveryError: 'Relay refused: Only the exact current holder can inspect recovery status' };
     window.seedhost = { call: async (method, payload) => {
       const f = window.fixture; f.calls.push({ method, payload, at: Date.now() });
       if (method === 'getState') return f.state;
       if (method === 'groupHostingOverview') return f.overview;
+      if (method === 'groupRecoveryStatus') throw new Error("Error invoking remote method 'seedhost:call': Error: " + f.recoveryError);
       if (method === 'groupHostStats') { if (f.statsError) throw new Error(f.statsError); return { ...f.stats, serverId: payload.id }; }
       if (method === 'listSnapshots' || method === 'accountRequests' || method === 'accountFriends' || method === 'accountFriendRequests') return [];
       return undefined;
@@ -226,4 +227,48 @@ test('server page shows no banner when nobody else is hosting', async t => {
   await page.waitForFunction(() => window.fixture.calls.some(c => c.method === 'groupHostStats'));
   await page.waitForTimeout(300);
   assert.equal(await page.locator('#hosted-elsewhere').isVisible(), false);
+});
+
+test('server page header agrees with the banner: "Hosted by Bob" pill, no "host it here" hint, no raw recovery refusal', async t => {
+  const page = await openApp(t);
+  await indicator(page, 'f'.repeat(32)).filter({ hasText: 'Hosted by Bob' }).waitFor({ timeout: 8000 });
+  await page.locator('#server-list .server-row[data-server-id="' + 'f'.repeat(32) + '"]').click();
+  await page.locator('#hosted-elsewhere').waitFor({ state: 'visible', timeout: 8000 });
+  await page.locator('#hosted-elsewhere-cpu').filter({ hasText: '42%' }).waitFor({ timeout: 8000 });
+  await page.waitForFunction(() => window.fixture.calls.some(c => c.method === 'groupRecoveryStatus'));
+  await page.waitForTimeout(300);
+  const pill = page.locator('#server-status');
+  assert.equal((await pill.textContent()).trim(), 'Hosted by Bob', 'the header pill names the host, never "Stopped"');
+  assert.equal(await pill.evaluate(n => n.classList.contains('is-elsewhere')), true);
+  assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('#server-status .hosting-dot'), '::after').animationName), 'none', 'the same pulsing live ring as Home');
+  const hint = page.locator('#server-action-hint');
+  assert.doesNotMatch(await hint.textContent(), /Press Start server to sync/);
+  assert.equal((await hint.textContent()).trim(), 'Bob is hosting right now; you can host after they stop.');
+  const body = await page.evaluate(() => document.body.innerText);
+  assert.doesNotMatch(body, /Recovery evidence could not be read|Relay refused|exact current holder/, 'the expected refusal is not shown as an error');
+  assert.match(await page.locator('#nav-server-led').getAttribute('class'), /led-elsewhere/, 'the sidebar dot uses the hosted-elsewhere colour');
+  // Reduced motion also stills the header pill.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#server-status .hosting-dot'), '::after').animationName), 'none');
+  // Bob stops: the header goes back to Stopped with the normal hint.
+  await page.evaluate(() => { const f = window.fixture; f.overview = [{ ...f.overview[0], hosting: false, holder: null, holderName: null }];
+    f.stats = { ...f.stats, hosting: false, holder: null, holderName: null, hostingForMs: null, endpoint: null, stats: null, statsAgeMs: null }; });
+  await page.locator('#hosted-elsewhere').waitFor({ state: 'hidden', timeout: 8000 });
+  await pill.filter({ hasText: /^Stopped$/ }).waitFor({ timeout: 8000 });
+  assert.match(await hint.textContent(), /Press Start server to sync/);
+  assert.doesNotMatch(await page.locator('#nav-server-led').getAttribute('class'), /led-elsewhere/);
+});
+
+test('at the minimum 1000×700 window every host stat value is readable in full', async t => {
+  const page = await openApp(t, { viewport: { width: 1000, height: 700 } });
+  await page.evaluate(() => { window.fixture.stats = { ...window.fixture.stats, stats: { cpuPercent: 100, memoryUsedMiB: 20890, memoryTotalMiB: 32646, serverMemoryMiB: 10035, playersOnline: null, playersMax: null, uptimeSeconds: 200000 } }; });
+  await page.locator('#server-list .server-row[data-server-id="' + 'f'.repeat(32) + '"]').click();
+  await page.locator('#hosted-elsewhere-ram').filter({ hasText: '20.4 / 31.9 GB' }).waitFor({ timeout: 8000 });
+  const cells = await page.evaluate(() => [...document.querySelectorAll('#hosted-elsewhere-stats dd')].map(dd => {
+    const r = dd.getBoundingClientRect(), cell = dd.parentElement.getBoundingClientRect();
+    return { id: dd.id, text: dd.textContent, cut: dd.scrollWidth > dd.clientWidth, inside: r.left >= cell.left - 0.5 && r.right <= cell.right + 0.5 && r.right <= innerWidth };
+  }));
+  assert.equal(cells.length, 5);
+  for (const cell of cells) assert.deepEqual({ id: cell.id, cut: cell.cut, inside: cell.inside }, { id: cell.id, cut: false, inside: true }, `${cell.id} "${cell.text}" must be readable in full`);
+  assert.deepEqual(cells.map(c => c.text), ['100%', '20.4 / 31.9 GB', '9.8 GB', 'Unavailable', '2 d 7 h']);
 });
