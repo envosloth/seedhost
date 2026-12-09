@@ -91,6 +91,36 @@ test('after the owner disbands the group, Leave on a member removes its outdated
   assert.equal(existsSync(hosted.serverDir), false, 'the outdated copy is deleted');
 });
 
+// The user pressed Delete on the closed group's outdated copy (the natural button) and was told "Only a server whose
+// ownership is safely held by this PC can be deleted". A copy this PC handed back to its group is removed by leaving.
+test('Delete on a member\'s handed-back copy of a closed group removes it', { timeout: 120000 }, async t => {
+  const { owner, member, pin, hosted } = await group(t);
+  await owner.disbandGroup((await owner.getState()).server.id, pin);
+  await member.deleteServer(hosted.id);
+  const after = await member.getState();
+  assert.equal(after.servers.some(entry => entry.id === hosted.id), false, 'removed from the member\'s library');
+  assert.equal(after.pendingGroups.some(entry => entry.fingerprint === pin), false, 'no leftover group entry');
+  assert.equal(existsSync(hosted.serverDir), false, 'the outdated copy is deleted');
+});
+
+test('Delete on a member\'s handed-back copy of an open group leaves the group; the group keeps the world', { timeout: 120000 }, async t => {
+  const { relay, owner, member, pin, hosted } = await group(t);
+  await member.deleteServer(hosted.id);
+  assert.equal((await member.getState()).servers.some(entry => entry.id === hosted.id), false);
+  assert.equal(existsSync(hosted.serverDir), false);
+  await owner.startGroup(pin, true);
+  assert.equal(await readFile(path.join((await owner.getState()).server.serverDir, 'member-edit.txt'), 'utf8'), 'kept by the group');
+  await owner.stopServer(); await relay.settled();
+});
+
+test('Delete never removes a handed-back copy while the group can\'t be reached', { timeout: 120000 }, async t => {
+  const { relay, member, hosted } = await group(t);
+  await relay.close();
+  await assert.rejects(member.deleteServer(hosted.id), /online|verified|relay|reach|connect/i);
+  assert.equal((await member.getState()).servers.some(entry => entry.id === hosted.id), true, 'still in the library');
+  assert.equal(existsSync(hosted.serverDir), true, 'files untouched');
+});
+
 test('a leave the group cannot verify deletes nothing', { timeout: 120000 }, async t => {
   const { relay, member, pin, hosted } = await group(t);
   await relay.close();

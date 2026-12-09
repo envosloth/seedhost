@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, sh
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { loadAccountServiceConfig } from '../../src/core/account-service-config.js';
 import { AccountIntegration } from '../../src/core/account-integration.js';
 import { directoryRouteFallback } from '../../src/core/directory-relay.js';
@@ -137,6 +138,9 @@ function syncLoginItem(startAtLogin:boolean,startMinimizedToTray:boolean):void{
     console.log('Login item sync skipped: '+String((error as Error)?.message??error).slice(0,200));
   }
 }
+// Run from its source folder (the Linux install: electron dist/apps/desktop/main.js), Electron can't find the app's
+// package.json and reports 0.0. Take the version from the repository's package.json before anything reads it.
+if(!app.isPackaged){try{const version=JSON.parse(readFileSync(fileURLToPath(new URL('../../../package.json',import.meta.url)),'utf8')).version;if(typeof version==='string'&&/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))app.getVersion=()=>version;}catch{/* keep Electron's own answer */}}
 const html=fileURLToPath(new URL('../../../apps/desktop/index.html',import.meta.url));
 const rendererUrl=pathToFileURL(html).href;
 function show(){if(window&&!window.isDestroyed()){if(window.isMinimized())window.restore();window.show();window.focus();}}
@@ -496,7 +500,10 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           const state=await backend.getState();
           const target=state.servers.find(entry=>entry.id===p.id);
           if(!target)throw new Error('That server is no longer in the library. Refresh and try again.');
-          if(!await confirm('Delete “'+target.name+'” from this PC?','This permanently deletes this app’s managed copy of that server, its saved backups, its ownership record on this PC and its playit.gg address (so the address slot and port can be reused). Other servers, your group and the folder you originally imported are not touched. This cannot be undone.','Delete server'))return null;
+          const handedBack=Boolean(target.group)&&(target as any).ownership?.state==='transferred'&&(target as any).ownership?.owner!==(state as any).deviceId;
+          if(!await confirm('Delete “'+target.name+'” from this PC?',handedBack
+            ?'This PC leaves the hosting group and deletes its copy of this world, its saved backups and its playit.gg address. The group keeps the world with every change you handed back (if the group was closed, this copy is simply removed). This cannot be undone.'
+            :'This permanently deletes this app’s managed copy of that server, its saved backups, its ownership record on this PC and its playit.gg address (so the address slot and port can be reused). Other servers, your group and the folder you originally imported are not touched. This cannot be undone.','Delete server'))return null;
           const deleted=await backend.deleteServer(p.id);
           // A deleted world keeps no playit tunnel: it would use one of the account's tunnel slots and block its port.
           try{

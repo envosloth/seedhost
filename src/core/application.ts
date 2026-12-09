@@ -698,6 +698,23 @@ export class SeedHostApplication {
   async deleteServer(id: string): Promise<void> {
     this.assertStopped();
     if (!isServerId(id)) throw new Error('Invalid server id');
+    // A group world this PC handed back is only an outdated copy of the group's world: deleting it means leaving the
+    // group (the group keeps the world). leaveGroup verifies that with the group's always-on PC, or finishes when it
+    // no longer admits this PC (a closed group); an unreachable one changes nothing.
+    const listed = this.saved.servers.find((candidate) => candidate.id === id);
+    if (listed?.group) {
+      const custody = await new OwnershipLedger(listed.ledgerFile, this.identity.fingerprint).status().catch(() => null);
+      if (custody?.state === 'transferred' && custody.owner !== this.identity.fingerprint) {
+        if (this.saved.activeServerId !== id) await this.selectServer(id);
+        try { await this.leaveGroup(id, listed.group.fingerprint); }
+        catch (error) {
+          const said = (failure: unknown, depth = 0): string => !failure || depth > 6 ? '' : String((failure as Error).message ?? failure) + ' ' + said((failure as Error).cause, depth + 1);
+          if (/owner cannot leave/i.test(said(error))) throw new Error('You own this group, so this world can’t be deleted while the group is open. Disband the group first (Multi-host tab → Disband group…), then delete the world.', { cause: error });
+          throw error;
+        }
+        return;
+      }
+    }
     await this.operation('deleteServer', async () => {
       const entry = this.saved.servers.find((candidate) => candidate.id === id);
       if (!entry) throw new Error('That server is no longer in the library. Refresh and try again.');

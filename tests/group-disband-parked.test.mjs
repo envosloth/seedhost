@@ -57,6 +57,14 @@ test('the Disband button’s pre-check accepts a world resting on its own group�
   assert.equal(after.ownership.state, 'owned');
 });
 
+test('the owner deleting a world that rests on the always-on PC is told to disband first; nothing changes', async (t) => {
+  const { app, server } = await parkedGroup(t);
+  await assert.rejects(app.deleteServer(server.id), /You own this group.*Disband group.*then delete/s);
+  const after = (await app.getState()).server;
+  assert.equal(after.id, server.id, 'still in the library');
+  assert.equal(after.ownership.state, 'transferred');
+});
+
 test('the Disband button is offered for a stopped world resting on its group’s always-on PC', async () => {
   const dashboard = await readFile(new URL('../apps/desktop/dashboard.js', import.meta.url), 'utf8');
   assert.match(dashboard, /\$\('disband-group'\)\.disabled = !owner \|\| !\(stoppedOwned\(\) \|\| stoppedParkedInGroup\(\)\)/);
