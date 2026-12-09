@@ -53,6 +53,24 @@ Instantiate production with `new ServerSetupClient()`; URLs and allowlists canno
 
 All production URLs require HTTPS, exact allowed hosts, no credentials, query or fragment; redirects are rejected, never automatically followed. Streaming body accounting enforces 8 MiB per metadata response, 256-byte checksum sidecars, and a combined 256 MiB executable budget for Minecraft plus all Fabric libraries. There are at most 64 Fabric libraries, 1024 loader entries and 10000 manifest entries. Every request has a 30-second full-body deadline; a preparation has a 10-minute overall network deadline. Bodies/readers are cancelled on errors. Artifacts are buffered within these bounds, then verified before writing.
 
+## Bedrock players: Geyser and Floodgate
+
+The optional **Let Bedrock players join** switch is documented in [Bedrock players](bedrock.md). Its sources:
+
+- Geyser for every supported server type, and Floodgate for Paper/Purpur: GeyserMC's official download API,
+  <https://download.geysermc.org/v2/projects/geyser> and <https://download.geysermc.org/v2/projects/floodgate>. A
+  build's JSON (`/versions/<version>/builds/<build>`) names each platform's file and its SHA-256; the jar from
+  `/downloads/<platform>` must match it. HTTPS only, redirects rejected, 4 MiB metadata and 256 MiB jar limits.
+- The Geyser build for a Minecraft version: GeyserMC's Modrinth listing (project `wKkoqHrH`), whose version numbers
+  (`2.12.2-b1327`) are the GeyserMC version and build. Floodgate for Paper/Purpur is the newest build of the newest
+  Floodgate version that has a `spigot` download.
+- Floodgate for Fabric/NeoForge (Modrinth project `bWrNNfkb`, published by GeyserMC as Floodgate-Modded) and Fabric
+  API (`P7dR8mSH`): the verified Modrinth installer (SHA-512).
+- Supported server types: Paper and Purpur (`spigot` platform), Fabric, NeoForge. Vanilla, Forge and Quilt are not
+  supported by Geyser and are refused before any download.
+- Tests use `new GeyserDownloads({ testOnly: { origin: 'http://127.0.0.1:PORT' } })`, accepted only for a numeric
+  loopback origin, never through IPC or settings.
+
 ## Java scope
 
 Only `execFile(executable, ['-version'], { shell: false, ... })` is used, with a three-second timeout, forceful kill and 16 KiB limit per output stream. See the [Node execFile documentation](https://nodejs.org/api/child_process.html#child_processexecfilefile-args-options-callback). Native-selected absolute paths are required; `.cmd`, `.bat`, NUL/newline paths and shell commands are rejected. JVM environment-injected options/agents (`JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`) are removed during the probe. stderr/stdout, modern quoted/unquoted versions and legacy `1.8` are supported; malformed versions or failed probes fail clearly.

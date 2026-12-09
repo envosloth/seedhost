@@ -69,6 +69,8 @@ A relay player address works over the same LAN or Tailscale. Friends on another 
 
 Creating a new world automatically initiates setup for that exact world's Playit mapping with a distinct Minecraft port. First-time browser approval remains required; pending allocation or provider failure does not undo successful creation. The server workspace's join-address controls let you finish or retry setup. Seed Hosting downloads and manages the verified official agent or supports an approved external agent; credentials stay OS-encrypted, never in snapshots or logs. Existing unrelated tunnels are not silently repointed or deleted. An address is reported reachable only after a real Minecraft status ping. Setup, security and troubleshooting: [public address](docs/playit.md).
 
+**Bedrock players** (optional): one switch, **Let Bedrock players join**, adds Geyser and Floodgate to Paper, Purpur, Fabric and NeoForge servers (verified GeyserMC downloads) and a UDP Bedrock tunnel next to the Java one. See [Bedrock players](docs/bedrock.md).
+
 ### Add a friend
 
 **Only joining to play Minecraft?** Ask the host for the Minecraft address shown under **My server → How to join**. A hosting invitation is not a player address: it gives a trusted friend access to world/configuration files and permission to share hosting.

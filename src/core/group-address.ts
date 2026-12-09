@@ -3,6 +3,10 @@ import { mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { IdentityVault } from './identity-store.js';
 import { PublicAddress, tunnelEndpoints, type PublicAddressDeps, type PublicStatus } from './public-address.js';
+import { ensureBedrockTunnel, removeBedrockTunnels, type BedrockEndpoint } from './bedrock-tunnel.js';
+
+/** The group's one Bedrock (UDP) tunnel, on the group's own agent next to its Java tunnel. */
+export const GROUP_BEDROCK_TUNNEL = 'Seed Hosting Bedrock group';
 
 /*
  * One public playit.gg address for a whole hosting group.
@@ -76,6 +80,9 @@ export class GroupSharedAddress {
   private readonly dir: string;
   private credential?: PublicAddress;
   private running = false;
+  private bedrock: BedrockEndpoint | null = null;
+  /** Why the group's Bedrock address could not be published by this PC (the Java address is unaffected). */
+  bedrockError: string | null = null;
 
   constructor(readonly root: string, readonly fingerprint: string, private readonly deps: SharedAddressDeps) {
     this.dir = groupAddressDir(root, fingerprint);
@@ -215,13 +222,14 @@ export class GroupSharedAddress {
    * This PC holds the hosting lease: keep the key (encrypted) only for this session, verify the tunnel still fronts
    * the group's address, point it at this PC's Minecraft port, then run the group's agent here.
    */
-  async startHosting(record: SharedAddressRecord, key: string, port: number): Promise<SharedAddressRecord> {
-    if (!portOK(port)) throw new Error('Invalid Minecraft port for a group public address');
+  async startHosting(record: SharedAddressRecord, key: string, port: number, bedrockPort: number | null = null): Promise<SharedAddressRecord> {
+    if (!portOK(port) || bedrockPort !== null && !portOK(bedrockPort)) throw new Error('Invalid Minecraft port for a group public address');
     const valid = validateSharedAddressRecord(record);
     await this.stopHosting();
     await this.write(valid, key, true);
     try {
       await this.verify(key, valid, port);
+      await this.syncBedrock(key, valid, bedrockPort);
       const credential = this.credentialFor(port, key);
       await credential.enable();
       await credential.settled();
@@ -235,6 +243,21 @@ export class GroupSharedAddress {
     }
   }
 
+  /**
+   * Bedrock on: the group's agent also carries one UDP tunnel to this PC's Geyser port (created once, re-pointed to
+   * whichever PC hosts). Bedrock off: that tunnel is deleted. A Bedrock failure never stops the Java address.
+   */
+  private async syncBedrock(key: string, record: SharedAddressRecord, bedrockPort: number | null): Promise<void> {
+    this.bedrock = null; this.bedrockError = null;
+    try {
+      if (bedrockPort === null) await removeBedrockTunnels(this.deps.api, key, { agentId: record.agentId, name: GROUP_BEDROCK_TUNNEL, pollMs: this.deps.pollMs });
+      else this.bedrock = (await ensureBedrockTunnel(this.deps.api, key, { agentId: record.agentId, name: GROUP_BEDROCK_TUNNEL, localPort: bedrockPort, pollMs: this.deps.pollMs, createVisibleMs: this.deps.createVisibleMs })).endpoint;
+    } catch (error) { this.bedrockError = String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300); }
+  }
+
+  /** The group's Bedrock address and port while this PC hosts with Bedrock on, else null. */
+  get bedrockEndpoint(): BedrockEndpoint | null { return this.running ? this.bedrock : null; }
+
   private async stopAgent(): Promise<void> {
     const credential = this.credential;
     if (!credential) return;
@@ -245,6 +268,7 @@ export class GroupSharedAddress {
   /** Hosting stopped or is moving: stop the agent here first (errors propagate: fail closed), then delete the key. */
   async stopHosting(): Promise<void> {
     this.running = false;
+    this.bedrock = null;
     await this.stopAgent();
     await this.forget();
   }

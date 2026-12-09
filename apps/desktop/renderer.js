@@ -524,7 +524,20 @@
     }
     if (needImmediate) void refreshPlayitAgent();
   }
+  // The same "Let Bedrock players join" switch as Server settings, for the world this guide is setting up.
+  const setupBedrock = window.seedBedrock && $('setup-bedrock-slot') ? window.seedBedrock.createSwitch('setup') : null;
+  if (setupBedrock) {
+    $('setup-bedrock-slot').append(setupBedrock);
+    window.seedBedrock.bind(setupBedrock, { server: () => setupServer(), run: (method, payload) => runAction(method, payload), after: () => renderSetup() });
+  }
+  function renderSetupBedrock(blocked) {
+    if (!setupBedrock) return;
+    const server = setupServer();
+    const stopped = Boolean(server && ['offline', 'failed'].includes(server.state) && server.ownership?.state !== 'hosting');
+    window.seedBedrock.render(setupBedrock, server, { editable: stopped, busy: blocked, group: Boolean(server?.group) });
+  }
   function renderSetupAddress(blocked) {
+    renderSetupBedrock(blocked);
     syncSetupPublicContext();
     const server = setupServer();
     const approved = Boolean(state?.publicAgent || playitAgent?.approved);

@@ -11,6 +11,19 @@
   half of this PC's memory (recommended, leaving the rest for the PC and your own game) and red above that (too
   much). A label under the slider and the help text name the recommended range for this PC.
 
+### Bedrock players
+
+- **One switch lets Bedrock players join.** **Let Bedrock players join** (Server settings, and the Setup guide's
+  Public address step) installs Geyser and Floodgate for Paper, Purpur, Fabric and NeoForge servers, so friends on
+  phones, consoles and Windows Bedrock can join without a Java account. online-mode stays on. Downloads come from
+  GeyserMC's official download API and are SHA-256 checked; Floodgate for Fabric/NeoForge and Fabric API come through
+  the verified Modrinth installer. Other server types show the switch disabled with the reason. Off by default;
+  turning it off removes Geyser, Floodgate and their settings folders.
+- **A Bedrock address next to the Java one.** Geyser gets a free UDP port (19132 when free), and the playit agent
+  adds one UDP Bedrock tunnel next to the Java tunnel. The server page shows the Bedrock address and port
+  separately. In a hosting group the switch is shared with everyone and the group's agent carries the Bedrock
+  tunnel from whichever PC hosts.
+
 ### Multi-host
 
 - **Leaving a group removes your copy of its world from this PC.** Leave now asks first, inside the app, and names

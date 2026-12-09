@@ -102,6 +102,20 @@ What makes this safe:
 - The group's address needs a group host PC running the desktop app (it keeps the key with the OS key
   store). A headless relay started with `dist/src/relay/cli.js` has no such store and refuses to keep it.
 
+## Bedrock players (UDP)
+
+When a world has **Let Bedrock players join** on (see [Bedrock players](bedrock.md)), the same playit agent also
+carries one **UDP** tunnel of type `minecraft-bedrock` next to the Java tunnel, pointed at Geyser's UDP port on the
+hosting PC (19132 when free). A Bedrock player needs the address **and** the port, so both are shown separately.
+
+- A world of your own gets its Bedrock tunnel when it starts on a PC whose agent is approved. It is created once,
+  re-pointed (same address and port) if Geyser's local port changes, and deleted when Bedrock is turned off or the
+  world is deleted.
+- A hosting group's world uses the group's agent: the PC that hosts creates or re-points the group's one Bedrock
+  tunnel; with Bedrock off, the next host deletes it.
+- Re-pointing uses playit's `/tunnels/update` route (the same one the group's Java tunnel uses when a copy listens
+  on another `server-port`).
+
 ## Advanced: use your own playit agent
 
 If you already run playit yourself (for example as a system service), keep using it:
@@ -155,7 +169,8 @@ relay transfer, the console log, or any screen.
 **Disconnect from app** removes only Seed Hosting's encrypted copy of the credential. The tunnel and
 the external agent keep running, and the address stays public. To stop public access, disable or
 delete the tunnel in your playit account (or stop the agent). Seed Hosting never operates your
-playit account on your behalf beyond creating the one Minecraft Java tunnel described above.
+playit account on your behalf beyond the one Minecraft Java tunnel described above (and, with Bedrock players on,
+the one Bedrock UDP tunnel per world).
 
 ## Troubleshooting
 
