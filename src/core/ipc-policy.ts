@@ -89,7 +89,9 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
       if(Object.keys(p).join(',')!=='fingerprint'||!fingerprint(p.fingerprint))throw new Error('Invalid friend');
       return {fingerprint:p.fingerprint};
     case 'createServer':
-      if(Object.keys(p).sort().join(',')!=='eulaAccepted,gameVersion,javaExecutable,loader,memoryMiB,name'||
+      // The setup guide may add its world choices: difficulty and Hardcore (both optional).
+      if(Object.keys(p).filter(key=>key!=='difficulty'&&key!=='hardcore').sort().join(',')!=='eulaAccepted,gameVersion,javaExecutable,loader,memoryMiB,name'||
+        (p.difficulty!==undefined&&!['peaceful','easy','normal','hard'].includes(p.difficulty as string))||(p.hardcore!==undefined&&typeof p.hardcore!=='boolean')||
         !boundedString(p.name,80)||!p.name.trim()||/[\x00-\x1f]/.test(p.name)||
         !(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(String(p.loader))||!isGameVersion(p.gameVersion)||
         // Empty Java = automatic (found or installed by the main process).

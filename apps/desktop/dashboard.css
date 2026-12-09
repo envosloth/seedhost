@@ -105,3 +105,8 @@
 .upgrade-preview { margin-top: 14px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--a1) 35%, var(--line)); border-radius: var(--radius-sm); background: var(--well); }
 .upgrade-preview > .field-help { margin: 0 0 8px; color: var(--text); font-weight: 600; }
 .upgrade-preview .inline-check { margin: 10px 0 12px; color: var(--text); }
+/* Players: the whitelist state in words (new worlds start with it off). */
+.whitelist-state { margin: 2px 0 10px; color: var(--text); font-size: 13px; font-weight: 600; }
+.whitelist-state[data-state="unknown"] { color: var(--muted); font-weight: 500; }
+/* Settings: why difficulty is locked while Hardcore is on. */
+.setting-lock { flex-basis: 100%; margin: 4px 0 0; }

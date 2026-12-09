@@ -616,9 +616,17 @@
               <select id="setup-version" class="select-large"><option value="">Loading versions…</option></select>
               <label class="inline-check small-check"><input id="setup-all-versions" type="checkbox"> Show older versions</label>
             </div>
+            <fieldset id="setup-world-rules" class="form-section setup-world-rules">
+              <legend class="form-section-head"><span class="section-num" aria-hidden="true">4</span><span><span class="section-title">Difficulty</span><span class="field-help">You can change this later in the server’s Settings.</span></span></legend>
+              <div class="setup-rules-row">
+                <label class="setup-rule-field" for="setup-difficulty"><select id="setup-difficulty" class="select-large" aria-label="Difficulty" aria-describedby="setup-difficulty-lock"><option value="peaceful">Peaceful · no monsters</option><option value="easy" selected>Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
+                <label class="inline-check setup-hardcore-check" for="setup-hardcore"><input id="setup-hardcore" type="checkbox"><span><strong>Hardcore</strong> · one life: players who die can only watch</span></label>
+              </div>
+              <p id="setup-difficulty-lock" class="field-help setup-difficulty-lock" hidden>Hardcore worlds always use Hard difficulty</p>
+            </fieldset>
             <p class="field-help">Starts with 2 GB of memory. You can adjust it on the Memory step next.</p>
             <fieldset id="setup-mods" class="form-section setup-mods" hidden>
-              <legend class="form-section-head"><span class="section-num" aria-hidden="true">4</span><span><span class="section-title"><span id="setup-mods-title">Mods</span> <span class="optional-tag">optional</span></span><span id="setup-mods-help" class="field-help">Pick any mods from Modrinth. Only ones that work with your version are shown; required extras (like Fabric API) are added for you.</span></span></legend>
+              <legend class="form-section-head"><span class="section-num" aria-hidden="true">5</span><span><span class="section-title"><span id="setup-mods-title">Mods</span> <span class="optional-tag">optional</span></span><span id="setup-mods-help" class="field-help">Pick any mods from Modrinth. Only ones that work with your version are shown; required extras (like Fabric API) are added for you.</span></span></legend>
               <div class="setup-mods-search"><input id="setup-mod-query" type="search" maxlength="200" placeholder="Search mods — e.g. Sodium, Lithium, Waystones" autocomplete="off" spellcheck="false" aria-label="Search mods"><button id="setup-mod-search" type="button" class="button">Search</button></div>
               <label for="setup-mod-sort">Sort Modrinth results</label><div class="chip-options mod-choice-options" data-bridge="setup-mod-sort" role="radiogroup" aria-label="Sort Modrinth results"></div><select id="setup-mod-sort" class="select-bridge" tabindex="-1" aria-hidden="true" aria-describedby="setup-mod-status"><option value="downloads">Downloads</option><option value="popularity">Popularity (followers)</option><option value="title-asc">A–Z (this page only)</option><option value="title-desc">Z–A (this page only)</option><option value="relevance">Relevance</option><option value="newest">Newest</option><option value="updated">Recently updated</option></select>
               <ul id="setup-mod-list" class="setup-mod-list" aria-label="Mods"></ul>

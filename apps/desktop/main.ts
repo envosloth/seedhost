@@ -243,8 +243,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
       const entry=latest.servers.find(server=>server.id===serverId),port=latest.server?.id===serverId?latest.server.bedrock?.port:null;
       if(!entry||entry.sharedGroupAddress||!port)return;
       if(!await publicAddress.agentApproved())return;
-      const status=await publicAddress.enableBedrock(entry,port);
-      if(status.state==='error')appNotice='Bedrock players can join on this network, but their public address could not be set up: '+status.detail;
+      // A failure shows in the app-wide banner through publicAddress.bedrockNotice() (getState), which follows the
+      // current Bedrock status: it clears by itself once the address works again (for example on a new playit agent).
+      await publicAddress.enableBedrock(entry,port);
     }
     async function publishHolderEndpointNow():Promise<void>{
       const state=await backend.getState();const helperPorts=await helpers.runningGamePorts();
@@ -576,7 +577,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             return status.state==='off'?null:status;
           };
           const server=state.server?{...state.server,bedrock:{...state.server.bedrock,public:bedrockPublic(state.server)}}:null;
-          return {...state,server,appNotice,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
+          return {...state,server,appNotice:appNotice??publicAddress.bedrockNotice?.()??null,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
             onboarding:{...state.onboarding,checks,completed:checks.ready==='complete'}};
         }
         case 'groupAddressSetup':return backend.setUpGroupAddress(null);

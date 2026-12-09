@@ -454,7 +454,9 @@
     $('setup-create-form').hidden = Boolean(server) || setupMode !== 'create';
     if ($('setup-modpack-form')) $('setup-modpack-form').hidden = Boolean(server) || setupMode !== 'modpack';
     $('setup-name').disabled = blocked || Boolean(server);
-    for (const id of ['setup-loader', 'setup-version', 'setup-all-versions', 'setup-create']) $(id).disabled = blocked || Boolean(server);
+    for (const id of ['setup-loader', 'setup-version', 'setup-all-versions', 'setup-create', 'setup-hardcore']) $(id).disabled = blocked || Boolean(server);
+    // Hardcore worlds always use Hard difficulty: the choice is locked at Hard while Hardcore is on.
+    $('setup-difficulty').disabled = blocked || Boolean(server) || $('setup-hardcore').checked;
     $('setup-existing').hidden = !server;
     $('setup-existing').textContent = server ? `✓ “${server.name}” is ready on this PC. Continue to set up its public address and memory.` : '';
     $('setup-import').disabled = blocked || Boolean(server);
@@ -731,6 +733,13 @@
     await routeGuideToAccountJoin();
   });
   $('setup-all-versions').addEventListener('change', renderVersions);
+  // Turning Hardcore on sets Hard and locks it (with the reason); turning it off unlocks and keeps Hard.
+  $('setup-hardcore').addEventListener('change', () => {
+    const hardcore = $('setup-hardcore').checked;
+    if (hardcore) $('setup-difficulty').value = 'hard';
+    $('setup-difficulty').disabled = hardcore;
+    $('setup-difficulty-lock').hidden = !hardcore;
+  });
   for (const button of document.querySelectorAll('[data-setup-step]')) button.addEventListener('click', () => saveSetup(button.dataset.setupStep));
   function exitSetup() {
     if (isBusy()) return;
@@ -881,7 +890,8 @@
     if (!Number.isSafeInteger(draft.memoryMiB) || draft.memoryMiB < 512 || draft.memoryMiB > setupMemoryGuide().max) return invalid('setup-runtime-memory', 'Choose an amount of memory on the Memory step.');
     $('setup-error').hidden = true;
     // Empty Java = automatic. Pressing Create is the EULA agreement shown beside the button.
-    if (!await createOrImportForGuide('createServer', { ...draft, javaExecutable: '', eulaAccepted: true })) return;
+    const hardcore = $('setup-hardcore').checked, difficulty = hardcore ? 'hard' : $('setup-difficulty').value;
+    if (!await createOrImportForGuide('createServer', { ...draft, difficulty, hardcore, javaExecutable: '', eulaAccepted: true })) return;
     const serverId = setupServerId;
     const current = () => generation === setupGeneration && setupServerId === serverId && state.server?.id === serverId && $('setup-dialog').open;
     if (!current()) return;
@@ -1291,8 +1301,10 @@
     $('public-go').textContent = needsNewAgent ? 'Approve a new playit agent' : st === 'error' ? 'Try again' : 'Get my address';
     $('public-go').dataset.method = needsNewAgent ? 'publicAddressReapprove' : 'publicAddressEnable';
     $('public-approve').hidden = st !== 'approve';
-    $('public-port-settings').hidden = st !== 'error' || !/port/i.test(status?.detail ?? '');
-    $('public-off').hidden = remote || (!own && st !== 'error');
+    // Only a real port problem offers "Fix server port" (a whole word: "playit reports…" is not one). A deleted
+    // agent's only action is approving a new one.
+    $('public-port-settings').hidden = st !== 'error' || needsNewAgent || !(status?.readiness === 'route-changed' || /\bport\b/i.test(status?.detail ?? ''));
+    $('public-off').hidden = remote || needsNewAgent || (!own && st !== 'error');
     $('public-off').textContent = 'Disconnect locally';
     const blocked = !bridgeReady || isBusy() || publicBusy || !publicSelection;
     for (const id of ['public-go', 'public-approve', 'public-off', 'public-copy', 'public-port-settings']) $(id).disabled = blocked;

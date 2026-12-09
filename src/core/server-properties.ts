@@ -1,4 +1,4 @@
-export const SERVER_PROPERTY_KEYS = ['motd', 'max-players', 'difficulty', 'gamemode', 'pvp', 'white-list', 'view-distance', 'simulation-distance', 'server-port', 'hardcore', 'spawn-protection', 'allow-flight'] as const;
+export const SERVER_PROPERTY_KEYS = ['motd', 'max-players', 'difficulty', 'gamemode', 'pvp', 'white-list', 'enforce-whitelist', 'view-distance', 'simulation-distance', 'server-port', 'hardcore', 'spawn-protection', 'allow-flight'] as const;
 export type ServerPropertyKey = typeof SERVER_PROPERTY_KEYS[number];
 export type ServerPropertyPatch = Partial<Record<ServerPropertyKey, string>>;
 
@@ -9,7 +9,7 @@ export function validateServerProperties(input: unknown): ServerPropertyPatch {
     if (!['string', 'boolean', 'number'].includes(typeof raw)) throw new Error('Invalid server setting value');
     const value = String(raw);
     if (value.length > 200 || /[\x00-\x1f\x7f]/.test(value) || /[\ud800-\udfff]/u.test(value)) throw new Error('Invalid server setting value');
-    if (['pvp', 'white-list', 'hardcore', 'allow-flight'].includes(key)) {
+    if (['pvp', 'white-list', 'enforce-whitelist', 'hardcore', 'allow-flight'].includes(key)) {
       if (value !== 'true' && value !== 'false') throw new Error('Invalid boolean server setting');
     } else if (key === 'difficulty') {
       if (!['peaceful', 'easy', 'normal', 'hard'].includes(value)) throw new Error('Invalid difficulty');
@@ -91,8 +91,26 @@ export function effectiveServerPort(text: string): number {
   return port >= 1 && port <= 65535 ? port : 25565;
 }
 
+/** A brand-new world opens to friends straight away: no whitelist until the owner turns one on (Players page). */
+export const NEW_SERVER_DEFAULTS: ServerPropertyPatch = { 'white-list': 'false', 'enforce-whitelist': 'false' };
+
+/**
+ * server.properties for a world Seed Hosting just created (or imported without a file of its own): the new-world
+ * defaults fill in only keys the file does not set yet (a modpack's own choice is kept), then `choices` (port,
+ * difficulty, Hardcore from the setup guide) are written as given.
+ */
+export function newServerProperties(text: string, choices: Record<string, string | number | boolean> = {}): string {
+  const present = readServerProperties(text);
+  const defaults = Object.fromEntries(Object.entries(NEW_SERVER_DEFAULTS).filter(([key]) => present[key as ServerPropertyKey] === undefined));
+  const patch = { ...defaults, ...choices };
+  return Object.keys(patch).length ? patchServerProperties(text, patch) : text;
+}
+
 export function patchServerProperties(text: string, input: unknown): string {
   const patch = validateServerProperties(input);
+  // Hardcore worlds always use Hard difficulty: turning Hardcore on sets Hard, and a Hardcore world cannot be made
+  // easier. Only a save that touches Hardcore or difficulty applies it, so unrelated edits never change a world.
+  if (('hardcore' in patch || 'difficulty' in patch) && (patch.hardcore ?? readServerProperties(text).hardcore) === 'true') patch.difficulty = 'hard';
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/\r\n|\r|\n/);
   const remaining = new Map(Object.entries(patch));

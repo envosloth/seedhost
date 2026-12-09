@@ -168,6 +168,7 @@ test('application creation adopts verified prepared bytes into normal ownership 
   assert.equal(await readFile(path.join(server.serverDir, 'eula.txt'), 'utf8'), 'eula=true\n');
   assert.deepEqual(server.profile.args, ['-Xms512M', '-Xmx1024M', '-jar', 'server.jar', 'nogui']);
   assert.equal((await f.app.listSnapshots()).length, 1);
-  assert.deepEqual((await readSnapshot(server.storeDir, server.snapshotId)).files.map(x => x.path).sort(), ['eula.txt', 'server.jar']);
+  // Deliberate update (new-world defaults): the first revision also carries server.properties with the whitelist off.
+  assert.deepEqual((await readSnapshot(server.storeDir, server.snapshotId)).files.map(x => x.path).sort(), ['eula.txt', 'server.jar', 'server.properties']);
   assert.equal((await readdir(f.root)).some(x => x.startsWith('server-setup-')), false, 'own source cleaned after durable adoption');
 });

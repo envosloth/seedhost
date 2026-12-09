@@ -581,6 +581,8 @@ const GROUP_SHARED_DETAIL = 'This world uses the hosting group’s one shared pu
 export type PerServerPublicDeps = Omit<PublicAddressDeps, 'target' | 'agentOnly' | 'validateTarget'> & {
   servers?: () => Promise<PublicServer[]>;
   reservedPorts?: () => Promise<number[]>;
+  /** How long a failed Bedrock address waits before the app retries it while someone looks (default one minute). */
+  bedrockRetryMs?: number;
 };
 
 /** One approved agent, independent pinned local-server tunnels. Never infers a world from a group/port. */
@@ -697,7 +699,7 @@ export class PerServerPublicAddresses {
    */
   async connectAgent(): Promise<PublicStatus> {
     if (this.closed) throw new Error('Public address manager is closed');
-    this.connecting ??= this.agentKey().then(() => this.enablePending()).catch(() => undefined).finally(() => { this.connecting = undefined; });
+    this.connecting ??= this.agentKey().then(() => this.enablePending()).then(() => this.retryBedrock(true)).catch(() => undefined).finally(() => { this.connecting = undefined; });
     await sleep(0);
     return this.owner.status();
   }
@@ -788,7 +790,16 @@ export class PerServerPublicAddresses {
     if (owner.state !== 'missing' && own.state !== 'missing') throw new Error('playit still has this PC’s agent, so nothing was reset. Press Try again instead.');
     const dead = new Set([owner, own].filter((check) => check.state === 'missing').map((check) => check.agentId!));
     ++binding.generation; binding.pending = undefined; binding.error = undefined;
-    if (owner.state === 'missing') { await this.owner.forgetMissingAgent(); this.key = undefined; }
+    if (owner.state === 'missing') {
+      await this.owner.forgetMissingAgent(); this.key = undefined;
+      // The deleted agent took this PC's Bedrock tunnels with it: they are set up again on the new agent once it is
+      // approved (connectAgent), so the old failure is not shown while the user approves.
+      for (const [id, target] of this.bedrockTargets) {
+        if (this.bedrockStatus(id).state === 'off') continue;
+        target.awaitingAgent = true;
+        this.bedrock.set(id, { state: 'pending', address: null, port: null, detail: 'Waiting for the new playit agent: the Bedrock address is set up again as soon as you approve it.' });
+      }
+    }
     // Every server record made with a deleted agent points at a tunnel playit deleted with it.
     const base = path.join(this.root, 'public-servers');
     for (const entry of await readdir(base, { withFileTypes: true }).catch(() => [])) {
@@ -809,6 +820,8 @@ export class PerServerPublicAddresses {
     return this.connectAgent();
   }
   async refresh(server: PublicServer, force = false): Promise<PublicStatus> {
+    // A failed Bedrock address heals the same way (in the background, so the address card never waits on it).
+    void this.retryBedrock(false).catch(() => undefined);
     if (server.sharedGroupAddress === true) return this.status(server);
     const binding = this.bindings.get(server.id);
     // Self-heal a transient setup failure (playit briefly unreachable, a new tunnel not listed yet) at most once a
@@ -913,6 +926,34 @@ export class PerServerPublicAddresses {
   bedrockStatus(serverId: string): BedrockStatus {
     return { ...(this.bedrock.get(serverId) ?? { state: 'off', address: null, port: null, detail: 'Bedrock players have no public address for this server.' }) };
   }
+  /** The app-wide banner for a Bedrock address that could not be set up, read from the CURRENT status (null once it works). */
+  bedrockNotice(): string | null {
+    for (const status of this.bedrock.values()) if (status.state === 'error') return 'Bedrock players can join on this network, but their public address could not be set up: ' + status.detail;
+    return null;
+  }
+  /** Where each server's Bedrock tunnel should point (Geyser's UDP port), so a failed one can be set up again later. */
+  private readonly bedrockTargets = new Map<string, { server: PublicServer; localPort: number; attemptAt: number; awaitingAgent?: boolean }>();
+  /**
+   * Set failed Bedrock addresses up again: right after a (new) agent is approved (`force`), otherwise at most once per
+   * `bedrockRetryMs` while the app looks. Geyser keeps listening on its port, so this needs no server restart.
+   */
+  private async retryBedrock(force: boolean): Promise<void> {
+    if (this.closed) return;
+    const wait = this.deps.bedrockRetryMs ?? 60_000, now = Date.now();
+    const due = [...this.bedrockTargets.entries()].filter(([id, target]) => {
+      const state = this.bedrockStatus(id).state;
+      return (state === 'error' || (target.awaitingAgent && state === 'pending')) && (force || now - target.attemptAt >= wait);
+    });
+    if (!due.length || !await this.owner.hasSaved()) return;
+    const servers = await this.deps.servers?.().catch(() => null) ?? null;
+    for (const [id, target] of due) {
+      if (this.closed || this.bedrockTargets.get(id) !== target) continue;
+      const current = servers ? servers.find(entry => entry.id === id) : target.server;
+      if (!current || current.sharedGroupAddress === true) continue;
+      target.attemptAt = Date.now();
+      await this.enableBedrock(current, target.localPort).catch(() => undefined);
+    }
+  }
   /**
    * The server runs with Bedrock players allowed: point this server's Bedrock tunnel (created once, then reused) at
    * Geyser's UDP port on this PC. Only on a PC whose playit agent is already approved; never opens playit's sign-in.
@@ -921,6 +962,7 @@ export class PerServerPublicAddresses {
     if (this.closed) throw new Error('Public address manager is closed');
     if (server.sharedGroupAddress === true) throw new Error('A group world’s Bedrock address is carried by the hosting group’s own agent.');
     if (!await this.owner.hasSaved()) return this.bedrockStatus(server.id);
+    this.bedrockTargets.set(server.id, { server, localPort, attemptAt: Date.now() });
     this.bedrock.set(server.id, { state: 'creating', address: null, port: null, detail: 'Reserving the Bedrock address…' });
     try {
       const { key, agentId } = await this.agentIdentity();
@@ -949,7 +991,7 @@ export class PerServerPublicAddresses {
       await removeBedrockTunnels(this.deps.api, key, { agentId: saved.agentId, name: saved.name, pollMs: this.deps.pollMs });
     }
     await rm(this.bedrockFile(serverId), { force: true });
-    this.bedrock.delete(serverId);
+    this.bedrock.delete(serverId); this.bedrockTargets.delete(serverId);
     return this.bedrockStatus(serverId);
   }
   private async writeBedrockFile(serverId: string, value: unknown): Promise<void> {
