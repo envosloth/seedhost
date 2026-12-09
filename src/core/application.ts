@@ -1367,7 +1367,7 @@ export class SeedHostApplication {
     this.assertStopped();
     const server = this.selectedServer(id);
     const ownership = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).status();
-    if (ownership.state !== 'owned' || ownership.owner !== this.identity.fingerprint) throw new Error('Server editing requires safely held local ownership');
+    if (ownership.state !== 'owned' || ownership.owner !== this.identity.fingerprint) throw new Error(this.notHeldHere(server, ownership));
     await assertModInstallComplete(server.serverDir);
     return server;
   }
@@ -1420,7 +1420,7 @@ export class SeedHostApplication {
       await this.checkScheduleRevision();
       const server = this.selectedServer(id);
       const owner = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).status();
-      if (owner.owner !== this.identity.fingerprint || (owner.state !== 'owned' && owner.state !== 'hosting')) throw new Error('Schedules require safely held local ownership');
+      if (owner.owner !== this.identity.fingerprint || (owner.state !== 'owned' && owner.state !== 'hosting')) throw new Error(this.notHeldHere(server, owner));
       const previous = input.id ? this.schedules.find(job => job.id === input.id && job.serverId === id) : undefined;
       if (input.id && !previous) throw new Error('Schedule not found for this server');
       if (!previous && this.schedules.filter(job => job.serverId === id).length >= 50) throw new Error('This server already has 50 schedules');
@@ -2124,6 +2124,9 @@ export class SeedHostApplication {
     if (!fingerprintOK(fingerprint)) throw new Error('Invalid hosting group');
     this.assertStopped();
     await this.operation('startGroup: syncing', async token => {
+      // A world stranded in a group that doesn't store it goes back to the group that does, before anything else.
+      const strandedWorld = this.saved.servers.find(server => server.group?.fingerprint === fingerprint);
+      if (strandedWorld) fingerprint = (await this.repairBindingInside(strandedWorld))?.fingerprint ?? fingerprint;
       const pending = this.saved.pendingGroups.find(group => group.fingerprint === fingerprint);
       const bound = this.saved.servers.filter(server => server.group?.fingerprint === fingerprint);
       if (bound.length > 1) throw new Error('Ambiguous hosting group binding');
@@ -2603,7 +2606,7 @@ export class SeedHostApplication {
       const server = this.activeServer();
       if (!server) throw new Error('No server imported');
       const owner = await this.ledger().status();
-      if (owner.state !== 'owned' || owner.owner !== this.identity.fingerprint) throw new Error('Snapshot requires safely held ownership');
+      if (owner.state !== 'owned' || owner.owner !== this.identity.fingerprint) throw new Error(this.notHeldHere(server, owner));
       await Promise.all([assertModInstallComplete(server.serverDir), assertServerFileTransactionsComplete(server.serverDir)]);
       const snapshot = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
       await this.ledger().updateSnapshot(snapshot.id);
@@ -2668,7 +2671,7 @@ export class SeedHostApplication {
       const server = this.activeServer();
       if (!server) throw new Error('No server imported');
       const ledger = this.ledger(), ownership = await ledger.status();
-      if (ownership.state !== 'owned' || ownership.owner !== this.identity.fingerprint || ownership.offer) throw new Error('Restore requires stopped, safely held ownership');
+      if (ownership.state !== 'owned' || ownership.owner !== this.identity.fingerprint || ownership.offer) throw new Error(this.notHeldHere(server, ownership));
       if (ownership.snapshotId !== server.snapshotId) throw new Error('Snapshot revision mismatch; reconcile metadata before restoring');
       await assertModInstallComplete(server.serverDir);
       if (!(await this.listSnapshots()).some((row) => row.id === snapshotId)) throw new Error('Choose a retained revision from this server’s history');
@@ -2706,8 +2709,22 @@ export class SeedHostApplication {
   async groupRecoveryStatus() {
     const server = this.requireActive();
     if (!server.group) throw new Error('No hosting group is bound to this world');
-    const admission = await readAdmission(this.root, server.id);
-    if (admission && (admission.deviceId !== this.identity.fingerprint || admission.relayFingerprint !== server.group.fingerprint)) throw new Error('Recovery journal binding mismatch');
+    let admission = await readAdmission(this.root, server.id);
+    // A settled (stopped or cancelled) session of the world's PREVIOUS group says nothing about this group.
+    if (admission && admission.deviceId === this.identity.fingerprint && admission.relayFingerprint !== server.group.fingerprint &&
+        (admission.phase === 'stopped' || admission.phase === 'cancelled')) admission = null;
+    if (admission && (admission.deviceId !== this.identity.fingerprint || admission.relayFingerprint !== server.group.fingerprint)) {
+      const other = this.saved.peers.find((peer) => peer.fingerprint === admission!.relayFingerprint);
+      throw new Error(`This world’s last hosting session belongs to a different hosting group${other ? ` (${other.name} · ${other.host}:${other.port})` : ''} and isn’t finished. Choose that group in Settings → Relay to finish it.`);
+    }
+    // Nothing to recover on this PC: it never hosted this world in this group, or its last session here ended and the
+    // world has since moved on (parked on the always-on PC). The relay only answers its current holder, so asking it
+    // would turn the normal parked state into an error.
+    if (!admission) return { serverId: server.id, groupFingerprint: server.group.fingerprint, admission: null, remote: null };
+    if (admission.phase === 'stopped' || admission.phase === 'cancelled') {
+      const custody = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).statusOrNull().catch(() => undefined);
+      if (custody?.state === 'transferred' && custody.owner !== this.identity.fingerprint) return { serverId: server.id, groupFingerprint: server.group.fingerprint, admission: null, remote: null };
+    }
     const remote = await relayRecoveryStatus(this.identity, this.requireRelay());
     return { serverId: server.id, groupFingerprint: server.group.fingerprint, admission, remote };
   }
@@ -3590,6 +3607,73 @@ export class SeedHostApplication {
     throw new Error(`${server.name} is stored on ${where}, so it stays with that group. ${holder ? 'Choose that group for it in Settings → Relay' : 'Take the world back first'}; nothing was changed.`);
   }
 
+  /**
+   * A world attached to one group while ANOTHER group's always-on PC stores it can't be started or shared from the
+   * group it is in (builds before 0.8.0 let a parked world be moved to a new group). When the PC this world was
+   * handed to is a saved relay that confirms, over its pinned connection, that it holds this exact revision (or a
+   * later one), the world goes back to that group. Nothing else changes: no files move, the Stop setting is kept.
+   * Returns the group the world was re-attached to, or null when there was nothing (safe) to repair.
+   */
+  private async repairBindingInside(server: SavedServer): Promise<SavedPeer | null> {
+    const bound = server.group;
+    if (!bound) return null;
+    const custody = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).statusOrNull().catch(() => undefined);
+    if (!custody || custody.state !== 'transferred' || custody.owner === this.identity.fingerprint || custody.owner === bound.fingerprint) return null;
+    const holder = this.saved.peers.find((peer) => peer.fingerprint === custody.owner);
+    // Another world of this PC already uses that group: which world belongs there is the user's call.
+    if (!holder || this.saved.servers.some((other) => other !== server && other.group?.fingerprint === holder.fingerprint)) return null;
+    let status: RelayStatus | null;
+    try { status = await relayStatus(this.identity, holder); }
+    catch { return null; } // offline, or not a relay at all (a PC handed the world directly): leave it as it is
+    if (!status || status.generation < custody.generation || (status.generation === custody.generation && status.snapshotId !== custody.snapshotId)) return null;
+    if (server.group !== bound || !this.saved.servers.includes(server)) return null; // changed while asking
+    server.group = { fingerprint: holder.fingerprint, parkOnStop: bound.parkOnStop };
+    const previousPending = this.saved.pendingGroups;
+    this.saved.pendingGroups = previousPending.filter((group) => group.fingerprint !== holder.fingerprint);
+    try { await this.persist(); }
+    catch (error) { server.group = bound; this.saved.pendingGroups = previousPending; throw error; }
+    this.log(`${server.name} was attached to a hosting group that doesn’t have it. It is back in the group whose always-on PC stores it (${holder.name} · ${holder.host}:${holder.port}). Nothing was copied or deleted.`, server.id);
+    return holder;
+  }
+
+  /** Relays that store a world of this PC right now (its ledger handed the world to them). Their always-on helpers
+   *  must run even when no world is attached to that group any more, or the world could never be reached. */
+  async custodyHolders(): Promise<string[]> {
+    const holders = new Set<string>();
+    for (const server of this.saved.servers) {
+      const custody = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).statusOrNull().catch(() => undefined);
+      if (custody?.state === 'transferred' && custody.owner !== this.identity.fingerprint) holders.add(custody.owner);
+    }
+    return [...holders];
+  }
+
+  /** Re-attach every stranded world (see repairBindingInside). Best effort: a world that can't be confirmed stays as it is. */
+  async repairGroupBindings(): Promise<{ serverId: string; name: string; fingerprint: string }[]> {
+    if (!this.saved.servers.some((server) => server.group)) return [];
+    try { this.assertStopped(); } catch { return []; } // a running world is held here: nothing is stranded
+    return this.operation('repairGroupBindings', async () => {
+      const repaired: { serverId: string; name: string; fingerprint: string }[] = [];
+      for (const server of [...this.saved.servers]) {
+        const holder = await this.repairBindingInside(server).catch(() => null);
+        if (holder) repaired.push({ serverId: server.id, name: server.name, fingerprint: holder.fingerprint });
+      }
+      return repaired;
+    });
+  }
+
+  /** Plain words for "this PC doesn't hold the world right now": where it is, and what to do about it. */
+  private notHeldHere(server: SavedServer, custody: { state: string; owner: string }): string {
+    if (custody.state === 'transferred' && custody.owner !== this.identity.fingerprint) {
+      if (custody.owner === server.group?.fingerprint) return `${server.name} is resting on its group’s always-on PC, not on this PC. Press Start server to take it back first. Nothing was changed.`;
+      const holder = this.saved.peers.find((peer) => peer.fingerprint === custody.owner);
+      if (holder) return `${server.name} isn’t on this PC: it is stored on another PC (${holder.name} · ${holder.host}:${holder.port}), not in the group it is in now. Make sure that PC is on and Seed Hosting is open there, then press Start server again, or choose that group in Settings → Relay (marked “stores this world”). Nothing was changed.`;
+      return `${server.name} isn’t on this PC: another PC${this.nameOf(custody.owner) ? ` (${this.nameOf(custody.owner)})` : ''} has it. Ask that PC to hand it back first. Nothing was changed.`;
+    }
+    if (custody.state === 'offered') return `A hand-off of ${server.name} is still waiting for an answer, so this PC keeps it locked. Retry or withdraw that hand-off first. Nothing was changed.`;
+    if (custody.state === 'hosting') return `${server.name}’s last session on this PC didn’t finish cleanly, so it stays locked. Make sure no Java process is still running, then use Confirm stopped & recover on the server page. Nothing was changed.`;
+    return `Seed Hosting can’t confirm how ${server.name}’s last session or hand-off ended, so this PC keeps it locked. Make sure no Java process is still running, then use Confirm stopped & recover on the server page. Nothing was changed.`;
+  }
+
   /** Choose (or clear) the always-on group of the SELECTED world. With no world yet, the choice is the PC's single
    *  pending group, which continues onto the first world added later. It must already be a trusted peer. */
   async saveRelay(input: RelayConfig | null): Promise<void> {
@@ -3645,7 +3729,7 @@ export class SeedHostApplication {
       if (!peer || !server) throw new Error('Missing peer or imported server');
       if (this.isRelay(peer)) throw new Error('The relay stores the server only through Park; a plain snapshot send is not accepted.');
       const ownership = await this.ledger().status();
-      if (ownership.owner !== this.identity.fingerprint || ownership.state !== 'owned') throw new Error('Snapshot send requires safely held ownership');
+      if (ownership.owner !== this.identity.fingerprint || ownership.state !== 'owned') throw new Error(this.notHeldHere(server, ownership));
       const result = await sendSnapshotToPeer(this.identity, peer, server.storeDir, server.snapshotId);
       this.log(`Peer confirmed verified snapshot ${server.snapshotId}; ${result.filesSent} files / ${result.bytesSent} bytes transferred directly. Hosting ownership unchanged.`);
       return result;
@@ -3815,6 +3899,10 @@ export class SeedHostApplication {
   private async transferOwnership(peer: SavedPeer): Promise<void> {
     const server = this.activeServer();
     if (!server) throw new Error('Missing peer or imported server');
+    // A world this PC doesn't safely hold can't be handed anywhere: say where it is before anything is touched.
+    const custody = await this.ledger().status();
+    const retrying = custody.state === 'offered' && custody.owner === this.identity.fingerprint && !!custody.offer;
+    if (!retrying && (custody.state !== 'owned' || custody.owner !== this.identity.fingerprint)) throw new Error(this.notHeldHere(server, custody));
     // Any handoff: the group's agent stops (and its key leaves this PC) before the world can move.
     await this.stopGroupSharedAddress();
     const relay = this.isRelay(peer);
@@ -3830,7 +3918,7 @@ export class SeedHostApplication {
       offer = state.offer;
       this.log(`Retrying the pending handoff of ${offer.snapshotId} to ${target}. This PC stays fenced until it answers.`);
     } else {
-      if (state.state !== 'owned' || state.owner !== this.identity.fingerprint) throw new Error('Handoff requires safely held ownership');
+      if (state.state !== 'owned' || state.owner !== this.identity.fingerprint) throw new Error(this.notHeldHere(server, state));
       await assertModInstallComplete(server.serverDir);
       // Fencing is only worth it if the relay can actually take the server right now.
       if (relay) {

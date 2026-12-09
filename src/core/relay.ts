@@ -743,7 +743,9 @@ export class RelayNode {
       if (request.op === 'recovery-status') {
         const recovered = await withRelayLock(this.root, async () => {
           await this.reload(); this.requireMember(source);
-          const custody = await this.ledger().status();
+          // A group that never stored a world has nothing to recover (and its missing ledger path is not the member's business).
+          const custody = await this.ledger().statusOrNull();
+          if (!custody) throw new Error('This group doesn’t store a world yet, so there is nothing to recover');
           if (custody.state !== 'transferred' || custody.owner !== source) throw new Error('Only the exact current holder can inspect recovery status');
           const observation = await this.hostObservation();
           if (observation && (observation.owner !== source || observation.generation !== custody.generation || observation.snapshotId !== custody.snapshotId || observation.lineage !== custody.lineage)) throw new Error('Recovery observation does not match exact custody');

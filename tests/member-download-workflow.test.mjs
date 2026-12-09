@@ -477,7 +477,7 @@ test('real child exit before readiness never cancels admitted execution', async 
   assert.equal(await readFile(marker, 'utf8'), 'spawned');
   assert.equal((await member.getState()).server.ownership.state, 'uncertain');
   assert.equal(JSON.parse(await readFile(path.join(relay.root, 'host-observation.json'), 'utf8')).state, 'starting');
-  await assert.rejects(member.stopServer(), /uncertain|pending|recovery|ownership/i);
+  await assert.rejects(member.stopServer(), /uncertain|pending|recovery|ownership|keeps it locked/i);
 });
 
 test('settled hosting cannot be handed off after an unverified child stop and local recovery', async t => {
@@ -505,7 +505,7 @@ test('confirmed recovery snapshots actual spawned exit0 before resolving exact a
   const pending = JSON.parse(await readFile(path.join(relay.root, 'host-observation.json'), 'utf8'));
   const custody = await relay.custody();
   await assert.rejects(member.recoverStopped(false), /Confirm/);
-  await assert.rejects(member.stopServer(), /ownership|uncertain|pending/i);
+  await assert.rejects(member.stopServer(), /ownership|uncertain|pending|keeps it locked/i);
   assert.deepEqual(await relay.custody(), custody);
   assert.deepEqual(JSON.parse(await readFile(path.join(relay.root, 'host-observation.json'), 'utf8')), pending);
   // Observe durable local snapshot at the actual host-stopped reply boundary.
@@ -648,7 +648,7 @@ test('lost explicit stopped acknowledgment retains uncertainty and exact reserva
   assert.equal((await member.getState()).server.ownership.state, 'uncertain');
   assert.equal(member.groupHostReservation.revision.reservation, reservation);
   assert.equal(JSON.parse(await readFile(path.join(relay.root, 'host-observation.json'), 'utf8')).state, 'stopped');
-  await assert.rejects(member.parkAtRelay(), /ownership/i);
+  await assert.rejects(member.parkAtRelay(), /ownership|keeps it locked/i);
   await member.recoverStopped(true);
   assert.equal((await member.getState()).server.ownership.state, 'owned');
   await member.parkAtRelay();

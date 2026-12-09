@@ -52,7 +52,7 @@ test('restore refuses running, pending ownership, unknown history and interrupte
  await rm(path.join(server.serverDir,'seedhost-mod-install.json'));
  const {OwnershipLedger}=await import('../dist/src/core/ownership.js');const ledger=new OwnershipLedger(server.ledgerFile,app.identity.fingerprint);
  await ledger.prepareTransfer('a'.repeat(64),server.snapshotId);
- await assert.rejects(app.restoreSnapshot(first.snapshotId),/safely held ownership/);
+ await assert.rejects(app.restoreSnapshot(first.snapshotId),/hand-off of .* is still waiting for an answer.*Nothing was changed/);
  assert.equal((await app.getState()).server.serverDir,server.serverDir);
 });
 test('retention pruning produces a finite available history instead of breaking the history panel',async t=>{

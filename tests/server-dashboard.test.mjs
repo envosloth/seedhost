@@ -66,8 +66,8 @@ test('file and settings mutations refuse running, uncertain and stale-server aut
     await assert.rejects(app.saveServerSettings(server.id, { motd: 'Cannot save' }), /stop/i);
   } finally { await app.stopServer(); }
   await new OwnershipLedger(server.ledgerFile, identity.fingerprint).markUncertain();
-  await assert.rejects(app.writeServerFile(server.id, 'eula.txt', file.text, file.hash), /ownership/i);
-  await assert.rejects(app.saveServerSettings(server.id, { motd: 'Cannot save' }), /ownership/i);
+  await assert.rejects(app.writeServerFile(server.id, 'eula.txt', file.text, file.hash), /ownership|keeps it locked/i);
+  await assert.rejects(app.saveServerSettings(server.id, { motd: 'Cannot save' }), /ownership|keeps it locked/i);
 });
 
 test('scheduler refuses unowned work and records failure without pretending it ran', async (t) => {

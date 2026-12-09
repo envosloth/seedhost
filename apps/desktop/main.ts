@@ -297,9 +297,18 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         servers:async()=>(await backend.getState()).servers,
         reservedPorts:async()=>helpers.runningGamePorts()});
       const initialState=await backend.getState();
+      // A group whose always-on PC (this one) stores a world must run even if no world is attached to it any more,
+      // or that world could never be reached again.
+      const custodyHolders=await backend.custodyHolders().catch(()=>[] as string[]);
       await Promise.all([
-        helpers.restoreAll(fingerprint=>initialState.servers.some(entry=>entry.group?.fingerprint===fingerprint)||initialState.pendingGroups.some(entry=>entry.fingerprint===fingerprint)),
+        helpers.restoreAll(fingerprint=>initialState.servers.some(entry=>entry.group?.fingerprint===fingerprint)||initialState.pendingGroups.some(entry=>entry.fingerprint===fingerprint)||custodyHolders.includes(fingerprint)),
         publicAddress.restore(initialState.servers),
+      ]);
+      // A world attached to a group that doesn't store it (earlier builds allowed that) goes back to the group whose
+      // always-on PC confirms it stores it. Only worlds in that state cost any network time; capped so start-up never waits long.
+      await Promise.race([
+        backend.repairGroupBindings().then(repaired=>{for(const world of repaired)console.log('Reconnected '+world.name+' to the hosting group that stores it.');}).catch(()=>undefined),
+        new Promise(resolve=>setTimeout(resolve,5000).unref()),
       ]);
       // Once per start, in the background: withdraw invitations still delivered for groups closed on this PC (closed
       // before this version, or while the directory was unreachable). Friends' apps also drop one their group refuses.

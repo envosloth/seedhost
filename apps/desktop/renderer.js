@@ -39,6 +39,7 @@
     processExit: 'Finishing up after the server stopped…', managePlayer: 'Updating the player…', saveServerSettings: 'Saving server settings…',
     saveServerSchedule: 'Saving the schedule…', deleteServerSchedule: 'Deleting the schedule…', runServerSchedule: 'Running the scheduled task…',
     setBackupMirrorDir: 'Saving the backup folder…', writeServerFile: 'Saving the file…',
+    repairGroupBindings: 'Reconnecting worlds to the group that stores them…',
     addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', exportClientPack: 'Exporting the client pack…',
     parkAtRelay: 'Handing the world to your always-on PC…', claimFromRelay: 'Taking over hosting…', checkRelay: 'Checking the always-on PC…',
     saveModTarget: 'Saving mod compatibility…', installMod: 'Reviewing / installing mod and dependencies…',
