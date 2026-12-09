@@ -3354,7 +3354,6 @@ export class SeedHostApplication {
    * so AccountIntegration can mark the request declined instead of retrying it.
    */
   async joinHostingGroup(input: { code: string; name: string; serverId?: string | null; parkOnStop?: boolean; adoptable?: boolean }): Promise<HostingGroupJoinResult> {
-    this.assertStopped();
     if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.code !== 'string' || typeof input.name !== 'string' ||
         (input.parkOnStop !== undefined && typeof input.parkOnStop !== 'boolean') || (input.adoptable !== undefined && typeof input.adoptable !== 'boolean') ||
         (input.serverId !== undefined && input.serverId !== null && typeof input.serverId !== 'string')) {
@@ -3363,6 +3362,10 @@ export class SeedHostApplication {
     const invite = decodeInvite(input.code);
     const memberName = friendName(input.name);
     if (invite.relayFingerprint === this.identity.fingerprint) throw new Error('Cannot join your own relay');
+    // Joining without a world only records membership: nothing is downloaded, started or replaced, so a friend's own
+    // running server is no reason to refuse. Binding a world (or re-confirming one already in this group) still is.
+    const binds = (input.serverId !== undefined && input.serverId !== null) || this.saved.servers.some((entry) => entry.group?.fingerprint === invite.relayFingerprint);
+    if (binds) this.assertStopped();
     let target: SavedServer | null = null;
     if (input.serverId !== undefined && input.serverId !== null) {
       if (!isServerId(input.serverId)) throw new Error('Invalid server id');

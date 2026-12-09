@@ -9,6 +9,8 @@ import { syncDirectory } from './snapshots.js';
 import { isRetryablePeerError, type PeerIdentity } from './peer-transport.js';
 import { relayFriends } from './relay-client.js';
 import type { SeedHostApplication } from './application.js';
+import { GROUP_MIN_LABEL, tooOldForGroups, validAppVersion } from './app-version.js';
+import { acceptFailureError, type AcceptContext } from './accept-failure.js';
 
 interface Vault { encrypt(value:string):Buffer; decrypt(value:Buffer):string }
 interface Session { username:string; token:string; expiresAt:number; service:AccountEndpoint }
@@ -28,7 +30,17 @@ export class AccountIntegration {
   retractWaitMs=4000;
   /** Closed groups whose delivered invitations were withdrawn during this run (also remembered on disk, per account). */
   private readonly retracted=new Set<string>();
-  constructor(private root:string,private readonly identity:PeerIdentity,private vault:Vault,private app:SeedHostApplication,endpoint?:AccountEndpoint){if(endpoint)this.client=new AccountClient(identity,endpoint);}
+  /** The session token whose PC version the directory already has (reported once per sign-in and run). */
+  private versionReported?:string;
+  constructor(private root:string,private readonly identity:PeerIdentity,private vault:Vault,private app:SeedHostApplication,endpoint?:AccountEndpoint,
+    private readonly options:{appVersion?:string;platform?:string}={}){if(endpoint)this.client=new AccountClient(identity,endpoint);}
+  /** Best effort: tell the directory which Seed Hosting this PC runs. Directories before 0.9 answer "Unsupported account
+   *  operation"; that, offline and every other failure is ignored (it is retried on the next sign-in or start). */
+  private async reportVersion(s:Session):Promise<void>{
+    if(!this.client||!validAppVersion(this.options.appVersion)||this.versionReported===s.token)return;
+    try{await this.client.call('client-version',{token:s.token,version:this.options.appVersion});this.versionReported=s.token;}
+    catch(e){if(e instanceof AccountOperationError&&e.message==='Unsupported account operation')this.versionReported=s.token;}
+  }
   private get file(){return path.join(this.root,'account.enc');}
   private async load():Promise<Session|null>{
     if(!this.client)return null;
@@ -51,6 +63,7 @@ export class AccountIntegration {
       if(!me||Object.keys(me).join(',')!=='username'||accountUsername(me.username)!==me.username)throw new Error('Invalid account service reply');
       // The authenticated token/device binding is authority; usernames may change on another PC.
       // Status stays read-only, so it cannot overwrite a concurrent encrypted login or logout.
+      await this.reportVersion(s);
       return {configured:true,directoryFingerprint:this.client.endpoint.fingerprint,signedIn:true,online:true,username:me.username,detail:'Signed in · '+this.client.endpoint.host};
     }catch(e){
       if((e as Error).message==='Sign in again')return {configured:true,directoryFingerprint:this.client.endpoint.fingerprint,signedIn:false,online:true,username:null,detail:'Your session expired. Sign in again.'};
@@ -63,7 +76,8 @@ export class AccountIntegration {
       if(!this.client)throw new Error('Online accounts are not connected in this build yet');
       const reply=await this.client.call(op,input);
       if(reply.username!==accountUsername(input.username)||!fingerprintOK(reply.token)||!Number.isSafeInteger(reply.expiresAt)||reply.expiresAt<=Date.now())throw new Error('Invalid account service reply');
-      await this.store({...reply,service:this.client.endpoint});return this.status();
+      const session={...reply,service:this.client.endpoint};
+      await this.store(session);await this.reportVersion(session);return this.status();
     });
   }
   async updateProfile(input:{username:string;currentPassword:string;newPassword?:string}) {
@@ -182,6 +196,9 @@ export class AccountIntegration {
     if(!group||typeof group!=='object'||!fingerprintOK(group.fingerprint)||!(group.serverId===null||typeof group.serverId==='string'))throw new Error('Invalid hosting group');
     const found=await this.call('lookup',{username:accountUsername(username)});
     if(found.username!==accountUsername(username)||!Array.isArray(found.devices)||!found.devices.length||found.devices.length>8||!found.devices.every((v:unknown)=>fingerprintOK(v)))throw new Error('Invalid account lookup reply');
+    // Directories from 0.9 say which version each PC reports (null: an app too old to report one). Older ones say nothing.
+    const versionKnown=Array.isArray(found.versions)&&found.versions.length===found.devices.length;
+    const friendVersion:string|null=versionKnown&&validAppVersion(found.versions[0])?found.versions[0]:null;
     // Invite the most recently signed-in PC; membership remains a device-specific authority.
     // The invitation is created against the group the user APPROVED (captured before the awaited directory lookup),
     // so a selection change while the lookup is in flight can never redirect it to a different world's group.
@@ -190,7 +207,11 @@ export class AccountIntegration {
     if(typeof sent.id!=='string'||!/^[a-f0-9-]{36}$/.test(sent.id))throw new Error('Invalid invitation reply');
     const inbox=await this.call('sent');
     if(!Array.isArray(inbox.ids)||!inbox.ids.includes(sent.id))throw new Error('Invitation delivery could not be verified');
-    return {username:found.username,group:group.fingerprint};
+    const name='@'+found.username;
+    const versionWarning=!versionKnown||!tooOldForGroups(friendVersion)?null
+      :(friendVersion?`${name} has Seed Hosting ${friendVersion}, which is older than ${GROUP_MIN_LABEL}.`:`${name}’s Seed Hosting is older than ${GROUP_MIN_LABEL}.`)
+        +` Older versions may not be able to accept your invitation or host with your group. Ask them to update Seed Hosting (Settings → App → Updates), then accept.`;
+    return {username:found.username,group:group.fingerprint,friendVersion,versionWarning};
   });}
   private validateRequest(r:any){
     if(!r||typeof r.id!=='string'||!/^[a-f0-9-]{36}$/.test(r.id)||accountUsername(r.from)!==r.from||typeof r.code!=='string'||r.code.length>1500||!Number.isSafeInteger(r.expiresAt))throw new Error('Invalid friend request reply');
@@ -198,15 +219,24 @@ export class AccountIntegration {
     // Username invitations have one fixed lifetime, so the expiry tells when each was sent; any other expiry is unknown.
     const sent=r.expiresAt-USERNAME_INVITE_HOURS*HOUR;
     return {id:r.id,from:r.from,group:invite.relayName,expiresAt:r.expiresAt,sentAt:sent<=Date.now()+SENT_SKEW?sent:null,
-      controlEndpoint:{host:invite.host,port:invite.port,privateRoute:inviteRoutes(invite).every(h=>isPrivateEndpointHost(h)),reachability:'unverified' as const,...(invite.alternateHost?{alternateHost:invite.alternateHost}:{})}};
+      controlEndpoint:{host:invite.host,port:invite.port,privateRoute:inviteRoutes(invite).every(h=>isPrivateEndpointHost(h)),reachability:'unverified' as const,...(invite.alternateHost?{alternateHost:invite.alternateHost}:{})},
+      // The sender's Seed Hosting version, when the directory knows (null: too old to report one; absent: unknown).
+      ...('fromVersion' in r?{fromVersion:validAppVersion(r.fromVersion)?r.fromVersion as string:null}:{})};
   }
   async requests(){
     const reply=await this.call('inbox');if(!Array.isArray(reply.requests)||reply.requests.length>100)throw new Error('Invalid invitation inbox');
     // Newest first, whatever order the directory used (directories before this version list the oldest first).
     return reply.requests.map((r:any)=>this.validateRequest(r)).sort((a:InvitationPreview,b:InvitationPreview)=>b.expiresAt-a.expiresAt);
   }
-  async accept(id:string){return this.exclusive(async()=>{
-    const r=await this.call('request',{id});this.validateRequest(r);if(r.id!==id)throw new Error('Invalid friend request');
+  /** Accept a hosting invitation. Any failure is thrown as an Error whose `acceptFailure` says why in plain words (and
+   *  carries details the friend can copy for the owner); the invitation then stays in the inbox to retry. */
+  async accept(id:string){
+    const ctx:AcceptContext={appVersion:this.options.appVersion,platform:this.options.platform};
+    return this.acceptInvitation(id,ctx).catch((error:unknown)=>{throw acceptFailureError(error,ctx);});
+  }
+  private async acceptInvitation(id:string,ctx:AcceptContext){return this.exclusive(async()=>{
+    const r=await this.call('request',{id});const preview=this.validateRequest(r);if(r.id!==id)throw new Error('Invalid friend request');
+    Object.assign(ctx,{from:preview.from,group:preview.group,endpoint:preview.controlEndpoint,...('fromVersion' in preview?{fromVersion:preview.fromVersion}:{})});
     const invitation=decodeInvite(r.code);
     const s=(await this.load())!;
     // Per-server hosting: without a serverId this records membership only — bound to the selected world when one

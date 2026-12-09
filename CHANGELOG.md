@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Multi-host: accepting a friend's hosting invitation
+
+- **A failed Accept now says why, in plain words.** Instead of a long message full of addresses, a friend sees one
+  reason, for example "The group's always-on PC isn't reachable from the internet right now. Ask @owner to open Seed
+  Hosting on the PC that runs the group…", "This invitation was replaced by a newer one…", "This invitation expired…"
+  or "@owner's Seed Hosting is older than yours — both need 0.9 or newer". A **Copy details** button next to it copies
+  what the owner needs to see (versions, the group, the time and the technical cause) so the friend can send it on.
+  The invitation stays in the list so Accept can be pressed again.
+- **The owner is told when a friend's Seed Hosting is too old.** Seed Hosting now tells the account directory which
+  version each signed-in PC runs. When you invite a friend whose app is older than 0.9, the confirmation says so and
+  asks them to update (Settings → App → Updates). Friends on 0.7.1 and older cannot accept from another network at all:
+  their app has no way to reach the group except directly. This needs the updated account directory; with the old one,
+  versions are simply not shown.
+- **Accept works while your own server is running.** Joining a group only records that you belong to it (nothing is
+  downloaded or started), so it no longer says "Stop the server before this operation".
+- **Joining through the invitation's second address is confirmed.** When the group was reached through its other
+  address (for example the owner's home network instead of Tailscale), Accept joined but then said "Group enrollment
+  could not be confirmed". It now shows Joined.
+
 ## 0.8.1-alpha
 
 Unsigned portable Windows alpha. Fixes for closing a hosting group. **Update every PC in a group** (the owner and
