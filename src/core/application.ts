@@ -17,7 +17,7 @@ import { addMods, addModBatch, exportClientPack, isModKind, isModName, modsDirec
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
-import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayHostStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession } from './relay-client.js';
+import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayHostStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
 import { initializeOnboardingScope, readOnboarding, saveOnboarding, validateOnboarding, onboardingChecks, type SetupConfiguration } from './onboarding.js';
@@ -3466,7 +3466,13 @@ export class SeedHostApplication {
       const peer = this.saved.peers.find(entry => entry.fingerprint === fingerprint);
       if (!peer) throw new Error('Pinned group relay is unavailable; local membership retained');
       const previous = server?.group, previousPending = this.saved.pendingGroups, previousActive = this.saved.activeServerId;
-      await relayLeaveGroup(this.identity, peer);
+      try { await relayLeaveGroup(this.identity, peer); }
+      catch (error) {
+        // The group's own always-on PC refuses this PC (the group was disbanded, or this PC removed): the membership
+        // already ended, so leaving finishes here. Offline or unverifiable answers still change nothing.
+        if (!(error instanceof RelayMembershipEnded)) throw error;
+        this.log('The group’s always-on PC no longer admits this PC (the group was closed or this PC was removed), so this PC has left it.');
+      }
       if (server && (this.selectedServer(id!) !== server || server.group !== previous)) throw new Error('The selected group changed after leave; refresh to finish cleanup');
       // The relay refuses to let the holder of the newest world leave, so the group keeps every change. A copy this
       // PC has handed back is only a stale local copy of the group's world, and leaving removes it from this PC.
@@ -3578,7 +3584,12 @@ export class SeedHostApplication {
 
   async listFriends() {
     // Only the relay can report custody for its lineage; a local world may be unrelated.
-    return relayFriends(this.identity, this.requireRelay());
+    try { return await relayFriends(this.identity, this.requireRelay()); }
+    catch (error) {
+      // The group's own always-on PC refused this PC (not offline): the owner closed the group or removed this PC.
+      if (deniedByRelay(error)) throw new Error('The group’s always-on PC no longer admits this PC: the group was closed or this PC was removed.', { cause: error });
+      throw error;
+    }
   }
 
   // ---------------------------------------------------------------- settings and peers

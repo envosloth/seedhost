@@ -74,6 +74,23 @@ test('leaving never deletes a folder outside this app\'s managed server folders'
   assert.equal(await readFile(path.join(outside, 'precious.txt'), 'utf8'), 'user data', 'a folder outside managed/servers is never deleted');
 });
 
+// The owner disbanded the group (or removed this PC). Its always-on PC then refuses this PC outright, so the leave
+// itself can never be acknowledged, and the member's outdated copy stayed with no way to remove it. That refusal comes
+// from the pinned always-on PC over the verified connection, so it is proof the membership already ended.
+test('after the owner disbands the group, Leave on a member removes its outdated copy', { timeout: 120000 }, async t => {
+  const { owner, member, pin, hosted } = await group(t);
+  const ownerServer = (await owner.getState()).server;
+  const disbanded = await owner.disbandGroup(ownerServer.id, pin);
+  assert.equal(disbanded.disbanded, true);
+  await assert.rejects(member.listFriends(), /no longer admits this PC: the group was closed or this PC was removed/, 'the member is told the group closed, not that it is offline');
+  const result = await member.leaveGroup(hosted.id, pin);
+  assert.deepEqual(result, { left: true, serverId: hosted.id, fingerprint: pin, deleted: true });
+  const after = await member.getState();
+  assert.equal(after.servers.some(entry => entry.id === hosted.id), false, 'removed from the member\'s library');
+  assert.equal(after.pendingGroups.some(entry => entry.fingerprint === pin), false, 'no leftover group entry');
+  assert.equal(existsSync(hosted.serverDir), false, 'the outdated copy is deleted');
+});
+
 test('a leave the group cannot verify deletes nothing', { timeout: 120000 }, async t => {
   const { relay, member, pin, hosted } = await group(t);
   await relay.close();

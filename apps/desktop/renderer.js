@@ -2158,6 +2158,7 @@
   let friendRequest = 0;
   let friendsLoading = false;
   let friendError = '';
+  let groupClosed = false; // the group's always-on PC refuses this PC: the group was closed, or this PC removed
   let friendCheckedAt = 0;
 
   let renderedFriends = null;
@@ -2165,7 +2166,7 @@
     const context = state?.relay?.fingerprint || null;
     if (context !== friendContext) {
       friendContext = context;
-      friendRequest++; friends = null; friendsLoading = false; friendError = '';
+      friendRequest++; friends = null; friendsLoading = false; friendError = ''; groupClosed = false;
       renderedFriends = null; friendCheckedAt = 0;
       $('friend-feedback').textContent = context ? `You’re in the group on ${state.relay.name}.` : 'Not in a group yet.';
     }
@@ -2173,7 +2174,7 @@
     $('refresh-friends').disabled = !bridgeReady || !context || friendsLoading;
     $('refresh-friends').textContent = friendsLoading ? 'Refreshing…' : 'Refresh members';
     $('friend-list').setAttribute('aria-busy', String(friendsLoading));
-    $('group-status').textContent = !context ? 'No group' : !bridgeReady ? 'Not checked · app unavailable' : friendsLoading ? 'Checking members…' : friendError ? 'Unreachable · retry' : friends ? 'Members confirmed' : 'Not checked';
+    $('group-status').textContent = !context ? 'No group' : !bridgeReady ? 'Not checked · app unavailable' : friendsLoading ? 'Checking members…' : groupClosed ? 'Group closed' : friendError ? 'Unreachable · retry' : friends ? 'Members confirmed' : 'Not checked';
     $('friend-last-checked').textContent = friendCheckedAt ? `Last checked ${new Date(friendCheckedAt).toLocaleTimeString()}${friendError ? ' · unsuccessful' : ''}. Membership is not online presence.` : '';
     const custodyLabels = {
       unknown: 'Hosting: unknown · the always-on PC hasn’t stored this world yet.',
@@ -2218,7 +2219,8 @@
     const verifiedMember = !friendError && !friendsLoading && friends?.members?.some(member => member.you === true && member.fingerprint === state?.deviceId);
     window.seedDashboard.updateGroupMembership({ id: state?.server?.id, fingerprint: state?.relay?.fingerprint,
       owner: Boolean(verifiedMember && friends.canManage === true && friends.owner === state.deviceId),
-      member: Boolean(verifiedMember && friends.canManage === false && friends.owner !== state.deviceId) });
+      member: Boolean(verifiedMember && friends.canManage === false && friends.owner !== state.deviceId),
+      closed: Boolean(groupClosed && !friendsLoading && state?.server?.group) });
   }
   window.addEventListener('seedhost-notification-open', async event => {
     if (event.detail?.destination !== 'server') {
@@ -2267,7 +2269,7 @@
     if (!bridgeReady || !friendContext || friendsLoading) return;
     const token = ++friendRequest;
     const context = friendContext;
-    friendsLoading = true; friendError = ''; renderFriends();
+    friendsLoading = true; friendError = ''; groupClosed = false; renderFriends();
     const finishLoading = foreground ? window.seedLoading?.begin('Refreshing hosting-group members…') : null;
     try {
       const result = await window.seedhost.call('listFriends');
@@ -2281,7 +2283,9 @@
     } catch (error) {
       if (token !== friendRequest || context !== friendContext) return;
       friends = null;
-      friendError = /invalid members|invalid relay friends|invalid group (owner|permissions)/i.test(String(error?.message ?? error))
+      groupClosed = /no longer admits this PC/.test(String(error?.message ?? error));
+      friendError = groupClosed ? 'This group was closed by its owner, or you were removed from it.'
+        : /invalid members|invalid relay friends|invalid group (owner|permissions)/i.test(String(error?.message ?? error))
         ? 'Group information could not be verified.'
         : 'Check your connection and that the always-on PC is running.';
     } finally {

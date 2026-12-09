@@ -101,6 +101,47 @@ test('group actions show Leave only to members and Disband only to the verified 
   assert.equal(await page.locator('#server-list [data-id="alpha"]').count(),0);
 });
 
+// After the owner disbands the group, its always-on PC refuses the member, so membership can never be confirmed. That
+// hid Leave, leaving the member's outdated copy stuck on the PC. The refusal now reads as "this group was closed",
+// and Leave (which finishes on that refusal) removes the copy.
+test('a member whose group was closed sees why and can still Leave to remove the outdated copy', async () => {
+  await reset();
+  await page.evaluate(()=>{
+    const f=window.dashboardFixture.read(),pin='c'.repeat(64);
+    f.state.relay={name:'Group',fingerprint:pin,parkOnStop:true};
+    f.state.server.group={name:'Group',fingerprint:pin,parkOnStop:true};
+    f.state.server.ownership={state:'transferred',owner:pin};
+    f.state.pendingGroups=[];
+    window.dashboardFixture.set({state:f.state,responses:{listFriends:{error:'Error invoking remote method \'seedhost:call\': Error: The group’s always-on PC no longer admits this PC: the group was closed or this PC was removed.'}}});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await page.waitForFunction(()=>document.getElementById('leave-group')&&!document.getElementById('leave-group').hidden);
+  assert.equal(await page.locator('#group-status').textContent(),'Group closed');
+  assert.equal(await page.locator('#disband-group').isVisible(),false);
+  assert.equal(await page.locator('#leave-group').isEnabled(),true);
+  assert.match(await page.locator('#leave-group').locator('..').locator('.field-help').first().textContent(),/closed by its owner, or you were removed.*outdated copy/s);
+  await click('#leave-group'); await click('#leave-confirm-yes');
+  await page.waitForFunction(()=>window.dashboardFixture.read().calls.some(c=>c.method==='leaveGroup'));
+  await page.waitForFunction(()=>!document.getElementById('home-panel').hidden);
+  assert.equal((await read()).state.servers.some(entry=>entry.id==='alpha'),false,'the outdated copy is gone from the library');
+});
+
+test('an unreachable always-on PC still hides Leave (offline is not "closed")', async () => {
+  await reset();
+  await page.evaluate(()=>{
+    const f=window.dashboardFixture.read(),pin='c'.repeat(64);
+    f.state.relay={name:'Group',fingerprint:pin,parkOnStop:true};
+    f.state.server.group={name:'Group',fingerprint:pin,parkOnStop:true};
+    f.state.server.ownership={state:'transferred',owner:pin};
+    window.dashboardFixture.set({state:f.state,responses:{listFriends:{error:'connect ECONNREFUSED 127.0.0.1:47627'}}});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await page.waitForFunction(()=>document.getElementById('group-status').textContent.includes('Unreachable'));
+  assert.equal(await page.locator('#leave-group').isVisible(),false);
+});
+
 test('Cancel keeps the group and the world', async () => {
   await reset();
   await page.evaluate(()=>{

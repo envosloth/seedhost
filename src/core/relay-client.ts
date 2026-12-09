@@ -174,6 +174,15 @@ export async function relayLeaveStatus(identity: PeerIdentity, relay: RelayPeer)
   return {left: reply.left};
 }
 
+/** The pinned group relay refused this PC after the verified handshake: it no longer admits this PC, because the owner
+ *  removed it or disbanded the group. Its membership has already ended, so there is nothing left to leave. */
+export class RelayMembershipEnded extends Error {}
+export function deniedByRelay(error: unknown, depth = 0): boolean {
+  if (!error || typeof error !== 'object' || depth > 6) return false;
+  if ((error as { code?: unknown }).code === 'PEER_AUTHORIZATION_DENIED') return true;
+  const nested = (error as AggregateError).errors;
+  return deniedByRelay((error as Error).cause, depth + 1) || (Array.isArray(nested) && nested.some((entry) => deniedByRelay(entry, depth + 1)));
+}
 export async function relayLeaveGroup(identity: PeerIdentity, relay: RelayPeer): Promise<void> {
   let failure: unknown;
   try {
@@ -183,7 +192,11 @@ export async function relayLeaveGroup(identity: PeerIdentity, relay: RelayPeer):
   // An acknowledgement is not authority. Only this certificate's durable receipt permits local cleanup.
   let status;
   try { status = await relayLeaveStatus(identity, relay); }
-  catch (error) { throw new Error('Leave was not verified. Retain the local group and retry on this PC when the relay is online.', {cause: failure ?? error}); }
+  catch (error) {
+    // Both requests refused by the pinned relay itself (not offline, not a network error): this PC is no longer admitted.
+    if (deniedByRelay(failure) && deniedByRelay(error)) throw new RelayMembershipEnded('The group’s always-on PC no longer admits this PC: the group was closed or this PC was removed. Its membership has already ended.', { cause: error });
+    throw new Error('Leave was not verified. Retain the local group and retry on this PC when the relay is online.', {cause: failure ?? error});
+  }
   if (!status.left) throw failure ?? new Error('Member leave could not be verified; local association retained');
 }
 

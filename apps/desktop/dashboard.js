@@ -489,9 +489,11 @@
   function renderGroupActions() {
     const matched = groupMembership?.id === selectedId() && groupMembership?.fingerprint === state?.relay?.fingerprint;
     const owner = matched && groupMembership.owner === true;
-    const member = matched && groupMembership.member === true;
+    // A closed group (its always-on PC refuses this PC) can't confirm membership, but Leave still removes the outdated copy.
+    const closed = matched && groupMembership.closed === true && !owner;
+    const member = matched && (groupMembership.member === true || closed);
     groupDanger.querySelector('h2').textContent = owner ? 'Disband hosting group' : member ? 'Leave hosting group' : 'Hosting group membership';
-    groupDanger.querySelector('.field-help').textContent = owner ? ownerGroupHelp : member ? 'Leaving removes your copy of this world from this PC. The group keeps the world with every change you handed back, and other members and your account friendships stay. Stop the world so it is handed back to the group before leaving; the relay must be online to verify removal.' : 'Refresh group members to verify which actions are available to you.';
+    groupDanger.querySelector('.field-help').textContent = owner ? ownerGroupHelp : closed ? 'This group was closed by its owner, or you were removed from it, so this PC can no longer host it. Leave to remove your outdated copy of this world from this PC.' : member ? 'Leaving removes your copy of this world from this PC. The group keeps the world with every change you handed back, and other members and your account friendships stay. Stop the world so it is handed back to the group before leaving; the relay must be online to verify removal.' : 'Refresh group members to verify which actions are available to you.';
     $('disband-group').hidden = !owner;
     $('disband-group').disabled = !owner || !(stoppedOwned() || stoppedParkedInGroup()) || !state?.relay?.fingerprint;
     $('disband-group').title = !owner || !$('disband-group').disabled ? '' : 'Stop the server first. If someone else is hosting, they need to stop.';
