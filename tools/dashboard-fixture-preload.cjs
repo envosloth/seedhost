@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
   });
   // TEST-ONLY native consent seam: null means Cancel, undefined means a successful void result.
   if (fixture.cancelMethod === method) return null;
+  // TEST-ONLY canned replies for any method (visual QA states): { value } answers, { error } throws.
+  if (fixture.responses && Object.hasOwn(fixture.responses, method)) { const r = fixture.responses[method]; if (r && typeof r.error === 'string') throw new Error(r.error); return clone(r?.value ?? null); }
   if (fixture.fail === method) throw new Error('TEST failure for ' + method);
   if (method.includes('Window') || method.startsWith('window')) return ipcRenderer.invoke('fixture:window', method);
   if (method === 'accountStatus') return clone(fixture.accountStatus ?? {configured:false,signedIn:false,online:false,username:null,detail:'No directory configured'});
@@ -59,6 +61,9 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
   }
   if (method === 'accountSend') { fixture.hostInvites = [...(fixture.hostInvites ?? []), payload.username]; return { sent: true, username: payload.username, group: payload.fingerprint }; }
   if (method === 'accountStartGroup') { fixture.state.relay = fixture.state.relay ?? { name: 'Fixture group', fingerprint: 'c'.repeat(64), parkOnStop: true }; return { created: true }; }
+  // TEST-ONLY: the directory refuses an invitation from a closed group and drops it from the inbox.
+  if (method === 'accountAccept' && fixture.refuseAccept?.includes(payload.id)) { fixture.accountRequests = (fixture.accountRequests ?? []).filter(r => r.id !== payload.id); throw new Error(fixture.refuseMessage ?? 'That invitation was for a group that has since closed, so it was removed.'); }
+  if (method === 'renameServer') { const target = fixture.serverMap[payload.id]; if (target) target.name = payload.name; for (const e of fixture.state.servers) if (e.id === payload.id) e.name = payload.name; if (fixture.state.server?.id === payload.id) fixture.state.server.name = payload.name; return { serverId: payload.id, name: payload.name }; }
   if (method === 'accountAccept') {
     const request = (fixture.accountRequests ?? []).find(r => r.id === payload.id);
     fixture.accountRequests = (fixture.accountRequests ?? []).filter(r => r.id !== payload.id);

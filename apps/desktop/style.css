@@ -306,6 +306,22 @@ body.is-splashing .activity { visibility: hidden; }
 .server-title { min-width: 0; flex: 1 1 220px; }
 .server-identity h2 { font-family: var(--font-display); font-size: 21px; font-weight: 700; letter-spacing: -.4px; overflow-wrap: anywhere; }
 .server-identity-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* Rename, inline under the server name: a labelled box like the app's other forms, the group hint on its own muted
+   line, Save and Cancel together beside the box (below it if the header is narrow), then the counter and any error. */
+.rename-server-form { grid-column: 1 / -1; display: grid; gap: 6px; min-width: 0; max-width: 560px; margin-top: 10px; }
+.rename-server-form[hidden] { display: none; }
+#rename-server-form > label { margin: 0; color: var(--text); font-size: 11.5px; font-weight: 600; }
+.rename-server-form .field-help { margin: 0; }
+.rename-server-form [hidden] { display: none; }
+.rename-server-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.rename-server-row input[type="text"] { flex: 1 1 240px; width: auto; min-width: 0; font-size: 13px; }
+.rename-server-actions { display: flex; flex: none; gap: 8px; }
+.rename-server-meta { display: flex; align-items: baseline; gap: 12px; min-height: 18px; }
+.rename-server-error { margin: 0; color: var(--danger); font-size: 11px; line-height: 1.6; }
+#rename-server-count { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#rename-server-count.is-over { color: var(--danger); white-space: normal; text-align: right; }
+.server-identity .server-title:has(> .rename-server-form:not([hidden])) { flex: 1 1 auto; }
+#rename-server[aria-expanded="true"] { display: none; }
 /* Server library: every server this PC holds, with the active one marked. */
 .server-library { margin-bottom: var(--gap); padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .server-library-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
@@ -791,6 +807,8 @@ dialog::backdrop { background: var(--backdrop); }
 .ram-slider::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--text); border: 2.5px solid var(--a1); box-shadow: 0 2px 6px rgba(0, 0, 0, .45); transition: transform .12s ease; }
 .ram-slider:not(:disabled)::-webkit-slider-thumb:hover { transform: scale(1.12); }
 .ram-slider:disabled { opacity: .45; cursor: not-allowed; }
+/* A switched-off control block (Sound volume with sounds off) reads as off, readout included. */
+.setting-block:has(> .ram-slider:disabled) > label { opacity: .5; }
 .ram-presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
 .ram-preset.is-selected { border-color: var(--a1); background: var(--tint); color: var(--accent-text); }
 /* Memory zones: a slider ends at this PC's memory and its track shows too little / recommended / too much.
@@ -812,6 +830,7 @@ dialog::backdrop { background: var(--backdrop); }
 .ram-zone[data-zone] { color: var(--zone, var(--muted)); }
 .ram-preset[data-zone="low"]::before, .ram-preset[data-zone="good"]::before, .ram-preset[data-zone="high"]::before { content: ""; flex: none; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--zone); }
 #setup-memory-value, .ram-value-readout { float: right; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent-text); }
+.ram-value-readout.is-over { color: var(--danger); }
 
 /* Optional stages */
 .setup-points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 22px; padding: 0; list-style: none; }

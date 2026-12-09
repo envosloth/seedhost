@@ -44,8 +44,10 @@
     createServerFromMrpack: 'Installing modpack — downloading server files, loader, Java, and mods… this can take a few minutes.',
     exportClientMrpack: 'Exporting Modrinth .mrpack for friends…', previewServerUpgrade: 'Checking mod compatibility for upgrade…',
     upgradeServer: 'Creating safety backup and upgrading server… this can take a few minutes.',
+    renameServer: 'Renaming the server…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
   };
   let relayStatus = null;
+  let renameServerId = null; // the world the open rename form belongs to; switching worlds closes the form
   const trackedCall = (method, payload) => window.seedLoading ? window.seedLoading.run(busyLabels[method] || 'Working…', () => window.seedhost.call(method, payload)) : window.seedhost.call(method, payload);
   let relayStatusError = null;
   let relayContext = null;
@@ -155,6 +157,7 @@
     startGroup: 'Couldn’t start the shared world', leaveGroup: 'Couldn’t leave the group',
     disbandGroup: 'Couldn’t disband the group', checkRelay: 'Couldn’t check the always-on PC',
     recoverStuckHosting: 'Couldn’t recover the shared world', withdrawDirectHandoff: 'Couldn’t withdraw the hand-off',
+    renameServer: 'Couldn’t rename the server', setBedrock: 'Couldn’t change Bedrock players',
   };
   // Stop is the one action that both stops the process and hands the world to the always-on PC. When the hand-off
   // step fails after the world was already stopped and saved, the app must say exactly that and keep a retry within
@@ -1197,7 +1200,10 @@
     const ownership = state?.server?.ownership;
     const remote = Boolean(state?.server?.group && ownership && ownership.owner && ownership.owner !== state?.deviceId && !['owned', 'hosting'].includes(ownership.state));
     // A group world resting on the always-on PC is not "hosted on another PC": whoever presses Start hosts it next.
-    const parked = remote && Boolean(state?.relay?.fingerprint) && ownership.owner === state.relay.fingerprint;
+    // Another member live-hosting it (hosting.js asks the relay) is never "resting": this PC's ledger still names
+    // the always-on PC it handed the world to, so that alone cannot tell.
+    const hostedBy = remote && typeof hostedElsewhereBy === 'function' ? hostedElsewhereBy() : null;
+    const parked = remote && !hostedBy && Boolean(state?.relay?.fingerprint) && ownership.owner === state.relay.fingerprint;
     // Cheap plumbing: when the relay already told us this world's exact remote holder published a verified join
     // address (same world-and-relay context as the multi-host card), show it instead of an unknown. Never fall
     // back to this PC's old reserved address, which does not belong to the current host.
@@ -1223,7 +1229,7 @@
     };
     card.dataset.state = st;
     card.hidden = st === 'unsupported';
-    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : parked && !remoteJoin ? 'Resting on the always-on PC' : remote && !working ? 'Hosted on another PC' : own ? 'Your server’s address' : working ? 'Setting up your address…' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
+    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : hostedBy && !remoteJoin ? `Hosted by ${hostedBy}` : parked && !remoteJoin ? 'Resting on the always-on PC' : remote && !working ? 'Hosted on another PC' : own ? 'Your server’s address' : working ? 'Setting up your address…' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
     $('public-detail').textContent = live ? (status?.nameReady === false && numeric
         ? 'Verified: friends can join now (Minecraft → Multiplayer → Add Server). The name is brand new; if it doesn’t connect for someone yet, they can use the number address below.'
         : 'Verified on this PC. Friends put this in Minecraft → Multiplayer → Add Server. This local address does not follow multi-host handoffs.')
@@ -1232,6 +1238,7 @@
       : st === 'approve' ? 'Sign in to playit.gg in the window that opened (or make a free account), then press Approve. You only do this once on this PC; every new world gets its address automatically after that.'
       : working ? 'This takes about a minute. You don’t need to do anything.'
       : st === 'error' ? `${status.detail} Press the button to try again.`
+      : hostedBy && !shownAddress ? `${hostedBy} is hosting this shared world right now, so friends join through their PC. You can host it after they stop.`
       : parked && !shownAddress ? 'Nobody is hosting this shared world right now. Press Start server to host it from this PC; its address is set up automatically when it starts.'
       : remote && !shownAddress ? 'This world is hosted on another PC. Its current public endpoint is not available to this PC yet; ask the host for their address. Any address saved on this PC is a reserved local route, not a join address.'
       : READINESS_DETAIL[status?.readiness] ?? status?.detail ?? 'Get an address for this server on this PC. No hosting group or helper is required. Each server needs a distinct Minecraft port.';
@@ -1630,7 +1637,11 @@
     $('import-server').disabled = blocked || active;
     // Who may rename is decided in renderFriends (a group server's name belongs to the group owner).
     $('rename-server').disabled = blocked || Boolean(state?.busy);
+    $('rename-server-save').disabled = blocked || Boolean(state?.busy) || renameTooLong();
+    if (!$('rename-server-form').hidden && renameServerId !== (server?.id ?? null)) closeRename(false);
     $('start-server').disabled = blocked || !server || Boolean(server.modInstallError) || active || profileDirty || (!server.group && (!ownsServer() || !server.profile?.executable || !Array.isArray(server.profile?.args)));
+    // Another member is live-hosting this group world: Start would only be refused, so it is not offered.
+    if (hostedBy) $('start-server').disabled = true;
     $('stop-server').disabled = blocked || !server || Boolean(stopRecovery) || (!(server.processAlive ?? ['running', 'starting'].includes(server.state)) && !(server.group && isStopped() && ownership?.owner === state?.deviceId && ['owned', 'offered'].includes(ownership?.state)));
     renderPowerSwitch(server, stopRecovery);
     $('force-stop-server').hidden = !stopRecovery;
@@ -2166,7 +2177,11 @@
     const renameServer = state?.server;
     const ownsGroup = Boolean(renameServer?.group && context && renameServer.group.fingerprint === context && friends && !friendError && friends.owner === state?.deviceId);
     $('rename-server').hidden = !renameServer || (Boolean(renameServer.group) && !ownsGroup);
-    if ($('rename-server').hidden) $('rename-server-form').hidden = true;
+    if ($('rename-server').hidden && !$('rename-server-form').hidden) closeRename(false);
+    // Only the group owner can set up the group's shared address (playit.js draws that section on Tunnels).
+    const groupOwner = String(Boolean(renameServer?.group && ownsGroup));
+    const groupAddress = $('group-address');
+    if (groupAddress?.dataset && groupAddress.dataset.groupOwner !== groupOwner) { groupAddress.dataset.groupOwner = groupOwner; window.dispatchEvent?.(new Event('seedhost-group-address-changed')); }
     const verifiedMember = !friendError && !friendsLoading && friends?.members?.some(member => member.you === true && member.fingerprint === state?.deviceId);
     window.seedDashboard.updateGroupMembership({ id: state?.server?.id, fingerprint: state?.relay?.fingerprint,
       owner: Boolean(verifiedMember && friends.canManage === true && friends.owner === state.deviceId),
@@ -2464,20 +2479,46 @@
   }
 
   $('dismiss-error').addEventListener('click', () => { $('error-banner').hidden = true; });
-  // Renaming is inline in the app's own window: no native prompt or confirmation.
+  // Renaming is inline in the app's own window: no native prompt or confirmation. The core accepts up to 100 bytes
+  // of UTF-8 (an accented letter or an emoji takes more than one), so the counter and the check count the same way.
+  function renameBytes(value) { let bytes = 0; for (const ch of String(value ?? '').trim()) { const c = ch.codePointAt(0); bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return bytes; }
+  function renameTooLong() { return renameBytes($('rename-server-input').value) > 100; }
+  function renameError(message) {
+    $('rename-server-error').textContent = message; $('rename-server-error').hidden = !message;
+    $('rename-server-input').setAttribute('aria-invalid', message ? 'true' : 'false');
+  }
+  function renderRenameCount() {
+    const left = 100 - renameBytes($('rename-server-input').value);
+    $('rename-server-count').textContent = left >= 0 ? `${left} character${left === 1 ? '' : 's'} left` : `Too long by ${-left}: accented letters and emoji count as more than one character`;
+    $('rename-server-count').classList.toggle('is-over', left < 0);
+    $('rename-server-save').disabled = left < 0 || $('rename-server').disabled;
+  }
+  function closeRename(returnFocus) {
+    renameServerId = null; $('rename-server-form').hidden = true; $('rename-server').setAttribute('aria-expanded', 'false'); renameError('');
+    if (returnFocus && !$('rename-server').hidden) $('rename-server').focus();
+  }
   $('rename-server').addEventListener('click', () => {
     if ($('rename-server').disabled || !state?.server) return;
     $('rename-server-input').value = state.server.name || '';
-    $('rename-server-hint').textContent = state.server.group ? ' — shown to everyone in the hosting group (only the group owner can change it)' : '';
-    $('rename-server-form').hidden = false;
-    $('rename-server-input').focus();
+    $('rename-server-hint').textContent = state.server.group ? 'Everyone in your hosting group sees this name.' : '';
+    $('rename-server-hint').hidden = !state.server.group;
+    renameError(''); renderRenameCount();
+    renameServerId = state.server.id; $('rename-server-form').hidden = false; $('rename-server').setAttribute('aria-expanded', 'true');
+    $('rename-server-input').focus(); $('rename-server-input').select();
   });
-  $('rename-server-cancel').addEventListener('click', () => { $('rename-server-form').hidden = true; });
+  $('rename-server-input').addEventListener('input', () => { renderRenameCount(); if (!renameTooLong()) renameError(''); });
+  $('rename-server-cancel').addEventListener('click', () => closeRename(true));
+  $('rename-server-form').addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRename(true); } });
   $('rename-server-form').addEventListener('submit', async (event) => {
     event.preventDefault();
-    const id = state?.server?.id, name = $('rename-server-input').value.trim();
-    if (!id || !name) return;
-    await runAction('renameServer', { id, name }, () => { $('rename-server-form').hidden = true; });
+    const id = renameServerId, name = $('rename-server-input').value.trim();
+    if (!id || id !== state?.server?.id || $('rename-server-save').disabled) return;
+    if (!name) { renameError('Enter a name for the server.'); $('rename-server-input').focus(); return; }
+    if (renameBytes(name) > 100) { renameError('That name is too long. Use up to 100 characters.'); return; }
+    if (/[\u0000-\u001f\u007f]/.test(name)) { renameError('Use letters, numbers and punctuation only.'); return; }
+    if (name === state.server.name) { closeRename(true); return; }
+    renameError('');
+    await runAction('renameServer', { id, name }, () => closeRename(true), (reason) => { renameError(reason); $('rename-server-input').focus(); });
   });
   for (const [id, method] of [['import-server', 'importServer'], ['create-snapshot', 'createSnapshot'], ['start-server', 'startServer'], ['stop-server', 'stopServer']]) {
     $(id).addEventListener('click', () => {

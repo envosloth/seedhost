@@ -45,17 +45,21 @@
     if (!bedrock) { input.checked = false; input.disabled = true; help.textContent = 'Select a server to change who can join.'; return; }
     if (section.dataset.pending !== 'true') input.checked = bedrock.enabled === true;
     input.disabled = busy || section.dataset.pending === 'true' || !bedrock.supported && !bedrock.enabled || !editable || Boolean(blocker);
-    const lines = [];
-    if (!bedrock.supported && !bedrock.enabled) lines.push(bedrock.reason || 'Bedrock players need a Paper, Purpur, Fabric or NeoForge server.');
+    const lines = [], endpoint = publicOf(server), pending = section.dataset.pending === 'true';
+    // While the switch is being applied the feedback line says what is happening; the help never contradicts it.
+    if (pending) lines.push(input.checked ? 'Turning on: adding Geyser and Floodgate to this server.' : 'Turning off: removing Geyser and Floodgate from this server.');
+    else if (!bedrock.supported && !bedrock.enabled) lines.push(bedrock.reason || 'Bedrock players need a Paper, Purpur, Fabric or NeoForge server.');
     else if (bedrock.enabled) {
-      lines.push('On: Geyser and Floodgate are installed. Bedrock players join with the address and port below; Java players are unaffected.');
+      lines.push(endpoint ? 'On: Geyser and Floodgate are installed. Bedrock players join with the address and port below; Java players are unaffected.'
+        : 'On: Geyser and Floodgate are installed; Java players are unaffected. The Bedrock address and port show here once this world has a public address.');
       if (Number.isInteger(bedrock.port)) lines.push(`Geyser listens on UDP port ${bedrock.port} on this PC${bedrock.port === 19132 ? '' : ' (19132 was in use)'}.`);
     } else lines.push(OFF_HELP);
-    if (blocker) lines.push(blocker);
+    if (pending || busy) { /* busy: an action is running, not a reason to stop the server */ }
+    else if (blocker) lines.push(blocker);
     else if (!editable && (bedrock.supported || bedrock.enabled)) lines.push('Stop the server to change this.');
     else if (group) lines.push('Changing it changes it for everyone in your hosting group.');
     help.textContent = lines.join(' ');
-    const endpoint = publicOf(server), block = section.querySelector(`#${prefix}-bedrock-address`);
+    const block = section.querySelector(`#${prefix}-bedrock-address`);
     block.hidden = !(bedrock.enabled && endpoint);
     block.querySelector('.bedrock-address').textContent = endpoint?.address ?? '';
     block.querySelector('.bedrock-port').textContent = endpoint ? String(endpoint.port) : '';

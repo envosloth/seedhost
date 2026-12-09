@@ -167,7 +167,7 @@
 
   const tunnelsBody = addPage('tunnels', 'Tunnels', 'Player addresses & routing', 'i-globe');
   const tunnelsScope = el('p', 'field-help', 'Each server has its own Playit address pointing to its Minecraft port on this PC. Assign distinct ports in Server settings before setting up the addresses. These local addresses do not follow multi-host handoffs; the shared-hosting gateway is configured separately below. An address is not proof of public reachability.'); tunnelsScope.id = 'tunnels-scope';
-  tunnelsBody.append(tunnelsScope, $('public-card'), $('player-gateway'), $('playit-panel'));
+  tunnelsBody.append(tunnelsScope, $('public-card'), ...[$('group-address')].filter(Boolean), $('player-gateway'), $('playit-panel'));
 
   const settingsBody = addPage('server-settings', 'Settings', 'Properties & launch', 'i-settings');
   const PROPERTY_FIELDS = [['motd', 'Message of the day', 'text', 200], ['server-port', 'Server port', 'number', null], ['max-players', 'Max players', 'number', null], ['difficulty', 'Difficulty', 'select', ['peaceful', 'easy', 'normal', 'hard']], ['gamemode', 'Game mode', 'select', ['survival', 'creative', 'adventure', 'spectator']], ['pvp', 'Player versus player', 'boolean', null], ['white-list', 'Whitelist', 'boolean', null], ['view-distance', 'View distance (chunks)', 'number', null], ['simulation-distance', 'Simulation distance (chunks)', 'number', null], ['hardcore', 'Hardcore (permanent death; takes effect on next start)', 'boolean', null], ['spawn-protection', 'Spawn protection radius (0 disables)', 'number', null], ['allow-flight', 'Allow flight (avoid kicking flight-enabled players)', 'boolean', null]];
@@ -251,7 +251,9 @@
     const zone = memoryZone(guide, mib);
     const min = Number(slider.min) || RAM_MIN, at = value => Math.max(0, Math.min(100, ((value - min) / (guide.max - min)) * 100)).toFixed(1) + '%';
     slider.classList.toggle('has-zones', zone !== null); slider.dataset.zone = zone ?? '';
-    if (zone) { slider.style?.setProperty?.('--ram-low-end', at(guide.low)); slider.style?.setProperty?.('--ram-high-start', at(guide.high)); }
+    // Zone edges sit halfway between slider steps, so a recommended range of one step (2 GB on a 4 GB PC) still
+    // shows as a green band instead of a zero-width line.
+    if (zone) { slider.style?.setProperty?.('--ram-low-end', at(guide.low - RAM_STEP / 2)); slider.style?.setProperty?.('--ram-high-start', at(guide.high + RAM_STEP / 2)); }
     else { slider.style?.removeProperty?.('--ram-low-end'); slider.style?.removeProperty?.('--ram-high-start'); }
     if (label) { label.hidden = zone === null; label.dataset.zone = zone ?? ''; label.textContent = zone ? memoryZoneText(guide, zone) : ''; }
     return zone;
@@ -300,11 +302,14 @@
     const pct = Math.max(0, Math.min(100, ((clamped - min) / (max - min)) * 100));
     slider.style?.setProperty?.('--range-pct', pct.toFixed(1) + '%');
     const zone = paintMemoryGuide(slider, $('settings-memory-zone'), guide, clamped);
-    const label = `${formatRam(clamped)} (${clamped.toLocaleString()} MiB)`;
-    $('settings-memory-value').textContent = label;
-    slider.setAttribute('aria-valuetext', zone ? `${label}, ${RAM_ZONE_NAMES[zone].toLowerCase()}` : label);
+    // A server saved above this PC's memory shows what is really configured until another amount is chosen.
+    const over = Number.isFinite(mib) && guide.total !== null && mib > guide.max, shown = over ? mib : clamped;
+    if (over) $('settings-memory-zone').textContent = `More than this PC has · ${ramGB(guide.total)} GB in total. Choose less and save.`;
+    const label = `${formatRam(shown)} (${shown.toLocaleString()} MiB)`;
+    $('settings-memory-value').textContent = label; $('settings-memory-value').classList.toggle('is-over', over);
+    slider.setAttribute('aria-valuetext', over ? `${label}, more than this PC has` : zone ? `${label}, ${RAM_ZONE_NAMES[zone].toLowerCase()}` : label);
     $('settings-memory-help').textContent = settingsMemoryHelp + (memoryHelp(guide) ?? '4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.');
-    for (const btn of $('settings-memory-presets').querySelectorAll('[data-ram]')) btn.classList.toggle('is-selected', Number(btn.dataset.ram) === clamped);
+    for (const btn of $('settings-memory-presets').querySelectorAll('[data-ram]')) btn.classList.toggle('is-selected', !over && Number(btn.dataset.ram) === clamped);
   }
   function renderMemoryCard() {
     const server = state?.server;
@@ -316,6 +321,7 @@
     const chosen = Number($('settings-memory-slider').value);
     $('settings-memory-save').disabled = !editable || (!memoryDirty && chosen === current);
     if (!server?.profile?.executable) $('settings-memory-feedback').textContent = 'Set a Java executable in Advanced launch settings or Setup guide first.';
+    else if (blocked) $('settings-memory-feedback').textContent = 'Another action is running; memory can be changed when it finishes.';
     else if (!stoppedLocal()) $('settings-memory-feedback').textContent = 'Stop this owned server to change memory.';
     else if (!memoryDirty) $('settings-memory-feedback').textContent = current ? `Configured: ${formatRam(current)}${current > settingsGuide().max ? ', more than this PC has. Choose less and save.' : ''}` : 'No -Xmx flag detected; saving applies the selected heap.';
   }
@@ -784,11 +790,17 @@
   function renderFacts() {
     const server = state?.server, entry = state?.servers?.find(s => s.id === server?.id);
     const players = dashboard?.players;
-    $('overview-players').textContent = sampled(players?.online) ? `${players.online}${sampled(players?.max) ? ' / ' + players.max : ''}` : server?.state === 'running' ? '—' : 'Offline';
+    // While another member hosts this group world, its players are on their PC (the banner above shows them live):
+    // this PC's "Offline" would contradict it.
+    let elsewhere = null;
+    try { elsewhere = server?.group && server.state === 'offline' ? window.seedHosting?.hostedElsewhere?.(server.id) ?? null : null; } catch { elsewhere = null; }
+    $('overview-players').textContent = sampled(players?.online) ? `${players.online}${sampled(players?.max) ? ' / ' + players.max : ''}` : server?.state === 'running' || elsewhere ? '—' : 'Offline';
+    $('overview-players').title = elsewhere ? `${elsewhere} is hosting: their live player count is in the banner above.` : '';
     const record = entry ? joinAddressRecord(entry) : null, address = $('overview-address');
     if (record) { address.replaceChildren(el('code', 'mono', record.address)); address.title = record.reachability === 'verified' ? 'Reachability verified' : 'Reachability unverified'; }
     else {
-      const setUp = button('Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels'));
+      // A group world has one shared address, set up once by the group owner (Tunnels explains it to members).
+      const setUp = button(entry?.group ? 'No group address yet' : 'Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels'));
       address.replaceChildren(setUp); address.title = '';
     }
     $('overview-port').textContent = Number.isInteger(server?.playerPort) ? String(server.playerPort) : '—';
@@ -1084,7 +1096,7 @@
   function joinAddressFor(entry) {
     return joinAddressRecord(entry);
   }
-  function joinAddressRow(entry) {
+  function joinAddressRow(entry, hosting = null) {
     const row = el('div', 'server-card-address'); row.dataset.addressFor = entry.id;
     const remote = entry?.group && entry?.ownership && entry.ownership.owner && entry.ownership.owner !== state?.deviceId;
     const record = remote ? null : joinAddressRecord(entry);
@@ -1099,7 +1111,10 @@
       row.append(el('span', 'field-help server-address-missing', 'Playit address not set')); return row;
     }
     row.append(el('span', 'subtle-label', 'PLAYIT ADDRESS'), el('code', 'mono server-address-value', record.address));
-    row.append(el('span', 'field-help server-address-readiness', record.reachability === 'verified' ? 'Friends can join now.'
+    // While a group member hosts, the shared address is theirs to run: never ask this PC to start the world.
+    const host = hosting?.kind === 'elsewhere' ? hosting.holderName || 'Another member' : null;
+    row.append(el('span', 'field-help server-address-readiness', host ? `${host} is hosting right now${record.reachability === 'verified' ? ' · friends can join now.' : '.'}`
+      : record.reachability === 'verified' ? 'Friends can join now.'
       : entry.state === 'running' ? 'Checking that friends can reach it…' : 'Start the server so friends can join.'));
     if (record.nameReady === false && record.numericAddress) row.append(el('span', 'field-help', `Brand-new address: if the name doesn’t connect yet, use ${record.numericAddress}`));
     const copy = button('Copy', 'text-button server-address-copy'); copy.dataset.copyAddress = entry.id;
@@ -1190,7 +1205,7 @@
         entry.group ? 'Shared group' : null, entry.autoStart ? 'Auto-start' : null].filter(Boolean);
       copy.append(el('span', 'server-card-meta', meta.join(' · ')));
       if (entry.configured !== true) copy.append(el('span', 'field-help server-card-warning', entry.configured === false ? 'Launch settings need setup' : 'Launch configuration unknown'));
-      copy.append(joinAddressRow(entry));
+      copy.append(joinAddressRow(entry, hosting));
       // Bedrock needs the address and the port: shown separately, for the selected world that has them.
       const bedrockRow = entry.active && state?.server?.id === entry.id ? seedBedrock?.addressRow(state.server) ?? null : null;
       if (bedrockRow) copy.append(bedrockRow);

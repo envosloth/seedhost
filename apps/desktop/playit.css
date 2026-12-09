@@ -3,3 +3,11 @@
 #playit-panel p { margin-top: 12px; }
 #playit-panel .playit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 #playit-address { user-select: text; overflow-wrap: anywhere; font-weight: 600; }
+/* The hosting group's one shared address: its own section on Tunnels, never inside your personal agent's panel. */
+.group-address { display: grid; gap: 8px; margin-top: 16px; padding: 16px; }
+.group-address[hidden], .group-address [hidden] { display: none; }
+.group-address h3 { margin: 0; font-size: 14px; }
+.group-address .field-help { margin: 0; }
+.group-address-value { justify-self: start; max-width: 100%; padding: 6px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); color: var(--accent-text); font-weight: 600; overflow-wrap: anywhere; user-select: all; }
+.group-address .playit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.group-address .playit-actions:not(:has(button:not([hidden]))) { display: none; }

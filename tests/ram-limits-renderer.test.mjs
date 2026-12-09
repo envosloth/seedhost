@@ -21,8 +21,9 @@ test('setup Memory slider stops at this PC\'s memory and labels too little, reco
     assert.equal(await page.locator('#setup-memory-zone').getAttribute('data-zone'), zone, mib + ' MiB');
     assert.match(await page.locator('#setup-memory-zone').textContent(), label, mib + ' MiB');
   }
-  // Track colours: too little below 2 GB, recommended up to half of this PC's memory, too much above.
-  assert.deepEqual(await slider.evaluate(el => [el.style.getPropertyValue('--ram-low-end'), el.style.getPropertyValue('--ram-high-start')]), ['20.0%', '46.7%']);
+  // Track colours: too little below 2 GB, recommended up to half of this PC's memory, too much above. The edges sit
+  // halfway between slider steps (1.75 GB and 4.25 GB), so a one-step recommended range still shows as a band.
+  assert.deepEqual(await slider.evaluate(el => [el.style.getPropertyValue('--ram-low-end'), el.style.getPropertyValue('--ram-high-start')]), ['16.7%', '50.0%']);
 });
 
 test('server Settings memory slider uses the same limit and zones', async t => {
