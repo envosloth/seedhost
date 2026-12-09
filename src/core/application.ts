@@ -1021,9 +1021,9 @@ export class SeedHostApplication {
       await address.startHosting(record, key, port, bedrockPort);
       if (bedrockPort !== null) {
         if (address.bedrockError) this.log('The group’s Bedrock address could not be published: ' + address.bedrockError, server.id);
-        const endpoint = address.bedrockEndpoint;
-        // Recorded in the world, so members that are not hosting still see the group's Bedrock address.
-        if (endpoint) await saveBedrockGroupAddress(server.serverDir, endpoint).catch(() => undefined);
+        // Recorded in the world, so members that are not hosting still see the group's Bedrock address. When it could
+        // not be published (or playit has not assigned it yet), the previous one is cleared instead of shown as current.
+        await saveBedrockGroupAddress(server.serverDir, address.bedrockEndpoint).catch(() => undefined);
       }
       // Starting the agent can take a while: confirm the lease again now that it runs, and watch it from here on.
       const confirmedAt = performance.now();
@@ -2272,7 +2272,12 @@ export class SeedHostApplication {
         }
         // Bedrock on: Geyser listens on a free UDP port (19132 when free), passed as a JVM property.
         const bedrock = await readBedrock(approval.serverDir).catch(() => null);
-        const bedrockPort = bedrock?.enabled ? await chooseBedrockPort(this.options.bedrockPortFree) : null;
+        // Only when the installed Geyser build matches what this server type can load: a world later switched to a
+        // type Geyser cannot run on (or to another platform) never advertises Bedrock it cannot serve.
+        const bedrockLoader = bedrock?.enabled ? await readModIndex(approval.serverDir).then((index) => modTarget(approval.serverDir, index)).then((target) => target.loader).catch(() => null) : null;
+        const bedrockServable = Boolean(bedrock?.enabled && bedrock.platform && bedrockSupport(bedrockLoader).platform === bedrock.platform);
+        if (bedrock?.enabled && !bedrockServable) this.log('Bedrock players are switched on, but Geyser can’t run on this server type, so Bedrock players can’t join. Turn the Bedrock switch off and on again after choosing a Paper, Purpur, Fabric or NeoForge server.', server.id);
+        const bedrockPort = bedrockServable ? await chooseBedrockPort(this.options.bedrockPortFree) : null;
         // Launch profiles start Java; a non-Java fixture process never receives the JVM property.
         const launchArgs = withBedrockPort(aot.args, bedrockPort, approval.profile.executable);
         revalidate();

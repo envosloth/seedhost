@@ -131,3 +131,43 @@ test('per-server: a group world with a shared address never gets a Bedrock tunne
   await assert.rejects(manager.enableBedrock({ id: 'g', playerPort: 25600, state: 'running', group: { fingerprint: 'f'.repeat(64) }, sharedGroupAddress: true }, 19132), /group/);
   assert.equal(playit.creates.length, 0);
 });
+
+test('per-server: when a group gets its shared address, this PC’s own Bedrock tunnel for that world is removed too', async (t) => {
+  const root = await mkdtemp(path.join(process.env.TMPDIR, 'bedrock-public-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const playit = fakePlayit();
+  const manager = new PerServerPublicAddresses(root, { vault: { encrypt: (v) => Buffer.from('encrypted:' + v), decrypt: (v) => v.toString().slice(10) }, externalAgent: true, adoptKey: async () => KEY,
+    createVisibleMs: 200, pollMs: 1, claim: async () => { throw new Error('x'); }, probe: async () => true, api: playit.api });
+  t.after(() => manager.close());
+  await manager.connectAgent(); await manager.connected();
+  const world = { id: 'g', playerPort: 25600, state: 'running', group: { fingerprint: 'f'.repeat(64) }, sharedGroupAddress: false };
+  // Before the group had its shared address (an upgraded v0.7.2 group world), this PC carried its Bedrock tunnel.
+  assert.equal((await manager.enableBedrock(world, 19132)).state, 'ready');
+  assert.equal(playit.tunnels.filter((tunnel) => tunnel.tunnel_type === 'minecraft-bedrock').length, 1);
+  // The owner set up the group's address: the group's own agent carries Bedrock from now on, so this PC's goes.
+  await manager.enable({ ...world, sharedGroupAddress: true }, [{ ...world, sharedGroupAddress: true }]);
+  assert.equal(playit.tunnels.filter((tunnel) => tunnel.tunnel_type === 'minecraft-bedrock').length, 0, 'no second Bedrock address for the world');
+  assert.equal(manager.bedrockStatus(world.id).state, 'off');
+});
+
+test('per-server: a server whose Bedrock tunnel could not be deleted is not reported released, and is retried later', async (t) => {
+  const root = await mkdtemp(path.join(process.env.TMPDIR, 'bedrock-public-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const playit = fakePlayit();
+  let refuse = false;
+  const api = async (key, route, payload) => { if (refuse && route === '/tunnels/delete') throw new Error('playit is unreachable'); return playit.api(key, route, payload); };
+  const manager = new PerServerPublicAddresses(root, { vault: { encrypt: (v) => Buffer.from('encrypted:' + v), decrypt: (v) => v.toString().slice(10) }, externalAgent: true, adoptKey: async () => KEY,
+    createVisibleMs: 200, pollMs: 1, claim: async () => { throw new Error('x'); }, probe: async () => true, api });
+  t.after(() => manager.close());
+  await manager.connectAgent(); await manager.connected();
+  await manager.enableBedrock({ id: 'gone', playerPort: 25601, state: 'running' }, 19132);
+  refuse = true;
+  const result = await manager.release('gone');
+  assert.equal(result.released, false, 'the user is not told the address was removed');
+  assert.equal(playit.tunnels.filter((tunnel) => tunnel.tunnel_type === 'minecraft-bedrock').length, 1);
+  refuse = false;
+  // Next launch: leftovers of deleted servers are cleaned up, the Bedrock tunnel included.
+  const results = await manager.releaseOrphans([]);
+  assert.deepEqual(results.map((entry) => [entry.serverId, entry.released]), [['gone', true]]);
+  assert.equal(playit.tunnels.filter((tunnel) => tunnel.tunnel_type === 'minecraft-bedrock').length, 0);
+});

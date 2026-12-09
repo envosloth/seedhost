@@ -697,6 +697,8 @@ export class PerServerPublicAddresses {
     // its tunnel kept in the playit account), so the group never advertises two addresses.
     if (server.sharedGroupAddress === true) {
       if (this.bindings.has(server.id)) await this.disable(server);
+      // The group's own agent carries its Bedrock tunnel too: this PC's Bedrock tunnel for the world is deleted.
+      await this.disableBedrock(server.id).catch(() => undefined);
       return this.status(server);
     }
     if (!Number.isInteger(server.playerPort) || server.playerPort < 1 || server.playerPort > 65535) throw new Error('Invalid Minecraft port');
@@ -752,8 +754,9 @@ export class PerServerPublicAddresses {
    */
   async release(serverId: string): Promise<{ released: boolean; detail: string }> {
     const directory = createHash('sha256').update(serverId).digest('hex');
-    // A Bedrock tunnel goes with the server; a failure keeps its record so the next deletion attempt retries it.
-    await this.disableBedrock(serverId).catch(() => undefined);
+    // A Bedrock tunnel goes with the server; a failure keeps its record, so releaseOrphans() retries it next launch.
+    let bedrockFailure: string | null = null;
+    await this.disableBedrock(serverId).catch((error) => { bedrockFailure = String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 200); });
     const existing = this.bindings.get(serverId);
     if (existing) {
       // Let an in-flight create settle first so it cannot finish after the deletion and leave an untracked tunnel.
@@ -772,6 +775,7 @@ export class PerServerPublicAddresses {
         const pending = await this.readPending();
         if (pending.includes(serverId)) await this.writePending(pending.filter(id => id !== serverId));
       }
+      if (bedrockFailure) return { released: false, detail: `The server’s Bedrock address could not be removed from playit yet (${bedrockFailure}). Seed Hosting retries automatically next time it opens.` };
       return result;
     } finally { ++this.reservationRevision; }
   }
@@ -789,6 +793,19 @@ export class PerServerPublicAddresses {
       const serverId = saved?.serverId;
       if (typeof serverId !== 'string' || !/^[\w-]{1,128}$/.test(serverId) || createHash('sha256').update(serverId).digest('hex') !== entry.name || live.has(serverId)) continue;
       try { results.push({ serverId, ...await this.release(serverId) }); }
+      catch (error) { results.push({ serverId, released: false, detail: String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300) }); }
+    }
+    // A deleted server's Bedrock tunnel whose deletion playit could not confirm (its Java address may be gone already).
+    const bedrockBase = path.join(this.root, 'public-bedrock');
+    const bedrockEntries = await readdir(bedrockBase).catch(error => { if (error.code === 'ENOENT') return [] as string[]; throw error; });
+    for (const name of bedrockEntries.slice(0, 1000)) {
+      if (this.closed) break;
+      const match = /^([a-f0-9]{64})\.json$/.exec(name);
+      if (!match) continue;
+      const saved = await readFile(path.join(bedrockBase, name), 'utf8').then(JSON.parse).catch(() => null);
+      const serverId = saved?.serverId;
+      if (typeof serverId !== 'string' || !/^[\w-]{1,128}$/.test(serverId) || createHash('sha256').update(serverId).digest('hex') !== match[1] || live.has(serverId) || results.some(entry => entry.serverId === serverId)) continue;
+      try { await this.disableBedrock(serverId); results.push({ serverId, released: true, detail: 'The deleted server’s Bedrock address was removed.' }); }
       catch (error) { results.push({ serverId, released: false, detail: String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300) }); }
     }
     return results;

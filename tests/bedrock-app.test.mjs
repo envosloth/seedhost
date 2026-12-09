@@ -209,3 +209,60 @@ test('group: the switch syncs to every member, and the shared group agent carrie
   assert.equal((await owner.getState()).server.bedrock.groupAddress, null);
   await owner.stopServer(); await relay.settled();
 });
+
+test('a world switched to a server type Geyser cannot run on never starts with a Bedrock port or claims Bedrock players can join', async (t) => {
+  const root = await scratchRoot(t, 'seedhost-bedrock-app-');
+  const geyser = await geyserFixture(t), modrinth = await modrinthFixture(t);
+  const app = new SeedHostApplication(path.join(root, 'profile'), await createIdentity(), { geyser: geyser.client, modrinth: modrinth.client, bedrockPortFree: freePorts() });
+  t.after(() => app.close());
+  await app.open();
+  await app.importExisting(await worldSource(root), true);
+  await app.saveProfile({ executable: process.execPath, args: [fakeProcess, '--lifetime-ms=30000'] });
+  await app.saveModTarget({ loader: 'paper', gameVersion: '1.21.1' });
+  const id = (await app.getState()).server.id;
+  await app.setBedrock(id, true);
+  await app.saveModTarget({ loader: 'forge', gameVersion: '1.21.1' });
+  const before = (await app.getState()).server.bedrock;
+  assert.equal(before.supported, false);
+  await app.startServer(true);
+  const state = await app.getState();
+  assert.equal(state.server.bedrock.port, null, 'no Bedrock port on a server type Geyser cannot run on');
+  assert.equal(state.logs.some((line) => /Bedrock players can join on UDP port/.test(String(line?.text ?? line))), false, 'never claims Bedrock players can join');
+  assert.equal(state.logs.some((line) => /Geyser can’t run on this server type/.test(String(line?.text ?? line))), true, 'says why Bedrock players can’t join');
+  assert.equal(state.logs.some((line) => /geyserUdpPort/.test(String(line?.text ?? line))), false, 'Java is not given the Geyser port');
+  await app.stopServer();
+});
+
+test('group: a Bedrock address that could not be published again is not left showing as the group’s address', async (t) => {
+  const root = await scratchRoot(t, 'seedhost-bedrock-group-');
+  const state = provider();
+  const geyser = await geyserFixture(t), modrinth = await modrinthFixture(t);
+  const launch = async () => ({ executable: process.execPath, args: [fakeProcess, '--lifetime-ms=60000'] });
+  const common = { geyser: geyser.client, modrinth: modrinth.client, bedrockPortFree: freePorts(), resolveGroupLaunchProfile: launch };
+  const relay = new RelayNode(path.join(root, 'relay'), await createIdentity(), { name: 'Owner group', log: () => {}, vault: vault() });
+  const deps = playitDeps(state, await agentFor('owner'), true);
+  let refuseBedrock = false;
+  const api = deps.api;
+  deps.api = async (key, route, payload) => { if (refuseBedrock && route === '/tunnels/create' && payload?.tunnel_type === 'minecraft-bedrock') throw new Error('Tunnel quota reached'); return api(key, route, payload); };
+  const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), { ...common, groupAddress: deps });
+  t.after(async () => { await owner.close().catch(() => undefined); await relay.close(); });
+  await relay.open(); await relay.listen({ host: '127.0.0.1', port: 0 }); await owner.open();
+  await relay.trust('Owner', owner.identity.fingerprint); await relay.setOwner(owner.identity.fingerprint);
+  const peer = { fingerprint: relay.identity.fingerprint, ...relay.endpoint };
+  await owner.addPeer({ name: 'group relay', ...peer });
+  await owner.importExisting(await worldSource(root), true);
+  await owner.saveModTarget({ loader: 'paper', gameVersion: '1.21.1' });
+  await owner.saveRelay({ fingerprint: peer.fingerprint, parkOnStop: false });
+  await owner.setUpGroupAddress();
+  await owner.setBedrock((await owner.getState()).server.id, true);
+  await owner.startGroup(peer.fingerprint, true);
+  assert.deepEqual((await owner.getState()).server.bedrock.groupAddress, { address: 'group-bedrock.gl.at.ply.gg', port: 41234 });
+  await owner.stopServer(); await relay.settled();
+  // Someone deletes the Bedrock tunnel in the playit account, and playit refuses a new one.
+  state.tunnels = state.tunnels.filter((tunnel) => tunnel.tunnel_type !== 'minecraft-bedrock');
+  refuseBedrock = true;
+  await owner.startGroup(peer.fingerprint, true);
+  assert.equal((await owner.getState()).server.bedrock.groupAddress, null, 'the old Bedrock address is not shown as current');
+  await owner.stopServer(); await relay.settled();
+  assert.equal((await owner.getState()).server.bedrock.groupAddress, null, 'and members are not handed it in the world either');
+});
