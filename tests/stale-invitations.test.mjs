@@ -294,3 +294,26 @@ test('the closed-group sweep stops at an older directory and never throws', asyn
   const signedOut = new AccountIntegration(path.join(f.root, 'nobody'), f.ai, vault, f.a, f.endpoint);
   assert.deepEqual(await signedOut.retractClosedGroups(['a'.repeat(64)]), []);
 });
+
+test('the app-start sweep remembers withdrawn groups across restarts, so groups past the per-sweep cap are reached and none is withdrawn twice', async t => {
+  const f = await hosting(t);
+  // 25 closed groups on this PC: more than one sweep withdraws (20, the directory allows 30 withdrawals a minute).
+  const closed = Array.from({ length: 25 }, (_, index) => index.toString(16).padStart(2, '0').repeat(32));
+  const restart = () => {
+    const app = new AccountIntegration(path.join(f.root, 'a'), f.ai, vault, f.a, f.endpoint);
+    const calls = [];
+    const call = app.client.call.bind(app.client);
+    app.client.call = async (op, payload) => { if (op === 'retract') calls.push(payload.relayFingerprint); return call(op, payload); };
+    return { app, calls };
+  };
+  const first = restart();
+  const firstResult = await first.app.retractClosedGroups(closed);
+  assert.equal(first.calls.length, 20, 'one sweep is capped');
+  assert.ok(firstResult.every(r => r.retracted === 0), JSON.stringify(firstResult));
+  const second = restart();
+  await second.app.retractClosedGroups(closed);
+  assert.deepEqual(second.calls, closed.filter(fp => !first.calls.includes(fp)), 'the next start withdraws only the groups not yet withdrawn');
+  const third = restart();
+  assert.deepEqual(await third.app.retractClosedGroups(closed), []);
+  assert.deepEqual(third.calls, [], 'every closed group was withdrawn once; later starts send nothing');
+});
