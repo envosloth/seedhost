@@ -121,6 +121,9 @@ export async function playitClaim(route: '/claim/setup' | '/claim/exchange', pay
   return value;
 }
 
+/** How many more times playit is asked about an approval after its window closed, before the flow gives up. */
+const APPROVAL_CHECKS_AFTER_CLOSE = 8;
+
 export class PublicAddress {
   private readonly dir: string;
   private agent?: ChildProcess;
@@ -313,9 +316,14 @@ export class PublicAddress {
   }
 
   private async awaitApproval(code: string, deadline: number, poll: number, windowClosed: () => boolean): Promise<string> {
+    // playit's own page may close the window the moment the user approves, before the next look at the claim. So a
+    // closed window is only taken as "gave up" after playit has been asked a few more times (about 12 s by default).
+    let checksSinceClosed = 0;
     for (;;) {
       if (this.cancelled) throw new Error('Cancelled');
-      if (this.deps.cancelOnBrowserClose && windowClosed()) throw new Error('The playit window was closed before the approval finished. Press the button again to reopen it.');
+      if (this.deps.cancelOnBrowserClose && windowClosed() && checksSinceClosed++ >= APPROVAL_CHECKS_AFTER_CLOSE) {
+        throw new Error('The playit window was closed before the approval finished. Press the button again to reopen it.');
+      }
       if (Date.now() > deadline) throw new Error('playit approval timed out. Press the button again to get a new approval page.');
       const setup = await this.deps.claim('/claim/setup', { code, agent_type: 'self-managed', version: `playit ${PLAYIT_VERSION}` }).catch(() => null);
       if (setup?.status === 'success' && setup.data === 'UserRejected') throw new Error('The approval was declined on playit.gg.');

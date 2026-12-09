@@ -1136,7 +1136,7 @@
       }
     } catch (error) {
       if (!current()) return;
-      recoveryStatus = null; recoveryNotice = String(error?.message ?? error).slice(0, 300);
+      recoveryStatus = null; recoveryNotice = (typeof errorMessage === 'function' ? errorMessage(error) : String(error?.message ?? error)).slice(0, 300);
     }
     renderGroupRecovery();
   }

@@ -69,7 +69,8 @@
         groupStatus.textContent = result?.address ? 'Shared with the whole group: ' + result.address : (result?.detail || 'Set up.');
         groupValue.textContent = result?.address ?? ''; groupValue.hidden = !result?.address;
       } catch (error) {
-        const text = String(error?.message || error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 240);
+        // Electron wraps main-process errors ("Error invoking remote method 'seedhost:call': Error: …"): show the reason only.
+        const text = String(error?.message || error).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '').replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 240);
         groupStatus.textContent = text;
         const live = await window.seedhost.call('getState').catch(() => null);
         groupNotice = { serverId: live?.servers?.find?.(entry => entry.active)?.id ?? null, text };

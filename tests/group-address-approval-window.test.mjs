@@ -15,7 +15,7 @@ const BYTES = Buffer.from('fake playit agent');
 const BINARY = { url: 'https://github.com/playit-cloud/playit-agent/releases/download/v1.0.10/agent-test.exe', sha256: createHash('sha256').update(BYTES).digest('hex'), file: 'agent-test.exe' };
 const vault = () => ({ encrypt: (value) => Buffer.from('enc:' + value), decrypt: (value) => value.toString().slice(4) });
 
-async function setup(t, { approve = false } = {}) {
+async function setup(t, { approve = false, accepted = null } = {}) {
   const root = await mkdtemp(path.join(process.env.TMPDIR || tmpdir(), 'group-approval-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const seen = { opened: [], closed: [], onClosed: null };
@@ -23,7 +23,7 @@ async function setup(t, { approve = false } = {}) {
     vault: vault(), binary: BINARY, fetchBinary: async () => BYTES, pollMs: 10, createVisibleMs: 200, probe: async () => true,
     // playit's claim page: pending until the user approves (never, unless `approve`).
     claim: async (route) => route === '/claim/setup'
-      ? { status: 'success', data: approve ? 'UserAccepted' : 'WaitingForUserVisit' }
+      ? { status: 'success', data: (accepted ? accepted() : approve) ? 'UserAccepted' : 'WaitingForUserVisit' }
       : { status: 'success', data: { secret_key: randomBytes(32).toString('hex') } },
     api: async (_key, route) => { throw new Error('playit api stopped here on purpose: ' + route); },
     openBrowser: async (url, onClosed) => { seen.opened.push(url); seen.onClosed = onClosed ?? null; },
@@ -43,6 +43,18 @@ test('closing the group approval window ends the setup at once with a clear mess
   seen.onClosed();
   await assert.rejects(provision, /window was closed/i);
   assert.ok(Date.now() - started < 5000, 'the setup ended promptly');
+});
+
+// The user's case: they press Create agent on playit and playit's page closes its own window straight away, before
+// the app's next look at the claim. playit has accepted, so the setup must carry on instead of giving up.
+test('the setup carries on when playit closes its own window right after the approval', async (t) => {
+  let approvedAt = null;
+  const { address, seen } = await setup(t, { accepted: () => approvedAt !== null && Date.now() - approvedAt > 30 });
+  const provision = address.provision(25565);
+  for (let i = 0; i < 200 && !seen.onClosed; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  approvedAt = Date.now(); // playit records the approval (its claim answer lags slightly behind)…
+  seen.onClosed();         // …and its page closes the window at once
+  await assert.rejects(provision, /stopped here on purpose: \/v1\/agents\/rundata/, 'the approved key was used, not discarded');
 });
 
 test('the group setup closes its own approval window once playit has approved', async (t) => {
