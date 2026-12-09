@@ -652,7 +652,7 @@ export class RelayNode {
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key'].includes(request.op as string) ||
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key'].includes(request.op as string) ||
           Object.keys(request).length !== (['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'shared-address-set' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
@@ -909,6 +909,10 @@ export class RelayNode {
         socket.end();
         return;
       }
+      if (request.op === 'fetch') {
+        await this.serveFetch(socket, source, who);
+        return;
+      }
       const run = this.queue.then(async () => {
         await this.reload(); this.requireMember(source);
         return request.op === 'park' ? this.receivePark(socket, source, who) : this.serveClaim(socket, source, who);
@@ -1014,6 +1018,22 @@ export class RelayNode {
     } catch (error) {
       this.log(`Parked ${snapshotId} from ${who}, but history cleanup failed: ${(error as Error).message}`);
     }
+  }
+
+  /**
+   * Replication only: send a trusted member the group's newest published revision, so its copy (mod list, settings,
+   * client pack) is current without taking the world. No offer is attached, so custody never moves; it works while
+   * another PC holds or hosts the world, because that revision is exactly what the next holder would receive.
+   */
+  private async serveFetch(socket: TLSSocket, source: string, who: string): Promise<void> {
+    const snapshotId = await withRelayLock(this.root, async () => {
+      await this.reload(); this.requireMember(source);
+      const custody = await this.custody();
+      if (!custody) throw new Error('The relay holds no server yet. Park one on it first.');
+      return custody.snapshotId;
+    });
+    const result = await sendSnapshot(socket, this.store, snapshotId);
+    this.log(`Sent ${who} a copy of revision ${snapshotId} (${result.filesSent} new file(s)); custody unchanged.`);
   }
 
   /** The relay hands the server to a trusted host, or resends a pending claim to the host it is pending for. */

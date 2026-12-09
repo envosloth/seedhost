@@ -29,6 +29,13 @@
     app withdraws any left over from groups closed earlier when it starts. This never holds up or undoes a disband.
 - **Account directory update needed for withdrawal.** The account directory gains a `retract` operation and lists
   invitations newest first; until the directory is updated, the friend-side cleanup above still applies.
+- **Every group member can change the world like its owner.** Members can add, remove and update mods, change the
+  game version/loader, server properties and the server version, and the change becomes the group's newest world
+  for everyone. Each change briefly checks the world out of the always-on PC and parks it straight back, so two
+  members' changes never overwrite each other. While someone is hosting, a change is refused with "<name> is
+  hosting right now — try again when they stop" and nothing is touched. RAM and Java stay per PC.
+- **Members see the latest mods and settings without hosting.** A member's copy of a group world updates itself to
+  the group's newest revision when they look at it, and the client pack export always uses the current mods.
 
 ## 0.7.2-alpha
 

@@ -8,7 +8,7 @@ import { friendName, validateServerMetadata } from './relay-friends-store.js';
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'recover-host' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'shared-address' | 'shared-address-set' | 'shared-address-key';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'shared-address' | 'shared-address-set' | 'shared-address-key';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** The only hostnames this app's public addresses take; shared by the relay store and its clients. */
@@ -334,7 +334,7 @@ export async function relayStatus(identity: PeerIdentity, relay: RelayPeer): Pro
 }
 
 /** Open a pinned relay connection that has already selected an operation. */
-export async function openRelayOperation(identity: PeerIdentity, relay: TransferPeer, op: 'park' | 'claim'): Promise<TLSSocket> {
+export async function openRelayOperation(identity: PeerIdentity, relay: TransferPeer, op: 'park' | 'claim' | 'fetch'): Promise<TLSSocket> {
   const socket = await connectPeer(identity, relay.fingerprint, relay.host, relay.port);
   try { await writeFrame(socket, relayRequest(op)); return socket; }
   catch (error) { socket.destroy(); throw error; }
