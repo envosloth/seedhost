@@ -386,7 +386,7 @@ export const SCENARIOS = [
   } },
   { name: 'hosting-another-member', async run(qa) {
     const { page } = qa;
-    await qa.reset(f => { groupWorld(f, { role: 'member', hosting: 'bob' }); f.state.servers[0].publicJoinAddress = { address: 'friends-smp.joinmc.link', reachability: 'unverified', source: 'playit', targetServerId: 'alpha' }; });
+    await qa.reset(f => { groupWorld(f, { role: 'member', hosting: 'bob' }); f.state.servers[0].publicJoinAddress = { address: 'friends-smp.joinmc.link', reachability: 'unverified', source: 'playit', targetServerId: 'alpha', shared: true, hosting: true }; });
     await page.locator('#server-list .hosting-indicator.is-elsewhere').waitFor({ timeout: 10000 });
     assert.equal(await qa.text('#server-list .server-row[data-server-id="alpha"] .hosting-label'), 'Hosted by Bob');
     const readiness = await qa.text('#server-list .server-row[data-server-id="alpha"] .server-address-readiness');
@@ -422,6 +422,8 @@ export const SCENARIOS = [
     assert.match(scope, /hosting group/);
     assert.equal(await qa.text('#public-title'), 'Hosted by Bob', 'Tunnels agrees: not “Resting on the always-on PC”');
     assert.doesNotMatch(await qa.text('#public-detail'), /Nobody is hosting/);
+    // A member sees the group's one shared address in the group panel too (only a remote world's shared address reaches this PC).
+    assert.equal(await qa.text('#group-address-value'), 'friends-smp.joinmc.link');
     await qa.shot('hosting-bob-tunnels');
   } },
   { name: 'hosting-nobody', async run(qa) {
