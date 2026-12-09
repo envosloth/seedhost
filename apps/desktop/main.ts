@@ -763,6 +763,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }
         case 'saveRelay':return backend.saveRelay(p.relay);
         case 'checkRelay':return backend.checkRelay();
+        case 'syncGroupWorld':return backend.syncGroupWorld();
         case 'parkAtRelay':return backend.parkAtRelay();
         case 'claimFromRelay':return backend.claimFromRelay();
         case 'cleanUp':return backend.cleanUp();

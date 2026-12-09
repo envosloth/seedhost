@@ -73,6 +73,8 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
   }
   if (method === 'saveOnboarding') fixture.state.onboarding = {...payload,version:1,error:null};
   if (method === 'getState') return clone(fixture.state);
+  if (method === 'checkRelay') return clone(fixture.relayStatus ?? null);
+  if (method === 'syncGroupWorld') return { updated: false, snapshotId: fixture.state.server?.snapshotId ?? null };
   if (method === 'playitAgentStatus' || method === 'playitAgentOpenApproval') return clone(fixture.playitAgent ?? { approved: false, state: 'off', detail: 'Not connected', approveUrl: null });
   if (method === 'playitAgentConnect') { fixture.playitAgent = fixture.playitAgentAfterConnect ?? { approved: false, state: 'approve', detail: 'Waiting for approval', approveUrl: 'https://playit.gg/claim/0123456789' }; return clone(fixture.playitAgent); }
   if (method === 'describeInstalledMods') return clone(fixture.modDetails ?? { serverId: fixture.state.server?.id, mods: [], error: null });

@@ -125,6 +125,31 @@ From then on:
 The key never appears in a snapshot, a relay transfer, a world folder or a log; see
 [public addresses](playit.md#one-address-for-a-whole-hosting-group).
 
+## Every member can change the world
+
+Group members manage the shared world exactly like its owner: add, remove and update mods and plugins, change the
+mod target (game version and loader), the Minecraft properties, and the server version/type through the guided
+upgrade. RAM and the Java path are this PC's own launch settings and never leave it.
+
+Each change is a short checkout, so two members can never overwrite each other's work:
+
+1. Seed Hosting asks the always-on PC who has the world. If another PC is hosting it, starting it, or has it
+   checked out, the change is refused at once and nothing is touched: **"Sam is hosting right now — try again
+   when they stop."** (or "Sam has the group's world right now — try again when they're done."). Edits are never
+   queued behind a live host, because one holder at a time is what keeps the world safe.
+2. Otherwise this PC checks out the group's **newest** revision, applies the change to that copy (never to an
+   older local copy), and parks the result straight back. It is now the group's newest revision; whoever hosts next
+   gets it.
+3. If the change itself fails, the unchanged world is still parked back, so nobody is left waiting. If the park
+   cannot finish, the change is kept on this PC and **Stop** shares it (`GROUP_PUBLISH_PENDING`), like an
+   interrupted Stop.
+4. An unreachable always-on PC refuses the change: an edit nobody else could see is not made.
+
+Seeing the latest changes needs no checkout. While a member looks at a group world it doesn't hold, Seed Hosting
+compares its copy with the group's newest revision and, when it is behind, downloads that revision as a plain copy
+(the relay's `fetch` operation: replication only, custody never moves). The mod list, properties and client pack
+export then show exactly what everyone else sees. Exporting the client pack does the same check first.
+
 ## Day to day
 
 - **Done playing:** **Stop**. SeedHost saves the world and hands it to the always-on PC. If that hand-off cannot

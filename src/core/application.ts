@@ -1280,24 +1280,24 @@ export class SeedHostApplication {
 
   async writeServerFile(id: string, relative: string, text: string, expectedHash: string) {
     this.selectedServer(id);
-    return this.operation('writeServerFile', async () => {
+    return this.operation('writeServerFile', token => this.editGroupWorld(token, async () => {
       const server = await this.editableServer(id);
       const result = await writeManagedText(this.root, server.serverDir, relative, text, expectedHash);
       this.log('Saved ' + relative + '. Previous bytes retained in ' + result.backupFile);
       return { serverId: id, ...result };
-    });
+    }));
   }
 
   async saveServerSettings(id: string, settings: unknown) {
     const patch = validateServerProperties(settings);
     this.selectedServer(id);
-    return this.operation('saveServerSettings', async () => {
+    return this.operation('saveServerSettings', token => this.editGroupWorld(token, async () => {
       const server = await this.editableServer(id);
       const previous = await readManagedText(this.root, server.serverDir, 'server.properties');
       const result = await writeManagedText(this.root, server.serverDir, 'server.properties', patchServerProperties(previous.text, patch), previous.hash);
       this.log('Saved Minecraft properties for ' + server.name + '. They apply on the next start.');
       return { serverId: id, ...result };
-    });
+    }));
   }
 
   private disableScheduler(error: unknown): Error {
@@ -1772,7 +1772,7 @@ export class SeedHostApplication {
     if (input.targetLoader !== undefined && !(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(input.targetLoader)) {
       throw new Error('Choose a supported server loader');
     }
-    return this.operation('upgradeServer', async () => {
+    return this.operation('upgradeServer', token => this.editGroupWorld(token, async () => {
       this.cancelPendingCrashRestart();
       const server = await this.editableServer(id);
       if (!server.profile.executable) throw new Error('Configure a Java runtime before upgrading this server');
@@ -1867,7 +1867,7 @@ export class SeedHostApplication {
         modsUpdated,
         modsFailed,
       };
-    });
+    }));
   }
 
   async importExisting(source: string, confirmedStopped: boolean): Promise<void> {
@@ -2766,7 +2766,7 @@ export class SeedHostApplication {
     this.assertStopped();
     if (!input || !Array.isArray(input.projectIds) || input.projectIds.length > 50 || !input.projectIds.every(isProjectKey)) throw new Error('Invalid mod selection');
     const projectIds = [...new Set(input.projectIds)];
-    return this.operation('setupFabricMods', async () => {
+    return this.operation('setupFabricMods', token => this.editGroupWorld(token, async () => {
       const server = await this.requireEditableServer();
       const target = await modTarget(server.serverDir, await readModIndex(server.serverDir));
       if (!target.loader || !isModLoader(target.loader)) throw new Error('Mods or plugins can be added while creating a modded or plugin world');
@@ -2780,7 +2780,7 @@ export class SeedHostApplication {
       }
       if (installed.length) this.log(`Installed ${installed.length} verified Modrinth ${isPluginLoader(target.loader) ? 'plugin' : 'mod'}(s) for the new world, including required dependencies.`);
       return { installed, failed };
-    });
+    }));
   }
 
   async saveModTarget(input: { loader: string; gameVersion: string }): Promise<void> {
@@ -2788,21 +2788,21 @@ export class SeedHostApplication {
     if (!input || !isModLoader(input.loader)) throw new Error('Invalid mod loader');
     if (!isGameVersion(input.gameVersion)) throw new Error('Invalid Minecraft version');
     const target = { loader: input.loader, gameVersion: input.gameVersion };
-    await this.operation('saveModTarget', async () => {
+    await this.operation('saveModTarget', token => this.editGroupWorld(token, async () => {
       const server = await this.requireEditableServer();
       const index = await readModIndex(server.serverDir);
       await writeModIndex(server.serverDir, { ...index, target });
-    });
+    }));
   }
 
   async installMod(input: InstallModInput) {
     this.assertStopped();
-    return this.operation('installMod', async () => {
+    return this.operation('installMod', token => this.editGroupWorld(token, async () => {
       const server = await this.requireEditableServer();
       const result = await installMod(server.serverDir, path.join(this.root, 'mod-downloads'), this.options.modrinth ?? new ModrinthClient(), input);
       if (result.installed.length) this.log(`Installed ${result.installed.length} verified Modrinth mod/plugin(s), including required dependencies. They travel with the next snapshot.`);
       return result;
-    });
+    }));
   }
 
   /** Mods change the world's files, so they follow the same rule as snapshots: stopped, and owned by this PC. */
@@ -2822,16 +2822,129 @@ export class SeedHostApplication {
     return server;
   }
 
+  /**
+   * Every member changes a group world exactly like its owner: mods, game settings, server.properties and the
+   * version/type. The relay's checkout is the lock that keeps those edits from overwriting each other:
+   * 1. Refuse at once, changing nothing, while another PC holds the world (hosting, starting, mid-edit or taking it).
+   *    The ownership ledger allows one holder at a time, so editing a copy behind a live host is never safe to queue.
+   * 2. Otherwise check the newest revision out of the relay (this PC becomes its only holder), apply the edit to it,
+   *    never to a possibly stale local copy, and park the result as the group's newest revision.
+   * A relay that can't be reached refuses the edit: a change nobody else could see is not made.
+   * A world the group has not published yet stays with the PC that holds it, as before; its first Start shares it.
+   */
+  private async editGroupWorld<T>(token: symbol, edit: () => Promise<T>): Promise<T> {
+    const server = this.activeServer();
+    if (!server?.group) return edit();
+    this.assertStopped();
+    const relay = this.requireRelay();
+    const status = await this.reachRelay(relay, 'Nothing was changed: an edit made now could not reach the rest of the group.');
+    if (!status) return edit();
+    const refusal = this.groupEditRefusal(status);
+    if (refusal) throw new Error(refusal);
+    const me = this.identity.fingerprint;
+    if (!(status.state === 'transferred' && status.owner === me)) {
+      try { await this.claimBoundServer(relay, token, 'edit'); }
+      catch (error) {
+        // Another member may have taken the world between the status read and this claim: name them instead.
+        const now = await relayStatus(this.identity, relay).catch(() => null);
+        const late = now ? this.groupEditRefusal(now) : null;
+        if (late) throw new Error(late, { cause: error });
+        throw error;
+      }
+    }
+    let result: T | undefined;
+    let failure: unknown;
+    let edited = false;
+    try { result = await edit(); edited = true; }
+    catch (error) { failure = error; }
+    try { await this.park(); }
+    catch (error) {
+      const reason = String((error as Error)?.message ?? error).slice(0, 400);
+      if (!edited) { this.log('The world could not be handed back to the always-on PC after a failed change: ' + reason); throw failure; }
+      throw Object.assign(new Error(`Your change is saved on this PC, but it isn’t shared with the group yet: ${reason} Press Stop to share it; until then nobody else can change or host the world.`), { code: GROUP_PUBLISH_PENDING, cause: error });
+    }
+    if (!edited) throw failure;
+    this.log('Shared the change with everyone in the hosting group as its newest revision.');
+    return result as T;
+  }
+
+  /** Why another PC's hold on the group world refuses an edit right now, or null when this PC may check it out. */
+  private groupEditRefusal(status: RelayStatus): string | null {
+    const me = this.identity.fingerprint;
+    const unchanged = ' Nothing was changed.';
+    if (status.state === 'offered' && status.pendingTarget !== me) {
+      return `${status.pendingName ?? 'Another member'} is taking the group’s world right now — try again in a moment.${unchanged}`;
+    }
+    if (status.state === 'transferred' && status.owner !== me) {
+      const name = status.ownerName ?? 'Another member';
+      return status.hosting || status.pendingStart
+        ? `${name} is hosting right now — try again when they stop.${unchanged}`
+        : `${name} has the group’s world right now — try again when they’re done.${unchanged}`;
+    }
+    if (status.pendingStart !== false) return `The always-on PC can’t confirm that nobody is starting the world — try again in a moment.${unchanged}`;
+    return null;
+  }
+
+  /**
+   * Bring this PC's copy of a group world it does not hold up to the group's newest revision: the mod list, settings
+   * and client pack then show what everyone else sees. Replication only: custody, the ownership record and the
+   * launch profile are untouched, and the previous folder is kept as the usual one-copy safety net.
+   */
+  async syncGroupWorld(): Promise<{ updated: boolean; snapshotId: string | null }> {
+    this.assertStopped();
+    return this.operation('syncGroupWorld', () => this.refreshGroupCopy());
+  }
+
+  private async refreshGroupCopy(): Promise<{ updated: boolean; snapshotId: string | null }> {
+    const server = this.activeServer();
+    if (!server) throw new Error('No server imported');
+    const unchanged = { updated: false, snapshotId: server.snapshotId };
+    if (!server.group || this.process?.pid || server.installPending) return unchanged;
+    const local = await this.ledger().statusOrNull().catch(() => undefined);
+    // Only a copy another PC (or the relay) holds: the holder's copy is the newest by definition, and anything
+    // offered, uncertain or unreadable stays exactly as it is.
+    if (local?.state !== 'transferred' || local.owner === this.identity.fingerprint) return unchanged;
+    const relay = this.requireRelay();
+    const status = await this.reachRelay(relay, 'This PC’s copy was not changed.');
+    if (!status || status.snapshotId === server.snapshotId) return unchanged;
+    const socket = await openRelayOperation(this.identity, relay, 'fetch');
+    let received: SnapshotManifest | undefined;
+    try {
+      await receiveSnapshot(socket, relay.fingerprint, server.storeDir, async (snapshot, _source, offer) => {
+        if (!offer) received = snapshot;
+        return false;
+      });
+    } finally { socket.destroy(); }
+    if (!received) throw new Error('The always-on PC sent no copy of the group’s world; this PC’s copy was not changed.');
+    const serverDir = path.join(this.root, 'managed', 'servers', randomUUID());
+    await requireFreeSpaceFor(serverDir, received.files.reduce((sum, file) => sum + file.size, 0));
+    await materializeSnapshot(server.storeDir, received.id, serverDir);
+    // Nothing may have taken the world or switched servers while the copy was made.
+    const after = await this.ledger().statusOrNull().catch(() => undefined);
+    if (this.activeServer() !== server || this.process?.pid || JSON.stringify(after) !== JSON.stringify(local)) {
+      await rm(serverDir, { recursive: true, force: true }).catch(() => undefined);
+      throw new Error('The world changed while its copy was refreshed; this PC’s copy was not changed.');
+    }
+    server.serverDir = serverDir;
+    server.snapshotId = received.id;
+    await this.persist();
+    this.modDetailsCache = null;
+    this.modVerificationCache.clear();
+    this.log(`Updated this PC’s copy of the group’s world to its newest revision ${received.id}.`, server.id);
+    await this.reclaimSupersededServerDirs(serverDir, server.id);
+    return { updated: true, snapshotId: received.id };
+  }
+
   /** Server mods go into mods/ (or plugins/ for Paper/Purpur); client mods go into the client pack. */
   async addMods(kind: ModKind, files: string[]): Promise<string[]> {
     this.assertStopped();
-    return this.operation('addMods', async () => {
+    return this.operation('addMods', token => this.editGroupWorld(token, async () => {
       const server = await this.requireEditableServer();
       const target = await modTarget(server.serverDir, await readModIndex(server.serverDir));
       const added = await addMods(server.serverDir, kind, files, target.loader);
       this.log(`Added ${added.length} ${kind} ${isPluginLoader(target.loader) && kind === 'server' ? 'plugin' : 'mod'}(s): ${added.join(', ')}. ${kind === 'server' ? 'They load on the next start.' : 'Export the client pack to share them with players.'}`);
       return added;
-    });
+    }));
   }
 
   private readonly modHashes = new Map<string, string>();
@@ -2902,7 +3015,7 @@ export class SeedHostApplication {
   async updateMod(input: { kind: ModKind; name: string }): Promise<{ updated: boolean; from: string | null; to: string | null; title: string }> {
     if (!input || !isModKind(input.kind) || !isModName(input.name)) throw new Error('Invalid mod');
     this.assertStopped();
-    return this.operation('updateMod', async () => {
+    return this.operation('updateMod', token => this.editGroupWorld(token, async () => {
       const server = await this.requireEditableServer();
       const client = this.options.modrinth ?? new ModrinthClient();
       const index = await readModIndex(server.serverDir);
@@ -2943,24 +3056,34 @@ export class SeedHostApplication {
           throw new Error(`Update failed; the previous version was put back. ${(error as Error).message}`, { cause: error });
         }
       } finally { await rm(stage, { recursive: true, force: true }); }
-    });
+    }));
   }
 
   async removeMod(kind: ModKind, name: string): Promise<void> {
     this.assertStopped();
-    await this.operation('removeMod', async () => {
+    await this.operation('removeMod', token => this.editGroupWorld(token, async () => {
       const server = await this.requireEditableServer();
       const index = await readModIndex(server.serverDir);
       const target = await modTarget(server.serverDir, index);
       await removeMod(server.serverDir, kind, name, target.loader);
       if (index.mods.some((mod) => mod.kind === kind && mod.name === name)) await writeModIndex(server.serverDir, { ...index, mods: index.mods.filter((mod) => mod.kind !== kind || mod.name !== name) });
       this.log(`Removed ${kind} ${isPluginLoader(target.loader) && kind === 'server' ? 'plugin' : 'mod'} ${name}. Earlier snapshots still contain it.`);
-    });
+    }));
+  }
+
+  /** A member's client pack is the group's current one: refresh a copy this PC doesn't hold first, when possible. */
+  private async refreshBeforeExport(): Promise<void> {
+    if (!this.activeServer()?.group) return;
+    try { await this.refreshGroupCopy(); }
+    catch (error) {
+      this.log('Exporting this PC’s copy of the group’s mods: the newest revision could not be fetched (' + String((error as Error)?.message ?? error).slice(0, 300) + '). It may miss changes made since this PC last synced.');
+    }
   }
 
   /** Read-only, so it is allowed while hosting and on any PC that has the files. */
   async exportClientPack(destination: string): Promise<{ mods: number; bytes: number }> {
     return this.operation('exportClientPack', async () => {
+      await this.refreshBeforeExport();
       const server = this.activeServer();
       if (!server) throw new Error('No server imported');
       await assertModInstallComplete(server.serverDir);
@@ -2974,6 +3097,7 @@ export class SeedHostApplication {
   /** Read-only Modrinth .mrpack export for friends using Modrinth App or Prism Launcher. */
   async exportClientMrpack(destination: string): Promise<{ mods: number; remoteMods: number; overrideMods: number; bytes: number }> {
     return this.operation('exportClientMrpack', async () => {
+      await this.refreshBeforeExport();
       const server = this.activeServer();
       if (!server) throw new Error('No server imported');
       await assertModInstallComplete(server.serverDir);
@@ -3514,7 +3638,7 @@ export class SeedHostApplication {
     await this.operation('claimFromRelay', token => this.claimBoundServer(relay, token));
   }
 
-  private async claimBoundServer(relay: SavedPeer, token: symbol): Promise<void> {
+  private async claimBoundServer(relay: SavedPeer, token: symbol, purpose: 'host' | 'edit' = 'host'): Promise<void> {
       const me = this.identity.fingerprint;
       const status = await this.reachRelay(relay, 'Nothing was changed.');
       if (!status) throw new Error('The relay holds no server yet. Park one on it from the PC that has it.');
@@ -3550,7 +3674,9 @@ export class SeedHostApplication {
       // The claim itself succeeded (this PC owns the world); only the folder install failed, with the next step in
       // the message. Ownership is never rolled back for a failed local copy.
       if (installError) throw installError;
-      this.log('Claimed the server from the relay. Configure this PC\'s launch profile and approve executable/mod trust before starting.');
+      this.log(purpose === 'edit'
+        ? 'Checked out the group’s newest world to apply your change; it is handed straight back to the always-on PC.'
+        : 'Claimed the server from the relay. Configure this PC\'s launch profile and approve executable/mod trust before starting.');
   }
 
   /**

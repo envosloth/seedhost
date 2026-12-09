@@ -198,9 +198,9 @@
   }
   function renderProperties() {
     const current = dashboard?.settings;
-    const stopped = stoppedOwned();
+    const stopped = stoppedShared();
     for (const [field, , kind] of PROPERTY_FIELDS) {
-      const input = propertyInput(field); input.disabled = blocked || !locallyOwned() || !stopped || !dashboard || Boolean(dashboard.settingsError);
+      const input = propertyInput(field); input.disabled = blocked || !stopped || !dashboard || Boolean(dashboard.settingsError);
       const value = propertyValue(field, current);
       if (!propertiesDirty.has(field)) {
         if (kind === 'boolean') { input.checked = value === true; input.indeterminate = value === undefined; }
@@ -209,7 +209,9 @@
     }
     const unknown = Array.isArray(dashboard?.settings?.unknownKeys) ? ` ${dashboard.settings.unknownKeys.length} unsupported key(s) are left untouched.` : '';
     $('properties-help').textContent = !dashboard ? 'Refresh data to read this server’s properties.' : dashboard.settingsError ? `Properties unavailable: ${dashboard.settingsError}. Saving is blocked; refresh after repairing the file.` : `${stopped ? 'Only edited properties are saved and verified against server.properties. Indeterminate boxes mean the file does not set that value.' : 'Stop this owned server before changing properties. The launch profile below is read-only while it runs.'}${unknown}`;
-    $('properties-save').disabled = blocked || !locallyOwned() || !stopped || !dashboard || Boolean(dashboard.settingsError);
+    if (groupEditBlocker()) $('properties-help').textContent = groupEditBlocker();
+    else if (stopped && stoppedGroupCopy() && dashboard && !dashboard.settingsError) $('properties-help').textContent += ' Saved properties are shared with everyone in your hosting group.';
+    $('properties-save').disabled = blocked || !stopped || !dashboard || Boolean(dashboard.settingsError);
   }
   $('properties-form').addEventListener('input', event => { const field = event.target.dataset.field; if (field) { propertiesDirty.add(field); propertyRevisions.set(field, (propertyRevisions.get(field) || 0) + 1); } renderProperties(); });
   $('properties-form').addEventListener('submit', async event => {
@@ -246,7 +248,7 @@
   }
   function renderMemoryCard() {
     const server = state?.server;
-    const editable = stoppedOwned() && Boolean(server?.profile?.executable);
+    const editable = stoppedLocal() && Boolean(server?.profile?.executable);
     const current = currentServerMemoryMiB();
     if (!memoryDirty) paintMemorySlider(current ?? 2048);
     $('settings-memory-slider').disabled = !editable;
@@ -254,7 +256,7 @@
     const chosen = Number($('settings-memory-slider').value);
     $('settings-memory-save').disabled = !editable || (!memoryDirty && chosen === current);
     if (!server?.profile?.executable) $('settings-memory-feedback').textContent = 'Set a Java executable in Advanced launch settings or Setup guide first.';
-    else if (!stoppedOwned()) $('settings-memory-feedback').textContent = 'Stop this owned server to change memory.';
+    else if (!stoppedLocal()) $('settings-memory-feedback').textContent = 'Stop this owned server to change memory.';
     else if (!memoryDirty) $('settings-memory-feedback').textContent = current ? `Configured: ${formatRam(current)}` : 'No -Xmx flag detected; saving applies the selected heap.';
   }
   $('settings-memory-slider').addEventListener('input', () => { memoryDirty = true; paintMemorySlider(Number($('settings-memory-slider').value)); renderMemoryCard(); $('settings-memory-feedback').textContent = 'Unsaved memory change.'; });
@@ -318,7 +320,7 @@
     const server = state?.server;
     const loader = server?.mods?.loader || null, mc = server?.mods?.gameVersion || null;
     $('upgrade-current').textContent = loader || mc ? `Current: ${loader ? loader.charAt(0).toUpperCase() + loader.slice(1) : 'Unknown loader'}${mc ? ` · Minecraft ${mc}` : ''}. A pinned safety backup is created automatically before upgrading.` : 'Stop this owned server to check compatibility and upgrade its Minecraft version or loader. A pinned safety backup is created first.';
-    const editable = stoppedOwned() && Boolean(server?.profile?.executable) && !upgradeBusy;
+    const editable = stoppedShared() && Boolean(server?.profile?.executable) && !upgradeBusy;
     for (const id of ['upgrade-version', 'upgrade-loader', 'upgrade-check']) $(id).disabled = !editable;
     $('upgrade-apply').disabled = !editable || !upgradePreview;
     $('upgrade-update-mods').disabled = !editable;
@@ -452,6 +454,13 @@
   schedulerBody.innerHTML += '<section class="card dashboard-card"><p id="scheduler-help" class="field-help">Schedules run only while this app is open. These are not Windows scheduled tasks. Backups require a stopped, owned world; stop, restart, and command jobs require a running, owned server.</p><ul id="schedule-list" class="dashboard-list" aria-label="Server schedules"></ul><h2 id="schedule-form-title">New schedule</h2><form id="schedule-form" class="dashboard-form"><div><label for="schedule-name">Name</label><input type="text" id="schedule-name" maxlength="80" required autocomplete="off"></div><div><label for="schedule-action">Action</label><select id="schedule-action"><option value="backup">Save backup</option><option value="restart">Restart server (with countdown)</option><option value="stop">Stop server</option><option value="command">Console command</option></select></div><div id="schedule-warn-field" hidden><label for="schedule-warn">In-game warning before restart</label><select id="schedule-warn"><option value="300">5 minutes before</option><option value="60" selected>1 minute before</option><option value="30">30 seconds before</option><option value="0">No countdown</option></select></div><div id="schedule-command-field" hidden><label for="schedule-command">One console command</label><input type="text" id="schedule-command" maxlength="4096" autocomplete="off" spellcheck="false"></div><div><label for="schedule-cadence">Timing</label><select id="schedule-cadence"><option value="interval">Every N minutes</option><option value="daily">Daily at clock time</option></select></div><div id="schedule-interval-field"><label for="schedule-interval">Interval (minutes)</label><input id="schedule-interval" type="number" min="1" step="1" value="60" required></div><div id="schedule-daily-field" hidden><label for="schedule-daily-time">Daily time (24h local)</label><input id="schedule-daily-time" type="time" value="04:00"></div><label class="inline-check"><input id="schedule-enabled" type="checkbox" checked> Enabled</label><div class="page-actions"><button id="schedule-save" type="submit" class="button button-primary">Save schedule</button><button id="schedule-cancel" type="button" class="button" hidden>Cancel edit</button></div></form><p id="schedule-feedback" class="field-help" role="status"></p></section>';
   let editingSchedule = null;
   const stoppedOwned = () => !blocked && locallyOwned() && state?.server?.ownership?.state === 'owned' && ['offline', 'failed'].includes(state?.server?.state) && !state?.server?.modInstallError;
+  // A stopped copy of a group world this PC doesn't hold: every member edits it like the owner (the backend checks the
+  // world out, applies the change and shares it), and this PC's own launch settings (RAM, Java) are always its own.
+  const stoppedGroupCopy = () => !blocked && Boolean(state?.server?.group) && state?.server?.ownership?.state === 'transferred' && state.server.ownership.owner !== state?.deviceId
+    && ['offline', 'failed'].includes(state?.server?.state) && !state?.server?.processAlive && !state?.server?.modInstallError;
+  const groupEditBlocker = () => (stoppedGroupCopy() ? hooks?.groupEditBlocker?.() ?? null : null);
+  const stoppedShared = () => stoppedOwned() || (stoppedGroupCopy() && !groupEditBlocker());
+  const stoppedLocal = () => stoppedOwned() || stoppedGroupCopy();
   const dateLabel = value => value ? new Date(value).toLocaleString() : 'Not scheduled';
   function syncScheduleFormFields() {
     const action = $('schedule-action').value;

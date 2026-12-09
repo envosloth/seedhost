@@ -94,6 +94,35 @@
     const ownership = state?.server?.ownership;
     return Boolean(ownership && typeof ownership === 'object' && ownership.state === 'owned' && ownership.owner === state.deviceId);
   };
+  // Every member edits a group world like its owner: a stopped copy this PC doesn't hold is checked out of the
+  // always-on PC, changed and shared again in one step (the backend does that). Only another PC holding the world
+  // blocks shared edits, and the backend re-checks that itself; this only explains it before anyone clicks.
+  const groupCopy = () => {
+    const ownership = state?.server?.ownership;
+    return Boolean(state?.server?.group && ownership && ownership.state === 'transferred' && ownership.owner !== state.deviceId);
+  };
+  const groupEditBlocker = () => {
+    if (!groupCopy() || !relayStatus || !state?.relay) return null;
+    const me = state.deviceId, pin = state.relay.fingerprint;
+    if (relayStatus.state === 'offered' && relayStatus.pendingTarget && relayStatus.pendingTarget !== me) return `${relayStatus.pendingName || 'Another member'} is taking the group’s world right now — try again in a moment.`;
+    if (relayStatus.state === 'transferred' && relayStatus.owner && relayStatus.owner !== me && relayStatus.owner !== pin) {
+      const name = relayStatus.ownerName || 'Another member';
+      return relayStatus.hosting || relayStatus.pendingStart ? `${name} is hosting right now — try again when they stop.` : `${name} has the group’s world right now — try again when they’re done.`;
+    }
+    return null;
+  };
+  const sharedEditable = () => ownsServer() || (groupCopy() && !groupEditBlocker());
+  // A copy this PC doesn't hold goes stale when another member changes the world: fetch the newest revision once
+  // per revision (replication only, never custody) so the mod list, settings and client pack match the group's.
+  let groupSyncTried = null;
+  function syncStaleGroupCopy() {
+    const server = state?.server;
+    if (!bridgeReady || isBusy() || !server || !groupCopy() || !isStopped() || !relayStatus?.snapshotId || relayStatus.snapshotId === server.snapshotId) return;
+    const key = `${server.id}:${relayStatus.snapshotId}`;
+    if (groupSyncTried === key) return;
+    groupSyncTried = key;
+    void window.seedhost.call('syncGroupWorld').then(result => { if (result?.updated) void refresh(); }, () => undefined);
+  }
   const canSnapshot = () => bridgeReady && !isBusy() && Boolean(state?.server) && !state.server.modInstallError && isStopped() && ownsServer();
   const pendingOffer = () => {
     const ownership = state?.server?.ownership;
@@ -1862,6 +1891,9 @@
       }
     }
     for (const button of document.querySelectorAll('.mod-list button')) button.disabled = !editable;
+    const blocker = groupEditBlocker();
+    $('group-edit-hint').hidden = !server?.group;
+    $('group-edit-hint').textContent = blocker ?? (server?.group ? 'Changes you make here are shared with everyone in your hosting group: they become the group’s newest world, whoever hosts next.' : '');
   }
 
   // Catalogue reads do not claim the mutation lock or call getState. A request token
@@ -1880,7 +1912,7 @@
   let modNotice = '';
   let renderedCatalogue = null;
   const targetReady = () => !state?.server?.modsError && Boolean(state?.server?.modTarget?.loader && state?.server?.modTarget?.gameVersion);
-  const modsEditable = () => bridgeReady && !isBusy() && Boolean(state?.server) && !state.server.modsError && isStopped() && ownsServer();
+  const modsEditable = () => bridgeReady && !isBusy() && Boolean(state?.server) && !state.server.modsError && isStopped() && sharedEditable();
   const projectInstalled = (hit) => ['server', 'client'].some((side) => (state?.server?.mods?.[side] || []).some((mod) => mod.source?.projectId === hit.projectId));
 
   function renderModBrowser() {
@@ -2432,6 +2464,7 @@
       if (!current()) return;
       relayStatus = status === null ? undefined : status;
       relayStatusError = null;
+      syncStaleGroupCopy();
     } catch (error) {
       if (!current()) return;
       relayStatus = null;
@@ -2784,7 +2817,7 @@
   void refreshUpdates();
   // Re-check status shortly after boot so the launch check's result surfaces even without push events.
   setTimeout(() => { if (!updateInfo?.checkedAt && !updateInfo?.busy) void refreshUpdates(); }, 4500);
-  selectPage = window.seedDashboard.bind({ runAction, refresh, showError });
+  selectPage = window.seedDashboard.bind({ runAction, refresh, showError, groupEditBlocker });
   selectCategory = tabGroup(['appearance', 'network', 'app'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
     settingsCategory = name;
     $('settings-savebar').hidden = name === 'appearance' && !settingsDirty;
