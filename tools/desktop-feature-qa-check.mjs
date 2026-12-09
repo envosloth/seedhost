@@ -495,6 +495,35 @@ export const SCENARIOS = [
     await qa.show('#hosting-request-feedback');
     await qa.shot('invitations-refused-removed');
   } },
+  { name: 'invite-accept-failure', async run(qa) {
+    // A friend on another network presses Accept while the owner's always-on PC is offline: one plain reason, a Copy
+    // details button, and the invitation stays to retry.
+    const { page } = qa;
+    const now = Date.now();
+    const offline = 'The group’s always-on PC isn’t reachable from the internet right now. Ask @envo_sloth to open Seed Hosting on the PC that runs the group and keep it online, then press Accept again.';
+    await qa.reset(f => { f.accountStatus = { configured: true, signedIn: true, online: true, username: 'pugsy', detail: 'Signed in' }; f.accountFriends = [{ username: 'envo_sloth', since: 1720000000000 }];
+      f.accountRequests = [{ id: 'fresh', from: 'envo_sloth', group: 'envo_sloth’s group', sentAt: now - 2 * HOUR, expiresAt: now + 22 * HOUR, controlEndpoint: { host: '100.116.194.120', port: 47628, privateRoute: true, alternateHost: '192.168.1.20' } }];
+      f.responses = { ...(f.responses ?? {}), accountAccept: { value: { joined: false, failure: { kind: 'owner-offline', message: offline, details: 'Seed Hosting: accepting a hosting invitation failed\nReason code: owner-offline' } } } }; });
+    await qa.page_('friends-tab');
+    await page.locator('#hosting-request-list [data-account-accept="fresh"]').click();
+    await page.locator('#hosting-request-feedback [data-copy-accept-details]').waitFor();
+    assert.equal(await qa.text('#hosting-request-feedback'), offline + ' Copy details');
+    assert.equal(await page.locator('#hosting-request-list li[data-hosting-request="fresh"]').count(), 1, 'the invitation stays');
+    await qa.show('#hosting-request-feedback');
+    await qa.audit({ clip: ['#hosting-request-feedback', '#hosting-request-feedback button', '#hosting-request-list button'], contrast: { '#hosting-request-feedback span': 4.5, '#hosting-request-feedback button': 4.5 } });
+    await qa.shot('invite-accept-failure');
+    // The owner inviting a friend whose app is too old to report its version is told so with the confirmation.
+    const warning = '@pugsy’s Seed Hosting is older than 0.9. Older versions may not be able to accept your invitation or host with your group. Ask them to update Seed Hosting (Settings → App → Updates), then accept.';
+    await qa.reset(f => { groupWorld(f, { role: 'owner' }); f.accountStatus = { configured: true, signedIn: true, online: true, username: 'envo_sloth', detail: 'Signed in' }; f.accountFriends = [{ username: 'pugsy', since: 1720000000000 }];
+      f.responses.accountSend = { value: { username: 'pugsy', group: PIN, friendVersion: null, versionWarning: warning } }; });
+    await qa.open('alpha'); await qa.tab('peers-tab');
+    await page.locator('#hosting-friend-list [data-host-invite="pugsy"]').click();
+    await page.locator('#hosting-friend-feedback').filter({ hasText: /older than 0\.9/ }).waitFor();
+    assert.ok((await qa.text('#hosting-friend-feedback')).endsWith(warning));
+    await qa.show('#hosting-friend-feedback');
+    await qa.audit({ clip: ['#hosting-friend-feedback'], contrast: { '#hosting-friend-feedback': 4.5 } });
+    await qa.shot('invite-old-friend-warning');
+  } },
   { name: 'leave-group', async run(qa) {
     const { page } = qa;
     await qa.reset(f => groupWorld(f, { role: 'member' })); await qa.open(); await qa.tab('peers-tab');

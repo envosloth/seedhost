@@ -7,6 +7,7 @@ import { RelayRendezvous } from './directory-relay.js';
 import { connectPeer, listenPeer, peerClientAddress, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { decodeInvite } from './invites.js';
 import { fingerprintOK, validAdvertise } from './relay-friends-store.js';
+import { validAppVersion } from './app-version.js';
 
 export interface AccountEndpoint { host: string; port: number; fingerprint: string }
 export function accountEndpoint(value: unknown): AccountEndpoint {
@@ -49,6 +50,12 @@ export class AccountService {
       CREATE TABLE IF NOT EXISTS friend_requests(id TEXT PRIMARY KEY, sender TEXT NOT NULL REFERENCES accounts(username), recipient TEXT NOT NULL REFERENCES accounts(username), expires INTEGER NOT NULL, UNIQUE(sender,recipient), CHECK(sender<>recipient));
       CREATE INDEX IF NOT EXISTS friend_requests_recipient ON friend_requests(recipient);
       CREATE TABLE IF NOT EXISTS account_friends(username TEXT NOT NULL REFERENCES accounts(username), friend TEXT NOT NULL REFERENCES accounts(username), since INTEGER NOT NULL, PRIMARY KEY(username,friend), CHECK(username<>friend));`);
+    // The Seed Hosting version each signed-in PC reports (NULL: an app that never reports, so older than 0.9), and the
+    // sender's version on each hosting invitation. Added in place to databases from earlier directories.
+    for (const table of ['sessions','requests']) {
+      const columns=this.db.prepare(`PRAGMA table_info(${table})`).all().map(c=>c.name);
+      if(!columns.includes('version'))this.db.exec(`ALTER TABLE ${table} ADD COLUMN version TEXT`);
+    }
     try {
       // Any certificate may reach account registration; this is a separate listener with no transfer APIs.
       // Relayed group connections hold two sockets each (plus one control socket per online group host), so the total
@@ -116,7 +123,7 @@ export class AccountService {
       db.prepare('DELETE FROM sessions WHERE username=? AND fingerprint=?').run(username,fp);
       if(Number(db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE username=?').get(username)!.n)>=8)throw new Error('Device limit reached; sign out on another PC first');
       const token=randomBytes(32).toString('hex'), expiresAt=Date.now()+30*DAY;
-      db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(digest(token),username,fp,expiresAt);
+      db.prepare('INSERT INTO sessions(digest,username,fingerprint,expires) VALUES(?,?,?,?)').run(digest(token),username,fp,expiresAt);
       return {username,token,expiresAt};
     }
     const username=this.session(p.token,fp);
@@ -229,6 +236,12 @@ export class AccountService {
       return {username:nextUsername};
     }
     if(op==='me') {if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');return {username};}
+    if(op==='client-version') {
+      // Which Seed Hosting this signed-in PC runs, so a friend inviting it (or invited by it) can be told it is too old.
+      if(Object.keys(p).sort().join(',')!=='token,version'||!validAppVersion(p.version))throw new Error('Invalid account request');
+      db.prepare('UPDATE sessions SET version=? WHERE digest=? AND fingerprint=?').run(p.version,digest(p.token as string),fp);
+      return {version:p.version};
+    }
     if(op==='logout') {if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');db.prepare('DELETE FROM sessions WHERE digest=?').run(digest(p.token as string));return {signedOut:true};}
     if(op==='lookup') {
       if(Object.keys(p).sort().join(',')!=='token,username')throw new Error('Invalid account request');
@@ -236,9 +249,12 @@ export class AccountService {
       if(recipient===username)throw new Error('You cannot invite yourself');
       // Hosting invitations carry a relay address the recipient may trust and join: strangers never get one.
       if(!db.prepare('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,recipient))throw new Error('Add this person as a friend before inviting them');
-      const devices=db.prepare('SELECT DISTINCT fingerprint FROM sessions WHERE username=? AND expires>? ORDER BY expires DESC').all(recipient,Date.now()).map(r=>r.fingerprint);
+      const rows=db.prepare('SELECT fingerprint,version FROM sessions WHERE username=? AND expires>? ORDER BY expires DESC').all(recipient,Date.now());
+      const devices:string[]=[],versions:(string|null)[]=[];
+      for(const r of rows)if(!devices.includes(r.fingerprint as string)){devices.push(r.fingerprint as string);versions.push(validAppVersion(r.version)?r.version:null);}
       if(!devices.length)throw new Error('That username is not available; ask your friend to sign in');
-      return {username:recipient,devices};
+      // versions[i] is the Seed Hosting version devices[i] reported, or null when that PC's app never reports one.
+      return {username:recipient,devices,versions};
     }
     db.prepare('DELETE FROM requests WHERE expires<=?').run(Date.now());
     if(op==='send') {
@@ -259,7 +275,8 @@ export class AccountService {
       db.exec('BEGIN IMMEDIATE');
       try {
         if(sameGroup)db.prepare('DELETE FROM requests WHERE id=?').run(sameGroup.id as string);
-        db.prepare('INSERT INTO requests VALUES(?,?,?,?,?,?)').run(id,username,recipient,p.fingerprint,p.code,expires);
+        const sender=db.prepare('SELECT version FROM sessions WHERE digest=? AND fingerprint=?').get(digest(p.token as string),fp);
+        db.prepare('INSERT INTO requests(id,sender,recipient,fingerprint,code,expires,version) VALUES(?,?,?,?,?,?,?)').run(id,username,recipient,p.fingerprint,p.code,expires,validAppVersion(sender?.version)?sender!.version as string:null);
         db.exec('COMMIT');
       }catch(error){db.exec('ROLLBACK');throw error;}
       return {id};
@@ -286,12 +303,12 @@ export class AccountService {
     if(op==='inbox') {
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
       // Newest first: an invitation for a group the sender has since replaced must not be the one on top.
-      const requests=db.prepare('SELECT id,sender AS "from",code,expires AS expiresAt FROM requests WHERE recipient=? AND fingerprint=? ORDER BY expires DESC,id').all(username,fp);
+      const requests=db.prepare('SELECT id,sender AS "from",code,expires AS expiresAt,version AS fromVersion FROM requests WHERE recipient=? AND fingerprint=? ORDER BY expires DESC,id').all(username,fp);
       return {requests};
     }
     if(op==='request'||op==='dismiss') {
       if(Object.keys(p).sort().join(',')!=='id,token' || typeof p.id!=='string' || !/^[a-f0-9-]{36}$/.test(p.id))throw new Error('Invalid friend request');
-      const row=db.prepare('SELECT id,sender AS "from",code,expires AS expiresAt FROM requests WHERE id=? AND recipient=? AND fingerprint=?').get(p.id,username,fp);
+      const row=db.prepare('SELECT id,sender AS "from",code,expires AS expiresAt,version AS fromVersion FROM requests WHERE id=? AND recipient=? AND fingerprint=?').get(p.id,username,fp);
       if(!row)throw new Error('Invitation not found');
       if(op==='dismiss'){db.prepare('DELETE FROM requests WHERE id=?').run(p.id);return {dismissed:true};}
       return row;

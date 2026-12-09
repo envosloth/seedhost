@@ -384,13 +384,26 @@
       if(!current())return;
       if(!Array.isArray(friendsList)||!friendsList.some(f=>f?.username===username))throw new Error('The account directory did not confirm this friend before inviting.');
       window.seedSounds?.action('accountSend');
-      $('hosting-friend-feedback').textContent=`Hosting invitation sent to @${username} for “${targetName||'this server'}”. They accept it in their app; accepting shares hosting and world-file access with your group.`;
+      // The directory knows when the friend's Seed Hosting is too old to accept or host with this group: say so now.
+      const versionWarning=validText(result.versionWarning)&&result.versionWarning.length<=600?' '+result.versionWarning:'';
+      $('hosting-friend-feedback').textContent=`Hosting invitation sent to @${username} for “${targetName||'this server'}”. They accept it in their app; accepting shares hosting and world-file access with your group.${versionWarning}`;
     });
   }
   async function readHostingRequests(current){
     const requests=await window.seedhost.call('accountRequests');
     if(current()&&Array.isArray(requests)){hostingRequests=requests;renderHostingLists();}
   }
+  // A failed acceptance names one plain reason; Copy details puts what the owner needs on the clipboard.
+  function showAcceptFailure(failure){
+    const feedback=$('hosting-request-feedback');
+    const copy=element('button','button button-small accept-failure-copy','Copy details'); copy.type='button'; copy.dataset.copyAcceptDetails='';
+    copy.addEventListener('click',async()=>{
+      try{await navigator.clipboard.writeText(failure.details);copy.textContent='Copied ✓';setTimeout(()=>{if(copy.isConnected)copy.textContent='Copy details';},2000);}
+      catch{copy.textContent='Copy failed — select the text instead';}
+    });
+    feedback.replaceChildren(element('span','',failure.message+' '),copy);
+  }
+  const validFailure=f=>f&&typeof f==='object'&&validText(f.message)&&typeof f.details==='string'&&f.details.length<=8000;
   async function acceptHostingRequest(r){
     await withOp('hosting-request-feedback', async current=>{
       let result;
@@ -402,6 +415,12 @@
         throw error;
       }
       if(!current())return;
+      if(result?.joined===false&&validFailure(result.failure)){
+        // The invitation stays (unless it was removed because its group closed): show the inbox as it is now, then why.
+        await readHostingRequests(current).catch(()=>undefined);
+        if(current())showAcceptFailure(result.failure);
+        return;
+      }
       const saved=await window.seedhost.call('getState');
       if(!current())return;
       const endpoint=r.controlEndpoint;
@@ -415,7 +434,7 @@
       const binding=pending||bound;
       const peer=binding?.endpoint||saved?.peers?.find(p=>validPin(p.fingerprint)&&p.fingerprint===binding?.fingerprint);
       const scopeMatches=Boolean(result)&&(!('serverId' in result)||(result.serverId===null?Boolean(pending):validText(result.serverId)&&saved?.servers?.some(s=>s.id===result.serverId&&s.group?.fingerprint===trustedPin)));
-      if(result?.joined!==true||!scopeMatches||!validText(r.group)||result.group!==r.group||!binding||!peer||!endpoint||!validText(endpoint.host)||!validText(peer.host)||!validPort(endpoint.port)||!validPort(peer.port)||peer.host!==endpoint.host||peer.port!==endpoint.port||('fingerprint' in result&&!validPin(trustedPin))||('requestId' in result&&result.requestId!==r.id))throw new Error('Group enrollment could not be confirmed. This PC may already be enrolled; refresh members and check the group before retrying.');
+      if(result?.joined!==true||!scopeMatches||!validText(r.group)||result.group!==r.group||!binding||!peer||!endpoint||!validText(endpoint.host)||!validText(peer.host)||!validPort(endpoint.port)||!validPort(peer.port)||![endpoint.host,endpoint.alternateHost].includes(peer.host)||peer.port!==endpoint.port||('fingerprint' in result&&!validPin(trustedPin))||('requestId' in result&&result.requestId!==r.id))throw new Error('Group enrollment could not be confirmed. This PC may already be enrolled; refresh members and check the group before retrying.');
       window.seedSounds?.action('accountAccept');
       $('hosting-request-feedback').textContent=bound?(saved.server?`Joined ${result.group}. Your existing world stays on this PC; nothing was downloaded or started.`:`Joined ${result.group}. Your world has not been downloaded or started.`):`Joined ${result.group}. The shared world is not on this PC yet; nothing was downloaded, started or changed. Use Friends → Your hosting groups → Start server to sync the latest safely stopped world and host it. Active or unknown holders cannot be taken over.`;
       await readGroups(current);

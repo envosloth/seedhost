@@ -288,7 +288,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
       const accountConfig=await loadAccountServiceConfig({profileRoot:root,
         bundledDirectory:fileURLToPath(new URL('../../../apps/desktop/',import.meta.url)),
         isolated:!!profileArgument,override:process.env.SEEDHOST_ACCOUNT_SERVICE});
-      accounts=new AccountIntegration(root,identity,{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},backend,accountConfig);
+      accounts=new AccountIntegration(root,identity,{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},backend,accountConfig,
+        {appVersion:app.getVersion(),platform:process.platform});
       // A friend's group host PC is often not directly reachable (home router, its own Tailscale/LAN). Every PC can reach the
       // account directory, so group connections fall back to an end-to-end encrypted splice through it.
       setPeerRouteFallback(accountConfig?directoryRouteFallback(accountConfig):undefined);
@@ -440,7 +441,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'accountLogin':return accounts.authenticate('login',p as any);
         case 'accountLogout':return accounts.logout();
         case 'accountSend':return accounts.send(p.username,{fingerprint:p.fingerprint,serverId:p.serverId});
-        case 'accountAccept':return accounts.accept(p.id);
+        // A failed acceptance comes back as data (one plain reason plus details to copy), not as a bare error string.
+        case 'accountAccept':return accounts.accept(p.id).catch((error:unknown)=>{const failure=(error as {acceptFailure?:unknown})?.acceptFailure;if(failure)return {joined:false,failure};throw error;});
         case 'accountDecline':return accounts.decline(p.id);
         case 'accountFriends':return accounts.socialFriends();
         case 'accountFriendRequests':return accounts.socialRequests();
