@@ -6,12 +6,13 @@ import vm from 'node:vm';
 // UI-2 (multi-host audit): a shared world held by another PC, or resting on the always-on PC, must never offer
 // "Get my address" / "Disconnect locally" here — that reserved a second, misleading address for the same world.
 const RELAY = 'r'.repeat(64), ME = 'm'.repeat(64), PEER = 'p'.repeat(64);
-async function card(server, status = {state: 'off', address: null, detail: '', approveUrl: null}) {
+async function card(server, status = {state: 'off', address: null, detail: '', approveUrl: null}, extraState = {}) {
   const source = await readFile(new URL('../apps/desktop/renderer.js', import.meta.url), 'utf8');
   const block = source.slice(source.indexOf('  let publicStatus ='), source.indexOf('  async function refreshAlwaysOn()'));
   const elements = new Map();
   const get = id => { if (!elements.has(id)) elements.set(id, {hidden: false, disabled: false, textContent: '', dataset: {}, handlers: {}, classList: {toggle() {}}, addEventListener(k, v) { this.handlers[k] = v; }, querySelectorAll() { return []; }}); return elements.get(id); };
-  const ctx = {state: {deviceId: ME, relay: {fingerprint: RELAY, name: 'Always-on'}, server}, bridgeReady: true, isBusy: () => false, $: get,
+  const ctx = {state: {deviceId: ME, relay: {fingerprint: RELAY, name: 'Always-on'}, server, ...extraState}, bridgeReady: true, isBusy: () => false, $: get,
+    formatEndpoint: (host, port) => `${host}:${port}`,
     setInterval: () => 1, clearInterval() {}, setTimeout() {}, window: {seedhost: {call: async () => status}}, navigator: {clipboard: {writeText: async () => {}}}};
   vm.createContext(ctx); vm.runInContext(block, ctx); await vm.runInContext('refreshPublicAddress()', ctx);
   return get;
@@ -29,6 +30,16 @@ test('a shared world resting on the always-on PC explains that Start hosts it he
   const get = await card(world({state: 'transferred', owner: RELAY}));
   assert.equal(get('public-title').textContent, 'Resting on the always-on PC');
   assert.match(get('public-detail').textContent, /Press Start server to host it from this PC/);
+  assert.equal(get('public-go').hidden, true);
+});
+
+// A world pointed at a new group while another group's always-on PC still held it (0.7.3 test builds) is not
+// "hosted on another PC": say which group stores it and how to bring it back.
+test('a world stored on another group’s always-on PC says so and how to get it back', async () => {
+  const OLD = 'o'.repeat(64);
+  const get = await card(world({state: 'transferred', owner: OLD}), undefined, {peers: [{name: 'envo_sloth’s group', fingerprint: OLD, host: '127.0.0.1', port: 47627}]});
+  assert.equal(get('public-title').textContent, 'Stored with another group');
+  assert.match(get('public-detail').textContent, /another hosting group \(envo_sloth’s group · 127\.0\.0\.1:47627\).*Settings → Relay/);
   assert.equal(get('public-go').hidden, true);
 });
 

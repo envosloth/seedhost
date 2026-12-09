@@ -75,6 +75,8 @@ export interface SharedAddressDeps {
   claim: PublicAddressDeps['claim'];
   probe: PublicAddressDeps['probe'];
   openBrowser?: PublicAddressDeps['openBrowser'];
+  /** Closes the group's own approval window once its approval step has ended. */
+  closeBrowser?: PublicAddressDeps['closeBrowser'];
   adoptKey?: PublicAddressDeps['adoptKey'];
   binary?: PublicAddressDeps['binary'];
   fetchBinary?: PublicAddressDeps['fetchBinary'];
@@ -126,7 +128,9 @@ export class GroupSharedAddress {
       vault: this.deps.vault, api: this.deps.api, probe: this.deps.probe, binary: this.deps.binary,
       fetchBinary: this.deps.fetchBinary, pollMs: this.deps.pollMs, createVisibleMs: this.deps.createVisibleMs,
       ...(key === null
-        ? { claim: this.deps.claim, openBrowser: this.deps.openBrowser, adoptKey: this.deps.adoptKey }
+        // The group's approval window has no other way back: closing it ends the setup with a clear message, and
+        // the setup closes the window it opened when the approval step ends.
+        ? { claim: this.deps.claim, openBrowser: this.deps.openBrowser, closeBrowser: this.deps.closeBrowser, cancelOnBrowserClose: true, adoptKey: this.deps.adoptKey }
         : { claim: refuse, openBrowser: refuse, adoptKey: async () => key, claimTimeoutMs: 1 }),
       agentOnly: true, target: () => ({ host: '127.0.0.1', port }),
     });

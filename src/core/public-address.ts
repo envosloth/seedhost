@@ -56,8 +56,13 @@ export interface PublicAddressDeps {
   /** Unauthenticated claim API; returns the raw {status, data} envelope. */
   claim: (route: '/claim/setup' | '/claim/exchange', payload: unknown) => Promise<{ status: string; data: unknown }>;
   probe: (endpoint: { host: string; port: number; serverName: string; direct?: DirectEndpoint | null }) => Promise<boolean | {ok:boolean;failure?:'dns-failure'|'game-failure';nameReady?:boolean}>;
-  /** Opens playit's approval page. Optional: a headless always-on PC hands the URL to the gaming PC instead. */
-  openBrowser?: (url: string) => Promise<void>;
+  /** Opens playit's approval page. Optional: a headless always-on PC hands the URL to the gaming PC instead.
+   *  `onClosed` is called if the user closes that window before the approval step ends. */
+  openBrowser?: (url: string, onClosed?: () => void) => Promise<void>;
+  /** Closes the approval page this flow opened, once its approval step has ended (approved, declined or failed). */
+  closeBrowser?: (url: string) => void;
+  /** End the approval step as soon as the user closes its window (a flow with no other way to reopen it). */
+  cancelOnBrowserClose?: boolean;
   /** An agent key the owner already approved (e.g. an existing playit install). Skips the browser step. */
   adoptKey?: () => Promise<string | null>;
   /** The agent is run by something else (an existing service); only manage the tunnel and checks. */
@@ -301,9 +306,16 @@ export class PublicAddress {
     const deadline = Date.now() + (this.deps.claimTimeoutMs ?? 15 * 60_000);
     const poll = this.deps.pollMs ?? 1500;
     this.progress = { state: 'approve', address: null, detail: 'Sign in to playit.gg in the window that opened (or make a free account), then press Approve. This is needed once per PC.', approveUrl };
-    await this.deps.openBrowser?.(approveUrl).catch(() => undefined);
+    let windowClosed = false;
+    await this.deps.openBrowser?.(approveUrl, () => { windowClosed = true; }).catch(() => undefined);
+    try { return await this.awaitApproval(code, deadline, poll, () => windowClosed); }
+    finally { try { this.deps.closeBrowser?.(approveUrl); } catch { /* the window may already be gone */ } }
+  }
+
+  private async awaitApproval(code: string, deadline: number, poll: number, windowClosed: () => boolean): Promise<string> {
     for (;;) {
       if (this.cancelled) throw new Error('Cancelled');
+      if (this.deps.cancelOnBrowserClose && windowClosed()) throw new Error('The playit window was closed before the approval finished. Press the button again to reopen it.');
       if (Date.now() > deadline) throw new Error('playit approval timed out. Press the button again to get a new approval page.');
       const setup = await this.deps.claim('/claim/setup', { code, agent_type: 'self-managed', version: `playit ${PLAYIT_VERSION}` }).catch(() => null);
       if (setup?.status === 'success' && setup.data === 'UserRejected') throw new Error('The approval was declined on playit.gg.');

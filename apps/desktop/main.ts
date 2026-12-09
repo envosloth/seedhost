@@ -45,15 +45,22 @@ let appNotice:string|null=null;const incomingHandoff=new InlineHandoffConsent();
 // no Node, that closes itself once playit hands over the agent key. Only playit's exact claim URL is ever loaded first.
 const PLAYIT_CLAIM=/^https:\/\/playit\.gg\/claim\/[a-f0-9]{10}$/;
 let playitWindow:BrowserWindow|null=null;let playitWatch:NodeJS.Timeout|null=null;
-function showPlayitApproval(url:string):void{
+// The claim URL the open window serves, and how to tell the flow that opened it that the user closed it. A group's
+// shared-address setup has its own approval: it must never be closed by this PC's own address watcher below.
+let playitWindowClaim:string|null=null;let playitOnClosed:(()=>void)|null=null;
+function showPlayitApproval(url:string,options:{onClosed?:()=>void}={}):void{
   if(!PLAYIT_CLAIM.test(url))return;
   if(playitWindow&&!playitWindow.isDestroyed()){
+    // Another flow's approval in the same window: that flow is told its window went away, this one takes it over.
+    if(playitWindowClaim!==url){const superseded=playitOnClosed;playitOnClosed=options.onClosed??null;playitWindowClaim=url;superseded?.();}
     if(playitWindow.webContents.getURL()!==url&&!playitWindow.webContents.getURL().startsWith('https://playit.gg/'))void playitWindow.loadURL(url);
-    if(playitWindow.isMinimized())playitWindow.restore();playitWindow.focus();return;
+    if(playitWindow.isMinimized())playitWindow.restore();playitWindow.focus();
+    if(!options.onClosed)watchPersonalApproval(playitWindow);else if(playitWatch){clearInterval(playitWatch);playitWatch=null;}
+    return;
   }
   const win=new BrowserWindow({width:520,height:760,minWidth:420,minHeight:560,parent:window,title:'Sign in to playit.gg · Seed Hosting',autoHideMenuBar:true,backgroundColor:'#0d1117',show:false,
     webPreferences:{partition:'persist:playit-approval',sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:false,spellcheck:false}});
-  playitWindow=win;
+  playitWindow=win;playitWindowClaim=url;playitOnClosed=options.onClosed??null;
   const ses=win.webContents.session;
   ses.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
   ses.setPermissionCheckHandler(()=>false);
@@ -62,14 +69,28 @@ function showPlayitApproval(url:string):void{
   win.webContents.setWindowOpenHandler(({url:target})=>{if(/^https:\/\//.test(target))void win.loadURL(target);return {action:'deny'};});
   win.webContents.on('will-attach-webview',event=>event.preventDefault());
   win.once('ready-to-show',()=>win.show());
-  win.on('closed',()=>{if(playitWindow===win)playitWindow=null;if(playitWatch){clearInterval(playitWatch);playitWatch=null;}});
+  win.on('closed',()=>{
+    if(playitWindow!==win)return;
+    const closed=playitOnClosed;playitWindow=null;playitWindowClaim=null;playitOnClosed=null;
+    if(playitWatch){clearInterval(playitWatch);playitWatch=null;}
+    closed?.();
+  });
   void win.loadURL(url);
-  // Close as soon as playit has approved (or the flow ended); the main window shows the result.
+  if(!options.onClosed)watchPersonalApproval(win);
+}
+// This PC's own address: close its approval window as soon as playit has approved (or the flow ended); the main
+// window shows the result. Only for windows opened by that flow (no onClosed): it knows nothing of a group's setup.
+function watchPersonalApproval(win:BrowserWindow):void{
   if(playitWatch)clearInterval(playitWatch);
   playitWatch=setInterval(()=>{
     if(!publicAddress||win.isDestroyed())return;
     if(publicAddress.agentStatus().state!=='approve'){if(!win.isDestroyed())win.close();window?.focus();}
   },1000);
+}
+/** A flow that opened its own approval window closes it once its approval step ended (approved, declined, failed). */
+function closePlayitApproval(url:string):void{
+  if(!playitWindow||playitWindow.isDestroyed()||playitWindowClaim!==url)return;
+  playitOnClosed=null;playitWindow.close();window?.focus();
 }
 async function openPlayitApprovalWhenReady(read:()=>{state:string;approveUrl:string|null},attempts=12):Promise<void>{
   for(let attempt=0;attempt<attempts;attempt++){
@@ -237,7 +258,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
       },confirmIncomingHandoff:async(source,snapshot)=>{
         show();return incomingHandoff.request(source,snapshot.id);
       },groupAddress:{vault:{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},
-        api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,openBrowser:async url=>showPlayitApproval(url)}});
+        api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,
+        openBrowser:async (url,onClosed)=>showPlayitApproval(url,{onClosed}),closeBrowser:url=>closePlayitApproval(url)}});
       await backend.open();
       // Micro-batch high-rate console/state push events (~32ms) so the UI renders live without IPC flooding.
       let pendingEvents:unknown[]=[];let flushTimer:ReturnType<typeof setTimeout>|undefined;
@@ -339,6 +361,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           const a=await accounts.status();if(!a.signedIn||!a.online||!a.username)throw new Error('Sign in first');
           const state=await backend.getState();
           if(state.relay)throw new Error('This PC already belongs to a group');
+          // A world handed on to another PC lives there: a brand-new group would have no copy of it (and would strand it).
+          const custody=state.server?.ownership;
+          if(state.server&&custody&&custody.state==='transferred'&&custody.owner!==state.deviceId)throw new Error(state.server.name+' is stored on another PC, so a new group can’t take it. Choose its group in Settings → Relay, or take the world back first.');
 
           const helper=await helpers.create();
           const role=await helper.host.startGroup(a.username+'’s group',true);

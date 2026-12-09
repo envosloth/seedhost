@@ -3351,6 +3351,8 @@ export class SeedHostApplication {
         !this.saved.pendingGroups.some((entry) => entry.fingerprint === input.invite.relayFingerprint)) {
       this.assertCapacity(0, 1);
     }
+    // Never enroll a world that lives on another PC into a different group (checked before redemption).
+    if (input.target) await this.assertRebindKeepsWorld(input.target, input.invite.relayFingerprint);
     const joined = await joinRelayInvite(this.identity, input.code, input.memberName);
     // Remember the route that actually reached the pinned relay (Tailscale or LAN), not merely the first one named.
     const peer = validatePeer({ name: joined.relayName, fingerprint: input.invite.relayFingerprint, host: joined.host, port: joined.port });
@@ -3573,6 +3575,21 @@ export class SeedHostApplication {
     });
   }
 
+  /**
+   * A world this PC has handed on (parked on an always-on PC, or hosted by another PC) lives there until it is taken
+   * back. Pointing it at another group, or at none, would strand it: the new group has no copy and its real holder is
+   * no longer asked. Only the holder's own group (or the current one) may be chosen; that also repairs a world that
+   * was pointed elsewhere before this check existed.
+   */
+  private async assertRebindKeepsWorld(server: SavedServer, next: string | null): Promise<void> {
+    if ((server.group?.fingerprint ?? null) === next) return;
+    const custody = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).statusOrNull().catch(() => undefined);
+    if (!custody || custody.state !== 'transferred' || custody.owner === this.identity.fingerprint || custody.owner === next) return;
+    const holder = this.saved.peers.find((peer) => peer.fingerprint === custody.owner);
+    const where = holder ? `the always-on PC of another hosting group (${holder.name} · ${holder.host}:${holder.port})` : `another PC (${this.nameOf(custody.owner)})`;
+    throw new Error(`${server.name} is stored on ${where}, so it stays with that group. ${holder ? 'Choose that group for it in Settings → Relay' : 'Take the world back first'}; nothing was changed.`);
+  }
+
   /** Choose (or clear) the always-on group of the SELECTED world. With no world yet, the choice is the PC's single
    *  pending group, which continues onto the first world added later. It must already be a trusted peer. */
   async saveRelay(input: RelayConfig | null): Promise<void> {
@@ -3582,6 +3599,8 @@ export class SeedHostApplication {
     }
     if (relay?.fingerprint === this.identity.fingerprint) throw new Error('This PC cannot be its own relay');
     await this.operation('saveRelay', async () => {
+      const selected = this.activeServer();
+      if (selected) await this.assertRebindKeepsWorld(selected, relay?.fingerprint ?? null);
       await this.closeGameGateway();
       const active = this.activeServer();
       const previous = active ? active.group : this.saved.pendingGroups;

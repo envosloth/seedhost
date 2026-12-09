@@ -31,6 +31,14 @@
     sendCommand: 'Sending command…', saveSettings: 'Saving preferences…', startPeerListener: 'Starting peer listener…',
     addPeer: 'Saving trusted peer…', sendSnapshot: 'Sending snapshot…', handoff: 'Transferring hosting ownership…',
     cleanUp: 'Freeing up space…', saveRelay: 'Saving…',
+    setUpGroupAddress: 'Setting up the group’s address: sign in to playit.gg and press Approve in the window that opened…',
+    syncGroupWorld: 'Getting the group’s latest mods and settings…', joinHostingGroup: 'Joining the group…', claimPendingGroup: 'Setting up the group’s world on this PC…',
+    createInviteFor: 'Creating an invitation…', createInviteForGroup: 'Creating an invitation…', disbandGroup: 'Closing the group…', removeFriend: 'Removing friend…',
+    publishStoppedInitialGroup: 'Sharing the world with the group…', receiveSnapshot: 'Receiving the world…', recoverStopped: 'Recovering the stopped server…',
+    recoverStuckHosting: 'Taking the world back…', withdrawDirectHandoff: 'Withdrawing the hand-off…', forceStopServer: 'Force-stopping the server…',
+    processExit: 'Finishing up after the server stopped…', managePlayer: 'Updating the player…', saveServerSettings: 'Saving server settings…',
+    saveServerSchedule: 'Saving the schedule…', deleteServerSchedule: 'Deleting the schedule…', runServerSchedule: 'Running the scheduled task…',
+    setBackupMirrorDir: 'Saving the backup folder…', writeServerFile: 'Saving the file…',
     addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', exportClientPack: 'Exporting the client pack…',
     parkAtRelay: 'Handing the world to your always-on PC…', claimFromRelay: 'Taking over hosting…', checkRelay: 'Checking the always-on PC…',
     saveModTarget: 'Saving mod compatibility…', installMod: 'Reviewing / installing mod and dependencies…',
@@ -1207,6 +1215,10 @@
     // Another member live-hosting it (hosting.js asks the relay) is never "resting": this PC's ledger still names
     // the always-on PC it handed the world to, so that alone cannot tell.
     const hostedBy = remote && typeof hostedElsewhereBy === 'function' ? hostedElsewhereBy() : null;
+    // The world is parked on the always-on PC of a DIFFERENT group than the one it is in now (it was pointed at a new
+    // group while handed on). It is not "hosted on another PC": choosing its holder's group again brings it back.
+    const holderPeer = remote ? (state?.peers || []).find((peer) => peer.fingerprint === ownership.owner) ?? null : null;
+    const strandedWith = holderPeer && holderPeer.fingerprint !== state?.relay?.fingerprint ? holderPeer : null;
     const parked = remote && !hostedBy && Boolean(state?.relay?.fingerprint) && ownership.owner === state.relay.fingerprint;
     // Cheap plumbing: when the relay already told us this world's exact remote holder published a verified join
     // address (same world-and-relay context as the multi-host card), show it instead of an unknown. Never fall
@@ -1241,7 +1253,7 @@
     };
     card.dataset.state = st;
     card.hidden = st === 'unsupported';
-    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : groupShared ? 'Your group’s address' : hostedBy && !remoteJoin ? `Hosted by ${hostedBy}` : parked && !remoteJoin ? 'Resting on the always-on PC' : remote && !working ? 'Hosted on another PC' : own ? 'Your server’s address' : working ? 'Setting up your address…' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
+    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : groupShared ? 'Your group’s address' : hostedBy && !remoteJoin ? `Hosted by ${hostedBy}` : parked && !remoteJoin ? 'Resting on the always-on PC' : strandedWith && !working ? 'Stored with another group' : remote && !working ? 'Hosted on another PC' : own ? 'Your server’s address' : working ? 'Setting up your address…' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
     $('public-detail').textContent = live ? (groupShared ? sharedDetail() : status?.nameReady === false && numeric
         ? 'Verified: friends can join now (Minecraft → Multiplayer → Add Server). The name is brand new; if it doesn’t connect for someone yet, they can use the number address below.' + groupOwnNote
         : 'Verified on this PC. Friends put this in Minecraft → Multiplayer → Add Server.' + (groupOwnNote || ' This local address does not follow multi-host handoffs.'))
@@ -1253,6 +1265,7 @@
       : st === 'error' ? `${status.detail} Press the button to try again.`
       : hostedBy && !shownAddress ? `${hostedBy} is hosting this shared world right now, so friends join through their PC. You can host it after they stop.`
       : parked && !shownAddress ? 'Nobody is hosting this shared world right now. Press Start server to host it from this PC; its address is set up automatically when it starts.'
+      : strandedWith && !shownAddress ? `This world is stored on the always-on PC of another hosting group (${strandedWith.name} · ${formatEndpoint(strandedWith.host, strandedWith.port)}), not the group it is in now. Choose that group in Settings → Relay, then press Start server to host it again.`
       : remote && !shownAddress ? 'This world is hosted on another PC. Its current public endpoint is not available to this PC yet; ask the host for their address. Any address saved on this PC is a reserved local route, not a join address.'
       : READINESS_DETAIL[status?.readiness] ?? status?.detail ?? 'Get an address for this server on this PC. No hosting group or helper is required. Each server needs a distinct Minecraft port.';
     $('public-steps').hidden = !working || Boolean(own);
@@ -2338,7 +2351,9 @@
       $('relay-join-note').textContent = hostedElsewhere && !joinAddress ? 'The host has not published a join address yet — they can open Join address on their PC.' : '';
     }
     const select = $('relay-peer');
-    const options = [['', 'None: hand off directly between PCs'], ...(state?.peers || []).map((peer) => [peer.fingerprint, `${peer.name} · ${formatEndpoint(peer.host, peer.port)}`])];
+    // Several groups can share a name: mark the one whose always-on PC holds the selected world.
+    const worldHolder = state?.server?.ownership?.state === 'transferred' ? state.server.ownership.owner : null;
+    const options = [['', 'None: hand off directly between PCs'], ...(state?.peers || []).map((peer) => [peer.fingerprint, `${peer.name} · ${formatEndpoint(peer.host, peer.port)}${peer.fingerprint === worldHolder ? ' · stores this world' : ''}`])];
     if (select.dataset.signature !== JSON.stringify(options)) {
       select.dataset.signature = JSON.stringify(options);
       select.replaceChildren(...options.map(([value, label]) => { const option = element('option', '', label); option.value = value; return option; }));
