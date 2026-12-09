@@ -197,6 +197,16 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     }
     // Called immediately after a host session opens: the relay's new session record is empty, so publish the
     // currently known state even when it matches the previous local projection.
+    // Bedrock on: this PC's approved playit agent carries a UDP tunnel to Geyser's port next to the Java tunnel.
+    // A group world's Bedrock tunnel is carried by the group's own agent instead (see GroupSharedAddress).
+    async function publishBedrock(serverId:string):Promise<void>{
+      const latest=await backend.getState();
+      const entry=latest.servers.find(server=>server.id===serverId),port=latest.server?.id===serverId?latest.server.bedrock?.port:null;
+      if(!entry||entry.group||!port)return;
+      if(!await publicAddress.agentApproved())return;
+      const status=await publicAddress.enableBedrock(entry,port);
+      if(status.state==='error')appNotice='Bedrock players can join on this network, but their public address could not be set up: '+status.detail;
+    }
     async function publishHolderEndpointNow():Promise<void>{
       const state=await backend.getState();const helperPorts=await helpers.runningGamePorts();
       publishHolderEndpoint(activeHostedJoin(state,helperPorts));
@@ -296,6 +306,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
               const latest=await backend.getState();
               const entry=latest.servers.find(server=>server.id===autoTarget.id);
               if(entry)await publicAddress.enable(entry,latest.servers).catch(()=>undefined);
+              await publishBedrock(autoTarget.id).catch(()=>undefined);
             }
             void publishHolderEndpointNow();
           }catch(error){
@@ -403,6 +414,12 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }
         case 'selectServer':++publicSelectionEpoch;return backend.selectServer(p.id);
         case 'renameServer':return backend.renameServer(p.id,p.name);
+        case 'setBedrock':{
+          const result=await backend.setBedrock(p.id,p.enabled);
+          // Off removes the server's Bedrock tunnel too (a group's is removed by its next host); Java is untouched.
+          if(!p.enabled)await publicAddress.disableBedrock(p.id).catch(error=>{appNotice='Bedrock players are off, but the Bedrock public address could not be removed yet: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300);});
+          return result;
+        }
         case 'deleteServer':{
           const state=await backend.getState();
           const target=state.servers.find(entry=>entry.id===p.id);
@@ -470,7 +487,15 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const reserved=!record&&!collision&&address?address:null;
             return {publicJoinAddress:record,publicReservedAddress:reserved};
           };
-          return {...state,appNotice,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
+          // Bedrock needs an address AND a port: a group world shows the group's, any other world its own tunnel's.
+          const bedrockPublic=(server:any)=>{
+            const bedrock=server?.bedrock;if(!bedrock?.enabled)return null;
+            if(server.group)return bedrock.groupAddress?{address:bedrock.groupAddress.address,port:bedrock.groupAddress.port,state:'ready',detail:'The hosting group’s Bedrock address.'}:null;
+            const status=publicAddress.bedrockStatus(server.id);
+            return status.state==='off'?null:status;
+          };
+          const server=state.server?{...state.server,bedrock:{...state.server.bedrock,public:bedrockPublic(state.server)}}:null;
+          return {...state,server,appNotice,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
             onboarding:{...state.onboarding,checks,completed:checks.ready==='complete'}};
         }
         case 'groupAddressSetup':return backend.setUpGroupAddress(null);
@@ -663,6 +688,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
               if(latest.server?.id===world.id&&latest.server.serverDir!==world.dir)throw new Error('The selected server changed while starting; its public address was not changed.');
               // Never pops playit's sign-in on start; until this PC is approved the world stays LAN/relay-only.
               if(await publicAddress.agentApproved())await publicAddress.enable(entry,latest.servers);
+              await publishBedrock(world.id);
             }catch(error){
               appNotice='Server started, but its public address could not be set up: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300);
             }

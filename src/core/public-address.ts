@@ -5,6 +5,7 @@ import { chmod, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promi
 import path from 'node:path';
 import type { IdentityVault } from './identity-store.js';
 import { PlayitApiRefusal, safeDirectEndpoint, type DirectEndpoint } from './playit-network.js';
+import { ensureBedrockTunnel, removeBedrockTunnels } from './bedrock-tunnel.js';
 
 /*
  * One-click public address.
@@ -742,6 +743,8 @@ export class PerServerPublicAddresses {
    */
   async release(serverId: string): Promise<{ released: boolean; detail: string }> {
     const directory = createHash('sha256').update(serverId).digest('hex');
+    // A Bedrock tunnel goes with the server; a failure keeps its record so the next deletion attempt retries it.
+    await this.disableBedrock(serverId).catch(() => undefined);
     const existing = this.bindings.get(serverId);
     if (existing) {
       // Let an in-flight create settle first so it cannot finish after the deletion and leave an untracked tunnel.
@@ -792,9 +795,71 @@ export class PerServerPublicAddresses {
       }
     }
   }
+  // ---- Bedrock: a second, UDP tunnel per server on the same approved agent. ----
+  private readonly bedrock = new Map<string, BedrockStatus>();
+  private bedrockFile(serverId: string): string { return path.join(this.root, 'public-bedrock', createHash('sha256').update(serverId).digest('hex') + '.json'); }
+  private async agentIdentity(): Promise<{ key: string; agentId: string }> {
+    const key = await this.agentKey();
+    const data = await this.deps.api(key, '/v1/agents/rundata');
+    if (!uuid(data?.agent_id)) throw new Error('playit did not return a valid agent');
+    return { key, agentId: data.agent_id };
+  }
+  bedrockStatus(serverId: string): BedrockStatus {
+    return { ...(this.bedrock.get(serverId) ?? { state: 'off', address: null, port: null, detail: 'Bedrock players have no public address for this server.' }) };
+  }
+  /**
+   * The server runs with Bedrock players allowed: point this server's Bedrock tunnel (created once, then reused) at
+   * Geyser's UDP port on this PC. Only on a PC whose playit agent is already approved; never opens playit's sign-in.
+   */
+  async enableBedrock(server: PublicServer, localPort: number): Promise<BedrockStatus> {
+    if (this.closed) throw new Error('Public address manager is closed');
+    if (server.group) throw new Error('A group world’s Bedrock address is carried by the hosting group’s own agent.');
+    if (!await this.owner.hasSaved()) return this.bedrockStatus(server.id);
+    this.bedrock.set(server.id, { state: 'creating', address: null, port: null, detail: 'Reserving the Bedrock address…' });
+    try {
+      const { key, agentId } = await this.agentIdentity();
+      const name = `Seed Hosting Bedrock ${server.id}`;
+      await mkdir(path.dirname(this.bedrockFile(server.id)), { recursive: true });
+      // Remember the reservation before creating it, so deleting the server always finds it again.
+      await this.writeBedrockFile(server.id, { version: 1, serverId: server.id, agentId, name });
+      const { endpoint } = await ensureBedrockTunnel(this.deps.api, key, { agentId, name, localPort, pollMs: this.deps.pollMs, createVisibleMs: this.deps.createVisibleMs });
+      const status: BedrockStatus = endpoint
+        ? { state: 'ready', address: endpoint.address, port: endpoint.port, detail: 'Bedrock players join with this address and port.' }
+        : { state: 'pending', address: null, port: null, detail: 'playit is assigning the Bedrock address (usually under a minute)…' };
+      this.bedrock.set(server.id, status);
+      return { ...status };
+    } catch (error) {
+      const status: BedrockStatus = { state: 'error', address: null, port: null, detail: String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300) };
+      this.bedrock.set(server.id, status);
+      return { ...status };
+    }
+  }
+  /** Bedrock was turned off (or the server deleted): delete its Bedrock tunnel. The Java address is untouched. */
+  async disableBedrock(serverId: string): Promise<BedrockStatus> {
+    const saved = await readFile(this.bedrockFile(serverId), 'utf8').then(JSON.parse).catch(() => null);
+    if (saved?.serverId === serverId && uuid(saved.agentId) && typeof saved.name === 'string') {
+      if (!await this.owner.hasSaved()) throw new Error('This PC’s playit agent is no longer approved, so the Bedrock tunnel could not be removed. Delete it in your playit account.');
+      const key = await this.agentKey();
+      await removeBedrockTunnels(this.deps.api, key, { agentId: saved.agentId, name: saved.name, pollMs: this.deps.pollMs });
+    }
+    await rm(this.bedrockFile(serverId), { force: true });
+    this.bedrock.delete(serverId);
+    return this.bedrockStatus(serverId);
+  }
+  private async writeBedrockFile(serverId: string, value: unknown): Promise<void> {
+    const file = this.bedrockFile(serverId), temporary = `${file}.${randomUUID()}.tmp`;
+    try {
+      const handle = await open(temporary, 'wx', 0o600);
+      try { await handle.writeFile(JSON.stringify(value)); await handle.sync(); } finally { await handle.close(); }
+      await rename(temporary, file);
+    } finally { await rm(temporary, { force: true }); }
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     for (const binding of this.bindings.values()) { ++binding.generation; await binding.public.close(); }
     await this.owner.close();
   }
 }
+
+export interface BedrockStatus { state: 'off' | 'creating' | 'pending' | 'ready' | 'error'; address: string | null; port: number | null; detail: string }

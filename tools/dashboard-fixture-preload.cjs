@@ -173,6 +173,7 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
     return {disbanded:true,serverId:payload.id,fingerprint:payload.fingerprint};
   }
   if (method === 'saveServerSettings') Object.assign(fixture.dashboard[payload.id].settings, payload.settings);
+  if (method === 'setBedrock') { fixture.state.server.bedrock = { ...(fixture.state.server.bedrock ?? {}), enabled: payload.enabled, platform: payload.enabled ? 'fabric' : null }; return { serverId: payload.id, enabled: payload.enabled, platform: payload.enabled ? 'fabric' : null }; }
   if (method === 'saveServerSchedule') { const jobs = fixture.dashboard[payload.id].schedules; const schedule = { ...payload.schedule, id: payload.schedule.id || 'job-' + (jobs.length + 1), serverId: payload.id, nextRunAt: null, lastRunAt: null, lastOutcome: null }; const i = jobs.findIndex(j => j.id === schedule.id); if (i >= 0) jobs[i] = schedule; else jobs.push(schedule); return clone(jobs); }
   if (method === 'deleteServerSchedule') { const d = fixture.dashboard[payload.id]; d.schedules = d.schedules.filter(j => j.id !== payload.scheduleId); return clone(d.schedules); }
   if (method === 'runServerSchedule') fixture.dashboard[payload.id].schedules.find(j => j.id === payload.scheduleId).lastOutcome = 'TEST-only ran';

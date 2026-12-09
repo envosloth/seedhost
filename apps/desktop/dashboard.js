@@ -223,6 +223,18 @@
     const ok = await panelAction('saveServerSettings', { settings: changed }, 'properties-feedback', d => !d.settingsError && Object.entries(changed).every(([k, v]) => propertyValue(k, d.settings) === v), 'Verified saved properties against the server read-back.');
     if (ok) { for (const field of Object.keys(changed)) if (propertyRevisions.get(field) === revisions.get(field)) propertiesDirty.delete(field); renderProperties(); window.seedToast?.('Server properties saved', 'success'); }
   });
+  // Bedrock players: the one switch (shared with the Setup guide through bedrock.js, loaded before this file).
+  const seedBedrock = window.seedBedrock ?? null;
+  const bedrockSwitch = seedBedrock ? seedBedrock.createSwitch('settings') : null;
+  if (bedrockSwitch) {
+    const bedrockCard = el('section', 'card dashboard-card'); bedrockCard.id = 'server-bedrock-card';
+    bedrockCard.append(el('h2', '', 'Bedrock players'), bedrockSwitch);
+    settingsBody.append(bedrockCard);
+    seedBedrock.bind(bedrockSwitch, { server: () => state?.server ?? null, run: (method, payload) => hooks ? hooks.runAction(method, payload) : Promise.resolve(false), after: () => renderBedrock() });
+  }
+  function renderBedrock() {
+    if (bedrockSwitch) seedBedrock.render(bedrockSwitch, state?.server ?? null, { editable: stoppedShared(), blocker: groupEditBlocker(), busy: blocked, group: Boolean(state?.server?.group) });
+  }
   const memoryCard = el('section', 'card dashboard-card'); memoryCard.id = 'server-memory-card';
   memoryCard.innerHTML = '<div class="memory-card-head"><h2>Memory allocation</h2><output id="settings-memory-value" class="ram-value-readout" for="settings-memory-slider">2 GB (2,048 MiB)</output></div><p id="settings-memory-help" class="field-help">Adjust Java heap (-Xmx). 4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.</p><label class="sr-only" for="settings-memory-slider">Server memory allocation</label><input id="settings-memory-slider" class="ram-slider" type="range" min="512" max="32768" step="512" value="2048"><div id="settings-memory-presets" class="ram-presets" role="group" aria-label="Memory presets"><button type="button" class="button button-small ram-preset" data-ram="2048">2 GB</button><button type="button" class="button button-small ram-preset" data-ram="4096">4 GB</button><button type="button" class="button button-small ram-preset" data-ram="6144">6 GB</button><button type="button" class="button button-small ram-preset" data-ram="8192">8 GB</button><button type="button" class="button button-small ram-preset" data-ram="12288">12 GB</button></div><div class="memory-card-actions"><span id="settings-memory-feedback" class="field-help" role="status"></span><button id="settings-memory-save" type="button" class="button button-small button-primary" disabled>Save memory</button></div>';
   settingsBody.append(memoryCard);
@@ -838,7 +850,7 @@
     return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m ${sec}s` : `${sec}s`;
   }
   function renderDashboard() {
-    renderFacts(); renderConsole(); renderPlayers(); renderSchedules(); renderProperties(); renderMemoryCard(); renderHostingPrefs(); renderUpgradeCard(); renderTickHealth(); renderCrashCard(); renderLifecycleStepper();
+    renderFacts(); renderConsole(); renderPlayers(); renderSchedules(); renderProperties(); renderBedrock(); renderMemoryCard(); renderHostingPrefs(); renderUpgradeCard(); renderTickHealth(); renderCrashCard(); renderLifecycleStepper();
     const p = dashboard?.performance;
     const id = selectedId();
     $('performance-cpu').textContent = sampled(p?.cpuPercent) ? `${Number(p.cpuPercent.toFixed(2))}%` : 'Unavailable';
@@ -914,7 +926,7 @@
     document.body?.classList.toggle('in-workspace', workspaceOpen);
     renderRail();
     dashboardRefresh.disabled = blocked || !selectedId();
-    renderPlayers(); renderSchedules(); renderProperties(); renderMemoryCard(); renderFiles(); renderLifecycleStepper();
+    renderPlayers(); renderSchedules(); renderProperties(); renderBedrock(); renderMemoryCard(); renderFiles(); renderLifecycleStepper();
 
     if (dashboardPages.has(currentPage) && !dashboard && !dashboardInFlight) void refreshDashboard();
   }
@@ -1060,7 +1072,7 @@
     // Sections that render one selected server are disabled until this PC actually has one.
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'mods', 'tunnels', 'server-settings', 'server-files']) { const tab = $(name + '-tab'); if (tab) tab.disabled = !state?.server; }
     // The signature follows the display record: every visible address/reachability change must redraw the row.
-    const signature = JSON.stringify(servers.map(entry => [entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.configured, Boolean(entry.autoStart), joinAddressRecord(entry)]));
+    const signature = JSON.stringify(servers.map(entry => [entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.configured, Boolean(entry.autoStart), joinAddressRecord(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
     if ($('server-list').dataset.signature === signature) {
       for (const row of $('server-list').querySelectorAll('.server-row')) {
         const entry = servers.find(s => s.id === row.dataset.serverId);
@@ -1082,6 +1094,9 @@
       copy.append(el('span', 'server-card-meta', `Hosted by ${entry.ownerName || 'unknown'}${port}${entry.group ? ' · Shared group' : ''}${entry.autoStart ? ' · Auto-start' : ''}`));
       if (entry.configured !== true) copy.append(el('span', 'field-help server-card-warning', entry.configured === false ? 'Launch settings need setup' : 'Launch configuration unknown'));
       copy.append(joinAddressRow(entry));
+      // Bedrock needs the address and the port: shown separately, for the selected world that has them.
+      const bedrockRow = entry.active && state?.server?.id === entry.id ? seedBedrock?.addressRow(state.server) ?? null : null;
+      if (bedrockRow) copy.append(bedrockRow);
       const a = el('div', 'server-row-actions');
       row.setAttribute('role', 'button'); row.tabIndex = 0; row.setAttribute('aria-label', `Open ${entry.name || 'Untitled server'}`);
       row.setAttribute('aria-disabled', String(busy || (active && !entry.active)));

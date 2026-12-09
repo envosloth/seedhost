@@ -28,6 +28,7 @@ import { readGameGateway, saveGameGatewayConfig, validateGameGateway } from './g
 import { gatewayStatus, startHostGameGateway } from './game-gateway.js';
 import { privateLanAddresses, readServerPort } from './network-info.js';
 import { GroupSharedAddress, groupAddressDir, type SharedAddressDeps, type SharedAddressStatus } from './group-address.js';
+import { GeyserDownloads, bedrockSupport, chooseBedrockPort, disableBedrock, enableBedrock, readBedrock, saveBedrockGroupAddress, withBedrockPort, type BedrockState } from './bedrock.js';
 import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
 import { hostname } from 'node:os';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
@@ -80,6 +81,10 @@ interface ApplicationOptions {
   /** Optional provider-retirement guard; called under the create operation lock. */
   chooseServerPort?: (id: string, occupied: number[]) => Promise<number>;
   modrinth?: ModrinthClient;
+  /** GeyserMC download API client (a loopback fixture in tests). */
+  geyser?: GeyserDownloads;
+  /** Whether a UDP port is free for Geyser on this PC (tests fake it instead of binding real ports). */
+  bedrockPortFree?: (port: number) => Promise<boolean>;
   confirmIncomingHandoff?: (source: string, snapshot: SnapshotManifest, offer: TransferOffer) => Promise<boolean>;
   /** playit vault/API seam for the group's one shared public address (a fake agent in tests). */
   groupAddress?: SharedAddressDeps;
@@ -206,6 +211,8 @@ export class SeedHostApplication {
   private legacyOnboardingScope: { id: string; ledgerKey: string } | null = null;
   private process?: ServerProcess;
   private controlledProcess?: ServerProcess;
+  /** The UDP port Geyser was started with, for the process that is running now. */
+  private bedrockLaunch?: { process: ServerProcess; serverId: string; port: number };
   private failedStop?: { serverId: string; attemptId: string; process: ServerProcess };
   private unexpectedExit?: OwnershipLedger;
   private listener?: { host: string; port: number; close: () => Promise<void> };
@@ -340,7 +347,8 @@ export class SeedHostApplication {
         hostingPrefs: this.serverHostingPrefs(active.id),
         tickHealth: this.tickHealth.snapshot(this.process?.state === 'running'),
         crashAutoRestart: this.crashAutoRestartState(active.id),
-        lastCrash: this.lastCrashByServer.get(active.id) ?? null };
+        lastCrash: this.lastCrashByServer.get(active.id) ?? null,
+        bedrock: await this.bedrockView(active, target.loader) };
     }
     const relay = this.relayReadback();
     const gateway = await readGameGateway(this.root);
@@ -943,7 +951,15 @@ export class SeedHostApplication {
       // The relay hands the key only to the exact lease holder.
       const { record, key } = await relaySharedAddressKey(this.identity, peer);
       const address = this.groupAddressFor(group.fingerprint);
-      await address.startHosting(record, key, port);
+      const launch = this.bedrockLaunch;
+      const bedrockPort = launch && launch.serverId === server.id && launch.process === this.process ? launch.port : null;
+      await address.startHosting(record, key, port, bedrockPort);
+      if (bedrockPort !== null) {
+        if (address.bedrockError) this.log('The group’s Bedrock address could not be published: ' + address.bedrockError, server.id);
+        const endpoint = address.bedrockEndpoint;
+        // Recorded in the world, so members that are not hosting still see the group's Bedrock address.
+        if (endpoint) await saveBedrockGroupAddress(server.serverDir, endpoint).catch(() => undefined);
+      }
       // Starting the agent can take a while: confirm the lease again now that it runs, and watch it from here on.
       const confirmedAt = performance.now();
       let status: RelayStatus | null;
@@ -2185,16 +2201,23 @@ export class SeedHostApplication {
         if (aot.mode === 'use') {
           this.log('Using Java 25 AOT cache for faster startup.', server.id);
         }
+        // Bedrock on: Geyser listens on a free UDP port (19132 when free), passed as a JVM property.
+        const bedrock = await readBedrock(approval.serverDir).catch(() => null);
+        const bedrockPort = bedrock?.enabled ? await chooseBedrockPort(this.options.bedrockPortFree) : null;
+        // Launch profiles start Java; a non-Java fixture process never receives the JVM property.
+        const launchArgs = withBedrockPort(aot.args, bedrockPort, approval.profile.executable);
         revalidate();
         this.tickHealth.reset();
         this.cancelPendingCrashRestart();
         this.crashRestartPaused.delete(server.id);
         const launched = new ServerProcess({
-          executable: approval.profile.executable, args: aot.args, cwd: approval.serverDir,
+          executable: approval.profile.executable, args: launchArgs, cwd: approval.serverDir,
           startTimeoutMs: server.profile.startTimeoutSeconds * 1000, stopTimeoutMs: server.profile.stopTimeoutSeconds * 1000,
         });
         this.process = launched;
         this.controlledProcess = launched;
+        this.bedrockLaunch = bedrockPort === null ? undefined : { process: launched, serverId: server.id, port: bedrockPort };
+        if (bedrockPort !== null) this.log(`Bedrock players can join on UDP port ${bedrockPort}${bedrockPort === 19132 ? '' : ' (19132 is in use on this PC)'}.`, server.id);
         launched.on('line', (line: string) => {
           this.tickHealth.ingestLine(line);
           this.log(line, server.id);
@@ -2802,6 +2825,47 @@ export class SeedHostApplication {
       const result = await installMod(server.serverDir, path.join(this.root, 'mod-downloads'), this.options.modrinth ?? new ModrinthClient(), input);
       if (result.installed.length) this.log(`Installed ${result.installed.length} verified Modrinth mod/plugin(s), including required dependencies. They travel with the next snapshot.`);
       return result;
+    }));
+  }
+
+  // ---------------------------------------------------------------- Bedrock players (Geyser + Floodgate)
+
+  /** What the server page and settings show for the "Let Bedrock players join" switch. */
+  private async bedrockView(server: SavedServer, loader: unknown) {
+    const support = bedrockSupport(loader);
+    const saved: BedrockState = await readBedrock(server.serverDir).catch(() => ({ enabled: false, platform: null, files: [] }));
+    const launch = this.bedrockLaunch;
+    const running = Boolean(launch && launch.serverId === server.id && this.process === launch.process && this.process?.pid !== undefined && !['offline', 'failed'].includes(this.process.state));
+    const group = server.group ? this.groupAddresses.get(server.group.fingerprint) : undefined;
+    const live = running && group?.hosting ? group.bedrockEndpoint : null;
+    return {
+      supported: support.supported, reason: support.reason, enabled: saved.enabled, platform: saved.platform,
+      port: running ? launch!.port : null,
+      // A group world shows the group's Bedrock address: live from this PC while it hosts, else as last published.
+      groupAddress: server.group && saved.enabled ? live ?? saved.groupAddress ?? null : null,
+    };
+  }
+
+  /**
+   * The one "Let Bedrock players join" switch. On: install Geyser and Floodgate for the server's type and Minecraft
+   * version (verified downloads). Off: remove them. A group world changes for the whole group (one shared revision).
+   */
+  async setBedrock(id: string, enabled: unknown): Promise<{ serverId: string; enabled: boolean; platform: string | null }> {
+    if (typeof enabled !== 'boolean') throw new Error('Invalid Bedrock setting');
+    const selected = this.selectedServer(id);
+    if (this.activeServer() !== selected) throw new Error('The selected server changed. Refresh before continuing.');
+    this.assertStopped();
+    return this.operation('setBedrock', token => this.editGroupWorld(token, async () => {
+      const server = await this.requireEditableServer();
+      if (enabled) {
+        const result = await enableBedrock(server.serverDir, path.join(this.root, 'mod-downloads'), { geyser: this.options.geyser ?? new GeyserDownloads(), modrinth: this.options.modrinth ?? new ModrinthClient() });
+        this.log(`Bedrock players can join this server now: installed ${result.files.map(file => `${file.name} (${file.version})`).join(' and ')}, both verified. Floodgate lets them join without a Java account; online-mode stays on.`);
+        return { serverId: server.id, enabled: true, platform: result.platform };
+      }
+      const before = await readBedrock(server.serverDir);
+      await disableBedrock(server.serverDir);
+      if (before.enabled) this.log(`Bedrock players are off: removed ${before.files.map(file => file.name).join(' and ')} and their settings folders.`);
+      return { serverId: server.id, enabled: false, platform: null };
     }));
   }
 

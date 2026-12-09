@@ -16,6 +16,9 @@
 .server-card-address { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 4px; padding: 8px 10px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line); }
 .server-card-address .server-address-value { color: var(--accent-text); font-weight: 600; overflow-wrap: anywhere; user-select: all; }
 .server-card-address .server-address-status { margin: 0; }
+.bedrock-address-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 4px; padding: 8px 10px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line); }
+.bedrock-address-row[hidden] { display: none; }
+.bedrock-address-row .bedrock-address, .bedrock-address-row .bedrock-port { color: var(--accent-text); font-weight: 600; overflow-wrap: anywhere; user-select: all; }
 .home-library .server-row-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .home-library .server-empty { border: 0; padding: 18px 0; }
 #home-concurrency { margin-top: 14px; }

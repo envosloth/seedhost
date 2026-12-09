@@ -1,6 +1,6 @@
 import {Resolver, lookup, resolveSrv} from 'node:dns/promises';
 import {connect, isIPv4} from 'node:net';
-const allowed = new Set(['/v1/agents/rundata','/v1/tunnels/list','/tunnels/create','/tunnels/delete']);
+const allowed = new Set(['/v1/agents/rundata','/v1/tunnels/list','/tunnels/create','/tunnels/update','/tunnels/delete']);
 export class PlayitApiRefusal extends Error { readonly definitiveRefusal = true; constructor(message:string, readonly code?:string) {super(message);} }
 /** Plain-English explanations for the definitive refusals a normal user can actually hit. */
 const REFUSAL_HELP:Record<string,string>={
