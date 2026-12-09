@@ -554,12 +554,36 @@ export const SCENARIOS = [
     await tunnels(f => groupWorld(f, { role: 'member' }), 'not-set-member');
     assert.equal(await page.locator('#group-address-setup').isHidden(), true, 'members are not offered a setup only the owner can do');
     assert.match(await qa.text('#group-address-status'), /group owner/);
-    await tunnels(f => { groupWorld(f, { role: 'member' }); f.state.servers[0].publicJoinAddress = { address: 'friends-smp.joinmc.link', reachability: 'unverified', source: 'playit', targetServerId: 'alpha' }; }, 'set-not-live');
+    // A group world with no shared address keeps this PC's own playit address (0.7.3-test.1 lost it): the overview
+    // and the address card show it, and the group panel never presents it as the group's.
+    const OWN = 'mossy-hollow.ply.gg';
+    const ownAddress = role => f => {
+      groupWorld(f, { role }); f.state.server.ownership = { state: 'owned', owner: f.state.deviceId };
+      f.state.servers[0].publicJoinAddress = { address: OWN, reachability: 'unverified', source: 'playit', targetServerId: 'alpha' };
+      f.publicStatus = { state: 'reserved', address: OWN, reservedAddress: OWN, joinAddress: null, detail: '', approveUrl: null, readiness: 'reserved' };
+      f.state.server.playerPort = 25570; // a new port is a new address context: the card reads publicAddressStatus again
+    };
+    await qa.reset(ownAddress('owner')); await qa.open();
+    assert.equal(await qa.text('#overview-address'), OWN, 'the overview shows this PC’s own address, not “No group address yet”');
+    await qa.shot('group-own-address-overview');
+    await tunnels(ownAddress('owner'), 'own-address-owner');
+    assert.equal(await qa.text('#group-address-value'), '', 'this PC’s own address is never shown as the group’s');
+    assert.match(await qa.text('#group-address-status'), /own address/);
+    await qa.show('#public-card'); await qa.shot('group-own-address-card-owner');
+    assert.equal(await qa.text('#public-value'), OWN, 'the address card keeps this PC’s own address');
+    assert.match(await qa.text('#public-detail'), /this PC’s own address/);
+    assert.match(await qa.text('#public-detail'), /“Group address” below/, 'the owner is pointed at the section with the setup button');
+    await tunnels(ownAddress('member'), 'own-address-member');
+    await qa.show('#public-card'); await qa.shot('group-own-address-card-member');
+    assert.equal(await qa.text('#public-value'), OWN);
+    assert.doesNotMatch(await qa.text('#public-detail'), /below|Advanced/, 'a member is not sent to a setup button they do not have');
+    assert.match(await qa.text('#public-detail'), /group owner can set up one address/);
+    await tunnels(f => { groupWorld(f, { role: 'member' }); f.state.servers[0].publicJoinAddress = { address: 'friends-smp.joinmc.link', reachability: 'unverified', source: 'playit', targetServerId: 'alpha', shared: true, hosting: false }; }, 'set-not-live');
     assert.equal(await qa.text('#group-address-value'), 'friends-smp.joinmc.link');
     assert.match(await qa.text('#group-address-status'), /answers whenever someone is hosting/);
     assert.equal(await page.locator('#group-address-setup').isHidden(), true, 'no setup once the address exists');
-    await tunnels(f => { groupWorld(f, { role: 'member', hosting: 'bob' }); f.state.servers[0].publicJoinAddress = { address: 'friends-smp.joinmc.link', reachability: 'verified', source: 'playit', targetServerId: 'alpha' }; }, 'set-live');
-    assert.match(await qa.text('#group-address-status'), /Live/);
+    await tunnels(f => { groupWorld(f, { role: 'member', hosting: 'bob' }); f.state.servers[0].publicJoinAddress = { address: 'friends-smp.joinmc.link', reachability: 'verified', source: 'playit', targetServerId: 'alpha', shared: true, hosting: true }; }, 'set-live');
+    assert.match(await qa.text('#group-address-status'), /Verified: Minecraft answered/);
     assert.equal(await page.evaluate(() => document.getElementById('playit-panel').contains(document.getElementById('group-address'))), false, 'the group address is its own section, not wedged inside your personal agent’s panel');
   } },
 ];
