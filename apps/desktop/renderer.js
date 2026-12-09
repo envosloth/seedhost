@@ -40,6 +40,8 @@
     saveServerSchedule: 'Saving the schedule…', deleteServerSchedule: 'Deleting the schedule…', runServerSchedule: 'Running the scheduled task…',
     setBackupMirrorDir: 'Saving the backup folder…', writeServerFile: 'Saving the file…',
     repairGroupBindings: 'Reconnecting worlds to the group that stores them…',
+    publicAddressReapprove: 'Opening playit.gg to approve a new agent…',
+    'disbandGroup: taking the world back': 'Taking the world back from the always-on PC before disbanding…',
     addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', exportClientPack: 'Exporting the client pack…',
     parkAtRelay: 'Handing the world to your always-on PC…', claimFromRelay: 'Taking over hosting…', checkRelay: 'Checking the always-on PC…',
     saveModTarget: 'Saving mod compatibility…', installMod: 'Reviewing / installing mod and dependencies…',
@@ -1254,7 +1256,7 @@
     };
     card.dataset.state = st;
     card.hidden = st === 'unsupported';
-    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : groupShared ? 'Your group’s address' : hostedBy && !remoteJoin ? `Hosted by ${hostedBy}` : parked && !remoteJoin ? 'Resting on the always-on PC' : strandedWith && !working ? 'Stored with another group' : remote && !working ? 'Hosted on another PC' : own ? 'Your server’s address' : working ? 'Setting up your address…' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
+    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : groupShared ? 'Your group’s address' : hostedBy && !remoteJoin ? `Hosted by ${hostedBy}` : parked && !remoteJoin ? 'Resting on the always-on PC' : strandedWith && !working ? 'Stored with another group' : remote && !working ? 'Hosted on another PC' : own ? 'Your server’s address' : working ? 'Setting up your address…' : st === 'error' && status?.repairAction === 'approve-new-agent' ? 'playit no longer has this PC’s agent' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
     $('public-detail').textContent = live ? (groupShared ? sharedDetail() : status?.nameReady === false && numeric
         ? 'Verified: friends can join now (Minecraft → Multiplayer → Add Server). The name is brand new; if it doesn’t connect for someone yet, they can use the number address below.' + groupOwnNote
         : 'Verified on this PC. Friends put this in Minecraft → Multiplayer → Add Server.' + (groupOwnNote || ' This local address does not follow multi-host handoffs.'))
@@ -1263,6 +1265,7 @@
       : own ? ownDetail()
       : st === 'approve' ? 'Sign in to playit.gg in the window that opened (or make a free account), then press Approve. You only do this once on this PC; every new world gets its address automatically after that.'
       : working ? 'This takes about a minute. You don’t need to do anything.'
+      : st === 'error' && status?.repairAction === 'approve-new-agent' ? 'playit no longer has this PC’s agent (it was deleted on playit.gg), so this server’s old address is gone too. Press Approve a new playit agent: a playit window opens, and once you approve, this server gets a new address.'
       : st === 'error' ? `${status.detail} Press the button to try again.`
       : hostedBy && !shownAddress ? `${hostedBy} is hosting this shared world right now, so friends join through their PC. You can host it after they stop.`
       : parked && !shownAddress ? 'Nobody is hosting this shared world right now. Press Start server to host it from this PC; its address is set up automatically when it starts.'
@@ -1283,7 +1286,10 @@
     $('public-reserved-value').textContent = showNumeric ? numeric : '';
     // A shared world held elsewhere gets its address from whoever hosts it: never reserve a second one from here.
     $('public-go').hidden = working || Boolean(shownAddress) || remote;
-    $('public-go').textContent = st === 'error' ? 'Try again' : 'Get my address';
+    // playit no longer has this PC's agent (deleted on playit.gg): Try again can't help; approving a new agent does.
+    const needsNewAgent = st === 'error' && status?.repairAction === 'approve-new-agent';
+    $('public-go').textContent = needsNewAgent ? 'Approve a new playit agent' : st === 'error' ? 'Try again' : 'Get my address';
+    $('public-go').dataset.method = needsNewAgent ? 'publicAddressReapprove' : 'publicAddressEnable';
     $('public-approve').hidden = st !== 'approve';
     $('public-port-settings').hidden = st !== 'error' || !/port/i.test(status?.detail ?? '');
     $('public-off').hidden = remote || (!own && st !== 'error');
@@ -1319,7 +1325,7 @@
     selectPage('server-settings');
     $('property-server-port')?.focus();
   });
-  $('public-go').addEventListener('click', () => publicAction('publicAddressEnable'));
+  $('public-go').addEventListener('click', () => publicAction($('public-go').dataset.method === 'publicAddressReapprove' ? 'publicAddressReapprove' : 'publicAddressEnable'));
   $('public-off').addEventListener('click', () => publicAction('publicAddressDisable'));
   $('public-approve').addEventListener('click', () => publicAction('publicAddressOpenApproval'));
   $('public-copy').addEventListener('click', async () => {

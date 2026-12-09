@@ -18,6 +18,12 @@ export async function playitApi(key:string, route:string, payload:unknown={}) {
     const reader=response.body.getReader();let size=0;const chunks:Uint8Array[]=[];
     try{for(;;){const r=await reader.read();if(r.done)break;size+=r.value.length;if(size>1024*1024)throw Error();chunks.push(r.value);}}finally{await reader.cancel();}
     const result=JSON.parse(Buffer.concat(chunks).toString());
+    // An agent deleted (or replaced) on playit.gg: its key is answered with HTTP 401 {status:'error',data:{type:'auth'}}.
+    // That is definitive, not "uncertain": the only way forward is approving a new agent.
+    if(response.status===401&&result?.status==='error'&&result?.data?.type==='auth'){
+      const raw=typeof result.data.message==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(result.data.message)&&!result.data.message.includes(key)?result.data.message:'InvalidAgentKey';
+      throw new PlayitApiRefusal(`playit no longer accepts this PC’s agent (${raw}): it was deleted or replaced on playit.gg. Approve a new agent. No existing tunnel was changed.`,raw);
+    }
     // playit answers definitive refusals ({status:'fail'}) with HTTP 4xx. Treating those as "uncertain" used to
     // leave a world permanently stuck behind an unresolvable reservation, so a fail body is always definitive.
     if(result?.status==='fail'&&response.status<500){

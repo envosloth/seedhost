@@ -3509,7 +3509,19 @@ export class SeedHostApplication {
   }
 
   async disbandGroup(id: string, fingerprint: string) {
-    return this.operation('disbandGroup', async () => {
+    return this.operation('disbandGroup', async (token) => {
+      // A stopped group world normally rests on the group's always-on PC. The owner takes it back first (refused, with
+      // the reason, while someone else hosts it), so after the group closes the world is safely on this PC.
+      const target = this.selectedServer(id);
+      if (target.group?.fingerprint === fingerprint) {
+        this.assertStopped();
+        const custody = await new OwnershipLedger(target.ledgerFile, this.identity.fingerprint).status();
+        if (custody.state === 'transferred' && custody.owner === fingerprint) {
+          this.setBusy('disbandGroup: taking the world back');
+          await this.claimBoundServer(this.requireRelay(), token);
+          this.setBusy('disbandGroup');
+        }
+      }
       const status = await this.checkGroupDisband(id, fingerprint);
       const server = this.selectedServer(id), previous = server.group;
       if (!status.disbanded) {

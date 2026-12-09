@@ -36,6 +36,9 @@
   // whoever holds the hosting lease publishes the address from their own PC, and every member sees the same name.
   const groupSection = $('group-address'), groupButton = $('group-address-setup'), groupStatus = $('group-address-status'), groupValue = $('group-address-value');
   let groupNotice = null; // { serverId, text }: the last setup error stays until another world is opened or it is retried.
+  let groupWorking = false;
+  const GROUP_BUTTON_TEXT = 'Set up the group’s address…';
+  const GROUP_WORKING_TEXT = 'A playit.gg window opened: sign in, then press Create agent. Seed Hosting finishes the rest by itself (about a minute) and says Done here.';
   // Drawn from every state read (and again when renderer.js learns whether this PC owns the group), so the section
   // follows the open world straight away; it is hidden for a world that is not in a hosting group.
   async function showGroupAddress(given) {
@@ -51,6 +54,7 @@
       groupValue.textContent = shared?.address ?? ''; groupValue.hidden = !shared?.address;
       groupButton.hidden = Boolean(shared) || !owner;
       if (groupNotice && groupNotice.serverId !== row.id) groupNotice = null;
+      if (groupWorking) { groupStatus.textContent = GROUP_WORKING_TEXT; groupButton.hidden = false; return; }
       groupStatus.textContent = shared ? (shared.reachability === 'verified' ? 'Verified: Minecraft answered through this address just now.'
           : shared.hosting ? `${row.state === 'running' ? 'This PC is hosting' : 'Someone is hosting'}; Minecraft has not answered through this address yet.`
           : 'Reserved for this group: it answers whenever someone is hosting.')
@@ -63,19 +67,31 @@
     groupButton.addEventListener('click', async () => {
       if (groupButton.disabled) return;
       groupButton.disabled = true; groupNotice = null;
-      groupStatus.textContent = 'Approving the group’s own playit agent…';
+      // The setup takes a while (sign in, Create agent, then the tunnel): keep showing what is happening until it
+      // ends, even while state reads re-render this section.
+      groupWorking = true; groupButton.textContent = 'Waiting for playit…';
+      if (groupSection) groupSection.dataset.state = 'working';
+      groupStatus.textContent = GROUP_WORKING_TEXT;
+      const finishLoading = window.seedLoading?.begin('Setting up the group’s address…');
       try {
         const result = await window.seedhost.call('groupAddressSetup');
-        groupStatus.textContent = result?.address ? 'Shared with the whole group: ' + result.address : (result?.detail || 'Set up.');
+        groupWorking = false;
+        if (groupSection) groupSection.dataset.state = result?.address ? 'ready' : '';
+        groupStatus.textContent = result?.address ? `Done: ${result.address} is now the group’s address. Every member sees it, and it answers whenever someone hosts.` : (result?.detail || 'Set up.');
         groupValue.textContent = result?.address ?? ''; groupValue.hidden = !result?.address;
+        groupButton.hidden = Boolean(result?.address);
+        if (result?.address) window.seedToast?.(`The group’s address is ready: ${result.address}`, 'success', 6000);
       } catch (error) {
+        groupWorking = false;
         // Electron wraps main-process errors ("Error invoking remote method 'seedhost:call': Error: …"): show the reason only.
         const text = String(error?.message || error).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '').replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 240);
+        if (groupSection) groupSection.dataset.state = 'error';
         groupStatus.textContent = text;
+        window.seedToast?.(`The group’s address wasn’t set up: ${text}`, 'error', 8000);
         const live = await window.seedhost.call('getState').catch(() => null);
         groupNotice = { serverId: live?.servers?.find?.(entry => entry.active)?.id ?? null, text };
       }
-      finally { groupButton.disabled = false; }
+      finally { groupWorking = false; finishLoading?.(); groupButton.disabled = false; groupButton.textContent = GROUP_BUTTON_TEXT; }
     });
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('focus', () => { void showGroupAddress(); });

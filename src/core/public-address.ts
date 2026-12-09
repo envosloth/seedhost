@@ -42,7 +42,7 @@ export interface PublicStatus { state: PublicState; /** The server's own playit 
   /** The tunnel's numeric endpoint (ip:port) from playit; works before the name's DNS record has spread. */ numericAddress?: string | null;
   /** Whether playit's DNS already answers for the name (null = not checked yet). */ nameReady?: boolean | null }
 class BindingFailure extends Error { constructor(message:string, readonly readiness:PublicReadiness, readonly repairAction:PublicRepairAction) { super(message); } }
-const missingAgent = (error:unknown) => error instanceof PlayitApiRefusal && ['AgentNotFound','AgentDeleted'].includes(error.code ?? '');
+const missingAgent = (error:unknown) => error instanceof PlayitApiRefusal && ['AgentNotFound','AgentDeleted','InvalidAgentKey'].includes(error.code ?? '');
 export interface PublicAddressDeps {
   vault: IdentityVault;
   /** Exact world identity for a scoped binding. Legacy unscoped tunnels are never inferred as belonging to it. */
@@ -63,6 +63,8 @@ export interface PublicAddressDeps {
   closeBrowser?: (url: string) => void;
   /** End the approval step as soon as the user closes its window (a flow with no other way to reopen it). */
   cancelOnBrowserClose?: boolean;
+  /** One line per approval step for the approval trace (never keys or full claim codes). */
+  trace?: (line: string) => void;
   /** An agent key the owner already approved (e.g. an existing playit install). Skips the browser step. */
   adoptKey?: () => Promise<string | null>;
   /** The agent is run by something else (an existing service); only manage the tunnel and checks. */
@@ -198,6 +200,26 @@ export class PublicAddress {
   async validateSaved(): Promise<void> { await this.read(); }
   /** True once playit has approved this agent and its key is saved (readable) on this PC. */
   async hasSaved(): Promise<boolean> { try { return Boolean(await this.read()); } catch { return false; } }
+  /** Whether playit still accepts the saved agent: 'ok', 'missing' (definitively gone) or 'none' saved. Throws when
+   *  playit's answer is uncertain (network), so nothing is ever forgotten on a guess. */
+  async agentCheck(): Promise<{ state: 'ok' | 'missing' | 'none'; agentId: string | null }> {
+    const saved = await this.read();
+    if (!saved) return { state: 'none', agentId: null };
+    const key = this.deps.vault.decrypt(Buffer.from(saved.encryptedKey, 'base64'));
+    try { await this.deps.api(key, '/v1/agents/rundata'); return { state: 'ok', agentId: saved.agentId }; }
+    catch (error) { if (missingAgent(error)) return { state: 'missing', agentId: saved.agentId }; throw error; }
+  }
+  /** playit no longer has the saved agent: stop it and forget its key and binding here, so the next enable approves
+   *  a new agent (and creates a new tunnel). Only after agentCheck() said 'missing'. */
+  async forgetMissingAgent(): Promise<void> {
+    this.invalidateVerification('off');
+    this.cancelled = true; ++this.epoch;
+    await this.stopAgent();
+    await this.writing.catch(() => undefined);
+    await rm(this.savedFile, { force: true });
+    this.running = undefined; this.cancelled = false;
+    this.progress = { state: 'off', address: null, detail: 'The deleted playit agent was forgotten on this PC. Approve a new one to get an address.', approveUrl: null };
+  }
   /** Host session/process/route changed: no cached sample or older check may advertise readiness. */
   invalidateVerification(readiness: PublicReadiness = 'game-failure'): void {
     ++this.checkGeneration;
@@ -303,6 +325,7 @@ export class PublicAddress {
   }
 
   /** playit's claim flow: open the approval page, poll until the user approves, receive the key. */
+  private trace(line: string): void { try { this.deps.trace?.(line); } catch { /* tracing never breaks a flow */ } }
   private async approve(): Promise<string> {
     const code = randomBytes(5).toString('hex');
     const approveUrl = `https://playit.gg/claim/${code}`;
@@ -310,7 +333,8 @@ export class PublicAddress {
     const poll = this.deps.pollMs ?? 1500;
     this.progress = { state: 'approve', address: null, detail: 'Sign in to playit.gg in the window that opened (or make a free account), then press Approve. This is needed once per PC.', approveUrl };
     let windowClosed = false;
-    await this.deps.openBrowser?.(approveUrl, () => { windowClosed = true; }).catch(() => undefined);
+    this.trace(`approval window opened (claim …${code.slice(-4)})`);
+    await this.deps.openBrowser?.(approveUrl, () => { windowClosed = true; this.trace('approval window closed before playit confirmed'); }).catch(() => undefined);
     try { return await this.awaitApproval(code, deadline, poll, () => windowClosed); }
     finally { try { this.deps.closeBrowser?.(approveUrl); } catch { /* the window may already be gone */ } }
   }
@@ -318,7 +342,7 @@ export class PublicAddress {
   private async awaitApproval(code: string, deadline: number, poll: number, windowClosed: () => boolean): Promise<string> {
     // playit's own page may close the window the moment the user approves, before the next look at the claim. So a
     // closed window is only taken as "gave up" after playit has been asked a few more times (about 12 s by default).
-    let checksSinceClosed = 0;
+    let checksSinceClosed = 0, lastAnswer = '';
     for (;;) {
       if (this.cancelled) throw new Error('Cancelled');
       if (this.deps.cancelOnBrowserClose && windowClosed() && checksSinceClosed++ >= APPROVAL_CHECKS_AFTER_CLOSE) {
@@ -326,12 +350,14 @@ export class PublicAddress {
       }
       if (Date.now() > deadline) throw new Error('playit approval timed out. Press the button again to get a new approval page.');
       const setup = await this.deps.claim('/claim/setup', { code, agent_type: 'self-managed', version: `playit ${PLAYIT_VERSION}` }).catch(() => null);
+      const answer = setup ? String(typeof setup.data === 'string' ? setup.data : setup.status).slice(0, 40) : 'no answer';
+      if (answer !== lastAnswer) { this.trace(`playit: ${answer}`); lastAnswer = answer; }
       if (setup?.status === 'success' && setup.data === 'UserRejected') throw new Error('The approval was declined on playit.gg.');
       if (setup?.status === 'success' && setup.data === 'UserAccepted') {
         for (let attempt = 0; attempt < 30; attempt++) {
           const exchange = await this.deps.claim('/claim/exchange', { code }).catch(() => null);
           const secret = (exchange?.data as { secret_key?: unknown } | undefined)?.secret_key;
-          if (exchange?.status === 'success' && hexKey(secret)) return secret;
+          if (exchange?.status === 'success' && hexKey(secret)) { this.trace('playit handed over the key'); return secret; }
           if (exchange?.status === 'fail' && exchange.data === 'UserRejected') throw new Error('The approval was declined on playit.gg.');
           await sleep(poll);
         }
@@ -747,6 +773,40 @@ export class PerServerPublicAddresses {
     })
       .finally(() => { ++this.reservationRevision; if (binding.generation === generation) binding.pending = undefined; });
     return this.status(server);
+  }
+  /**
+   * The user deleted this PC's playit agent (playit answers its key with InvalidAgentKey): forget the dead key and
+   * every server address made with it (its tunnels went with it on playit), then approve a new agent. The server gets
+   * a new address once the approval completes. Refused while playit still has the agent, so a working address is
+   * never thrown away; an uncertain answer (network) changes nothing either.
+   */
+  async reapprove(server: PublicServer, servers: PublicServer[]): Promise<PublicStatus> {
+    if (this.closed) throw new Error('Public address manager is closed');
+    if (server.sharedGroupAddress === true) throw new Error('This world uses its group’s shared address. Set that up in Group address on this tab.');
+    const binding = this.binding(server);
+    const [owner, own] = [await this.owner.agentCheck(), await binding.public.agentCheck()];
+    if (owner.state !== 'missing' && own.state !== 'missing') throw new Error('playit still has this PC’s agent, so nothing was reset. Press Try again instead.');
+    const dead = new Set([owner, own].filter((check) => check.state === 'missing').map((check) => check.agentId!));
+    ++binding.generation; binding.pending = undefined; binding.error = undefined;
+    if (owner.state === 'missing') { await this.owner.forgetMissingAgent(); this.key = undefined; }
+    // Every server record made with a deleted agent points at a tunnel playit deleted with it.
+    const base = path.join(this.root, 'public-servers');
+    for (const entry of await readdir(base, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory()) continue;
+      const file = path.join(base, entry.name, 'public-address', 'playit.json');
+      const agentId = await readFile(file, 'utf8').then((text) => JSON.parse(text)?.agentId).catch(() => null);
+      if (!dead.has(agentId)) continue;
+      for (const [id, other] of this.bindings) {
+        if (createHash('sha256').update(id).digest('hex') !== entry.name) continue;
+        ++other.generation; other.pending = undefined; await other.public.close(); this.bindings.delete(id);
+      }
+      await rm(file, { force: true });
+    }
+    ++this.reservationRevision;
+    // This PC's agent still works (only this server's record was from an older, deleted agent): a new tunnel is enough.
+    if (owner.state === 'ok') return this.enable(server, servers);
+    await this.markPending(server.id);
+    return this.connectAgent();
   }
   async refresh(server: PublicServer, force = false): Promise<PublicStatus> {
     if (server.sharedGroupAddress === true) return this.status(server);

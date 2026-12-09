@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
 import { loadAccountServiceConfig } from '../../src/core/account-service-config.js';
 import { AccountIntegration } from '../../src/core/account-integration.js';
 import { directoryRouteFallback } from '../../src/core/directory-relay.js';
@@ -44,23 +45,29 @@ let appNotice:string|null=null;const incomingHandoff=new InlineHandoffConsent();
 // playit.gg's one-time approval opens inside Seed Hosting: a sandboxed window with its own cookie jar, no preload and
 // no Node, that closes itself once playit hands over the agent key. Only playit's exact claim URL is ever loaded first.
 const PLAYIT_CLAIM=/^https:\/\/playit\.gg\/claim\/[a-f0-9]{10}$/;
-let playitWindow:BrowserWindow|null=null;let playitWatch:NodeJS.Timeout|null=null;
-// The claim URL the open window serves, and how to tell the flow that opened it that the user closed it. A group's
-// shared-address setup has its own approval: it must never be closed by this PC's own address watcher below.
-let playitWindowClaim:string|null=null;let playitOnClosed:(()=>void)|null=null;
+// Every playit approval has its own window, keyed by its claim URL: one flow (this PC's own address, a group's
+// address) can never take over, reload or close another flow's window.
+const playitWindows=new Map<string,{win:BrowserWindow;onClosed:(()=>void)|null;watch:NodeJS.Timeout|null}>();
+let traceRoot:string|null=null;
+/** Approval steps, one line each, in <profile>/logs/playit-approval.log (bounded; never keys or full claim codes). */
+function traceApproval(line:string):void{
+  if(!traceRoot)return;
+  const file=path.join(traceRoot,'logs','playit-approval.log'),text=new Date().toISOString()+' '+line.replace(/[a-fA-F0-9]{32,}/g,'[redacted]').replace(/claim\/[a-f0-9]{10}/g,'claim/…').slice(0,400)+'\n';
+  void (async()=>{
+    await mkdir(path.dirname(file),{recursive:true});
+    const size=await stat(file).then(info=>info.size).catch(()=>0);
+    if(size>256*1024)await rename(file,file+'.1').catch(()=>undefined);
+    await appendFile(file,text);
+  })().catch(()=>undefined);
+}
 function showPlayitApproval(url:string,options:{onClosed?:()=>void}={}):void{
   if(!PLAYIT_CLAIM.test(url))return;
-  if(playitWindow&&!playitWindow.isDestroyed()){
-    // Another flow's approval in the same window: that flow is told its window went away, this one takes it over.
-    if(playitWindowClaim!==url){const superseded=playitOnClosed;playitOnClosed=options.onClosed??null;playitWindowClaim=url;superseded?.();}
-    if(playitWindow.webContents.getURL()!==url&&!playitWindow.webContents.getURL().startsWith('https://playit.gg/'))void playitWindow.loadURL(url);
-    if(playitWindow.isMinimized())playitWindow.restore();playitWindow.focus();
-    if(!options.onClosed)watchPersonalApproval(playitWindow);else if(playitWatch){clearInterval(playitWatch);playitWatch=null;}
-    return;
-  }
+  const open=playitWindows.get(url);
+  if(open&&!open.win.isDestroyed()){if(open.win.isMinimized())open.win.restore();open.win.focus();return;}
   const win=new BrowserWindow({width:520,height:760,minWidth:420,minHeight:560,parent:window,title:'Sign in to playit.gg · Seed Hosting',autoHideMenuBar:true,backgroundColor:'#0d1117',show:false,
     webPreferences:{partition:'persist:playit-approval',sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:false,spellcheck:false}});
-  playitWindow=win;playitWindowClaim=url;playitOnClosed=options.onClosed??null;
+  const entry={win,onClosed:options.onClosed??null,watch:null as NodeJS.Timeout|null};
+  playitWindows.set(url,entry);
   const ses=win.webContents.session;
   ses.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
   ses.setPermissionCheckHandler(()=>false);
@@ -68,29 +75,28 @@ function showPlayitApproval(url:string,options:{onClosed?:()=>void}={}):void{
   win.webContents.on('will-navigate',(event,target)=>{if(!/^https:\/\//.test(target))event.preventDefault();});
   win.webContents.setWindowOpenHandler(({url:target})=>{if(/^https:\/\//.test(target))void win.loadURL(target);return {action:'deny'};});
   win.webContents.on('will-attach-webview',event=>event.preventDefault());
+  win.webContents.on('did-navigate-in-page',(_event,target)=>{try{traceApproval('approval window shows '+new URL(target).pathname.replace(/[0-9a-f-]{36}/g,'<id>'));}catch{/* ignore */}});
   win.once('ready-to-show',()=>win.show());
   win.on('closed',()=>{
-    if(playitWindow!==win)return;
-    const closed=playitOnClosed;playitWindow=null;playitWindowClaim=null;playitOnClosed=null;
-    if(playitWatch){clearInterval(playitWatch);playitWatch=null;}
-    closed?.();
+    if(playitWindows.get(url)?.win!==win)return;
+    playitWindows.delete(url);
+    if(entry.watch)clearInterval(entry.watch);
+    if(entry.onClosed){traceApproval('approval window closed by the user or the page');entry.onClosed();}
   });
+  traceApproval(options.onClosed?'group approval window opened':'approval window opened for this PC');
   void win.loadURL(url);
-  if(!options.onClosed)watchPersonalApproval(win);
-}
-// This PC's own address: close its approval window as soon as playit has approved (or the flow ended); the main
-// window shows the result. Only for windows opened by that flow (no onClosed): it knows nothing of a group's setup.
-function watchPersonalApproval(win:BrowserWindow):void{
-  if(playitWatch)clearInterval(playitWatch);
-  playitWatch=setInterval(()=>{
+  // This PC's own address: close its window as soon as its approval step ended (the main window shows the result).
+  if(!options.onClosed)entry.watch=setInterval(()=>{
     if(!publicAddress||win.isDestroyed())return;
-    if(publicAddress.agentStatus().state!=='approve'){if(!win.isDestroyed())win.close();window?.focus();}
+    const status=publicAddress.agentStatus();
+    if(status.state!=='approve'||status.approveUrl!==url){if(!win.isDestroyed())win.close();window?.focus();}
   },1000);
 }
 /** A flow that opened its own approval window closes it once its approval step ended (approved, declined, failed). */
 function closePlayitApproval(url:string):void{
-  if(!playitWindow||playitWindow.isDestroyed()||playitWindowClaim!==url)return;
-  playitOnClosed=null;playitWindow.close();window?.focus();
+  const open=playitWindows.get(url);
+  if(!open||open.win.isDestroyed())return;
+  open.onClosed=null;open.win.close();window?.focus();
 }
 async function openPlayitApprovalWhenReady(read:()=>{state:string;approveUrl:string|null},attempts=12):Promise<void>{
   for(let attempt=0;attempt<attempts;attempt++){
@@ -242,6 +248,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     }
     const bootReady=(async()=>{
       identity=await loadIdentity(root,{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)});
+      traceRoot=root;
       backend=new SeedHostApplication(root,identity,{resolveGroupLaunchProfile:async(serverDir,local)=>{
         // Discover LOCAL Java only. Shared files choose a bounded relative JAR plan, never an OS executable.
         const args=await groupJavaLaunchArgs(serverDir,local.args);
@@ -259,7 +266,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         show();return incomingHandoff.request(source,snapshot.id);
       },groupAddress:{vault:{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},
         api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,
-        openBrowser:async (url,onClosed)=>showPlayitApproval(url,{onClosed}),closeBrowser:url=>closePlayitApproval(url)}});
+        openBrowser:async (url,onClosed)=>showPlayitApproval(url,{onClosed}),closeBrowser:url=>closePlayitApproval(url),trace:traceApproval}});
       await backend.open();
       // Micro-batch high-rate console/state push events (~32ms) so the UI renders live without IPC flooding.
       let pendingEvents:unknown[]=[];let flushTimer:ReturnType<typeof setTimeout>|undefined;
@@ -293,7 +300,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           return {reservedGamePorts,...(extra?{discoveryPort:0}:{})};
         }});
       publicAddress=new PerServerPublicAddresses(root,{vault,
-        api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,openBrowser:async url=>showPlayitApproval(url),
+        api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,openBrowser:async url=>showPlayitApproval(url),trace:traceApproval,
         servers:async()=>(await backend.getState()).servers,
         reservedPorts:async()=>helpers.runningGamePorts()});
       const initialState=await backend.getState();
@@ -592,7 +599,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           if(status.state==='approve'&&status.approveUrl)showPlayitApproval(status.approveUrl);
           return {approved:await publicAddress.agentApproved(),state:status.state,detail:status.detail,approveUrl:status.approveUrl};
         }
-        case 'publicAddressStatus':case 'publicAddressEnable':case 'publicAddressDisable':case 'publicAddressOpenApproval':{
+        case 'publicAddressStatus':case 'publicAddressEnable':case 'publicAddressDisable':case 'publicAddressOpenApproval':case 'publicAddressReapprove':{
           const selectionEpoch=publicSelectionEpoch;
           const state=await backend.getState();
           const selected=state.servers.find(server=>server.id===p.id);
@@ -616,6 +623,17 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
                 verifiedAt:verified?view.verifiedAt:null,readiness:verified?'verified':view.hosting?'game-failure':'reserved',repairAction:null,
                 approveUrl:null,detail:view.detail,groupShared:true,hosting:view.hosting};
             }
+          }
+          if(method==='publicAddressReapprove'){
+            // The user deleted this PC's playit agent: forget it, approve a new one (one playit window), and give this
+            // server a new address when the approval completes. Refused while playit still has the agent.
+            const ownership=(selected as any).ownership;
+            if(selected.group&&ownership&&!(ownership.owner===(latest as any).deviceId&&['owned','hosting'].includes(ownership.state)))
+              throw new Error('This shared world is not held by this PC right now. Its address is set up automatically on whichever PC starts it.');
+            await publicAddress.reapprove(selected,latest.servers);
+            await openPlayitApprovalWhenReady(()=>publicAddress.agentStatus(),40);
+            const agent=publicAddress.agentStatus();
+            return agent.state==='approve'?{...publicAddress.status(selected),state:'approve',approveUrl:agent.approveUrl,detail:agent.detail}:publicAddress.status(selected);
           }
           if(method==='publicAddressEnable'){
             // A shared world held by another PC (or resting on the always-on PC) gets its address from whoever

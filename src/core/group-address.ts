@@ -82,6 +82,8 @@ export interface SharedAddressDeps {
   fetchBinary?: PublicAddressDeps['fetchBinary'];
   pollMs?: number;
   createVisibleMs?: number;
+  /** One line per setup step for the approval trace (never keys or full claim codes). */
+  trace?: (line: string) => void;
 }
 
 /** `hosting` marks a copy held only for the current hosting session (any leftover is deleted at the next start). */
@@ -126,7 +128,7 @@ export class GroupSharedAddress {
     const refuse = async () => { throw new Error('The group’s own playit agent is used here; no playit sign-in is needed or asked for.'); };
     this.credential = new PublicAddress(this.dir, {
       vault: this.deps.vault, api: this.deps.api, probe: this.deps.probe, binary: this.deps.binary,
-      fetchBinary: this.deps.fetchBinary, pollMs: this.deps.pollMs, createVisibleMs: this.deps.createVisibleMs,
+      fetchBinary: this.deps.fetchBinary, pollMs: this.deps.pollMs, createVisibleMs: this.deps.createVisibleMs, trace: this.deps.trace,
       ...(key === null
         // The group's approval window has no other way back: closing it ends the setup with a clear message, and
         // the setup closes the window it opened when the approval step ends.
@@ -191,10 +193,14 @@ export class GroupSharedAddress {
     if (this.credential) throw new Error('The group’s playit agent is running on this PC; stop hosting first');
     await this.forget();
     const credential = this.credentialFor(port, null);
+    const trace = (line: string) => { try { this.deps.trace?.('group address: ' + line); } catch { /* tracing never breaks the setup */ } };
     try {
+      trace('setup started');
       const key = await credential.approvedKey();
+      trace('approved; key received');
       const data = await this.deps.api(key, '/v1/agents/rundata');
       if (!uuid(data?.agent_id)) throw new Error('playit did not return a valid agent');
+      trace('playit knows the new agent');
       const tunnelName = `Seed Hosting ${randomUUID()}`;
       const created = await this.deps.api(key, '/tunnels/create', {
         name: tunnelName, tunnel_type: 'minecraft-java', port_type: 'tcp', port_count: 1,
@@ -217,7 +223,11 @@ export class GroupSharedAddress {
       const record = validateSharedAddressRecord({ version: 1, agentId: data.agent_id, tunnelId: tunnel.id, tunnelName, address: hostname, port });
       await this.stopAgent();
       await this.write(record, key, false);
+      trace('tunnel ready: ' + hostname);
       return { record, key };
+    } catch (error) {
+      trace('failed: ' + String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300));
+      throw error;
     } finally {
       await this.stopAgent();
     }
