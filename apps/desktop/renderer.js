@@ -1702,7 +1702,10 @@
     const hostedBy = active ? null : hostedElsewhereBy();
     if (hostedBy) {
       const dot = document.createElement('span'); dot.className = 'hosting-dot'; dot.setAttribute('aria-hidden', 'true');
-      $('server-status').replaceChildren(dot, document.createTextNode('Hosted by ' + hostedBy));
+      // The host's photo or colour sits next to their name (drawn by CSS: the status text stays the same).
+      const face = document.createElement('span'); face.className = 'profile-avatar profile-avatar-small'; face.setAttribute('aria-hidden', 'true');
+      if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(face, hostedBy);
+      $('server-status').replaceChildren(dot, face, document.createTextNode('Hosted by ' + hostedBy));
       $('server-status').classList.add('is-elsewhere');
     }
     $('import-server').disabled = blocked || active;
@@ -2264,6 +2267,10 @@
       renderedFriends = signature;
       $('friend-list').replaceChildren(...(friends?.members || []).map((member) => {
         const item = element('li', 'friend-item');
+        // Members show their photo and colour (or initial) the same way as on the Friends page.
+        item.dataset.initial = String(member.name || '?').slice(0, 1).toUpperCase();
+        // "You" is this PC: it wears this account's own look.
+        if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(item, member.you ? (window.seedProfiles.me?.() || member.name) : member.name);
         item.append(element('span', 'friend-name', member.name), element('span', 'subtle-label', member.fingerprint === friends.owner ? (member.you ? 'You · group owner' : 'Group owner') : member.you ? 'You' : 'Can host'));
         if (friends.canManage && !member.you && member.fingerprint !== friends.owner) {
           const remove = element('button', 'text-button friend-remove', 'Remove');

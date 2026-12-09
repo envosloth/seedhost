@@ -83,6 +83,19 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
     fixture.state.servers.push({ id: created.id, name: created.name, active: true, state: 'offline', ownerName: 'This PC', configured: true, autoStart: false, publicJoinAddress: null });
     return { id: created.id, name: created.name };
   }
+  // TEST-ONLY profile looks: `accountProfiles` maps usernames to looks; `profilesSupported: false` is an older directory.
+  if (method === 'accountProfiles') {
+    if (fixture.profilesSupported === false) return { supported: false, profiles: [] };
+    const all = fixture.accountProfiles ?? {};
+    return { supported: true, profiles: payload.usernames.filter(n => all[n]).map(n => clone(all[n])) };
+  }
+  if (method === 'accountProfileSave' || method === 'accountProfilePhoto') {
+    const me = fixture.accountStatus?.username, all = fixture.accountProfiles = { ...(fixture.accountProfiles ?? {}) };
+    const base = { username: me, color: null, bio: '', photo: null, ...all[me] };
+    all[me] = method === 'accountProfileSave' ? { ...base, color: payload.color, bio: payload.bio }
+      : { ...base, photo: payload.data ? (payload.data.startsWith('iVBOR') ? 'data:image/png;base64,' : 'data:image/webp;base64,') + payload.data : null };
+    return { supported: true, profile: clone(all[me]) };
+  }
   if (method === 'saveOnboarding') fixture.state.onboarding = {...payload,version:1,error:null};
   if (method === 'getState') return clone(fixture.state);
   if (method === 'checkRelay') return clone(fixture.relayStatus ?? null);

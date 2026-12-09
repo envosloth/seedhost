@@ -6,6 +6,7 @@ import { validTimeout, isServerId, MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS } fr
 import { isModKind, isModName } from './mods.js';
 import { isGameVersion, isModLoader, isProjectKey, validateModCategory, validateModEnvironment, validateModSort } from './modrinth.js';
 import { accountPassword, accountUsername } from './accounts.js';
+import { MAX_PROFILE_BATCH, MAX_PROFILE_PHOTO_BYTES, profileBio, profileColor } from './account-profile.js';
 import { validateOnboarding } from './onboarding.js';
 import { validateSimpleProfileInput } from './java-arguments.js';
 import { SUPPORTED_SERVER_LOADERS, type ServerLoader } from './server-setup.js';
@@ -17,7 +18,7 @@ const modFilters=(p:Record<string,unknown>)=>({...('category' in p?{category:val
 const NO_PAYLOAD=new Set(['pickMrpack','exportClientMrpack','playitAgentStatus','playitAgentConnect','playitAgentOpenApproval','describeInstalledMods','listHostingGroups','accountFriends','accountFriendRequests','accountStartGroup','accountStatus','accountRequests','accountLogout','playitStatus','playitImport','playitCheck','playitCreate','playitDisconnect','playitSetup','getState','importServer','createSnapshot','startServer','stopServer','startPeerListener','cleanUp','parkAtRelay','claimFromRelay','checkRelay','syncGroupWorld','exportClientPack','createInvite','listFriends','listSnapshots','listServerVersions','discoverJava','pickJava','checkGameGateway','alwaysOnStatus','alwaysOnDisable','alwaysOnNewCode','groupRecoveryStatus','groupAddressSetup','groupHostingOverview',
   // Window chrome acts only on the trusted app window.
   'getWindowState','windowMinimize','windowToggleMaximize','windowToggleFullscreen','windowClose','quitApp','updateStatus','updateCheck','updateDownload','updateInstall']);
-const METHODS=new Set(['saveAppHostingPrefs','saveServerHostingPrefs','pickBackupMirrorDir','mirrorLatestBackup','pinSnapshot','listCrashReports','readCrashReport','manageOperator','probeTickHealth','searchModpacks','createServerFromMrpack','previewServerUpgrade','upgradeServer','forceStopServer','respondIncomingHandoff','openServerFolder','getHostingControlRoute','setHostingControlRoute','setGroupMemberInvites','updateMod','claimPendingGroup','startGroup','recoverStuckHosting','withdrawDirectHandoff','groupHostStats',...DASHBOARD_METHODS,...NO_PAYLOAD,'leaveGroup','disbandGroup','renameServer','setBedrock','publicAddressStatus','publicAddressEnable','publicAddressDisable','publicAddressReapprove','publicAddressOpenApproval','accountUpdateProfile','accountRegister','accountLogin','accountSend','accountAccept','accountDecline','accountFriendSend','accountFriendAccept','accountFriendDecline','accountFriendRemove','removeFriend','saveProfile','sendCommand','saveSettings','addPeer','sendSnapshot','handoff','recoverStopped','groupRecoveryStatus','saveRelay','addMods','removeMod','searchMods','installMod','saveModTarget','openModPage','previewInvite','joinWithInvite','saveOnboarding','restoreSnapshot','createServer','configureSimpleProfile','saveGameGateway','openSetupLink','selectServer','deleteServer','alwaysOnEnable','pairAlwaysOn','setupFabricMods','searchSetupMods']);
+const METHODS=new Set(['saveAppHostingPrefs','saveServerHostingPrefs','pickBackupMirrorDir','mirrorLatestBackup','pinSnapshot','listCrashReports','readCrashReport','manageOperator','probeTickHealth','searchModpacks','createServerFromMrpack','previewServerUpgrade','upgradeServer','forceStopServer','respondIncomingHandoff','openServerFolder','getHostingControlRoute','setHostingControlRoute','setGroupMemberInvites','updateMod','claimPendingGroup','startGroup','recoverStuckHosting','withdrawDirectHandoff','groupHostStats',...DASHBOARD_METHODS,...NO_PAYLOAD,'leaveGroup','disbandGroup','renameServer','setBedrock','publicAddressStatus','publicAddressEnable','publicAddressDisable','publicAddressReapprove','publicAddressOpenApproval','accountUpdateProfile','accountProfiles','accountProfileSave','accountProfilePhoto','accountRegister','accountLogin','accountSend','accountAccept','accountDecline','accountFriendSend','accountFriendAccept','accountFriendDecline','accountFriendRemove','removeFriend','saveProfile','sendCommand','saveSettings','addPeer','sendSnapshot','handoff','recoverStopped','groupRecoveryStatus','saveRelay','addMods','removeMod','searchMods','installMod','saveModTarget','openModPage','previewInvite','joinWithInvite','saveOnboarding','restoreSnapshot','createServer','configureSimpleProfile','saveGameGateway','openSetupLink','selectServer','deleteServer','alwaysOnEnable','pairAlwaysOn','setupFabricMods','searchSetupMods']);
 function boundedString(v:unknown,max:number):v is string{return typeof v==='string'&&v.length<=max&&!v.includes('\0');}
 function fingerprint(v:unknown):v is string{return typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);}
 export interface TrustedIpcContext {senderId:number;expectedSenderId:number;isMainFrame:boolean}
@@ -60,6 +61,16 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'accountUpdateProfile':
       if(Object.keys(p).sort().join(',')!==('newPassword' in p?'currentPassword,newPassword,username':'currentPassword,username'))throw new Error('Invalid account profile request');
       return {username:accountUsername(p.username),currentPassword:accountPassword(p.currentPassword),...('newPassword' in p?{newPassword:accountPassword(p.newPassword)}:{})};
+    case 'accountProfiles':
+      if(!['usernames','fresh,usernames'].includes(Object.keys(p).sort().join(','))||!Array.isArray(p.usernames)||!p.usernames.length||p.usernames.length>MAX_PROFILE_BATCH||('fresh' in p&&typeof p.fresh!=='boolean'))throw new Error('Invalid profile request');
+      return {usernames:p.usernames.map(name=>accountUsername(name)),fresh:p.fresh===true};
+    case 'accountProfileSave':
+      if(Object.keys(p).sort().join(',')!=='bio,color')throw new Error('Invalid profile request');
+      return {color:profileColor(p.color),bio:profileBio(p.bio)};
+    case 'accountProfilePhoto':
+      // The bytes themselves are checked (type, size, dimensions) by the account code before anything is uploaded.
+      if(Object.keys(p).join(',')!=='data'||!(p.data===null||(typeof p.data==='string'&&p.data.length>0&&p.data.length<=Math.ceil(MAX_PROFILE_PHOTO_BYTES/3)*4&&p.data.length%4===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(p.data))))throw new Error('Invalid profile photo');
+      return {data:p.data};
     case 'accountSend':
       if(Object.keys(p).sort().join(',')!=='fingerprint,serverId,username'||!fingerprint(p.fingerprint)||!(p.serverId===null||isServerId(p.serverId)))throw new Error('Invalid hosting group');
       return {username:accountUsername(p.username),fingerprint:p.fingerprint,serverId:p.serverId};

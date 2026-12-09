@@ -1,5 +1,5 @@
 import { readFile, mkdir, open, rename, rm } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
 import { AccountClient, AccountOperationError, accountUsername, accountPassword, type AccountEndpoint } from './accounts.js';
 import { decodeInvite, inviteRoutes, USERNAME_INVITE_HOURS } from './invites.js';
@@ -11,6 +11,7 @@ import { relayFriends } from './relay-client.js';
 import type { SeedHostApplication } from './application.js';
 import { GROUP_MIN_LABEL, tooOldForGroups, validAppVersion } from './app-version.js';
 import { acceptFailureError, type AcceptContext } from './accept-failure.js';
+import { MAX_PROFILE_BATCH, profileBio, profileColor, validateProfilePhoto, type PublicProfile } from './account-profile.js';
 
 interface Vault { encrypt(value:string):Buffer; decrypt(value:Buffer):string }
 interface Session { username:string; token:string; expiresAt:number; service:AccountEndpoint }
@@ -22,6 +23,13 @@ const SENT_SKEW=5*60*1000;
 const MAX_RETRACT=20;
 /** Withdrawn closed groups remembered across starts (newest kept). */
 const MAX_REMEMBERED_WITHDRAWN=1000;
+/** Profile reads are cached this long; a photo is cached by its content hash for as long as the app runs. */
+const PROFILE_TTL=60000;
+const MAX_PHOTO_CACHE=300;
+// Photos come from the shared directory, which admits only a limited number of new connections at once: download a
+// few at a time so a long friends list never crowds out other people's sign-ins and invitations.
+const MAX_PHOTO_FETCHES=4;
+const OLD_DIRECTORY='Your account directory has not been updated for profiles yet, so photos and colours can’t be saved. Everything else works as before.';
 const REFUSED_INVITATION='The always-on PC refused this invitation (it may have expired or been replaced). Ask your friend for a new one, then accept it.';
 export class AccountIntegration {
   private client?:AccountClient;
@@ -41,6 +49,14 @@ export class AccountIntegration {
     try{await this.client.call('client-version',{token:s.token,version:this.options.appVersion});this.versionReported=s.token;}
     catch(e){if(e instanceof AccountOperationError&&e.message==='Unsupported account operation')this.versionReported=s.token;}
   }
+  /** Whether the directory speaks protocol 2 (profiles); an older answer is re-checked after ten minutes. */
+  private support?:{supported:boolean;at:number};
+  private profileOwner='';
+  private readonly profileCache=new Map<string,{at:number;profile:PublicProfile|null}>();
+  private readonly photoCache=new Map<string,string|null>();
+  private readonly photoFetches=new Map<string,Promise<string|null>>();
+  private photoSlots=0;
+  private readonly photoQueue:(()=>void)[]=[];
   private get file(){return path.join(this.root,'account.enc');}
   private async load():Promise<Session|null>{
     if(!this.client)return null;
@@ -176,6 +192,110 @@ export class AccountIntegration {
       this.socialObject(reply,'removed,username');if(reply.removed!==true||reply.username!==username||(await this.socialFriends()).some(r=>r.username===username))throw new Error('Friend removal could not be verified');
       return {removed:true,username};
     });
+  });}
+  /** Asks the directory what it supports instead of guessing from errors: a 0.8.x directory has no `capabilities`
+   *  and answers "Sign in again" (or refuses the request), which means protocol 1 without profiles. */
+  async profileSupport():Promise<boolean>{
+    if(!this.client)return false;
+    if(this.support&&(this.support.supported||Date.now()-this.support.at<10*60000))return this.support.supported;
+    let supported:boolean;
+    try{
+      const reply=await this.client.call('capabilities',{});
+      supported=Boolean(reply)&&Object.keys(reply).sort().join(',')==='features,protocol'&&Number.isSafeInteger(reply.protocol)&&reply.protocol>=2&&Array.isArray(reply.features)&&reply.features.includes('profiles');
+    }catch(e){
+      if(!(e instanceof AccountOperationError)||!['Sign in again','Invalid account request','Unsupported account operation'].includes(e.message))throw e;
+      supported=false;
+    }
+    this.support={supported,at:Date.now()};
+    return supported;
+  }
+  private profileReply(value:any,allowed?:Set<string>):PublicProfile{
+    this.socialObject(value,'bio,color,photo,username');
+    if(accountUsername(value.username)!==value.username||(allowed&&!allowed.has(value.username))||profileColor(value.color)!==value.color||profileBio(value.bio)!==value.bio||!(value.photo===null||fingerprintOK(value.photo)))throw new Error('Invalid profile reply');
+    return {username:value.username,color:value.color,bio:value.bio,photo:value.photo};
+  }
+  private rememberPhoto(hash:string,url:string|null){
+    this.photoCache.delete(hash);this.photoCache.set(hash,url);
+    while(this.photoCache.size>MAX_PHOTO_CACHE)this.photoCache.delete(this.photoCache.keys().next().value!);
+  }
+  /** A photo is shown only from bytes this PC checked itself (type, size, dimensions and the directory's content hash),
+   *  turned into a data URL; anything else shows the colour and initial instead. */
+  private async photoUrl(username:string,hash:string|null):Promise<string|null>{
+    if(!hash)return null;
+    if(this.photoCache.has(hash))return this.photoCache.get(hash)!;
+    // The same picture (same content hash) asked for twice at once is downloaded once.
+    const pending=this.photoFetches.get(hash);if(pending)return pending;
+    const fetch=this.photoSlot(()=>this.photoCache.has(hash)?Promise.resolve(this.photoCache.get(hash)!):this.fetchPhoto(username,hash))
+      .finally(()=>this.photoFetches.delete(hash));
+    this.photoFetches.set(hash,fetch);
+    return fetch;
+  }
+  private async photoSlot<T>(work:()=>Promise<T>):Promise<T>{
+    while(this.photoSlots>=MAX_PHOTO_FETCHES)await new Promise<void>(resolve=>this.photoQueue.push(resolve));
+    this.photoSlots++;
+    try{return await work();}finally{this.photoSlots--;this.photoQueue.shift()?.();}
+  }
+  private async fetchPhoto(username:string,hash:string):Promise<string|null>{
+    let reply:any;
+    try{reply=await this.call('profile-photo',{username});}
+    catch(e){if(e instanceof AccountOperationError)this.rememberPhoto(hash,null);return null;}
+    let url:string|null=null;
+    try{
+      this.socialObject(reply,'data,photo,username');
+      if(reply.username!==username||reply.photo!==hash||typeof reply.data!=='string')throw new Error();
+      const bytes=Buffer.from(reply.data,'base64');
+      if(bytes.toString('base64')!==reply.data||createHash('sha256').update(bytes).digest('hex')!==hash)throw new Error();
+      url=`data:image/${validateProfilePhoto(bytes).type};base64,${reply.data}`;
+    }catch{url=null;}
+    this.rememberPhoto(hash,url);
+    return url;
+  }
+  private async shown(profile:PublicProfile){return {...profile,photo:await this.photoUrl(profile.username,profile.photo)};}
+  /** The look of the named accounts this account may see (itself, friends, people asking to be friends, its hosting
+   *  groups). Unknown, invalid or hidden names are simply left out. */
+  async profiles(input:unknown[],options:{fresh?:boolean}={}):Promise<{supported:boolean;profiles:PublicProfile[]}>{
+    const s=await this.load();if(!s||!this.client)throw new Error('Sign in first');
+    if(!(await this.profileSupport()))return {supported:false,profiles:[]};
+    if(this.profileOwner!==s.username){this.profileOwner=s.username;this.profileCache.clear();}
+    const names=[...new Set((Array.isArray(input)?input:[]).flatMap(n=>{try{return [accountUsername(n)];}catch{return [];}}))].slice(0,MAX_PROFILE_BATCH);
+    const now=Date.now(),wanted=names.filter(n=>options.fresh||!(now-(this.profileCache.get(n)?.at??-Infinity)<PROFILE_TTL));
+    if(wanted.length){
+      const reply=await this.call('profile-get',{usernames:wanted});this.socialObject(reply,'profiles');
+      const allowed=new Set(wanted);
+      if(!Array.isArray(reply.profiles)||reply.profiles.length>wanted.length)throw new Error('Invalid profile reply');
+      const found=new Map<string,PublicProfile>(reply.profiles.map((r:unknown)=>{const p=this.profileReply(r,allowed);return [p.username,p] as const;}));
+      for(const name of wanted)this.profileCache.set(name,{at:now,profile:found.get(name)??null});
+    }
+    const visible=names.map(n=>this.profileCache.get(n)?.profile).filter((p):p is PublicProfile=>Boolean(p));
+    return {supported:true,profiles:await Promise.all(visible.map(p=>this.shown(p)))};
+  }
+  async saveProfileLook(input:{color:unknown;bio:unknown}){return this.exclusive(async()=>{
+    if(!input||typeof input!=='object'||Object.keys(input).sort().join(',')!=='bio,color')throw new Error('Invalid profile');
+    const color=profileColor(input.color),bio=profileBio(input.bio);
+    const s=await this.load();if(!s||!this.client)throw new Error('Sign in first');
+    if(!(await this.profileSupport()))throw new Error(OLD_DIRECTORY);
+    const profile=this.profileReply(await this.call('profile-set',{color,bio}));
+    if(profile.username!==s.username||profile.color!==color||profile.bio!==bio)throw new Error('Your profile could not be confirmed. Open it again to check.');
+    this.profileCache.set(profile.username,{at:Date.now(),profile});
+    return {supported:true,profile:await this.shown(profile)};
+  });}
+  /** `data` is a base64 PNG or WebP already cropped and shrunk by the app; null removes the photo. */
+  async setProfilePhoto(data:string|null){return this.exclusive(async()=>{
+    let bytes:Buffer|null=null;
+    if(data!==null){
+      if(typeof data!=='string'||!data||(bytes=Buffer.from(data,'base64')).toString('base64')!==data)throw new Error('The photo must be a valid PNG or WebP image');
+      validateProfilePhoto(bytes);
+    }
+    const s=await this.load();if(!s||!this.client)throw new Error('Sign in first');
+    if(!(await this.profileSupport()))throw new Error(OLD_DIRECTORY);
+    const reply=bytes?await this.client.call('profile-photo-set',{token:s.token,size:bytes.length},bytes):await this.call('profile-photo-remove');
+    this.socialObject(reply,'photo');
+    const hash=bytes?createHash('sha256').update(bytes).digest('hex'):null;
+    if(reply.photo!==hash)throw new Error('Your photo could not be confirmed. Open your profile again to check.');
+    if(bytes&&hash)this.rememberPhoto(hash,`data:image/${validateProfilePhoto(bytes).type};base64,${data}`);
+    const [profile]=(await this.profiles([s.username],{fresh:true})).profiles;
+    if(!profile||(profile.photo===null)!==(hash===null))throw new Error('Your photo could not be confirmed. Open your profile again to check.');
+    return {supported:true,profile};
   });}
   async logout(){return this.exclusive(async()=>{
     // Signing out must never be impossible: when the directory is unreachable (offline, tailnet down, service

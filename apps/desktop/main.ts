@@ -437,6 +437,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'accountStatus':return accounts.status();
         case 'accountRequests':return accounts.requests();
         case 'accountUpdateProfile':return accounts.updateProfile(p as {username:string;currentPassword:string;newPassword?:string});
+        case 'accountProfiles':return accounts.profiles(p.usernames,{fresh:p.fresh});
+        case 'accountProfileSave':return accounts.saveProfileLook({color:p.color,bio:p.bio});
+        case 'accountProfilePhoto':return accounts.setProfilePhoto(p.data);
         case 'accountRegister':return accounts.authenticate('register',p as any);
         case 'accountLogin':return accounts.authenticate('login',p as any);
         case 'accountLogout':return accounts.logout();

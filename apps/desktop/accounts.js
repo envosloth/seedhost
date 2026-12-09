@@ -102,7 +102,7 @@
       if($('hosting-route-dialog').open)$('hosting-route-dialog').close();clearControlRoute();
       for(const id of ['account-friends-feedback','hosting-request-feedback','hosting-group-feedback','hosting-friend-feedback','setup-friend-feedback'])$(id).textContent='';
     }
-    status=next;window.seedNotifications?.setAccount(status);
+    status=next;window.seedNotifications?.setAccount(status);window.seedProfiles?.setAccount(status);
   }
   const friendSeamNotice='Friend features need the account-service update; this build does not include them yet.';
   const changed=()=>window.dispatchEvent(new Event('seedhost-account-changed'));
@@ -117,6 +117,8 @@
   function clearProfilePasswords(){for(const id of profilePasswords)$(id).value='';}
   const element=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const friendEmpty=text=>element('li','field-help',text);
+  // Everyone's photo and colour (or initial) next to their name; repainted in place when profiles load.
+  const withLook=(node,username)=>window.seedProfiles?window.seedProfiles.paint(node,username):node;
   const friendWhen=since=>typeof since==='number'&&Number.isFinite(since)?`Friends since ${new Date(since).toLocaleDateString()}`:'';
   // Lists are rebuilt only when what they show changes. State polls arrive every 1-5 s; rebuilding on each one
   // restarted the cards' entry animation (flicker) and swapped buttons out from under a person's click, so an
@@ -136,6 +138,8 @@
     // Explicit recovery stays available even after an ambiguous save or while a cached session is offline.
     $('profile-signin').hidden=false;
     $('profile-signin').textContent=signedIn?'Sign in again':'Sign in or create an account';
+    // Signed in, re-signing in is a recovery option, not the main action of Account settings.
+    $('profile-signin').classList.toggle('button-primary',!signedIn);$('profile-signin').classList.toggle('button-small',signedIn);
     $('profile-signin').disabled=working||!status?.configured;
     for(const n of $('account-profile-form').querySelectorAll('input,button'))n.disabled=working||!status?.online;
     $('profile-close').disabled=working;
@@ -197,7 +201,7 @@
       return;
     }
     const requestNodes=feedbackId=>friendRequests.map(r=>{
-      const li=element('li','account-request'); li.dataset.friendRequest=r.id; li.dataset.initial=r.from.slice(0,1).toUpperCase();
+      const li=element('li','account-request'); li.dataset.friendRequest=r.id; li.dataset.initial=r.from.slice(0,1).toUpperCase(); withLook(li,r.from);
       li.append(element('p','','@'+r.from+' sent you a friend request.'), element('p','field-help','Accepting makes you friends in your app. It does not share hosting or world files.'));
       const actions=element('div','account-input-row');
       const accept=element('button','button button-primary button-small','Accept'); accept.type='button'; accept.dataset.friendAccept=r.id;
@@ -209,7 +213,7 @@
     const requestsKey=JSON.stringify(friendRequests.map(r=>[r.id,r.from]));
     for(const [list,feedback] of [['friend-request-list','account-friends-feedback'],['setup-friend-request-list','setup-friend-feedback']])renderList(list,requestsKey,()=>{const nodes=requestNodes(feedback);return nodes.length?nodes:[friendEmpty('No friend requests waiting.')];});
     renderList('account-friends-list',JSON.stringify(friends.map(f=>[f.username,f.since])),()=>{const friendNodes=friends.map(f=>{
-      const li=element('li','friend-item'); li.dataset.friendUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase();
+      const li=element('li','friend-item'); li.dataset.friendUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase(); withLook(li,f.username);
       li.append(element('span','friend-name','@'+f.username));
       const when=friendWhen(f.since); if(when) li.append(element('span','subtle-label',when));
       const remove=element('button','text-button friend-remove','Remove'); remove.type='button'; remove.dataset.friendRemove=f.username;
@@ -226,7 +230,7 @@
     $('hosting-requests-refresh').hidden=!signedIn;
     // Invite buttons only appear for accepted friends and only once a hosting group exists.
     renderList('hosting-friend-list',JSON.stringify([signedIn,hasGroup,serverName,friends.map(f=>f.username)]),()=>{const inviteNodes=friends.map(f=>{
-      const li=element('li','friend-item'); li.dataset.hostInviteUsername=f.username;
+      const li=element('li','friend-item'); li.dataset.hostInviteUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase(); withLook(li,f.username);
       li.append(element('span','friend-name','@'+f.username));
       const invite=element('button','button button-small','Invite to host '+(serverName||'this server'));
       invite.type='button'; invite.dataset.hostInvite=f.username; invite.disabled=!hasGroup||working;
@@ -258,7 +262,7 @@
   const sentOrder=r=>Number.isFinite(r?.sentAt)?r.sentAt:Number.isFinite(r?.expiresAt)?r.expiresAt:0;
   const newestFirst=list=>list.map((r,i)=>[r,i]).sort((a,b)=>sentOrder(b[0])-sentOrder(a[0])||a[1]-b[1]).map(([r])=>r);
   function hostingRequestCard(r,key){
-    const li=element('li','account-request'); li.dataset.hostingRequest=r.id; li.dataset.cardKey=key;
+    const li=element('li','account-request'); li.dataset.hostingRequest=r.id; li.dataset.cardKey=key; li.dataset.initial=String(r.from).slice(0,1).toUpperCase(); withLook(li,r.from);
     li.append(element('p','','@'+r.from+' invited you to host a shared world with '+r.group+'.'));
     const when=element('p','field-help invitation-sent'); when.hidden=true; li.append(when);
     li.append(element('p','field-help','Accepting shares hosting control and world-file access with their group. Only accept people you trust.'));
@@ -574,7 +578,7 @@
     syncWorld(state); renderHostingLists(); render(); changed(); window.seedSounds?.action('accountStartGroup');
     $('hosting-friend-feedback').textContent='Your hosting group is ready. Invite a friend to host this server.';
   });});
-  $('account-signout').addEventListener('click',()=>{if(working)return;void withOp('account-friends-feedback',async current=>{
+  $('account-signout').addEventListener('click',()=>{if(working)return;void withOp('account-profile-feedback',async current=>{
     const next=await window.seedhost.call('accountLogout');
     if(!current())return;
     applyStatus(next);

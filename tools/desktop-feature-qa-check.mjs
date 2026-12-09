@@ -12,6 +12,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright';
+import { deflateSync, crc32 } from 'node:zlib';
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const SIZES = [[1000, 700], [1440, 900]];
@@ -127,6 +128,8 @@ const groupWorld = (f, { role = 'member', hosting = null } = {}) => {
   f.relayStatus = { owner: PIN, state: 'owned', generation: 4, snapshotId: 'alpha-backup', pendingTarget: null, ownerName: null, pendingName: null, hosting: null, pendingStart: false, holderEndpoint: null, stuckHosting: null };
   if (hosting === 'bob' || hosting === 'bob-offline') {
     f.relayStatus = { ...f.relayStatus, owner: BOB, state: 'transferred', ownerName: 'Bob', hosting: true };
+    // Bob holds the world he hosts, so the Multi-host tab agrees with the header (as the real relay reports it).
+    f.friends = { ...f.friends, custody: 'held', holder: 'Bob' };
     f.responses.groupHostingOverview = { value: [{ serverId: 'alpha', hosting: true, holder: BOB, holderName: 'Bob', holderIsThisPc: false }] };
     f.responses.groupHostStats = hosting === 'bob-offline' ? { error: 'Bob’s PC did not answer.' } : { value: { serverId: 'alpha', hosting: true, holderName: 'Bob', holderIsThisPc: false, hostingForMs: 65 * 60_000, endpoint: { address: 'friends-smp.joinmc.link' }, statsAgeMs: 1000,
       stats: { cpuPercent: 23.4, memoryUsedMiB: 9011, memoryTotalMiB: 16_000, serverMemoryMiB: 3020, playersOnline: 3, playersMax: 20, uptimeSeconds: 3700 } } };
@@ -153,6 +156,40 @@ const noRecoveryJargon = async qa => {
 };
 const HEADER_CLIP = ['#server-name', '#server-status', '.server-identity-actions .button', '#rename-server-form label', '#rename-server-hint', '#rename-server-count', '#rename-server-error', '#rename-server-form .button'];
 const READ = { '#rename-server-input': 4.5, '#rename-server-form label': 4.5, '#rename-server-hint': 3.5, '#rename-server-error': 3.5 };
+
+/** A generated stand-in picture (no real person): a gradient with a light head-and-shoulders silhouette, as PNG. */
+function portrait(from, to, width = 96, height = width, silhouette = true) {
+  const row = width * 3 + 1, raw = Buffer.alloc(row * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const t = (x / width + y / height) / 2, s = Math.min(width, height);
+    const person = silhouette && (Math.hypot(x - width / 2, y - height * 0.4) < s * 0.19 || Math.hypot((x - width / 2) * 0.75, y - height * 1.02) < s * 0.36);
+    for (let c = 0; c < 3; c++) raw[y * row + 1 + x * 3 + c] = person ? 236 : Math.round(from[c] * (1 - t) + to[c] * t);
+  }
+  const chunk = (type, data) => { const head = Buffer.alloc(4); head.writeUInt32BE(data.length); const body = Buffer.concat([Buffer.from(type, 'latin1'), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body) >>> 0); return Buffer.concat([head, body, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const photoUrl = bytes => 'data:image/png;base64,' + bytes.toString('base64');
+const PORTRAIT_A = photoUrl(portrait([47, 111, 214], [123, 85, 217])), PORTRAIT_B = photoUrl(portrait([22, 143, 138], [100, 128, 44]));
+const LANDSCAPE = portrait([207, 85, 43], [168, 119, 12], 640, 400);
+const PROFILE_LOOKS = { pugsy: { username: 'pugsy', color: 'ocean', bio: 'Redstone tinkerer · hosting Fridays', photo: PORTRAIT_A },
+  envo_sloth: { username: 'envo_sloth', color: 'teal', bio: 'Builds castles', photo: PORTRAIT_B }, dave_digs: { username: 'dave_digs', color: 'gold', bio: '', photo: null },
+  bob: { username: 'bob', color: 'violet', bio: '', photo: PORTRAIT_B } };
+const profileAccount = f => {
+  f.accountStatus = { configured: true, signedIn: true, online: true, username: 'pugsy', detail: 'Signed in · accounts.seedhost.example' };
+  f.accountFriends = [{ username: 'envo_sloth', since: 1720000000000 }, { username: 'bob_builder', since: 1720000000000 }];
+  f.accountFriendRequests = [{ id: '11111111-2222-4333-8444-555555555555', from: 'dave_digs', expiresAt: Date.now() + 100 * HOUR }];
+  f.accountRequests = [{ id: '66666666-7777-4888-9999-000000000000', from: 'envo_sloth', group: 'envo_sloth’s group', sentAt: Date.now() - HOUR, expiresAt: Date.now() + 23 * HOUR, controlEndpoint: { host: '100.64.0.7', port: 47625, privateRoute: true } }];
+  f.accountProfiles = structuredClone(PROFILE_LOOKS);
+  return f;
+};
+const PROFILE_CLIP = ['#profile-card-name', '#profile-card-bio', '#profile-look-note', '#profile-dialog .field-help', '#profile-dialog .button', '#profile-dialog .text-button', '#profile-dialog label', '#profile-dialog .profile-field-label', '#profile-colors'];
+const PROFILE_READ = { '#profile-card-name': 4.5, '#profile-card-bio': 4.5, '#profile-dialog .profile-field-label': 4.5, '#profile-dialog h2': 4.5, '#profile-dialog .field-help': 3.5, '#profile-bio': 4.5, '#profile-look-note': 4.5 };
+const profileFits = async qa => {
+  const fit = await qa.page.locator('#profile-dialog').evaluate(d => { const r = d.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, sideways: d.scrollWidth > d.clientWidth + 1 }; });
+  assert.ok(fit.left >= 0 && fit.right <= qa.size[0] && fit.top >= 0 && fit.bottom <= qa.size[1], 'the Profile page fits in the window: ' + JSON.stringify(fit));
+  assert.equal(fit.sideways, false, 'no sideways scrolling in Profile');
+};
 
 // ------------------------------------------------------------------ scenarios
 export const SCENARIOS = [
@@ -634,6 +671,69 @@ export const SCENARIOS = [
     await qa.audit({ clip: ['#group-address-status', '#group-address .button'], contrast: { '#group-address-status': 3.5 } });
     await qa.shot('group-address-setup-slow');
     assert.equal(await page.evaluate(() => document.getElementById('playit-panel').contains(document.getElementById('group-address'))), false, 'the group address is its own section, not wedged inside your personal agent’s panel');
+  } },
+  { name: 'profile-page', async run(qa) {
+    const { page } = qa;
+    await qa.reset(profileAccount);
+    await page.locator('#profile-open').click();
+    await page.waitForFunction(() => document.querySelector('#profile-card')?.dataset.profileColor === 'ocean' && document.querySelector('#profile-card-avatar').dataset.profilePhoto === 'true');
+    assert.equal(await qa.text('#profile-card-name'), '@pugsy');
+    assert.equal(await qa.text('#profile-card-bio'), 'Redstone tinkerer · hosting Fridays');
+    assert.equal(await page.locator('#profile-avatar').getAttribute('data-profile-photo'), 'true', 'the sidebar chip shows the photo too');
+    await profileFits(qa); await qa.audit({ clip: PROFILE_CLIP, contrast: PROFILE_READ });
+    await qa.shot('profile-look');
+    await page.locator('#profile-colors [data-color="berry"]').click(); await page.locator('#profile-bio').fill('Hosting the Saturday build night');
+    assert.equal(await qa.text('#profile-card-bio'), 'Hosting the Saturday build night', 'the preview follows the typing');
+    assert.equal(await page.locator('#profile-card').getAttribute('data-profile-color'), 'berry');
+    await qa.audit({ clip: PROFILE_CLIP, contrast: PROFILE_READ });
+    await qa.shot('profile-look-editing');
+    await page.locator('#profile-photo-file').setInputFiles({ name: 'landscape.png', mimeType: 'image/png', buffer: LANDSCAPE });
+    await page.locator('#profile-cropper').waitFor({ state: 'visible' });
+    await page.locator('#profile-crop-zoom').fill('1.6');
+    await qa.show('#profile-cropper'); await profileFits(qa); await qa.audit({ clip: PROFILE_CLIP, contrast: PROFILE_READ });
+    await qa.shot('profile-photo-crop');
+    await page.locator('#profile-crop-save').click(); await page.waitForFunction(() => document.querySelector('#profile-cropper').hidden);
+    assert.equal((await qa.calls('accountProfilePhoto')).length, 1);
+    await page.locator('#profile-look-save').click(); await page.locator('#profile-look-feedback').filter({ hasText: /^Saved/ }).waitFor();
+    assert.deepEqual((await qa.calls('accountProfileSave')).map(c => c.payload), [{ color: 'berry', bio: 'Hosting the Saturday build night' }]);
+    await qa.show('#profile-account'); await qa.audit({ clip: PROFILE_CLIP, contrast: PROFILE_READ });
+    assert.equal(await qa.visible('#profile-account #account-signout'), true, 'Sign out is in Account settings');
+    await qa.shot('profile-account-settings');
+    await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('#profile-dialog').open);
+    await qa.page_('friends-tab');
+    await page.waitForFunction(() => document.querySelector('#account-friends-list [data-friend-username="envo_sloth"]')?.dataset.profilePhoto === 'true');
+    await page.waitForFunction(() => document.querySelector('#friend-request-list [data-friend-request]')?.dataset.profileColor === 'gold');
+    assert.equal(await page.locator('#account-friends-list [data-friend-username="bob_builder"]').getAttribute('data-profile-color'), null, 'no look yet: the initial on the default colour');
+    await qa.audit({ clip: ['#account-friends-list .friend-name', '#friend-request-list p', '#hosting-request-list li > p'], contrast: { '#account-friends-list .friend-name': 4.5, '#friend-request-list li > p:first-child': 4.5 } });
+    await qa.shot('friends-with-faces');
+    await qa.reset(f => { profileAccount(f); f.profilesSupported = false; });
+    await page.locator('#profile-open').click(); await page.locator('#profile-look-note').filter({ hasText: /hasn’t been updated/ }).waitFor();
+    assert.equal(await page.locator('#profile-look-save').isDisabled(), true);
+    assert.equal(await page.locator('#profile-username').isEnabled(), true, 'account settings still work');
+    await profileFits(qa); await qa.audit({ clip: PROFILE_CLIP, contrast: PROFILE_READ });
+    await qa.shot('profile-old-directory');
+    await page.keyboard.press('Escape');
+  } },
+  { name: 'faces-in-groups', async run(qa) {
+    const { page } = qa;
+    await qa.reset(f => { groupWorld(f, { role: 'member', hosting: 'bob' }); profileAccount(f); f.accountRequests = []; });
+    await page.waitForFunction(() => document.querySelector('#server-list .hosting-indicator.is-elsewhere .profile-avatar')?.dataset.profilePhoto === 'true', null, { timeout: 10000 });
+    assert.equal(await qa.text('#server-list .server-row[data-server-id="alpha"] .hosting-label'), 'Hosted by Bob');
+    await qa.audit({ clip: ['#server-list .hosting-indicator'], contrast: { '#server-list .hosting-indicator': 3 } });
+    await qa.shot('faces-hosted-by-home');
+    await qa.open();
+    await page.waitForFunction(() => document.querySelector('#server-status .profile-avatar')?.dataset.profilePhoto === 'true', null, { timeout: 10000 });
+    assert.equal(await qa.text('#server-status'), 'Hosted by Bob', 'the status reads exactly as before');
+    await qa.audit({ clip: HEADER_CLIP, contrast: {} });
+    await qa.shot('faces-hosted-by-server');
+    await qa.page_('peers-tab');
+    await page.waitForFunction(() => [...document.querySelectorAll('#friend-list li')].filter(li => li.dataset.profilePhoto === 'true').length === 2, null, { timeout: 10000 });
+    assert.equal(await page.locator('#friend-list li').first().getAttribute('data-profile-user'), 'pugsy', '“You” wears your own look');
+    await qa.show('#friend-list');
+    // The Multi-host tab tells the same story as the header: Bob holds the world he is hosting.
+    assert.equal(await qa.text('#friend-holder'), 'World held by Bob · hosting not observed');
+    await qa.audit({ clip: ['#friend-list .friend-name', '#friend-list .subtle-label'], contrast: { '#friend-list .friend-name': 4.5 } });
+    await qa.shot('faces-group-members');
   } },
 ];
 

@@ -1214,7 +1214,13 @@
     const node = el('span', 'hosting-indicator is-' + hosting.kind + (hosting.live ? ' is-live' : '')); node.dataset.hostingState = hosting.kind;
     const dot = el('span', 'hosting-dot'); dot.setAttribute('aria-hidden', 'true');
     const label = el('span', 'hosting-label', hosting.label); label.title = hosting.label;
-    node.append(dot, label); return node;
+    node.append(dot);
+    // Another member hosting: their photo or colour next to their name (CSS-drawn, so the label text is unchanged).
+    if (hosting.kind === 'elsewhere' && hosting.holderName && typeof window.seedProfiles?.paint === 'function') {
+      const face = el('span', 'profile-avatar profile-avatar-small'); face.setAttribute('aria-hidden', 'true');
+      node.append(window.seedProfiles.paint(face, hosting.holderName));
+    }
+    node.append(label); return node;
   }
   let lastServersArgs = null;
   /** hosting.js calls this when the hosting overview changes, so cards update without waiting for the next state read. */
