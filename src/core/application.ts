@@ -731,9 +731,14 @@ export class SeedHostApplication {
   private async removeServerFiles(entry: SavedServer): Promise<void> {
     const id = entry.id;
     const leftover: string[] = [];
-    // The execution folder and the ownership record belong to this server alone.
-    try { await rm(entry.serverDir, { recursive: true, force: true }); } catch { leftover.push(entry.serverDir); }
-    try { await rm(entry.ledgerFile, { force: true }); } catch { leftover.push(entry.ledgerFile); }
+    // The execution folder and the ownership record belong to this server alone. Only this profile's own managed
+    // copy and ledger are ever deleted: a saved path anywhere else (a damaged or hand-edited profile) is left alone.
+    const ownFolder = path.dirname(path.resolve(entry.serverDir)) === path.resolve(this.root, 'managed', 'servers');
+    const ownLedger = path.dirname(path.resolve(entry.ledgerFile)) === path.resolve(this.root);
+    if (ownFolder) { try { await rm(entry.serverDir, { recursive: true, force: true }); } catch { leftover.push(entry.serverDir); } }
+    else leftover.push(entry.serverDir + ' (not a Seed Hosting managed copy, so it was not deleted)');
+    if (ownLedger) { try { await rm(entry.ledgerFile, { force: true }); } catch { leftover.push(entry.ledgerFile); } }
+    else leftover.push(entry.ledgerFile + ' (outside Seed Hosting’s data folder, so it was not deleted)');
     // The object store is shared by every server here: only its now-unreferenced revisions go.
     let pruned = null;
     try { pruned = await pruneStore(entry.storeDir, { keep: await this.retainedRevisions(), ancestors: CLEANUP_ANCESTORS }); }
@@ -3409,9 +3414,12 @@ export class SeedHostApplication {
         this.saved.pendingGroups = previousPending;
         throw new Error('Membership was revoked, but local cleanup could not be saved. Retry Leave on this PC.', {cause:error});
       }
-      await this.purgeGroupAddress(fingerprint);
-      if (server) await this.closeGameGateway();
-      if (deleteCopy) await this.removeServerFiles(server!);
+      // Membership is revoked and saved: everything below is local cleanup. A failing step never skips the next one
+      // or turns the verified leave into an error; what is left over is logged (and swept at the next start).
+      const cleanupFailed = (what: string) => (error: unknown) => this.log(`Left the group, but ${what}: ${String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300)}`);
+      await this.purgeGroupAddress(fingerprint).catch(cleanupFailed('its saved playit credential could not be deleted yet (it is never used again and is deleted at the next start)'));
+      if (server) await this.closeGameGateway().catch(cleanupFailed('the local game tunnel could not be closed'));
+      if (deleteCopy) await this.removeServerFiles(server!).catch(cleanupFailed('some of this PC’s copy could not be deleted'));
       return {left:true,serverId:id,fingerprint,deleted:deleteCopy};
     });
   }
@@ -3443,7 +3451,9 @@ export class SeedHostApplication {
       this.saved.pendingGroups = previousPending.filter(group => group.fingerprint !== fingerprint);
       try { await this.persist(); }
       catch (error) { server.group = previous; this.saved.pendingGroups = previousPending; throw new Error('The group is revoked, but its local association could not be saved. Retry to verify revocation and finish local cleanup.', { cause: error }); }
-      await this.purgeGroupAddress(fingerprint);
+      // The disband is verified and saved: local cleanup failing never turns it into an error (that would also skip
+      // withdrawing the group's invitations). A leftover credential is never used and is deleted at the next start.
+      await this.purgeGroupAddress(fingerprint).catch((error) => this.log('The group is disbanded, but its saved playit credential could not be deleted yet: ' + String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300)));
       await this.closeGameGateway();
       return { disbanded: true, serverId: id, fingerprint };
     });

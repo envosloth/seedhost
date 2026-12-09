@@ -52,6 +52,28 @@ test('leaving a group deletes the member\'s copy of the world; the group keeps i
   await owner.stopServer(); await relay.settled();
 });
 
+test('after the relay confirms the leave, a failing cleanup step never stops the copy being deleted or fails the leave', { timeout: 120000 }, async t => {
+  const { member, pin, hosted } = await group(t);
+  // TEST-ONLY seam: deleting the group's playit credential folder fails (on Windows a locked file gives EBUSY/EPERM).
+  member.purgeGroupAddress = async () => { throw Object.assign(new Error('EBUSY: resource busy or locked (fixture)'), { code: 'EBUSY' }); };
+  const result = await member.leaveGroup(hosted.id, pin);
+  assert.deepEqual(result, { left: true, serverId: hosted.id, fingerprint: pin, deleted: true }, 'the verified leave is reported as done');
+  assert.equal((await member.getState()).servers.some(entry => entry.id === hosted.id), false);
+  assert.equal(existsSync(hosted.serverDir), false, 'the copy is still deleted');
+});
+
+test('leaving never deletes a folder outside this app\'s managed server folders', { timeout: 120000 }, async t => {
+  const { member, pin, hosted } = await group(t);
+  // A saved server whose folder is not one of this profile's managed copies (a damaged or hand-edited profile).
+  const outside = path.join(path.dirname(member.root), 'not-managed-world');
+  await mkdir(outside); await writeFile(path.join(outside, 'precious.txt'), 'user data');
+  member.saved.servers.find(entry => entry.id === hosted.id).serverDir = outside;
+  const result = await member.leaveGroup(hosted.id, pin);
+  assert.equal(result.left, true);
+  assert.equal((await member.getState()).servers.some(entry => entry.id === hosted.id), false, 'removed from the library');
+  assert.equal(await readFile(path.join(outside, 'precious.txt'), 'utf8'), 'user data', 'a folder outside managed/servers is never deleted');
+});
+
 test('a leave the group cannot verify deletes nothing', { timeout: 120000 }, async t => {
   const { relay, member, pin, hosted } = await group(t);
   await relay.close();

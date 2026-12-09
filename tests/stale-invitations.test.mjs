@@ -317,3 +317,13 @@ test('the app-start sweep remembers withdrawn groups across restarts, so groups 
   assert.deepEqual(await third.app.retractClosedGroups(closed), []);
   assert.deepEqual(third.calls, [], 'every closed group was withdrawn once; later starts send nothing');
 });
+
+test('a verified disband still withdraws its invitations when deleting the group’s saved playit credential fails afterwards', async t => {
+  const f = await hosting(t);
+  const A = await f.createGroup();
+  await f.alice.send('bob', { fingerprint: A, serverId: f.serverId });
+  // TEST-ONLY seam: local cleanup after the relay confirmed the disband fails (a locked file on Windows).
+  f.a.purgeGroupAddress = async () => { throw Object.assign(new Error('EBUSY: resource busy or locked (fixture)'), { code: 'EBUSY' }); };
+  assert.deepEqual(await f.alice.disbandGroup(f.serverId, A), { disbanded: true, serverId: f.serverId, fingerprint: A });
+  assert.deepEqual(await f.bob.requests(), [], 'the closed group’s invitation was still withdrawn');
+});
