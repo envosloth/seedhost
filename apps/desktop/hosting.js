@@ -63,6 +63,17 @@
       message: stale ? `${holderName}’s PC hasn’t sent fresh numbers for a while; these may be out of date.` : '' };
   }
 
+  /**
+   * Record a stats reply. The wait before "isn't sharing live stats" starts again whenever a different PC hosts, or
+   * the same host stops sending stats: a new host gets the same grace as the first one did when the page opened.
+   */
+  function noteStatsReply(snapshot, reply, now) {
+    const holder = reply && reply.hosting === true ? String(reply.holder ?? '') : '';
+    if (reply && reply.hosting === true && !reply.stats && (snapshot.waitHolder !== holder || snapshot.hadStats)) snapshot.firstAskedAt = now;
+    snapshot.waitHolder = holder; snapshot.hadStats = Boolean(reply && reply.stats);
+    snapshot.reply = reply; snapshot.fetchedAt = now; snapshot.error = null;
+  }
+
   // ---------------------------------------------------------------- controller (browser only)
   let state = null, overview = new Map(), overviewTimer = null, overviewInFlight = false, overviewSignature = '';
   let statsFor = null, statsTimer = null, statsInFlight = false, snapshot = null, banner = null;
@@ -116,7 +127,7 @@
       const reply = await call('groupHostStats', { id });
       if (statsFor !== id) return;
       if (!reply || typeof reply !== 'object' || reply.serverId !== id) throw new Error('The reply belongs to a different server.');
-      snapshot.reply = reply; snapshot.fetchedAt = Date.now(); snapshot.error = null;
+      noteStatsReply(snapshot, reply, Date.now());
     } catch (error) { if (statsFor === id) snapshot.error = reason(error); }
     finally {
       statsInFlight = false;
@@ -130,7 +141,7 @@
     else { clearTimeout(overviewTimer); overviewTimer = null; }
     if (serverOpen()) {
       const id = state.server.id;
-      if (statsFor !== id) { stopStats(); statsFor = id; snapshot = { reply: null, fetchedAt: 0, error: null, firstAskedAt: Date.now() }; }
+      if (statsFor !== id) { stopStats(); statsFor = id; snapshot = { reply: null, fetchedAt: 0, error: null, firstAskedAt: Date.now(), waitHolder: null, hadStats: false }; }
       if (!statsTimer && !statsInFlight) void fetchStats();
     } else if (statsFor !== null) stopStats();
     renderBanner();
@@ -201,7 +212,7 @@
     document.addEventListener('visibilitychange', sync);
   }
 
-  window.seedHosting = Object.freeze({ homeState, statsView, remoteFor, hostedElsewhere, POLL_MS, STALE_MS });
+  window.seedHosting = Object.freeze({ homeState, statsView, noteStatsReply, remoteFor, hostedElsewhere, POLL_MS, STALE_MS });
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     // Deferred scripts run while readyState is 'interactive', before dashboard.js has built the server header.
     if (document.readyState === 'complete') start(); else document.addEventListener('DOMContentLoaded', start, { once: true });

@@ -188,3 +188,16 @@ test('stats reach a friend through the account directory route, with the host se
   assert.equal(validHostStats(live.stats), true);
   await member.stopServer();
 });
+
+test('the first CPU reading after a long pause is never an hours-long average shown as live', async () => {
+  const { MachineCpu } = await import('../dist/src/core/host-stats.js');
+  let clock = 1_000_000, idle = 0, busy = 0;
+  const cpu = new MachineCpu(() => [{ times: { idle, user: busy } }], () => clock);
+  assert.equal(cpu.sample(), null, 'one reading gives no delta');
+  // Nobody looked for half an hour while the PC idled; then 5 s at 80 % busy.
+  clock += 30 * 60_000; idle += 30 * 60_000;
+  clock += 5000; idle += 1000; busy += 4000;
+  assert.equal(cpu.sample(), null, 'a reading after a long gap only starts a new measurement');
+  clock += 5000; idle += 1000; busy += 4000;
+  assert.equal(cpu.sample(), 80, 'the next one measures just the last few seconds');
+});

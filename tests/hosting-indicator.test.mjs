@@ -87,6 +87,19 @@ test('stats view: live, stale with "last updated Xs ago", unavailable and waitin
   assert.equal(smallValues.ram, '0.7 / 1.0 GB');
 });
 
+test('stats view: a new host (or a host that stopped sharing) gets the full wait before it is called unavailable', () => {
+  const { statsView, noteStatsReply } = pure();
+  const now = 1_700_000_000_000;
+  const stats = { cpuPercent: 10, memoryUsedMiB: 1024, memoryTotalMiB: 4096, serverMemoryMiB: 512, playersOnline: 0, playersMax: 20, uptimeSeconds: 60 };
+  // The page has been open for a minute with Bob hosting and sharing stats.
+  const snapshot = { reply: null, fetchedAt: 0, error: null, firstAskedAt: now - 60_000 };
+  noteStatsReply(snapshot, { hosting: true, holder: BOB, holderName: 'Bob', stats, statsAgeMs: 0 }, now - 5000);
+  // Carol takes over; her PC has not sent a first sample yet.
+  noteStatsReply(snapshot, { hosting: true, holder: ME.replace(/a/g, 'd'), holderName: 'Carol', stats: null, statsAgeMs: null }, now);
+  assert.equal(statsView(snapshot, now + 1000).kind, 'waiting', 'Carol is not accused of running an older Seed Hosting straight away');
+  assert.equal(statsView(snapshot, now + 30_000).kind, 'unavailable', 'but a host that never answers is still called out');
+});
+
 // ---------- real renderer in headless Chromium ----------
 let browser;
 before(async () => { browser = await chromium.launch({ headless: true }); });

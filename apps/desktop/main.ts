@@ -488,8 +488,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           const publicAgent=await publicAddress.agentApproved();
           const checks=onboardingChecks(state.onboarding,{...state,alwaysOn:alwaysStatus,publicAgent});
           const sharedAddresses=new Map<string,SharedAddressStatus>();
-          // Only the selected world's page needs the address; a group status read is a real connection to the group's host PC.
-          if(state.servers.some(entry=>entry.group&&entry.active))await Promise.all(state.servers.filter(entry=>entry.group&&entry.active).map(async entry=>{
+          // Every group world: the read also brings the owner's server name to this PC, even for a world that is not
+          // selected. It never waits on the group's host PC (cached answer now, a state event once a fresh one arrives).
+          if(state.servers.some(entry=>entry.group))await Promise.all(state.servers.filter(entry=>entry.group).map(async entry=>{
             const shared=await backend.groupAddressStatus(entry.id,15000).catch(()=>null);
             if(shared?.configured&&shared.address)sharedAddresses.set(entry.id,shared);
           }));

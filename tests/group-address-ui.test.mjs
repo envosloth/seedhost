@@ -110,3 +110,19 @@ test('the server card shows the group’s shared address on a member’s PC too 
   const own = ctx.joinAddressRow({ ...remote, publicJoinAddress: { address: OWN, reachability: 'verified', source: 'playit', targetServerId: 'b' } });
   assert.doesNotMatch(text(own), new RegExp(OWN.replace(/\./g, '\\.')), 'this PC’s own address is never shown for a world hosted elsewhere');
 });
+
+test('getState reads the group of every group world, so an owner rename reaches worlds that are not selected', async () => {
+  const source = await readFile(new URL('../dist/apps/desktop/main.js', import.meta.url), 'utf8');
+  const { sharedJoinRecord } = await import('../dist/src/core/group-address.js');
+  const begin = source.indexOf("case 'getState':"), end = source.indexOf("case 'groupAddressSetup':", begin);
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const run = new AsyncFunction('backend', 'helperForSelected', 'helpers', 'onboardingChecks', 'publicAddress', 'app', 'appNotice', 'incomingHandoff', 'sharedJoinRecord',
+    `const syncHolderEndpoint=()=>{};switch('getState'){${source.slice(begin, end)}}`);
+  const solo = { id: 's', active: true, playerPort: 25570, state: 'offline', group: null };
+  const grouped = { id: 'g', active: false, playerPort: 25571, state: 'offline', group: { fingerprint: RELAY }, sharedGroupAddress: false };
+  const asked = [];
+  await run({ getState: async () => ({ deviceId: ME, servers: [solo, grouped], onboarding: {} }), groupAddressStatus: async (id) => { asked.push(id); return { configured: false, address: null, port: null, hosting: false, detail: '' }; } },
+    async () => ({ status: async () => ({}) }), { runningGamePorts: async () => [] }, () => ({ ready: 'incomplete' }),
+    { agentApproved: async () => true, status: () => ({ state: 'off', address: null }), bedrockStatus: () => ({ state: 'off' }) }, { getVersion: () => '0.7.3' }, null, { status: () => null }, sharedJoinRecord);
+  assert.deepEqual(asked, ['g'], 'the group world is read (cached, never waiting) even when another world is selected');
+});
