@@ -49,7 +49,7 @@
     if (!bedrock.supported && !bedrock.enabled) lines.push(bedrock.reason || 'Bedrock players need a Paper, Purpur, Fabric or NeoForge server.');
     else if (bedrock.enabled) {
       lines.push('On: Geyser and Floodgate are installed. Bedrock players join with the address and port below; Java players are unaffected.');
-      if (Number.isInteger(bedrock.port)) lines.push(`Geyser listens on UDP port ${bedrock.port} on this PC${bedrock.port === 19132 ? '' : ' (19132 was in use)'}.`);
+      if (Number.isInteger(bedrock.port)) lines.push(`Geyser listens on UDP port ${bedrock.port} on this PC.`);
     } else lines.push(OFF_HELP);
     if (blocker) lines.push(blocker);
     else if (!editable && (bedrock.supported || bedrock.enabled)) lines.push('Stop the server to change this.');

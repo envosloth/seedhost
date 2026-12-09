@@ -28,7 +28,7 @@ import { readGameGateway, saveGameGatewayConfig, validateGameGateway } from './g
 import { gatewayStatus, startHostGameGateway } from './game-gateway.js';
 import { privateLanAddresses, readServerPort } from './network-info.js';
 import { GroupSharedAddress, groupAddressDir, type SharedAddressDeps, type SharedAddressStatus } from './group-address.js';
-import { GeyserDownloads, bedrockSupport, chooseBedrockPort, disableBedrock, enableBedrock, readBedrock, saveBedrockGroupAddress, withBedrockPort, type BedrockState } from './bedrock.js';
+import { GeyserDownloads, bedrockSupport, chooseBedrockPort, preferredBedrockPort, disableBedrock, enableBedrock, readBedrock, saveBedrockGroupAddress, withBedrockPort, type BedrockState } from './bedrock.js';
 import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
 import { hostname, totalmem } from 'node:os';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
@@ -2277,7 +2277,8 @@ export class SeedHostApplication {
         const bedrockLoader = bedrock?.enabled ? await readModIndex(approval.serverDir).then((index) => modTarget(approval.serverDir, index)).then((target) => target.loader).catch(() => null) : null;
         const bedrockServable = Boolean(bedrock?.enabled && bedrock.platform && bedrockSupport(bedrockLoader).platform === bedrock.platform);
         if (bedrock?.enabled && !bedrockServable) this.log('Bedrock players are switched on, but Geyser can’t run on this server type, so Bedrock players can’t join. Turn the Bedrock switch off and on again after choosing a Paper, Purpur, Fabric or NeoForge server.', server.id);
-        const bedrockPort = bedrockServable ? await chooseBedrockPort(this.options.bedrockPortFree) : null;
+        const wantedBedrockPort = preferredBedrockPort(await readServerPort(approval.serverDir).catch(() => null));
+        const bedrockPort = bedrockServable ? await chooseBedrockPort(this.options.bedrockPortFree, wantedBedrockPort) : null;
         // Launch profiles start Java; a non-Java fixture process never receives the JVM property.
         const launchArgs = withBedrockPort(aot.args, bedrockPort, approval.profile.executable);
         revalidate();
@@ -2291,7 +2292,7 @@ export class SeedHostApplication {
         this.process = launched;
         this.controlledProcess = launched;
         this.bedrockLaunch = bedrockPort === null ? undefined : { process: launched, serverId: server.id, port: bedrockPort };
-        if (bedrockPort !== null) this.log(`Bedrock players can join on UDP port ${bedrockPort}${bedrockPort === 19132 ? '' : ' (19132 is in use on this PC)'}.`, server.id);
+        if (bedrockPort !== null) this.log(`Bedrock players can join on UDP port ${bedrockPort}${bedrockPort === wantedBedrockPort ? '' : ` (${wantedBedrockPort} is in use on this PC)`}.`, server.id);
         launched.on('line', (line: string) => {
           this.tickHealth.ingestLine(line);
           this.log(line, server.id);

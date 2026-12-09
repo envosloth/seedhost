@@ -106,7 +106,7 @@ What makes this safe:
 
 When a world has **Let Bedrock players join** on (see [Bedrock players](bedrock.md)), the same playit agent also
 carries one **UDP** tunnel of type `minecraft-bedrock` next to the Java tunnel, pointed at Geyser's UDP port on the
-hosting PC (19132 when free). A Bedrock player needs the address **and** the port, so both are shown separately.
+hosting PC (the world's own UDP port, 19132 for a world on 25565). A Bedrock player needs the address **and** the port, so both are shown separately.
 
 - A world of your own gets its Bedrock tunnel when it starts on a PC whose agent is approved. It is created once,
   re-pointed (same address and port) if Geyser's local port changes, and deleted when Bedrock is turned off or the

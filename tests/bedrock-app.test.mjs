@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { createIdentity } from '../dist/src/core/peer-transport.js';
 import { SeedHostApplication } from '../dist/src/core/application.js';
 import { RelayNode } from '../dist/src/core/relay.js';
+import { preferredBedrockPort } from '../dist/src/core/bedrock.js';
 import { validateCall } from '../dist/src/core/ipc-policy.js';
 import { geyserFixture, modrinthFixture, GEYSER_JARS } from './bedrock-fixtures.mjs';
 
@@ -17,6 +18,8 @@ const KEY = 'c'.repeat(64);
 const AGENT = '9f1b0f18-1f2e-4a5c-9a1f-3f0c8f0d77aa';
 const TUNNEL = '493875ca-042a-49ea-87ce-0734209d40f8';
 const PORT = 25578;
+// Each world's own Bedrock port follows its Java port (19132 for 25565): 19145 for this test world.
+const BEDROCK = preferredBedrockPort(PORT);
 const UNSUPPORTED = 'Bedrock players need a Paper, Purpur, Fabric or NeoForge server.';
 const freePorts = (busy = []) => async (port) => !busy.includes(port);
 const ipc = { senderId: 1, expectedSenderId: 1, isMainFrame: true }, url = 'file:///trusted/index.html';
@@ -50,7 +53,7 @@ const plugins = async (app) => { const dir = path.join((await app.getState()).se
 test('one switch: a Paper server installs Geyser and Floodgate, runs with a Bedrock UDP port, and removes both when turned off', async (t) => {
   const root = await scratchRoot(t, 'seedhost-bedrock-app-');
   const geyser = await geyserFixture(t), modrinth = await modrinthFixture(t);
-  const app = new SeedHostApplication(path.join(root, 'profile'), await createIdentity(), { geyser: geyser.client, modrinth: modrinth.client, bedrockPortFree: freePorts([19132]) });
+  const app = new SeedHostApplication(path.join(root, 'profile'), await createIdentity(), { geyser: geyser.client, modrinth: modrinth.client, bedrockPortFree: freePorts([BEDROCK]) });
   t.after(() => app.close());
   await app.open();
   await app.importExisting(await worldSource(root), true);
@@ -70,8 +73,8 @@ test('one switch: a Paper server installs Geyser and Floodgate, runs with a Bedr
 
   await app.startServer(true);
   const running = (await app.getState()).server;
-  assert.equal(running.bedrock.port, 19133, '19132 is taken on this PC, so Geyser gets the next free UDP port');
-  assert.ok((await app.getState()).logs.some((line) => /Bedrock players can join on UDP port 19133/.test(line)));
+  assert.equal(running.bedrock.port, 19132, 'the world’s own port is taken on this PC, so Geyser gets the next free UDP port');
+  assert.ok((await app.getState()).logs.some((line) => /Bedrock players can join on UDP port 19132 \(19145 is in use on this PC\)/.test(line)));
   await assert.rejects(app.setBedrock(id, false), /stop/i, 'the switch only changes while the server is stopped');
   await app.stopServer();
   assert.equal((await app.getState()).server.bedrock.port, null);
@@ -185,9 +188,9 @@ test('group: the switch syncs to every member, and the shared group agent carrie
   await member.startGroup(peer.fingerprint, true);
   assert.equal(bedrockTunnels(state).length, 1);
   assert.equal(state.creates.filter((c) => c.tunnel_type === 'minecraft-bedrock' && c.port_type === 'udp' && c.origin.data.agent_id === AGENT).length, 1);
-  assert.equal(bedrockTunnels(state)[0].origin.details.config_data.fields.find((f) => f.name === 'local_port').value, '19132');
+  assert.equal(bedrockTunnels(state)[0].origin.details.config_data.fields.find((f) => f.name === 'local_port').value, String(BEDROCK));
   assert.deepEqual((await member.getState()).server.bedrock.groupAddress, { address: 'group-bedrock.gl.at.ply.gg', port: 41234 });
-  assert.equal((await member.getState()).server.bedrock.port, 19132);
+  assert.equal((await member.getState()).server.bedrock.port, BEDROCK);
   await member.stopServer(); await relay.settled();
 
   // The owner hosts next: same Bedrock tunnel, never a second one; every member sees the same Bedrock address.
@@ -265,4 +268,32 @@ test('group: a Bedrock address that could not be published again is not left sho
   assert.equal((await owner.getState()).server.bedrock.groupAddress, null, 'the old Bedrock address is not shown as current');
   await owner.stopServer(); await relay.settled();
   assert.equal((await owner.getState()).server.bedrock.groupAddress, null, 'and members are not handed it in the world either');
+});
+
+test('two worlds on one PC never share a Bedrock port, so one world’s Bedrock address never leads into the other', async (t) => {
+  const root = await scratchRoot(t, 'seedhost-bedrock-app-');
+  const geyser = await geyserFixture(t), modrinth = await modrinthFixture(t);
+  const app = new SeedHostApplication(path.join(root, 'profile'), await createIdentity(), { geyser: geyser.client, modrinth: modrinth.client, bedrockPortFree: freePorts() });
+  t.after(() => app.close());
+  await app.open();
+  const ports = [];
+  for (const [name, javaPort] of [['first', 25570], ['second', 25571]]) {
+    const source = await worldSource(root, name);
+    await writeFile(path.join(source, 'server.properties'), `server-port=${javaPort}\nonline-mode=true\n`);
+    await app.importExisting(source, true);
+    await app.saveProfile({ executable: process.execPath, args: [fakeProcess, '--lifetime-ms=30000'] });
+    await app.saveModTarget({ loader: 'paper', gameVersion: '1.21.1' });
+    await app.setBedrock((await app.getState()).server.id, true);
+  }
+  for (const entry of (await app.getState()).servers) {
+    await app.selectServer(entry.id);
+    await app.startServer(true);
+    ports.push((await app.getState()).server.bedrock.port);
+    await app.stopServer();
+  }
+  assert.equal(new Set(ports).size, 2, `each world keeps its own Bedrock port (got ${ports})`);
+  // The same world always gets the same port, so its public Bedrock tunnel keeps pointing at it.
+  await app.startServer(true);
+  assert.equal((await app.getState()).server.bedrock.port, ports[1]);
+  await app.stopServer();
 });
