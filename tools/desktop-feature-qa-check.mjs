@@ -678,7 +678,8 @@ export const SCENARIOS = [
     await qa.audit({ clip: HEADER_CLIP, contrast: {} });
     await qa.shot('faces-hosted-by-server');
     await qa.page_('peers-tab');
-    await page.waitForFunction(() => [...document.querySelectorAll('#friend-list li')].some(li => li.dataset.profilePhoto === 'true'), null, { timeout: 10000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('#friend-list li')].filter(li => li.dataset.profilePhoto === 'true').length === 2, null, { timeout: 10000 });
+    assert.equal(await page.locator('#friend-list li').first().getAttribute('data-profile-user'), 'pugsy', '“You” wears your own look');
     await qa.show('#friend-list');
     await qa.audit({ clip: ['#friend-list .friend-name', '#friend-list .subtle-label'], contrast: { '#friend-list .friend-name': 4.5 } });
     await qa.shot('faces-group-members');

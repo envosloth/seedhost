@@ -60,7 +60,8 @@
   background: transparent; cursor: pointer;
 }
 .profile-swatch > span { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--profile-bg, var(--a2)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12); }
-.profile-swatch[data-color=""] > span { background: conic-gradient(from 45deg, var(--a1), var(--a2), var(--a1)); }
+/* Default = the app's own accent, drawn as a ring so it never looks like one of the colours. */
+.profile-swatch[data-color=""] > span { background: transparent; box-shadow: inset 0 0 0 3px var(--a2); }
 .profile-swatch[aria-checked="true"] { border-color: var(--text); }
 .profile-swatch:focus-visible { outline: 2px solid var(--a1); outline-offset: 2px; }
 .profile-swatch:disabled { cursor: not-allowed; opacity: .4; }
@@ -73,6 +74,7 @@
 .profile-crop-canvas:focus-visible { outline: 2px solid var(--a1); outline-offset: 3px; }
 .profile-cropper-side { flex: 1; min-width: 0; }
 .account-dialog .profile-cropper-side label { margin-top: 0; }
+.account-dialog .profile-cropper input[type="range"] { width: 100%; height: auto; padding: 0; border: 0; background: none; box-shadow: none; accent-color: var(--a2); }
 .profile-cropper-side .field-help { margin: 6px 0 10px; }
 .profile-cropper-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 #profile-look-save { margin-top: 20px; }

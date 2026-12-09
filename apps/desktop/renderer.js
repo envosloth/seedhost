@@ -2195,7 +2195,8 @@
         const item = element('li', 'friend-item');
         // Members show their photo and colour (or initial) the same way as on the Friends page.
         item.dataset.initial = String(member.name || '?').slice(0, 1).toUpperCase();
-        if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(item, member.name);
+        // "You" is this PC: it wears this account's own look.
+        if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(item, member.you ? (window.seedProfiles.me?.() || member.name) : member.name);
         item.append(element('span', 'friend-name', member.name), element('span', 'subtle-label', member.fingerprint === friends.owner ? (member.you ? 'You · group owner' : 'Group owner') : member.you ? 'You' : 'Can host'));
         if (friends.canManage && !member.you && member.fingerprint !== friends.owner) {
           const remove = element('button', 'text-button friend-remove', 'Remove');

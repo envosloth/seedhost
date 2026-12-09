@@ -138,6 +138,8 @@
     // Explicit recovery stays available even after an ambiguous save or while a cached session is offline.
     $('profile-signin').hidden=false;
     $('profile-signin').textContent=signedIn?'Sign in again':'Sign in or create an account';
+    // Signed in, re-signing in is a recovery option, not the main action of Account settings.
+    $('profile-signin').classList.toggle('button-primary',!signedIn);$('profile-signin').classList.toggle('button-small',signedIn);
     $('profile-signin').disabled=working||!status?.configured;
     for(const n of $('account-profile-form').querySelectorAll('input,button'))n.disabled=working||!status?.online;
     $('profile-close').disabled=working;

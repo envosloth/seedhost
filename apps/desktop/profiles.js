@@ -207,7 +207,7 @@
       closeCropper();
       crop = { bitmap, zoom: 1, x: 0, y: 0 };
       $('profile-crop-zoom').value = '1'; $('profile-cropper').hidden = false;
-      setFeedback('Move and zoom the picture until it fits the circle, then press Use this photo.');
+      setFeedback('');
       draw(canvas); renderPage(); canvas.focus();
     });
     $('profile-crop-zoom').addEventListener('input', () => { if (!crop) return; crop.zoom = clamp(Number($('profile-crop-zoom').value) || 1, 1, 4); draw(canvas); });
@@ -274,5 +274,5 @@
     $('profile-dialog')?.addEventListener('close', () => { if (!busy) { draft = null; closeCropper(); setFeedback(''); renderPage(); } });
   }
   bindPage();
-  window.seedProfiles = Object.freeze({ setAccount, paint, colors: COLORS.map(([name]) => name) });
+  window.seedProfiles = Object.freeze({ setAccount, paint, me: () => account?.username ?? null, colors: COLORS.map(([name]) => name) });
 })();
