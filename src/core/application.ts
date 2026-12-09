@@ -14,7 +14,7 @@ import { OwnershipLedger, canAcceptOffer, type TransferOffer } from './ownership
 import { receiveSnapshot, requireFreeSpaceFor, sendSnapshotToPeer } from './transfers.js';
 import { listenPeer, connectPeer, type PeerIdentity } from './peer-transport.js';
 import { addMods, addModBatch, exportClientPack, isModKind, isModName, modsDirectory, ordinaryDirectory, removeMod, type ModKind } from './mods.js';
-import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSort } from './modrinth.js';
+import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSearchFilters, type ModSide, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
 import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayHostStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession } from './relay-client.js';
@@ -2879,13 +2879,13 @@ export class SeedHostApplication {
 
   // ---------------------------------------------------------------- mods
 
-  async searchMods(input: { query: string; offset: number; sort?: ModSort }) {
+  async searchMods(input: { query: string; offset: number; sort?: ModSort } & ModSearchFilters) {
     const server = this.activeServer();
     if (!server) throw new Error('No server imported');
     const index = await readModIndex(server.serverDir);
     const target = await modTarget(server.serverDir, index);
     assertModTarget(target);
-    const page = await (this.options.modrinth ?? new ModrinthClient()).search(input.query, input.offset, target, 20, input.sort);
+    const page = await (this.options.modrinth ?? new ModrinthClient()).search(input.query, input.offset, target, 20, input.sort, { category: input.category, environment: input.environment });
     const mods = [...await indexedMods(server.serverDir, 'server', index, undefined, target.loader), ...await indexedMods(server.serverDir, 'client', index, undefined, target.loader)];
     const installed = new Set(mods.flatMap((mod) => mod.source ? [mod.source.projectId] : []));
     return { ...page, hits: page.hits.map((hit) => ({ ...hit, installed: installed.has(hit.projectId) })) };
@@ -2899,17 +2899,26 @@ export class SeedHostApplication {
   }
 
   /** Setup guide: browse mods/plugins for a world that does not exist yet. Read-only; nothing is downloaded. */
-  async searchSetupMods(input: { query: string; gameVersion: string; offset: number; loader?: ModLoader; sort?: ModSort }) {
+  async searchSetupMods(input: { query: string; gameVersion: string; offset: number; loader?: ModLoader; sort?: ModSort } & ModSearchFilters) {
     if (!input || !isGameVersion(input.gameVersion)) throw new Error('Choose a Minecraft version first');
     const loader: ModLoader = input.loader && isModLoader(input.loader) ? input.loader : 'fabric';
-    return (this.options.modrinth ?? new ModrinthClient()).search(input.query, input.offset, { loader, gameVersion: input.gameVersion }, 20, input.sort);
+    return (this.options.modrinth ?? new ModrinthClient()).search(input.query, input.offset, { loader, gameVersion: input.gameVersion }, 20, input.sort, { category: input.category, environment: input.environment });
   }
 
   /** Setup guide: install the mods/plugins picked while creating a modded/plugin world, each with required dependencies. */
-  async setupFabricMods(input: { projectIds: string[] }): Promise<{ installed: string[]; failed: Array<{ projectId: string; reason: string }> }> {
+  async setupFabricMods(input: { projectIds: string[]; targets?: Record<string, ModSide[]> }): Promise<{ installed: string[]; failed: Array<{ projectId: string; reason: string }> }> {
     this.assertStopped();
     if (!input || !Array.isArray(input.projectIds) || input.projectIds.length > 50 || !input.projectIds.every(isProjectKey)) throw new Error('Invalid mod selection');
     const projectIds = [...new Set(input.projectIds)];
+    // Where the player put each pick (server, client pack or both). A pick without a choice keeps the automatic placement.
+    const chosen = new Map<string, ModSide[]>();
+    if (input.targets !== undefined) {
+      if (!input.targets || typeof input.targets !== 'object' || Array.isArray(input.targets)) throw new Error('Invalid mod targets');
+      for (const [id, sides] of Object.entries(input.targets)) {
+        if (!projectIds.includes(id) || !Array.isArray(sides) || !sides.length || sides.length > 2 || !sides.every(isModKind) || new Set(sides).size !== sides.length) throw new Error('Invalid mod targets');
+        chosen.set(id, [...sides]);
+      }
+    }
     return this.operation('setupFabricMods', token => this.editGroupWorld(token, async () => {
       const server = await this.requireEditableServer();
       const target = await modTarget(server.serverDir, await readModIndex(server.serverDir));
@@ -2918,7 +2927,8 @@ export class SeedHostApplication {
       const installed: string[] = [], failed: Array<{ projectId: string; reason: string }> = [];
       for (const projectId of projectIds) {
         try {
-          const result = await installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, { projectId });
+          const targets = chosen.get(projectId);
+          const result = await installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, { projectId, ...(targets ? { targets } : {}) });
           installed.push(...result.installed.map((mod) => mod.title));
         } catch (error) { failed.push({ projectId, reason: String((error as Error).message).slice(0, 240) }); }
       }

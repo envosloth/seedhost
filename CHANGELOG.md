@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Choose where each mod goes.** When you add a mod in the setup guide or install one on the Mods tab, Seed Hosting
+  now asks where it should go: **Server** (everyone gets it automatically), **Players' game** (it goes in the client
+  pack your friends install), or **Both**. It starts on the best choice for that mod and explains it in one line.
+  Choices that can't work are greyed out with the reason, for example a shader or minimap mod that only runs in
+  players' games can't go on the server. Plugins still always go on the server.
+- **Tidier mod browser.** Sorting, the new category and "works on" filters, and (on the Mods tab) the game version now
+  sit in one **Filters** dropdown next to the search box, with a badge that counts the filters you have on and a
+  Reset button. Press Esc to close it. It's the same dropdown in the setup guide and on the Mods tab.
+
 ## 0.8.1-alpha
 
 Unsigned portable Windows alpha. Fixes for closing a hosting group. **Update every PC in a group** (the owner and

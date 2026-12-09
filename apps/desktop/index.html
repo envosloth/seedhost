@@ -8,11 +8,13 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="playit.css">
   <link rel="stylesheet" href="dashboard.css">
+  <link rel="stylesheet" href="mod-picker.css">
   <script src="loading.js" defer></script>
   <script src="sounds.js" defer></script>
   <script src="hosting.js" defer></script>
   <script src="bedrock.js" defer></script>
   <script src="dashboard.js" defer></script>
+  <script src="mod-picker.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="playit.js" defer></script>
   <link rel="stylesheet" href="accounts.css">
@@ -90,7 +92,7 @@
       <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M3.5 10.5h17"/></symbol>
       <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3.5l7.5 4.2v8.6L12 20.5l-7.5-4.2V7.7z"/><path d="M4.8 7.9L12 12l7.2-4.1M12 12v8.3"/></symbol>
       <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M9 4.5h3a1.6 1.6 0 1 1 3 0h3.5v4a1.6 1.6 0 1 1 0 3v4H15a1.6 1.6 0 1 0-3 0H8.5v-3.5a1.6 1.6 0 1 1 0-3V4.5z"/></symbol>
-      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15"/><path d="M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.8 11.6c.1 1 .9 1.9 2 1.9h5.4c1.1 0 1.9-.9 2-1.9L17.5 7"/><path d="M10.2 11v5.5M13.8 11v5.5"/></symbol><symbol id="i-external" viewBox="0 0 24 24"><path d="M13.5 4.5h6v6"/><path d="M19.5 4.5l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol><symbol id="i-update" viewBox="0 0 24 24"><path d="M12 16.5v-9"/><path d="M8 11.5l4-4 4 4"/><circle cx="12" cy="12" r="8.5"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.6-4.6"/></symbol><symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/><circle cx="15" cy="9" r="1.1" fill="currentColor"/><circle cx="9" cy="15" r="1.1" fill="currentColor"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15"/><path d="M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.8 11.6c.1 1 .9 1.9 2 1.9h5.4c1.1 0 1.9-.9 2-1.9L17.5 7"/><path d="M10.2 11v5.5M13.8 11v5.5"/></symbol><symbol id="i-external" viewBox="0 0 24 24"><path d="M13.5 4.5h6v6"/><path d="M19.5 4.5l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol><symbol id="i-update" viewBox="0 0 24 24"><path d="M12 16.5v-9"/><path d="M8 11.5l4-4 4 4"/><circle cx="12" cy="12" r="8.5"/></symbol><symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.6-4.6"/></symbol><symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/><circle cx="15" cy="9" r="1.1" fill="currentColor"/><circle cx="9" cy="15" r="1.1" fill="currentColor"/></symbol>
     </defs>
   </svg>
 
@@ -304,20 +306,22 @@
               </div>
               <section id="mod-browser" class="mod-browser" aria-labelledby="mod-browser-heading">
                 <div class="compact-heading"><h3 id="mod-browser-heading">Browse Modrinth</h3><span id="mod-browser-tag" class="subtle-label">COMPATIBLE MODS</span></div>
-                <p id="mod-browser-help" class="field-help">Search compatible mods or plugins using the loader and Minecraft version below. Installs include required dependencies and verified download hashes; nothing starts automatically.</p>
+                <p id="mod-browser-help" class="field-help">Search mods or plugins that work with this server’s game version. When you install one, you choose whether it goes on the server or in the client pack. Required extras and verified downloads are included; nothing starts automatically.</p>
+                <div class="mod-toolbar">
+                  <form id="mod-search-form" class="mod-search-form" role="search">
+                    <label class="sr-only" for="mod-query">Search Modrinth mods</label><input id="mod-query" type="search" maxlength="200" placeholder="Search mods, e.g. Lithium" autocomplete="off" disabled>
+                    <button id="search-mods" type="submit" class="button button-small" disabled>Search</button>
+                  </form>
+                  <div id="mod-filters" class="mod-filters"></div><select id="mod-sort" class="select-bridge" tabindex="-1" aria-hidden="true" aria-describedby="mod-search-status" disabled><option value="downloads">Downloads</option><option value="popularity">Popularity (followers)</option><option value="title-asc">A–Z (this page only)</option><option value="title-desc">Z–A (this page only)</option><option value="relevance">Relevance</option><option value="newest">Newest</option><option value="updated">Recently updated</option></select>
+                </div>
+                <p class="mod-target-line"><span id="mod-target-feedback" class="field-help" role="status">Import a modded server to browse compatible mods.</span> <button id="mod-target-open" type="button" class="text-button" hidden>Set game version…</button></p>
                 <form id="mod-target-form" class="mod-target-form" novalidate>
                   <div><label for="mod-loader">Mod / plugin loader</label><div class="chip-options mod-choice-options" data-bridge="mod-loader" role="radiogroup" aria-label="Mod loader"></div><select id="mod-loader" class="select-bridge" tabindex="-1" aria-hidden="true" disabled><option value="">Choose loader</option><option value="fabric">Fabric</option><option value="neoforge">NeoForge</option><option value="forge">Forge</option><option value="quilt">Quilt</option><option value="paper">Paper (plugins)</option><option value="purpur">Purpur (plugins)</option></select></div>
                   <div><label for="mod-game-version">Minecraft version</label><input id="mod-game-version" type="text" maxlength="32" placeholder="e.g. 1.21.1" autocomplete="off" spellcheck="false" disabled></div>
                   <button id="save-mod-target" type="submit" class="button button-small" disabled>Save compatibility</button>
                 </form>
-                <p id="mod-target-feedback" class="field-help" role="status">Import a modded server to browse compatible mods.</p>
-                <form id="mod-search-form" class="mod-search-form" role="search">
-                  <label class="sr-only" for="mod-query">Search Modrinth mods</label><input id="mod-query" type="search" maxlength="200" placeholder="Search mods, e.g. Lithium" autocomplete="off" disabled>
-                  <div class="mod-sort-field"><label for="mod-sort">Sort</label><div class="chip-options mod-choice-options" data-bridge="mod-sort" role="radiogroup" aria-label="Sort Modrinth results"></div><select id="mod-sort" class="select-bridge" tabindex="-1" aria-hidden="true" aria-describedby="mod-search-status" disabled><option value="downloads">Downloads</option><option value="popularity">Popularity (followers)</option><option value="title-asc">A–Z (this page only)</option><option value="title-desc">Z–A (this page only)</option><option value="relevance">Relevance</option><option value="newest">Newest</option><option value="updated">Recently updated</option></select></div>
-                  <button id="search-mods" type="submit" class="button button-small" disabled>Search</button>
-                </form>
                 <p id="mod-search-status" class="field-help" role="status" aria-live="polite">Save compatibility to browse mods.</p>
-                <fieldset id="mod-placement-controls" class="mod-placement-controls"><legend>Install placement</legend><p class="field-help">Automatic uses the project’s published server/client requirements. Overrides remain subject to dependency and compatibility checks.</p><div class="chip-options"><label class="chip-option"><input type="radio" name="mod-placement" value="auto" checked><span>Automatic</span></label><label class="chip-option"><input type="radio" name="mod-placement" value="server"><span>Server</span></label><label class="chip-option"><input type="radio" name="mod-placement" value="client"><span>Client pack</span></label><label class="chip-option"><input type="radio" name="mod-placement" value="both"><span>Server + client</span></label></div></fieldset><ul id="mod-results" class="mod-results" aria-label="Compatible Modrinth mods" aria-busy="false"></ul>
+                <ul id="mod-results" class="mod-results" aria-label="Compatible Modrinth mods" aria-busy="false"></ul>
                 <div class="mod-pagination"><button id="mod-previous" type="button" class="button button-small" disabled>Previous</button><span id="mod-page" class="field-help">No results loaded</span><button id="mod-next" type="button" class="button button-small" disabled>Next</button></div>
               </section>
               <p class="warning-copy mods-warning">Mods run code on every PC that loads them. Only add files you trust.</p>
@@ -619,8 +623,8 @@
             <p class="field-help">Starts with 2 GB of memory. You can adjust it on the Memory step next.</p>
             <fieldset id="setup-mods" class="form-section setup-mods" hidden>
               <legend class="form-section-head"><span class="section-num" aria-hidden="true">4</span><span><span class="section-title"><span id="setup-mods-title">Mods</span> <span class="optional-tag">optional</span></span><span id="setup-mods-help" class="field-help">Pick any mods from Modrinth. Only ones that work with your version are shown; required extras (like Fabric API) are added for you.</span></span></legend>
-              <div class="setup-mods-search"><input id="setup-mod-query" type="search" maxlength="200" placeholder="Search mods — e.g. Sodium, Lithium, Waystones" autocomplete="off" spellcheck="false" aria-label="Search mods"><button id="setup-mod-search" type="button" class="button">Search</button></div>
-              <label for="setup-mod-sort">Sort Modrinth results</label><div class="chip-options mod-choice-options" data-bridge="setup-mod-sort" role="radiogroup" aria-label="Sort Modrinth results"></div><select id="setup-mod-sort" class="select-bridge" tabindex="-1" aria-hidden="true" aria-describedby="setup-mod-status"><option value="downloads">Downloads</option><option value="popularity">Popularity (followers)</option><option value="title-asc">A–Z (this page only)</option><option value="title-desc">Z–A (this page only)</option><option value="relevance">Relevance</option><option value="newest">Newest</option><option value="updated">Recently updated</option></select>
+              <div class="setup-mods-search mod-toolbar"><input id="setup-mod-query" type="search" maxlength="200" placeholder="Search mods — e.g. Sodium, Lithium, Waystones" autocomplete="off" spellcheck="false" aria-label="Search mods"><button id="setup-mod-search" type="button" class="button">Search</button><div id="setup-mod-filters" class="mod-filters"></div></div>
+              <select id="setup-mod-sort" class="select-bridge" tabindex="-1" aria-hidden="true" aria-describedby="setup-mod-status"><option value="downloads">Downloads</option><option value="popularity">Popularity (followers)</option><option value="title-asc">A–Z (this page only)</option><option value="title-desc">Z–A (this page only)</option><option value="relevance">Relevance</option><option value="newest">Newest</option><option value="updated">Recently updated</option></select>
               <ul id="setup-mod-list" class="setup-mod-list" aria-label="Mods"></ul>
               <p id="setup-mod-status" class="field-help" role="status"></p>
               <div class="mod-pagination"><button id="setup-mod-previous" type="button" class="button button-small" disabled>Previous</button><span id="setup-mod-page" class="field-help">No results loaded</span><button id="setup-mod-next" type="button" class="button button-small" disabled>Next</button></div>

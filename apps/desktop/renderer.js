@@ -887,9 +887,10 @@
     if (!current()) return;
     if (setupServer() && draft.loader !== 'vanilla' && setupPickedMods.size) {
       const picked = [...setupPickedMods.keys()];
-      await runAction('setupFabricMods', { projectIds: picked }, result => {
+      const places = SETUP_PLUGIN_LOADERS.has(draft.loader) ? [] : picked.filter(id => setupPickedPlace.has(id)).map(id => [id, modPicker.targetsFor(setupPickedPlace.get(id))]);
+      await runAction('setupFabricMods', { projectIds: picked, ...(places.length ? { targets: Object.fromEntries(places) } : {}) }, result => {
         const failed = result?.failed ?? [];
-        setupPickedMods.clear();
+        setupPickedMods.clear(); setupPickedPlace.clear();
         if (failed.length) showError(`Some mods/plugins couldn’t be added: ${failed.map(f => `${setupModTitles.get(f.projectId) ?? f.projectId} (${f.reason})`).join('; ')}. You can try others later under My server → Mods.`);
       });
     }
@@ -903,7 +904,12 @@
 
   // ---------- Setup guide: pick mods or plugins before the world exists ----------
   const setupPickedMods = new Map(); // projectId → title, in pick order
+  const setupPickedPlace = new Map(); // projectId → 'server' | 'client' | 'both' (mods only; plugins always go on the server)
   const setupModTitles = new Map();
+  let setupChoosing = null; // { id, value } while the "where should it go?" choice is open on one result
+  const modPicker = window.seedModPicker;
+  const setupFilters = modPicker.createFilters({ id: 'setup-mod-filters', host: $('setup-mod-filters'), sort: $('setup-mod-sort'), onChange: () => void searchSetupMods(0) });
+  const filterNote = filters => filters.describe().map(text => ` · ${text}`).join('');
   let setupModHits = [], setupModLoading = false, setupModQuery = null, setupModContext = null, setupModRequest = 0, setupModNotice = '';
   let setupModOffset = 0, setupModTotal = 0, setupModSort = 'downloads';
   const sortScopeNote = sort => sort.startsWith('title-') ? ' Alphabetical order applies only to this loaded page, not the full Modrinth catalogue; pages are selected by downloads.' : '';
@@ -922,7 +928,7 @@
     const loaderLabel = LOADER_DISPLAY[loader] || loader;
     setupModLoading = true; setupModNotice = ''; setupModQuery = query; setupModSort = sort; setupModHits = []; renderSetup();
     try {
-      const result = await trackedCall('searchSetupMods', { query, gameVersion, offset, loader, sort });
+      const result = await trackedCall('searchSetupMods', { query, gameVersion, offset, loader, sort, ...setupFilters.value({ plugin: isPlugin }) });
       if (token !== setupModRequest || context !== setupModContext) return;
       if (!Array.isArray(result?.hits) || !Number.isSafeInteger(result.total) || result.total < 0) throw new Error('Modrinth returned an invalid search result.');
       setupModHits = result.hits; setupModOffset = offset; setupModTotal = result.total;
@@ -944,9 +950,10 @@
     if (setupModContext !== context) {
       setupModContext = context; setupModRequest++; setupModLoading = false;
       setupModHits = []; setupModQuery = null; setupModOffset = 0; setupModTotal = 0; setupModNotice = '';
-      setupPickedMods.clear();
+      setupPickedMods.clear(); setupPickedPlace.clear(); setupChoosing = null;
     }
     $('setup-mods').hidden = !supportsMods || Boolean(server);
+    if ($('setup-mods').hidden) setupFilters.close();
     if ($('setup-mods').hidden) return;
     if ($('setup-mods-title')) $('setup-mods-title').textContent = isPlugin ? 'Plugins' : 'Mods';
     if ($('setup-mods-help')) $('setup-mods-help').textContent = isPlugin ? `Pick any ${loaderLabel} plugins from Modrinth. Players join with normal Vanilla Minecraft — no client installs needed.` : `Pick any ${loaderLabel} mods from Modrinth. Only ones that work with your version are shown; required extras are added for you.`;
@@ -954,14 +961,16 @@
     if (version && !setupModLoading && setupModQuery === null && !setupModNotice) queueMicrotask(() => void searchSetupMods());
     for (const id of ['setup-mod-query', 'setup-mod-sort']) $(id).disabled = blocked || !version;
     $('setup-mod-search').disabled = blocked || !version || setupModLoading;
-    $('setup-mod-status').textContent = (!version ? `Choose a Minecraft version to see compatible ${kindWord}.` : setupModLoading ? 'Searching Modrinth…' : setupModNotice || `${setupModQuery ? `Results for “${setupModQuery}”` : `${loaderLabel} ${kindWord} for ${version}`} · ${sortLabel('setup-mod-sort')}.`) + sortScopeNote(setupModSort);
+    setupFilters.sync({ disabled: blocked || !version, plugin: isPlugin });
+    $('setup-mod-status').textContent = (!version ? `Choose a Minecraft version to see compatible ${kindWord}.` : setupModLoading ? 'Searching Modrinth…' : setupModNotice || `${setupModQuery ? `Results for “${setupModQuery}”` : `${loaderLabel} ${kindWord} for ${version}`} · ${sortLabel('setup-mod-sort')}${filterNote(setupFilters)}.`) + sortScopeNote(setupModSort);
     $('setup-mod-list').setAttribute('aria-busy', String(setupModLoading));
     $('setup-mod-previous').disabled = blocked || setupModLoading || setupModOffset === 0;
     $('setup-mod-next').disabled = blocked || setupModLoading || !setupModHits.length || setupModOffset + MOD_PAGE_SIZE >= setupModTotal || setupModOffset + MOD_PAGE_SIZE > 10000;
     $('setup-mod-page').textContent = setupModHits.length ? `${setupModOffset + 1}–${setupModOffset + setupModHits.length} of ${setupModTotal.toLocaleString()}` : 'No results loaded';
-    const signature = JSON.stringify([setupModHits.map(h => h.projectId), [...setupPickedMods.keys()], blocked]);
+    const signature = JSON.stringify([setupModHits.map(h => h.projectId), [...setupPickedPlace], [...setupPickedMods.keys()], setupChoosing?.id ?? null, isPlugin, blocked]);
     if ($('setup-mod-list').dataset.signature !== signature) {
       $('setup-mod-list').dataset.signature = signature;
+      let chooser = null;
       $('setup-mod-list').replaceChildren(...setupModHits.map(hit => {
         setupModTitles.set(hit.projectId, hit.title);
         const picked = setupPickedMods.has(hit.projectId);
@@ -971,16 +980,28 @@
         else icon = element('span', 'setup-mod-icon');
         const copy = element('div');
         copy.append(element('strong', '', hit.title), element('span', '', hit.description || `by ${hit.author}`));
+        if (picked && !isPlugin && setupPickedPlace.has(hit.projectId)) copy.append(element('span', 'setup-mod-place', modPicker.placeLabel(setupPickedPlace.get(hit.projectId))));
         const button = element('button', 'button button-small' + (picked ? '' : ' button-primary'), picked ? 'Added ✓' : 'Add');
         button.type = 'button'; button.dataset.setupMod = hit.projectId; button.disabled = blocked;
         button.setAttribute('aria-pressed', String(picked)); button.setAttribute('aria-label', `${picked ? 'Remove' : 'Add'} ${hit.title}`);
         row.append(icon, copy, button);
+        if (!picked && setupChoosing?.id === hit.projectId) {
+          button.setAttribute('aria-expanded', 'true');
+          chooser = modPicker.createPlacementChooser({ hit, value: setupChoosing.value, actionLabel: 'Add', disabled: blocked,
+            onPick: value => { if (setupChoosing) setupChoosing.value = value; },
+            onConfirm: value => { setupChoosing = null; if (setupPickedMods.size < 50) { setupPickedMods.set(hit.projectId, hit.title); setupPickedPlace.set(hit.projectId, value); } renderSetup(); focusSetupMod(hit.projectId); },
+            onCancel: () => { setupChoosing = null; renderSetup(); focusSetupMod(hit.projectId); } });
+          row.classList.add('is-choosing'); row.append(chooser);
+        }
         return row;
       }));
+      chooser?.focusChoice();
     }
     $('setup-mod-picked').hidden = !setupPickedMods.size;
-    $('setup-mod-picked').textContent = setupPickedMods.size ? `${setupPickedMods.size} ${setupPickedMods.size === 1 ? kindSingular : kindWord} will be installed: ${[...setupPickedMods.values()].join(', ')}` : '';
+    const pickedText = [...setupPickedMods].map(([id, title]) => !isPlugin && setupPickedPlace.has(id) ? `${title} (${modPicker.placeLabel(setupPickedPlace.get(id)).toLowerCase()})` : title);
+    $('setup-mod-picked').textContent = setupPickedMods.size ? `${setupPickedMods.size} ${setupPickedMods.size === 1 ? kindSingular : kindWord} will be installed: ${pickedText.join(', ')}` : '';
   }
+  const focusSetupMod = id => [...$('setup-mod-list').querySelectorAll('button[data-setup-mod]')].find(b => b.dataset.setupMod === id)?.focus();
   // ---------- Setup guide: Modrinth modpacks (.mrpack search + local import) ----------
   let setupModpackHits = [], setupModpackLoading = false, setupModpackQuery = null, setupModpackRequest = 0, setupModpackNotice = '';
   let setupModpackOffset = 0, setupModpackTotal = 0, setupModpackSelected = null;
@@ -1101,9 +1122,14 @@
     const button = event.target.closest('button[data-setup-mod]');
     if (!button || button.disabled) return;
     const id = button.dataset.setupMod;
-    if (setupPickedMods.has(id)) setupPickedMods.delete(id);
-    else if (setupPickedMods.size < 50) setupPickedMods.set(id, setupModTitles.get(id) ?? id);
+    const hit = setupModHits.find(h => h.projectId === id);
+    if (setupPickedMods.has(id)) { setupPickedMods.delete(id); setupPickedPlace.delete(id); }
+    else if (SETUP_PLUGIN_LOADERS.has($('setup-loader').value)) { if (setupPickedMods.size < 50) setupPickedMods.set(id, setupModTitles.get(id) ?? id); }
+    else if (setupChoosing?.id === id) setupChoosing = null;
+    // Mods: ask where it goes first (server, players' game, or both); nothing is picked until the player confirms.
+    else if (hit && setupPickedMods.size < 50) setupChoosing = { id, value: modPicker.placementChoices(hit).selected };
     renderSetup();
+    if (!setupChoosing) focusSetupMod(id);
   });
 
   // ---------- Setup guide: one-click always-on PC ----------
@@ -2000,6 +2026,12 @@
   let modSort = 'downloads';
   let modNotice = '';
   let renderedCatalogue = null;
+  let modChoosing = null; // { id, value } while "where should it go?" is open on one Mods tab result
+  // The game version form lives in the Filters dropdown with sort, category and "works on" (same component as the guide).
+  const modFilters = modPicker.createFilters({ id: 'mod-filters', host: $('mod-filters'), sort: $('mod-sort'), onChange: () => void searchMods(0),
+    extras: [{ key: 'version', title: 'Game version', node: $('mod-target-form') }] });
+  $('mod-target-open').addEventListener('click', () => modFilters.open('[data-bridge="mod-loader"] input:enabled, #mod-game-version'));
+  const focusModInstall = id => [...$('mod-results').querySelectorAll('button[data-install]')].find(b => b.dataset.install === id)?.focus();
   const targetReady = () => !state?.server?.modsError && Boolean(state?.server?.modTarget?.loader && state?.server?.modTarget?.gameVersion);
   const modsEditable = () => bridgeReady && !isBusy() && Boolean(state?.server) && !state.server.modsError && isStopped() && sharedEditable();
   const projectInstalled = (hit) => ['server', 'client'].some((side) => (state?.server?.mods?.[side] || []).some((mod) => mod.source?.projectId === hit.projectId));
@@ -2020,6 +2052,7 @@
       renderedCatalogue = null;
       $('mod-loader').removeAttribute('aria-invalid');
       $('mod-game-version').removeAttribute('aria-invalid');
+      modChoosing = null;
       if (targetReady() && !$('mods-panel').hidden && bridgeReady) queueMicrotask(() => void searchMods(0));
     }
     if (!modTargetDirty) {
@@ -2031,15 +2064,17 @@
     const isPlugins = target?.loader === 'paper' || target?.loader === 'purpur';
     const extWord = isPlugins ? 'plugins' : 'mods';
     const extCap = isPlugins ? 'Plugins' : 'Mods';
-    $('mod-target-feedback').textContent = state?.server?.modsError ? `${extCap} unavailable: ${state.server.modsError} Actions are blocked until metadata can be read safely.` : !state?.server ? 'Import a modded server to browse compatible mods.' : modTargetDirty ? 'Unsaved compatibility · save to update results. This does not install or change the loader.' : targetReady() ? `Showing ${extWord} for ${target.loader} ${target.gameVersion}${target.detected ? ' · detected from server' : ' · saved target'}.` : 'Loader or version could not be detected. Set both above; this does not install the loader.';
+    $('mod-target-open').hidden = !state?.server || Boolean(state.server.modsError) || targetReady() && !modTargetDirty;
+    $('mod-target-feedback').textContent = state?.server?.modsError ? `${extCap} unavailable: ${state.server.modsError} Actions are blocked until metadata can be read safely.` : !state?.server ? 'Import a modded server to browse compatible mods.' : modTargetDirty ? 'Unsaved compatibility · save to update results. This does not install or change the loader.' : targetReady() ? `Showing ${extWord} for ${target.loader} ${target.gameVersion}${target.detected ? ' · detected from server' : ' · saved target'}.` : 'Loader or version could not be detected. Set both under Filters → Game version; this does not install the loader.';
     const searchable = bridgeReady && targetReady() && !modTargetDirty;
     $('mod-query').disabled = !searchable;
     $('mod-sort').disabled = !searchable;
     $('search-mods').disabled = !searchable || modLoading;
     $('search-mods').textContent = modLoading ? 'Searching…' : 'Search';
     $('mod-results').setAttribute('aria-busy', String(modLoading));
-    $('mod-search-status').textContent = (state?.server?.modsError ? `${extCap} browsing is blocked while metadata is unavailable.` : !targetReady() ? `Save compatibility to browse ${extWord}.` : modTargetDirty ? 'Save compatibility before searching or installing.' : modLoading ? `Loading compatible ${extWord} from Modrinth…` : modNotice || (modLoaded ? modHits.length ? `${modQuery ? `Results for “${modQuery}”` : `${extCap} on Modrinth`} · ${sortLabel('mod-sort')} · ${modTotal.toLocaleString()} compatible projects.${isPlugins ? ' Installed to plugins/.' : ' Placement follows each project’s server/client requirements.'}` : `No compatible ${extWord} found. Try a different search or compatibility target.` : `Open ${extCap} to browse compatible ${extWord}.`)) + sortScopeNote(modSort);
-    const signature = JSON.stringify([modHits, state?.server?.mods]);
+    $('mod-search-status').textContent = (state?.server?.modsError ? `${extCap} browsing is blocked while metadata is unavailable.` : !targetReady() ? `Save compatibility to browse ${extWord}.` : modTargetDirty ? 'Save compatibility before searching or installing.' : modLoading ? `Loading compatible ${extWord} from Modrinth…` : modNotice || (modLoaded ? modHits.length ? `${modQuery ? `Results for “${modQuery}”` : `${extCap} on Modrinth`} · ${sortLabel('mod-sort')}${filterNote(modFilters)} · ${modTotal.toLocaleString()} compatible projects.${isPlugins ? ' Plugins go on the server.' : ' Install asks whether each mod goes on the server or in the client pack.'}` : `No compatible ${extWord} found. Try a different search or compatibility target.` : `Open ${extCap} to browse compatible ${extWord}.`)) + sortScopeNote(modSort);
+    const signature = JSON.stringify([modHits, state?.server?.mods, modChoosing?.id ?? null, isPlugins]);
+    let chooser = null;
     if (signature !== renderedCatalogue) {
       renderedCatalogue = signature;
       $('mod-results').replaceChildren(...modHits.map((hit) => {
@@ -2057,7 +2092,7 @@
         } catch { /* A missing or untrusted icon leaves a local text fallback. */ }
         const content = element('div', 'mod-project-content');
         content.append(element('h3', 'mod-project-title', hit.title), element('p', 'mod-project-author', `by ${hit.author || 'Unknown author'} · ${Number(hit.downloads || 0).toLocaleString()} downloads`), element('p', 'mod-project-description', hit.description));
-        const placement = (hit.placement || []).map((side) => side === 'server' ? 'Server' : side === 'client' ? 'Client pack' : '').filter(Boolean).join(' + ');
+        const suggested = isPlugins ? 'server' : modPicker.placementChoices(hit).selected;
         const actions = element('div', 'mod-project-actions');
         const page = element('button', 'text-button', 'View on Modrinth ↗');
         page.type = 'button'; page.dataset.slug = hit.slug;
@@ -2068,10 +2103,20 @@
         const install = element('button', 'button button-small', installLabel);
         install.type = 'button'; install.dataset.install = hit.projectId;
         install.setAttribute('aria-label', `${installLabel} ${hit.title}`);
-        actions.append(element('span', 'mod-placement', placement || 'Review placement at install'), page, install);
-        content.append(actions); item.append(icon, content); return item;
+        actions.append(element('span', 'mod-placement', suggested ? `Suggested: ${modPicker.placeLabel(suggested)}` : 'Review placement at install'), page, install);
+        content.append(actions); item.append(icon, content);
+        if (modChoosing?.id === hit.projectId && !projectInstalled(hit)) {
+          install.setAttribute('aria-expanded', 'true');
+          chooser = modPicker.createPlacementChooser({ hit, value: modChoosing.value, actionLabel: 'Install',
+            onPick: value => { if (modChoosing) modChoosing.value = value; },
+            onConfirm: value => void installChosen(hit.projectId, value),
+            onCancel: () => { modChoosing = null; renderModBrowser(); focusModInstall(hit.projectId); } });
+          content.append(chooser);
+        }
+        return item;
       }));
     }
+    for (const button of $('mod-results').querySelectorAll('.mod-placement-confirm')) button.disabled = !modsEditable() || modTargetDirty || modLoading;
     for (const button of $('mod-results').querySelectorAll('button[data-install]')) {
       button.disabled = !modsEditable() || modTargetDirty || modLoading;
     }
@@ -2079,8 +2124,16 @@
     $('mod-previous').disabled = !searchable || modLoading || !modLoaded || modOffset === 0;
     $('mod-next').disabled = !searchable || modLoading || !modLoaded || !modHits.length || modOffset + MOD_PAGE_SIZE >= modTotal || modOffset + MOD_PAGE_SIZE > 10000;
     $('mod-page').textContent = modLoaded && modHits.length ? `${modOffset + 1}–${modOffset + modHits.length} of ${modTotal.toLocaleString()}` : 'No results loaded';
-    for (const input of $('mod-placement-controls').querySelectorAll('input')) input.disabled = !modsEditable() || modTargetDirty || modLoading;
+    modFilters.sync({ disabled: !searchable, plugin: isPlugins });
     syncBridges();
+    chooser?.focusChoice();
+  }
+  async function installChosen(projectId, value) {
+    if (!modsEditable() || modTargetDirty || modLoading) return;
+    modChoosing = null;
+    await runAction('installMod', { projectId, targets: modPicker.targetsFor(value) });
+    // Installation is confirmed only by the read-back's provenance, never by a successful invoke.
+    renderModBrowser(); focusModInstall(projectId);
   }
 
   async function searchMods(offset = 0, query = $('mod-query').value.trim(), sort = $('mod-sort').value) {
@@ -2092,7 +2145,8 @@
     modNotice = '';
     renderModBrowser();
     try {
-      const result = await trackedCall('searchMods', { query, offset, sort });
+      const isPlugins = ['paper', 'purpur'].includes(state?.server?.modTarget?.loader);
+      const result = await trackedCall('searchMods', { query, offset, sort, ...modFilters.value({ plugin: isPlugins }) });
       if (token !== modRequest || context !== modContext) return;
       if (!Array.isArray(result?.hits) || !Number.isSafeInteger(result.total) || result.total < 0) throw new Error('Modrinth returned an invalid search result.');
       modHits = result.hits;
@@ -2143,9 +2197,17 @@
       catch (error) { showError(`Could not open Modrinth: ${errorMessage(error)}`); }
     } else if (button.dataset.install) {
       const projectId = button.dataset.install;
-      const placement = $('mod-placement-controls').querySelector('input:checked')?.value || 'auto';
-      const targets = placement === 'both' ? ['server', 'client'] : placement === 'auto' ? null : [placement];
-      await runAction('installMod', { projectId, ...(targets ? { targets } : {}) });
+      const hit = modHits.find((entry) => entry.projectId === projectId);
+      const plugins = ['paper', 'purpur'].includes(state?.server?.modTarget?.loader);
+      // A new mod first asks where it goes. Repair / check re-runs the automatic install of what is already there,
+      // and plugins only ever go on the server.
+      if (hit && !plugins && !projectInstalled(hit)) {
+        modChoosing = modChoosing?.id === projectId ? null : { id: projectId, value: modPicker.placementChoices(hit).selected };
+        renderModBrowser();
+        if (!modChoosing) focusModInstall(projectId);
+        return;
+      }
+      await runAction('installMod', { projectId });
       // Installation is confirmed only by the read-back's provenance, never by a
       // successful invoke (the user may have cancelled the native confirmation).
       renderModBrowser();
