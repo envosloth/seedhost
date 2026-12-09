@@ -126,3 +126,19 @@ test('getState reads the group of every group world, so an owner rename reaches 
     { agentApproved: async () => true, status: () => ({ state: 'off', address: null }), bedrockStatus: () => ({ state: 'off' }) }, { getVersion: () => '0.7.3' }, null, { status: () => null }, sharedJoinRecord);
   assert.deepEqual(asked, ['g'], 'the group world is read (cached, never waiting) even when another world is selected');
 });
+
+test('the hosting PC publishes the group’s verified shared address to members (the hosting banner shows it)', async () => {
+  const source = await readFile(new URL('../dist/apps/desktop/main.js', import.meta.url), 'utf8');
+  const { sharedJoinRecord } = await import('../dist/src/core/group-address.js');
+  const begin = source.indexOf('function activeHostedJoin('), end = source.indexOf('function publishHolderEndpoint(', begin);
+  const make = new Function('publicAddress', 'backend', 'sharedJoinRecord', `${source.slice(begin, end)};return activeHostedJoin;`);
+  const entry = { id: 'g', state: 'running', playerPort: 25570, group: { fingerprint: RELAY }, sharedGroupAddress: true };
+  let view = { configured: true, address: SHARED, port: 25570, hosting: true, detail: '', verifiedAt: Date.now() };
+  const own = { status: () => ({ joinAddress: OWN, verifiedAt: Date.now() }) };
+  const join = make(own, { cachedGroupAddressStatus: () => view }, sharedJoinRecord);
+  assert.deepEqual(join({ servers: [entry] }, []), { serverId: 'g', address: SHARED, verifiedAt: view.verifiedAt });
+  view = { ...view, verifiedAt: null };
+  assert.equal(join({ servers: [entry] }, []), null, 'an unverified address is not published as the join address');
+  // A group world without a shared address keeps publishing this PC's own verified address, as before.
+  assert.equal(join({ servers: [{ ...entry, sharedGroupAddress: false }] }, []).address, OWN);
+});

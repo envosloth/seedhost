@@ -52,8 +52,19 @@ agent key is on disk only for the first seconds of each agent start, in an owner
 
 ## One address for a whole hosting group
 
-A world shared in a hosting group has exactly **one** public address, and every member sees the same
-one. It is not a per-PC address, and it does not change when hosting moves.
+Once the group owner sets it up, a world shared in a hosting group has exactly **one** public address,
+and every member sees the same one. It is not a per-PC address, and it does not change when hosting moves.
+
+**Until then, nothing changes from v0.7.2.** A group without a shared address (every group created before
+v0.7.3, and any group whose owner has not set one up) keeps using the hosting PC's own playit address for
+the world, exactly like a solo world: it is restored at launch and set up on Start, Bedrock included. An
+upgrade never takes a working address away. The Server page says plainly that this is the PC's own address,
+so friends need the current host's address when another member hosts. When the owner then sets up the
+group's address, each PC's own address for that world is switched off (its tunnel stays in the playit
+account) so the group never advertises two addresses.
+
+The group's address is shown as working ("Friends can join now") only after Minecraft really answered
+through it (a status ping), never just because someone is hosting.
 
 1. **The group owner sets it up once.** On the group world's server page, **Set up the group's address**
    approves one dedicated playit agent for the group. This is one extra claim at playit.gg, deliberately
@@ -98,7 +109,7 @@ What makes this safe:
   picks it up the next time it looks. The server page never waits on the group's host PC: if it can't be
   reached, the page keeps showing the last known address while it checks again in the background.
 - Worlds that are **not** in a hosting group keep their current per-server automatic playit address. A
-  group world never gets a per-PC address of its own.
+  group world with a shared address never gets a per-PC address of its own; one without keeps the PC's own.
 - The group's address needs a group host PC running the desktop app (it keeps the key with the OS key
   store). A headless relay started with `dist/src/relay/cli.js` has no such store and refuses to keep it.
 

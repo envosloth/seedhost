@@ -180,6 +180,12 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     function activeHostedJoin(state:any,helperPorts:number[]):{serverId:string;address:string;verifiedAt:number}|null{
       const entry=state.servers.find((server:any)=>server.state==='running'&&server.group)??null;
       if(!entry)return null;
+      // A group with its shared address: publish that address once Minecraft answered through it (the hosting
+      // banner on members' PCs shows it); never this PC's own address.
+      if(entry.sharedGroupAddress){
+        const view=backend.cachedGroupAddressStatus(entry.id),record=view?.configured&&view.address?sharedJoinRecord(entry.id,view):null;
+        return record?.reachability==='verified'&&typeof view?.verifiedAt==='number'?{serverId:entry.id,address:view.address!,verifiedAt:view.verifiedAt}:null;
+      }
       const pub=publicAddress.status(entry);
       const collision=state.servers.some((other:any)=>other.id!==entry.id&&other.playerPort===entry.playerPort)||helperPorts.includes(entry.playerPort);
       if(collision||typeof pub.joinAddress!=='string'||!pub.joinAddress||typeof pub.verifiedAt!=='number'||!Number.isSafeInteger(pub.verifiedAt)||pub.verifiedAt<=0)return null;

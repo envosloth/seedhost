@@ -867,6 +867,13 @@ export class SeedHostApplication {
     return cached?.view ?? { configured: false, address: null, port: null, hosting: false, detail: 'Checking the group’s public address…' };
   }
 
+  /** The last answer read for this group world's address (no connection is made), or null. */
+  cachedGroupAddressStatus(serverId: string): SharedAddressStatus | null {
+    const fingerprint = this.saved.servers.find((entry) => entry.id === serverId)?.group?.fingerprint;
+    const cached = fingerprint ? this.groupAddressViews.get(fingerprint) : undefined;
+    return cached ? { ...cached.view } : null;
+  }
+
   private readonly groupAddressReads = new Map<string, Promise<SharedAddressStatus>>();
   private readonly groupAddressReadSequence = new Map<string, number>();
 
