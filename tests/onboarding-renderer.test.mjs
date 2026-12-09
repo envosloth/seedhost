@@ -33,7 +33,7 @@ test('creation needs no Java choice or EULA checkbox: Java is automatic and Crea
   assert.match(await page.locator('#setup-eula-note').textContent(), /By creating a world you agree to the Minecraft EULA/);
   await page.locator('#setup-create').click(); await settled(page);
   assert.equal(await page.locator('#setup-server').isVisible(), true, 'cancelled native confirmation does not advance');
-  assert.deepEqual(await page.evaluate(() => window.fixture.calls.find(c => c.method === 'createServer').payload), { name: 'My server', loader: 'fabric', gameVersion: '1.21.1', memoryMiB: 2048, javaExecutable: '', eulaAccepted: true }, 'creation keeps the sensible 2 GB default; RAM is chosen on the Memory step');
+  assert.deepEqual(await page.evaluate(() => window.fixture.calls.find(c => c.method === 'createServer').payload), { name: 'My server', loader: 'fabric', gameVersion: '1.21.1', memoryMiB: 2048, difficulty: 'easy', hardcore: false, javaExecutable: '', eulaAccepted: true }, 'creation (deliberate update: now with the setup guide’s difficulty and Hardcore choices) keeps the sensible 2 GB default; RAM is chosen on the Memory step');
   await page.evaluate(() => { window.fixture.failure = 'createServer'; });
   await page.locator('#setup-create').click(); await settled(page);
   assert.equal(await page.locator('#setup-error').isVisible(), true, 'backend refusal is in the modal');

@@ -171,7 +171,8 @@ test('Hardcore and safe additional controls save only edited fields and verify r
   await page.locator('#property-hardcore').check(); await page.locator('#property-allow-flight').check(); await page.locator('#property-spawn-protection').fill('0');
   await click('#properties-save'); await page.waitForFunction(() => document.querySelector('#properties-feedback').textContent.includes('Verified'));
   const saved=(await fixture()).calls.find(c=>c.method==='saveServerSettings');
-  assert.deepEqual(saved.payload.settings,{hardcore:true,'spawn-protection':0,'allow-flight':true});
+  // Deliberate update: Hardcore always uses Hard difficulty, so turning it on saves difficulty=hard with it.
+  assert.deepEqual(saved.payload.settings,{difficulty:'hard',hardcore:true,'spawn-protection':0,'allow-flight':true});
 });
 
 test('performance rounds measured floats to at most two decimals and rejects nonfinite or missing samples', async () => {

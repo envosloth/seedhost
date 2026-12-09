@@ -37,7 +37,7 @@ import { ServerMetrics } from './server-metrics.js';
 import { HOST_STATS_DEMAND_MS, HOST_STATS_INTERVAL_MS, MachineCpu, hostStatsRecord, machineMemory, type HostStats } from './host-stats.js';
 import { queryLocalMinecraft, type MinecraftStatusResult } from './minecraft-status.js';
 import { computeNextScheduleRun, createSchedule, readScheduleSnapshot, writeSchedules, validateScheduleInput, type ServerSchedule } from './server-scheduler.js';
-import { patchServerProperties, readServerProperties, validateServerProperties } from './server-properties.js';
+import { newServerProperties, patchServerProperties, readServerProperties, validateServerProperties } from './server-properties.js';
 import {
   CRASH_RESTART_WINDOW_MS, MAX_BACKUP_RETENTION, MAX_CRASH_RESTARTS_WINDOW, MAX_PINNED_BACKUPS, defaultHostingPrefs, defaultServerHostingPrefs, readHostingPrefs, validateServerHostingPrefsPatch, writeHostingPrefs,
   type HostingPrefsFile, type ServerHostingPrefs, type ServerHostingPrefsPatch,
@@ -1737,11 +1737,17 @@ export class SeedHostApplication {
 
   // ---------------------------------------------------------------- server lifecycle
 
-  async createServer(input: CreateServerInput, downloadParent?: string): Promise<{ serverId: string }> {
+  async createServer(input: CreateServerInput & { difficulty?: string; hardcore?: boolean }, downloadParent?: string): Promise<{ serverId: string }> {
     this.assertStopped();
     if (!input || input.eulaAccepted !== true) throw new Error('Explicit Minecraft EULA acceptance is required before creating a server');
     assertMemoryFitsThisPC(input.memoryMiB);
-    input = { ...input }; // Capture consent before the lock's first asynchronous fence.
+    // The setup guide's world choices (difficulty, Hardcore) are written into server.properties here; the download
+    // itself only sees the server-setup fields.
+    const { difficulty, hardcore, ...setupInput } = { ...input }; // Capture consent before the lock's first asynchronous fence.
+    if (difficulty !== undefined && !['peaceful', 'easy', 'normal', 'hard'].includes(difficulty)) throw new Error('Choose Peaceful, Easy, Normal or Hard difficulty');
+    if (hardcore !== undefined && typeof hardcore !== 'boolean') throw new Error('Invalid Hardcore choice');
+    input = setupInput;
+    const worldChoices: Record<string, string | boolean> = { ...(difficulty !== undefined ? { difficulty } : {}), ...(hardcore !== undefined ? { hardcore } : {}) };
     return this.operation('createServer', async () => {
       this.assertCapacity(1);
       let parent = this.root;
@@ -1771,13 +1777,15 @@ export class SeedHostApplication {
       else while (occupied.includes(port) && port < 65535) port++;
       if (!Number.isInteger(port) || port < 1 || port > 65535 || occupied.includes(port)) throw new Error('No distinct Minecraft port is available for this server');
       await prepared.assertSource();
-      if (port !== await readServerPort(prepared.sourceDir)) {
-        // Only our new, verified stopped source is changed; no existing world or external route is touched.
+      {
+        // Only our new, verified stopped source is changed; no existing world or external route is touched. Every new
+        // world gets its own port and starts with the whitelist off, so friends can join as soon as it starts.
         const file = path.join(prepared.sourceDir, 'server.properties');
         const previous = await readFile(file, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
+        const portChoice: Record<string, number> = port !== await readServerPort(prepared.sourceDir) ? { 'server-port': port } : {};
         await prepared.assertSource();
         const handle = await open(file, 'wx');
-        try { await handle.writeFile(patchServerProperties(previous, { 'server-port': port })); await handle.sync(); } finally { await handle.close(); }
+        try { await handle.writeFile(newServerProperties(previous, { ...portChoice, ...worldChoices })); await handle.sync(); } finally { await handle.close(); }
       }
       await prepared.assertSource();
       const result = await importServer(prepared.sourceDir, path.join(this.root, 'managed'), SNAPSHOT_OPTIONS);
@@ -1850,10 +1858,12 @@ export class SeedHostApplication {
         if (this.options.chooseServerPort) port = await this.options.chooseServerPort(serverId, occupied);
         else while (occupied.includes(port) && port < 65535) port++;
         if (!Number.isInteger(port) || port < 1 || port > 65535 || occupied.includes(port)) throw new Error('No distinct Minecraft port is available for this server');
-        if (port !== await readServerPort(prepared.sourceDir)) {
+        {
+          // The pack's own server.properties settings are kept; keys it leaves out get the new-world defaults.
           const file = path.join(prepared.sourceDir, 'server.properties');
           const previous = await readFile(file, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
-          await writeFile(file, patchServerProperties(previous, { 'server-port': port }), 'utf8');
+          const portChoice: Record<string, number> = port !== await readServerPort(prepared.sourceDir) ? { 'server-port': port } : {};
+          await writeFile(file, newServerProperties(previous, portChoice), 'utf8');
         }
         const result = await importServer(prepared.sourceDir, path.join(this.root, 'managed'), SNAPSHOT_OPTIONS);
         const ledgerFile = path.join(this.root, `ownership-${randomUUID()}.sqlite`);
@@ -1989,6 +1999,10 @@ export class SeedHostApplication {
     await this.operation('importServer', async () => {
       this.assertCapacity(1);
       const result = await importServer(source, path.join(this.root, 'managed'), SNAPSHOT_OPTIONS);
+      // A folder without server.properties would start with Minecraft's own file; write the new-world defaults into
+      // the managed copy instead (never the user's folder). A server's own file is kept exactly as it is.
+      const handle = await open(path.join(result.serverDir, 'server.properties'), 'wx').catch(error => { if (error.code === 'EEXIST') return null; throw error; });
+      if (handle) try { await handle.writeFile(newServerProperties('')); await handle.sync(); } finally { await handle.close(); }
       const ledgerFile = path.join(this.root, `ownership-${randomUUID()}.sqlite`);
       await new OwnershipLedger(ledgerFile, this.identity.fingerprint).initialize(result.snapshot.id);
       this.addServer({

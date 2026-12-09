@@ -47,13 +47,13 @@
   }
   let pendingOperator = null; // in-app OP confirmation state (see requestOperatorConfirm)
   const playersBody = addPage('players', 'Players', 'Online, whitelist & moderation', 'i-friends');
-  playersBody.innerHTML += '<section class="card dashboard-card"><div class="compact-heading"><h2 id="players-count">Unavailable</h2><div class="page-actions"><button id="whitelist-enable" type="button" class="button button-small" disabled>Whitelist ON</button><button id="whitelist-disable" type="button" class="button button-small" disabled>Whitelist OFF</button></div></div><p id="players-help" class="field-help"></p><ul id="players-list" class="dashboard-list" aria-label="Sampled online players"></ul><form id="player-form" class="dashboard-inline-form"><div><label for="player-name">Minecraft name</label><input type="text" id="player-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="player-action">Action</label><select id="player-action"><option value="whitelist-add">Add to whitelist</option><option value="whitelist-remove">Remove from whitelist</option><option value="kick">Kick player</option><option value="ban">Ban player</option><option value="pardon">Unban (pardon) player</option><option value="gamemode-survival">Gamemode: Survival</option><option value="gamemode-creative">Gamemode: Creative</option><option value="gamemode-adventure">Gamemode: Adventure</option><option value="gamemode-spectator">Gamemode: Spectator</option></select></div><button id="player-submit" type="submit" class="button">Send action</button></form><p id="player-feedback" class="field-help" role="status"></p></section><section id="operator-card" class="card dashboard-card"><h2>Server operators (Op)</h2><p class="field-help">Operators can run admin commands in-game. Granting or revoking operator status asks for confirmation.</p><form id="operator-form" class="dashboard-inline-form"><div><label for="operator-name">Minecraft name</label><input type="text" id="operator-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="operator-action">Privilege</label><select id="operator-action"><option value="op">Grant operator (Op)</option><option value="deop">Revoke operator (Deop)</option></select></div><button id="operator-submit" type="submit" class="button">Apply…</button></form><div id="operator-confirm" class="inline-confirm" role="alertdialog" aria-labelledby="operator-confirm-title" aria-describedby="operator-confirm-text" hidden><strong id="operator-confirm-title" class="inline-confirm-title"></strong><p id="operator-confirm-text" class="field-help"></p><div class="inline-confirm-actions"><button id="operator-confirm-yes" type="button" class="button button-danger"></button><button id="operator-confirm-cancel" type="button" class="button button-small">Cancel</button></div></div><p id="operator-feedback" class="field-help" role="status"></p></section><section id="player-lists-card" class="card dashboard-card"><h2>Saved server lists</h2><p class="field-help">Read from whitelist.json, ops.json, and banned-players.json in this server folder.</p><div class="player-lists-grid"><div><h3>Whitelist <span id="whitelist-count" class="mods-count">0</span></h3><ul id="whitelist-entries" class="dashboard-list compact-list" aria-label="Whitelisted players"></ul></div><div><h3>Operators <span id="ops-count" class="mods-count">0</span></h3><ul id="ops-entries" class="dashboard-list compact-list" aria-label="Server operators"></ul></div><div><h3>Banned <span id="banned-count" class="mods-count">0</span></h3><ul id="banned-entries" class="dashboard-list compact-list" aria-label="Banned players"></ul></div></div></section>';
+  playersBody.innerHTML += '<section class="card dashboard-card"><div class="compact-heading"><h2 id="players-count">Unavailable</h2><div class="page-actions"><button id="whitelist-toggle" type="button" class="button button-small" disabled>Turn whitelist on</button></div></div><p id="whitelist-state" class="whitelist-state" data-state="unknown" role="status">Whitelist status unavailable.</p><p id="players-help" class="field-help"></p><ul id="players-list" class="dashboard-list" aria-label="Sampled online players"></ul><form id="player-form" class="dashboard-inline-form"><div><label for="player-name">Minecraft name</label><input type="text" id="player-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="player-action">Action</label><select id="player-action"><option value="whitelist-add">Add to whitelist</option><option value="whitelist-remove">Remove from whitelist</option><option value="kick">Kick player</option><option value="ban">Ban player</option><option value="pardon">Unban (pardon) player</option><option value="gamemode-survival">Gamemode: Survival</option><option value="gamemode-creative">Gamemode: Creative</option><option value="gamemode-adventure">Gamemode: Adventure</option><option value="gamemode-spectator">Gamemode: Spectator</option></select></div><button id="player-submit" type="submit" class="button">Send action</button></form><p id="player-feedback" class="field-help" role="status"></p></section><section id="operator-card" class="card dashboard-card"><h2>Server operators (Op)</h2><p class="field-help">Operators can run admin commands in-game. Granting or revoking operator status asks for confirmation.</p><form id="operator-form" class="dashboard-inline-form"><div><label for="operator-name">Minecraft name</label><input type="text" id="operator-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="operator-action">Privilege</label><select id="operator-action"><option value="op">Grant operator (Op)</option><option value="deop">Revoke operator (Deop)</option></select></div><button id="operator-submit" type="submit" class="button">Apply…</button></form><div id="operator-confirm" class="inline-confirm" role="alertdialog" aria-labelledby="operator-confirm-title" aria-describedby="operator-confirm-text" hidden><strong id="operator-confirm-title" class="inline-confirm-title"></strong><p id="operator-confirm-text" class="field-help"></p><div class="inline-confirm-actions"><button id="operator-confirm-yes" type="button" class="button button-danger"></button><button id="operator-confirm-cancel" type="button" class="button button-small">Cancel</button></div></div><p id="operator-feedback" class="field-help" role="status"></p></section><section id="player-lists-card" class="card dashboard-card"><h2>Saved server lists</h2><p class="field-help">Read from whitelist.json, ops.json, and banned-players.json in this server folder.</p><div class="player-lists-grid"><div><h3>Whitelist <span id="whitelist-count" class="mods-count">0</span></h3><ul id="whitelist-entries" class="dashboard-list compact-list" aria-label="Whitelisted players"></ul></div><div><h3>Operators <span id="ops-count" class="mods-count">0</span></h3><ul id="ops-entries" class="dashboard-list compact-list" aria-label="Server operators"></ul></div><div><h3>Banned <span id="banned-count" class="mods-count">0</span></h3><ul id="banned-entries" class="dashboard-list compact-list" aria-label="Banned players"></ul></div></div></section>';
   const locallyOwned = () => state?.server?.ownership?.owner === state?.deviceId && ['owned', 'hosting'].includes(state?.server?.ownership?.state);
   const canManagePlayers = () => !blocked && locallyOwned() && state?.server?.state === 'running';
   function renderPlayers() {
     const p = dashboard?.players;
     $('players-count').textContent = `${sampled(p?.online) ? p.online : 'Unavailable'} / ${sampled(p?.max) ? p.max : 'Unavailable'} online`;
-    $('players-help').textContent = p?.error || 'Names are the server’s reported sample; the sample may not include every online player. Actions require this PC to own the running server.';
+    $('players-help').textContent = p?.error || 'Names are the server’s reported sample; the sample may not include every online player. Player actions below need this PC to own the running server; the whitelist button also works while it is stopped.';
     const canManage = canManagePlayers();
     const signature = JSON.stringify([p?.sample, canManage]);
     if ($('players-list').dataset.signature !== signature) {
@@ -67,7 +67,8 @@
         acts.append(kick, ban); item.append(acts); return item;
       }) : [el('li', 'field-help', p?.online === 0 ? 'No players online.' : 'No player names reported.')]));
     }
-    for (const id of ['player-name', 'player-action', 'player-submit', 'whitelist-enable', 'whitelist-disable', 'operator-name', 'operator-action', 'operator-submit']) $(id).disabled = !canManage;
+    for (const id of ['player-name', 'player-action', 'player-submit', 'operator-name', 'operator-action', 'operator-submit']) $(id).disabled = !canManage;
+    renderWhitelistState(canManage);
     if (!canManage && pendingOperator) clearOperatorConfirm();
     const lists = dashboard?.playerLists;
     const listsSig = JSON.stringify([lists, canManage]);
@@ -95,6 +96,31 @@
         const pardon = button('Unban', 'text-button'); pardon.dataset.listAction = 'pardon'; pardon.dataset.listName = entry.name; pardon.disabled = !canManage; li.append(pardon); return li;
       }) : [el('li', 'field-help', 'No banned players.')]));
     }
+  }
+  // The whitelist state comes from server.properties (new worlds start with it off). One button turns it on or off:
+  // through the running server's own command, or saved into the stopped server's settings.
+  let whitelistBusy = false;
+  const whitelistOn = () => propertyValue('white-list', dashboard?.settings) === true;
+  const whitelistKnown = () => Boolean(dashboard) && !dashboard.settingsError;
+  function renderWhitelistState(canManage = canManagePlayers()) {
+    const known = whitelistKnown(), on = whitelistOn();
+    $('whitelist-state').dataset.state = !known ? 'unknown' : on ? 'on' : 'off';
+    $('whitelist-state').textContent = !known ? 'Whitelist status unavailable until this server’s settings can be read.'
+      : on ? 'Whitelist is on: only players on the whitelist below can join.' : 'Whitelist is off: anyone with your address can join.';
+    $('whitelist-toggle').textContent = on ? 'Turn whitelist off' : 'Turn whitelist on';
+    $('whitelist-toggle').disabled = !known || whitelistBusy || !(canManage || (!blocked && stoppedShared()));
+  }
+  async function toggleWhitelist() {
+    if (!whitelistKnown() || whitelistBusy) return;
+    const turnOn = !whitelistOn();
+    if (canManagePlayers()) { whitelistBusy = true; renderWhitelistState(); try { await playerAction(turnOn ? 'whitelist-on' : 'whitelist-off', ''); } finally { whitelistBusy = false; renderWhitelistState(); } return; }
+    if (blocked || !stoppedShared()) return;
+    whitelistBusy = true; renderWhitelistState();
+    try {
+      const ok = await panelAction('saveServerSettings', { settings: { 'white-list': turnOn } }, 'player-feedback', d => !d.settingsError && propertyValue('white-list', d.settings) === turnOn,
+        turnOn ? 'Whitelist turned on. Only players you add to the whitelist can join once the server starts.' : 'Whitelist turned off. Anyone with your address can join once the server starts.');
+      if (ok) window.seedToast?.(turnOn ? 'Whitelist turned on' : 'Whitelist turned off', 'success');
+    } finally { whitelistBusy = false; renderWhitelistState(); }
   }
   async function playerAction(action, name) {
     const nameless = action === 'whitelist-on' || action === 'whitelist-off';
@@ -149,8 +175,7 @@
     } else $('operator-feedback').textContent = 'Operator change failed. Check the error above and try again.';
   }
   $('player-form').addEventListener('submit', event => { event.preventDefault(); void playerAction($('player-action').value, $('player-name').value); });
-  $('whitelist-enable').addEventListener('click', () => void playerAction('whitelist-on', ''));
-  $('whitelist-disable').addEventListener('click', () => void playerAction('whitelist-off', ''));
+  $('whitelist-toggle').addEventListener('click', () => void toggleWhitelist());
   $('operator-form').addEventListener('submit', event => { event.preventDefault(); requestOperatorConfirm($('operator-action').value, $('operator-name').value); });
   $('players-list').addEventListener('click', event => {
     const kick = event.target.closest('button[data-player]');
@@ -193,6 +218,10 @@
     else { input.type = kind === 'boolean' ? 'checkbox' : kind; if (extra != null) input.maxLength = extra; if (kind === 'number') input.min = field === 'server-port' ? 1 : 0; if (field === 'server-port') input.max = 65535; }
     const text = el('label', 'setting-label', label + ' '); text.htmlFor = input.id; text.append(el('small', '', field));
     group.append(text, input); $('properties-form').append(group);
+    if (field === 'difficulty') {
+      const lock = el('p', 'field-help setting-lock', 'Hardcore worlds always use Hard difficulty'); lock.id = 'property-difficulty-lock'; lock.hidden = true;
+      input.setAttribute('aria-describedby', lock.id); group.append(lock);
+    }
   }
   const propertiesSave = button('Save properties', 'button button-primary'); propertiesSave.id = 'properties-save'; propertiesSave.type = 'submit';
   const propertiesActions = el('div', 'page-actions'); propertiesActions.append(propertiesSave); $('properties-form').append(propertiesActions);
@@ -211,6 +240,11 @@
         else input.value = value == null ? '' : String(value);
       }
     }
+    // Hardcore worlds always use Hard difficulty: while Hardcore is on, difficulty shows Hard and is locked.
+    const hardcore = propertyInput('hardcore').checked;
+    if (hardcore && propertyInput('difficulty').value !== 'hard') { propertyInput('difficulty').value = 'hard'; propertiesDirty.add('difficulty'); }
+    if (hardcore) propertyInput('difficulty').disabled = true;
+    $('property-difficulty-lock').hidden = !hardcore;
     const unknown = Array.isArray(dashboard?.settings?.unknownKeys) ? ` ${dashboard.settings.unknownKeys.length} unsupported key(s) are left untouched.` : '';
     $('properties-help').textContent = !dashboard ? 'Refresh data to read this server’s properties.' : dashboard.settingsError ? `Properties unavailable: ${dashboard.settingsError}. Saving is blocked; refresh after repairing the file.` : `${stopped ? 'Only edited properties are saved and verified against server.properties. Indeterminate boxes mean the file does not set that value.' : 'Stop this owned server before changing properties. The launch profile below is read-only while it runs.'}${unknown}`;
     if (groupEditBlocker()) $('properties-help').textContent = groupEditBlocker();

@@ -762,6 +762,14 @@ dialog::backdrop { background: var(--backdrop); }
 .setup-dialog .input-large { padding: 0 14px; }
 .setup-dialog .select-large { padding: 0 40px 0 14px; background-position: right 14px center; }
 .small-check { margin-top: 10px; }
+.setup-rules-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.setup-rule-field { display: flex; align-items: center; gap: 10px; margin: 0; }
+.setup-rule-field .select-large { min-width: 200px; }
+.setup-rule-field .select-large:disabled { opacity: .75; cursor: not-allowed; }
+.setup-hardcore-check { color: var(--text); font-size: 13px; }
+.setup-hardcore-check strong { font-weight: 700; }
+.setup-hardcore-check input { width: 16px; height: 16px; flex-shrink: 0; }
+.setup-difficulty-lock { margin: 8px 0 0; }
 .setup-inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 10px; }
 .select-bridge { position: absolute !important; bottom: 0; left: 0; width: 1px !important; height: 1px !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; opacity: 0; pointer-events: none; overflow: hidden; }
 

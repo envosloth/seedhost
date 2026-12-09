@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **New worlds start with the whitelist off**, so friends can join as soon as the server is up. This applies to worlds
+  made in the setup guide or with New server…, modpacks, and imported folders that have no server settings of their
+  own. Worlds you already have keep their settings. The Players page now says whether the whitelist is on or off, and
+  one button turns it on (or off), even while the server is stopped.
+- **Hardcore means Hard.** Turning Hardcore on sets the difficulty to Hard and locks it, with a short note saying
+  why. Turning Hardcore off unlocks it again (it stays on Hard until you change it). The setup guide now lets you pick
+  the difficulty and Hardcore when you create a world; server Settings works the same way.
+- After you approve a new playit agent (because the old one was deleted on playit.gg), the Bedrock address is set
+  up again on the new agent by itself, and the orange "Bedrock players … could not be set up" banner goes away. No
+  server restart is needed.
+- When playit no longer has this PC's agent, the Tunnels card offers only **Approve a new playit agent**. It no
+  longer shows a "Fix server port" button that had nothing to do with the problem.
+
 ## 0.8.1-alpha
 
 Unsigned portable Windows alpha. Fixes for closing a hosting group. **Update every PC in a group** (the owner and

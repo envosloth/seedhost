@@ -161,7 +161,7 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
     if (fixture.updateDone) return { ...base, checkedAt: new Date().toISOString(), upToDate: true };
     return base;
   }
-  if (method === 'managePlayer') { const d = fixture.dashboard[payload.id]; if (payload.action === 'kick') { d.players.sample = d.players.sample.filter(p => p.name !== payload.name); d.players.online = d.players.sample.length; } }
+  if (method === 'managePlayer') { const d = fixture.dashboard[payload.id]; if (payload.action === 'kick') { d.players.sample = d.players.sample.filter(p => p.name !== payload.name); d.players.online = d.players.sample.length; } if (payload.action === 'whitelist-on' || payload.action === 'whitelist-off') d.settings['white-list'] = payload.action === 'whitelist-on'; }
   if (method === 'leaveGroup') {
     const deleted = fixture.state.server?.id === payload.id && fixture.state.server?.ownership?.state === 'transferred';
     if (!fixture.leaveReadbackMismatch) {
