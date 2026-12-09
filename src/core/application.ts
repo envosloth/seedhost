@@ -27,7 +27,7 @@ import { findAlwaysOnPC, normalizePairingCode, pairingInvite, type FoundAlwaysOn
 import { readGameGateway, saveGameGatewayConfig, validateGameGateway } from './game-gateway-config.js';
 import { gatewayStatus, startHostGameGateway } from './game-gateway.js';
 import { privateLanAddresses, readServerPort } from './network-info.js';
-import { GroupSharedAddress, groupAddressDir, type SharedAddressDeps, type SharedAddressStatus } from './group-address.js';
+import { GroupSharedAddress, groupAddressDir, groupMembershipRefused, type SharedAddressDeps, type SharedAddressStatus } from './group-address.js';
 import { GeyserDownloads, bedrockSupport, chooseBedrockPort, preferredBedrockPort, disableBedrock, enableBedrock, readBedrock, saveBedrockGroupAddress, withBedrockPort, type BedrockState } from './bedrock.js';
 import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
 import { hostname, totalmem } from 'node:os';
@@ -367,7 +367,7 @@ export class SeedHostApplication {
         tickHealth: this.tickHealth.snapshot(this.process?.state === 'running'),
         crashAutoRestart: this.crashAutoRestartState(active.id),
         lastCrash: this.lastCrashByServer.get(active.id) ?? null,
-        sharedGroupAddress: this.usesSharedGroupAddress(active),
+        ...(active.group ? { sharedGroupAddress: this.usesSharedGroupAddress(active) } : {}),
         bedrock: await this.bedrockView(active, target.loader) };
     }
     const relay = this.relayReadback();
@@ -392,7 +392,7 @@ export class SeedHostApplication {
           autoStart: this.serverHostingPrefs(entry.id).autoStart,
           ...(entry.installPending === true ? { installPending: true } : {}),
           group: entry.group ? { fingerprint: entry.group.fingerprint, parkOnStop: entry.group.parkOnStop } : null,
-          sharedGroupAddress: this.usesSharedGroupAddress(entry) };
+          ...(entry.group ? { sharedGroupAddress: this.usesSharedGroupAddress(entry) } : {}) };
       })),
       relay,
       /** Groups joined without a local world yet; claimPendingGroup turns one into a new library server. */
@@ -909,7 +909,7 @@ export class SeedHostApplication {
     let remote: Awaited<ReturnType<typeof relaySharedAddress>>;
     try { remote = await relaySharedAddress(this.identity, peer); }
     catch (error) {
-      if (/untrusted|Invite required|disband/i.test(String((error as Error)?.message ?? error))) {
+      if (groupMembershipRefused((error as Error)?.message ?? error)) {
         // This PC was removed from the group (or the group was disbanded): nothing it kept for the group's
         // address may stay here, even a leftover from a hosting session that never finished cleanly.
         if (!this.process?.pid) await this.purgeGroupAddress(fingerprint).catch(() => undefined);

@@ -89,7 +89,9 @@ through it (a status ping), never just because someone is hosting.
 What makes this safe:
 
 - **The key travels only over the group's pinned TLS channel**, and only to the PC that currently holds
-  the hosting lease. A member that is merely in the group never receives it.
+  the group's world (the PC hosting it; the relay's custody record is the lease). A member that is merely in
+  the group never receives it. A member that checks the world out only to apply a mod or settings change
+  holds custody for those seconds too, but never fetches the key or starts the agent: only Start does.
 - **A PC keeps the key only while it hosts.** It is stored OS-encrypted through the same vault as every
   other credential, in the app's own group folder (never in the server folder, so it cannot reach a
   snapshot, a zip, a relay transfer, or a log line), and Stop deletes it. The owner's PC keeps it only

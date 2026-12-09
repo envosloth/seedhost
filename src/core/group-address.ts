@@ -48,6 +48,14 @@ export interface SharedAddressStatus {
   verifiedAt?: number | null;
 }
 
+/**
+ * Whether an error is the group's own refusal of this PC: removed from the group, or the group disbanded. Only that
+ * deletes what this PC kept for the group's address; a network or TLS failure never does, whatever its text.
+ */
+export function groupMembershipRefused(message: unknown): boolean {
+  return /^Relay refused: (?:Invite required; untrusted (?:device|request) refused|This group is permanently disbanded|Invite has been revoked: group disbanded)/.test(String(message ?? ''));
+}
+
 /** How long one answer through the group's address counts as "players can join now". */
 export const SHARED_VERIFIED_MS = 30_000;
 

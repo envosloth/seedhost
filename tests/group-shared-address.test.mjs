@@ -681,3 +681,27 @@ test('a polling server page never waits on an unreachable group host PC: it show
   assert.ok(performance.now() - started < 1_000, `the polling read waited ${Math.round(performance.now() - started)} ms on an unreachable PC`);
   assert.equal(view.address, ADDRESS, 'the last known group address stays on the page');
 });
+
+test('only the group’s own refusal (removed or disbanded) deletes this PC’s group key, never a network error that mentions “untrusted”', async () => {
+  const { groupMembershipRefused } = await import('../dist/src/core/group-address.js');
+  assert.equal(groupMembershipRefused('Relay refused: Invite required; untrusted device refused'), true);
+  assert.equal(groupMembershipRefused('Relay refused: Invite required; untrusted request refused'), true);
+  assert.equal(groupMembershipRefused('Relay refused: This group is permanently disbanded'), true);
+  assert.equal(groupMembershipRefused('Relay refused: Invite has been revoked: group disbanded'), true);
+  for (const transient of ['self-signed certificate: untrusted root', 'connect ETIMEDOUT 10.0.0.2:47625', 'Server certificate fingerprint does not match the expected pin', 'Invite required (proxy said untrusted)']) {
+    assert.equal(groupMembershipRefused(transient), false, transient);
+  }
+});
+
+test('the group’s address is only reported as hosted for the session that matches the current revision', async (t) => {
+  const { owner, relay, peer } = await fixture(t);
+  await owner.setUpGroupAddress();
+  await owner.startGroup(peer.fingerprint, true);
+  assert.equal((await client.relaySharedAddress(owner.identity, peer)).hosting, true);
+  // A session left from an earlier revision (for example a host that crashed and is claiming the world again).
+  const session = relay.hostSessions.get(owner.identity.fingerprint);
+  session.generation -= 1;
+  assert.equal((await client.relaySharedAddress(owner.identity, peer)).hosting, false, 'a stale session is not “someone is hosting”');
+  session.generation += 1;
+  await owner.stopServer(); await relay.settled();
+});
