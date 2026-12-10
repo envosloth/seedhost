@@ -239,6 +239,18 @@ let routeFallback: PeerRouteFallback | undefined;
 const preferFallback = new Map<string, number>();
 const PREFER_FALLBACK_MS = 10 * 60_000;
 export function setPeerRouteFallback(fallback: PeerRouteFallback | undefined): void { routeFallback = fallback; preferFallback.clear(); }
+/**
+ * Groups served by a helper in THIS process (this PC runs the group, for example because it keeps the group online),
+ * by group fingerprint. The app reaches them here directly, whatever route it saved: after a group moved to this PC its
+ * saved route still names the old PC, and a detour through the internet directory back to this same PC is slow and
+ * fragile. Returns the function that removes the registration (only its own).
+ */
+const localPeers = new Map<string, { host: string; port: number }>();
+export function registerLocalPeer(fingerprint: string, endpoint: { host: string; port: number }): () => void {
+  const entry = { host: /^(0\.0\.0\.0|::|\[::\])$/.test(endpoint.host) ? '127.0.0.1' : endpoint.host, port: endpoint.port };
+  localPeers.set(fingerprint, entry);
+  return () => { if (localPeers.get(fingerprint) === entry) localPeers.delete(fingerprint); };
+}
 const LOOPBACK_HOST = /^(localhost|127(?:\.\d{1,3}){3}|::1|\[::1\])$/i;
 /** A different PC (another identity) answered at the address: the pinned peer is not there. Searches wrapped causes. */
 export function wrongPeerAnswered(error: unknown, depth = 0): boolean {
@@ -256,6 +268,11 @@ export function isPeerRouteFailure(error: unknown): boolean {
 export async function connectPeer(
   identity: PeerIdentity, expectedFingerprint: string, host: string, port: number,
 ): Promise<TLSSocket> {
+  const local = localPeers.get(expectedFingerprint);
+  if (local && (local.host !== host || local.port !== port)) {
+    try { return await connectPeerDirect(identity, expectedFingerprint, local.host, local.port); }
+    catch (error) { if (!isPeerRouteFailure(error)) throw error; }
+  }
   const fallback = routeFallback;
   if (!fallback) return connectPeerDirect(identity, expectedFingerprint, host, port);
   const loopback = LOOPBACK_HOST.test(host);

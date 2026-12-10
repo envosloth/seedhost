@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { RelayNode, DEFAULT_RELAY_PORT } from './relay.js';
 import { encodeInvite } from './invites.js';
 import { privateLanAddresses, tailnetAddresses, tailscaleAdapterAddresses } from './network-info.js';
-import type { PeerIdentity } from './peer-transport.js';
+import { registerLocalPeer, type PeerIdentity } from './peer-transport.js';
 import type { AccountEndpoint } from './accounts.js';
 import { DirectoryRelayHost, type DirectoryRelayStatus } from './directory-relay.js';
 import { isPrivateEndpointHost } from './endpoints.js';
@@ -138,6 +138,7 @@ export class AlwaysOnHost {
   private retainedRole?: AlwaysOnHost;
   private retainedRoleGeneration?: string;
   private directoryHost?: DirectoryRelayHost;
+  private unregisterLocal?: () => void;
   private keepOnlineListening = false;
   constructor(readonly root: string, private readonly identity: PeerIdentity, private readonly options: { port?: number; gamePorts?: number[]; reservedGamePorts?: number[]; discoveryPort?: number; host?: string; advertise?: { host: string; port: number }; loadGroupIdentity?: (root: string) => Promise<PeerIdentity>; publishStoppedInitial?: (group: string, owner: string) => Promise<void>;
     /** The SeedHost account directory: keeps this group reachable for friends on other networks (relayed, end-to-end encrypted). */
@@ -389,6 +390,8 @@ export class AlwaysOnHost {
     }
     this.controlPort = relay.endpoint!.port;
     this.relay = relay;
+    // This PC's own app reaches the group here directly (not through its saved route or the directory).
+    if (!relay.movedAway) this.unregisterLocal = registerLocalPeer(this.identity.fingerprint, relay.endpoint!);
     // While a move finishes, the new PC registers with the directory instead; two registrations would fight.
     if (this.options.directory && !relay.movedAway) {
       this.directoryHost = new DirectoryRelayHost(this.identity, this.options.directory, (socket) => relay.injectConnection(socket));
@@ -503,6 +506,7 @@ export class AlwaysOnHost {
     await this.retainedRole?.close();
     this.session = undefined;
     await this.closeDiscovery();
+    this.unregisterLocal?.(); this.unregisterLocal = undefined;
     const directoryHost = this.directoryHost; this.directoryHost = undefined;
     await directoryHost?.stop();
     const relay = this.relay; this.relay = undefined;
