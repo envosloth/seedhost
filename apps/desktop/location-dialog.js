@@ -41,14 +41,14 @@
       ? `Move “${info.serverName || 'this server'}”`
       : `Choose where to save “${info.groupName || 'this shared world'}”`;
     $('location-dialog-lead').textContent = isMove
-      ? 'Copies this world, its mods, settings and per-server backups to the new folder, verifies every file, then deletes the old copy. Shared app data (Java runtimes, AOT cache) stays in Seed Hosting’s app folder.'
-      : 'This shared world isn’t on this PC yet. Choose where to save its files and per-server backups, or keep Seed Hosting’s default folder.';
+      ? 'Copies this world, its mods, settings and backups to the new folder, checks every file, then deletes the old copy. Java and other files Seed Hosting shares between servers stay where they are.'
+      : 'This shared world isn’t on this PC yet. Choose where to save its files and backups, or keep Seed Hosting’s own folder.';
 
     const sizeBar = $('location-dialog-size');
     if (isMove) {
       sizeBar.hidden = false;
       sizeBar.textContent = typeof info.worldBytes === 'number'
-        ? `Total to move: ${formatBytes(info.worldBytes)} (server files and per-server backups)`
+        ? `Total to move: ${formatBytes(info.worldBytes)} (server files and backups)`
         : 'Size will be calculated when moving starts.';
     } else {
       sizeBar.hidden = false;
@@ -111,7 +111,7 @@
     $('location-dialog-close').disabled = browsing;
     $('location-confirm').disabled = blocked;
     $('location-dialog-note').textContent = isMove
-      ? 'Your choice is remembered for future servers. If Seed Hosting closes mid-move, the next launch cleans up safely.'
+      ? 'Your choice is remembered for next time. If Seed Hosting closes during the move, it finishes or undoes it safely the next time it opens.'
       : 'Your choice is remembered for next time. Press “Use default” any time to return to Seed Hosting’s default folder.';
   }
 
@@ -188,7 +188,7 @@
     });
   }
 
-  function openDialog(mode, info, serverId) {
+  function openDialog(mode, info, serverId, options = {}) {
     bindOnce();
     const dialog = $('server-location-dialog');
     if (!dialog) return Promise.resolve({ confirmed: false, locationToken: undefined });
@@ -202,6 +202,8 @@
       } else {
         initialChoice = { kind: 'default', displayPath: info.defaultFolder, freeBytes: info.defaultFreeBytes ?? null, problem: null, token: null };
       }
+    } else if (options.preferDefault === true && !info.isDefault) {
+      initialChoice = { kind: 'default', displayPath: info.defaultFolder, freeBytes: info.defaultFreeBytes ?? null, problem: null, token: null };
     } else {
       if (last && !last.problem && last.token) {
         initialChoice = { kind: 'remembered', displayPath: last.serverFolder || last.folder, freeBytes: last.freeBytes ?? null, problem: null, token: last.token };
@@ -224,6 +226,6 @@
   window.seedLocationDialog = Object.freeze({
     formatBytes,
     chooseForShared: info => openDialog('shared', info, null),
-    chooseForMove: (info, serverId) => openDialog('move', info, serverId),
+    chooseForMove: (info, serverId, options) => openDialog('move', info, serverId, options ?? {}),
   });
 })();

@@ -34,7 +34,7 @@ import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
 import { hostname, totalmem } from 'node:os';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
 import { assertServerFileTransactionsComplete } from './server-file-recovery.js';
-import { PATH_TOO_LONG, SERVER_BACKUPS_FOLDER, SERVER_LOCATION_FOLDER, STORE_LONGEST_RELATIVE, ServerLocationError, checkServerLocation, chosenFolderOf, chosenStoreFolderOf, clearMoveJournal, copyServerFolder, copyServerStore, defaultServerContainer, formatBytes, freeBytesAt, isDedicatedStoreDir, isServerFolderName, newStoreFolderId, pathTooLong, readLastLocation, readMoveJournal, removeMovedFromSharedStore, samePath, scanServerFolder, scanServerStore, serverContainerFor, sharedDefaultStore, storeContainerFor, tidyEmptyContainer, tidyEmptyStoreContainer, within, writeLastLocation, writeMoveJournal } from './server-location.js';
+import { PATH_TOO_LONG, SERVER_BACKUPS_FOLDER, SERVER_LOCATION_FOLDER, STORE_LONGEST_RELATIVE, ServerLocationError, checkServerLocation, chosenFolderOf, claimServerContainer, ownsContainer, chosenStoreFolderOf, clearMoveJournal, copyServerFolder, copyServerStore, defaultServerContainer, formatBytes, freeBytesAt, isDedicatedStoreDir, isServerFolderName, newStoreFolderId, pathTooLong, readLastLocation, readMoveJournal, removeMovedFromSharedStore, samePath, scanServerFolder, scanServerStore, serverContainerFor, sharedDefaultStore, storeContainerFor, tidyEmptyContainer, tidyEmptyStoreContainer, within, writeLastLocation, writeMoveJournal } from './server-location.js';
 import { ServerMetrics } from './server-metrics.js';
 import { HOST_STATS_DEMAND_MS, HOST_STATS_INTERVAL_MS, MachineCpu, hostStatsRecord, machineMemory, type HostStats } from './host-stats.js';
 import { queryLocalMinecraft, type MinecraftStatusResult } from './minecraft-status.js';
@@ -1520,7 +1520,7 @@ export class SeedHostApplication {
 
   /** A folder the user picked, checked against this library. Refusals are plain sentences ending in what to do. */
   private async checkLocation(folder: unknown): Promise<string> {
-    try { return await checkServerLocation(this.root, folder, this.saved.servers, { mirrorDirs: this.allMirrorDirs() }); }
+    try { return await checkServerLocation(this.root, folder, this.saved.servers, { mirrorDirs: this.allMirrorDirs(), profile: this.identity.fingerprint }); }
     catch (error) {
       if (error instanceof ServerLocationError) throw new Error(error.message + ' Nothing was changed.');
       throw error;
@@ -1536,7 +1536,7 @@ export class SeedHostApplication {
   /** Check a folder for server files without changing anything: its free space, or the plain reason it can't be used. */
   async inspectServerLocation(folder: string, options: { serverId?: string | null } = {}): Promise<ServerLocationView> {
     try {
-      const real = await checkServerLocation(this.root, folder, this.saved.servers, { mirrorDirs: this.allMirrorDirs() });
+      const real = await checkServerLocation(this.root, folder, this.saved.servers, { mirrorDirs: this.allMirrorDirs(), profile: this.identity.fingerprint });
       const serverFolder = serverContainerFor(this.root, real);
       const storeFolder = storeContainerFor(this.root, real);
       let problem: string | null = null;
@@ -1628,11 +1628,21 @@ export class SeedHostApplication {
     if (pathTooLong(path.join(container, randomUUID()), null) || pathTooLong(path.join(storeContainer, newStoreFolderId()), STORE_LONGEST_RELATIVE)) {
       throw new Error(PATH_TOO_LONG + ' Nothing was changed.');
     }
+    await this.claimContainer(container);
     await writeLastLocation(this.root, real).catch(() => undefined);
     return container;
   }
 
-  /** Remove or prune the old backup store after a server has atomically switched to its new store. */
+  /** Mark a chosen location's “Seed Hosting servers” folder as this profile's. Another profile's folder is refused. */
+  private async claimContainer(container: string): Promise<void> {
+    try { await claimServerContainer(container, this.identity.fingerprint); }
+    catch (error) {
+      if (error instanceof ServerLocationError) throw new Error(error.message + ' Nothing was changed.');
+      throw error;
+    }
+  }
+
+  /** Remove or prune the old backup store after a server has switched to its new store. */
   private async cleanOldServerStore(fromStore: string, movedSnapshots: readonly string[]): Promise<{ removed: boolean; leftover: string | null }> {
     const resolved = path.resolve(fromStore);
     const stillUsed = this.saved.servers.some(entry => samePath(entry.storeDir, resolved));
@@ -1645,17 +1655,23 @@ export class SeedHostApplication {
         return { removed: false, leftover: `The old backup folder in ${resolved} couldn’t be deleted yet (${String((error as NodeJS.ErrnoException).code ?? (error as Error).message)}). It isn’t used any more; you can delete it later.` };
       }
     }
-    if (samePath(resolved, sharedDefaultStore(this.root))) {
+    if (samePath(resolved, sharedDefaultStore(this.root)) || stillUsed) {
+      // Other servers (or a claim still being set up) use this store: only the moved server's own revisions go, and
+      // only those no other server's history still reaches. A pending claim keeps everything for its recovery.
+      if (this.saved.activation || this.saved.pendingGroups.length) {
+        this.log('The moved server’s old backups were left in Seed Hosting’s folder while a shared world is being set up; Clean up removes them later.');
+        return { removed: false, leftover: null };
+      }
       try {
-        const keep = await this.retainedRevisions(resolved);
-        if (keep.length > 0) {
-          await pruneStore(resolved, { keep, ancestors: CLEANUP_ANCESTORS });
-        } else if (!this.saved.activation && !this.saved.pendingGroups.length) {
-          await removeMovedFromSharedStore(resolved, movedSnapshots);
+        const protectedRoots: string[] = [];
+        for (const entry of this.saved.servers) {
+          if (samePath(entry.storeDir, resolved)) protectedRoots.push(...await this.serverSnapshotRoots(entry));
         }
+        await removeMovedFromSharedStore(resolved, movedSnapshots, protectedRoots);
         return { removed: true, leftover: null };
-      } catch {
-        // Best-effort cleanup of the shared store never fails an already-committed move.
+      } catch (error) {
+        // Tidying the old store never fails a move that already finished.
+        this.log('The moved server’s old backups could not be tidied from ' + resolved + ' yet: ' + String((error as Error).message).slice(0, 200));
         return { removed: false, leftover: null };
       }
     }
@@ -1667,6 +1683,7 @@ export class SeedHostApplication {
    * was clearly abandoned. Anything that is not one of this app's own folders is left alone. Returns how many went.
    */
   private async sweepServerContainer(container: string): Promise<number> {
+    if (!samePath(container, defaultServerContainer(this.root)) && !await ownsContainer(container, this.identity.fingerprint)) return 0;
     let names: string[];
     try { names = await readdir(container); } catch { return 0; }
     const inUse = this.saved.servers.map(entry => entry.serverDir);
@@ -1770,7 +1787,8 @@ export class SeedHostApplication {
     const staging = path.join(container, `.seedhost-staging-${randomUUID()}`);
     const stagingStore = path.join(storeContainer, `.seedhost-staging-${randomUUID()}`);
     const movedSnapshots = storePlan.snapshots.map(s => s.id);
-    await mkdir(container, { recursive: true });
+    if (chosen === null) await mkdir(container, { recursive: true });
+    else await this.claimContainer(container);
     await mkdir(storeContainer, { recursive: true });
     await writeMoveJournal(this.root, {
       version: 2, serverId: server.id, from, to, staging, fromStore, toStore, stagingStore, movedSnapshots, startedAt: Date.now(),
@@ -5187,6 +5205,8 @@ export class SeedHostApplication {
     // Seed Hosting's own folder, or the “Seed Hosting servers” folder in a location the user chose.
     if (chosenFolderOf(this.root, currentDir) === undefined) return;
     const serversDir = path.dirname(path.resolve(currentDir));
+    // A chosen folder is swept only when it is marked as this profile's own.
+    if (!samePath(serversDir, defaultServerContainer(this.root)) && !await ownsContainer(serversDir, this.identity.fingerprint)) return;
     if (this.process?.pid) {
       this.log('Old server folders were left alone while a server process is running; the next claim or Clean up removes them.', serverId);
       return;

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createIdentity } from '../dist/src/core/peer-transport.js';
 import { SeedHostApplication } from '../dist/src/core/application.js';
 import { RelayNode } from '../dist/src/core/relay.js';
-import { readSnapshot } from '../dist/src/core/snapshots.js';
+import { createSnapshot as createStoreSnapshot, readSnapshot } from '../dist/src/core/snapshots.js';
 
 // Where a server's files and per-server backups live on this PC: a chosen folder for a shared (group) world, and
 // moving a server's files + per-server backups from the Files tab. Runs in Hermes scratch with synthetic worlds.
@@ -167,6 +167,55 @@ test('moving one server out of the shared AppData store preserves another server
   await f.app.selectServer(bravo.id);
   assert.equal((await f.app.listSnapshots()).length, 1);
   await f.app.cleanUp();
+});
+
+test('moving one server out of the shared AppData store never deletes backups there that aren’t its own', async t => {
+  const f = await imported(t);
+  await f.app.importExisting(await source(f.root, 'bravo'), true);
+  const bravo = (await f.app.getState()).server;
+  await f.app.saveServerHostingPrefs(bravo.id, { backupRetentionCount: 3 });
+  for (let i = 0; i < 2; i++) {
+    await writeFile(path.join(bravo.serverDir, 'world', 'level.dat'), randomBytes(2048));
+    await f.app.createSnapshot();
+  }
+  // Restoring an older backup leaves the newer revisions on their own branch: they are bravo's history too.
+  await f.app.restoreSnapshot(bravo.snapshotId);
+  await writeFile(path.join((await f.app.getState()).server.serverDir, 'world', 'level.dat'), randomBytes(2048));
+  await f.app.createSnapshot();
+  await f.app.createSnapshot().catch(() => undefined);
+  const storeSnaps = path.join(f.profile, 'managed', 'store', 'snapshots');
+  const bravoIds = (await readdir(storeSnaps)).map(name => name.replace(/\.json$/, '')).filter(id => id !== f.server.snapshotId);
+  assert.ok(bravoIds.length >= 3, 'bravo has several backups before the move: ' + bravoIds.length);
+  // A verified copy received from a friend and kept without being activated lives in the same store; it is not alpha's.
+  const replica = await createStoreSnapshot(await source(f.root, 'received'), path.join(f.profile, 'managed', 'store'));
+  bravoIds.push(replica.id);
+  await f.app.selectServer(f.server.id);
+  const target = path.join(f.root, 'Games');
+  await mkdir(target);
+  await f.app.moveServerFiles(f.server.id, target);
+  for (const id of bravoIds) await readSnapshot(bravo.storeDir, id);
+  await f.app.selectServer(bravo.id);
+  assert.equal((await f.app.listSnapshots())[0].id, (await f.app.getState()).server.snapshotId);
+});
+
+test('a folder another Seed Hosting profile already keeps servers in is refused, so neither can delete the other’s worlds', async t => {
+  const f = await imported(t);
+  const shared = path.join(f.root, 'Shared games');
+  await mkdir(shared);
+  await f.app.moveServerFiles(f.server.id, shared);
+  const mine = (await f.app.getState()).server;
+  const mineFiles = await inventory(mine.serverDir);
+  const otherRoot = await scratchRoot(t, 'seedhost-location-other-');
+  const other = new SeedHostApplication(path.join(otherRoot, 'profile'), await createIdentity(), {});
+  t.after(async () => { await other.close().catch(() => undefined); await rm(otherRoot, { recursive: true, force: true }); });
+  await other.open();
+  await other.importExisting(await source(otherRoot, 'charlie'), true);
+  const theirs = (await other.getState()).server;
+  await assert.rejects(other.moveServerFiles(theirs.id, shared), /another copy of Seed Hosting/i);
+  assert.match((await other.inspectServerLocation(shared)).problem ?? '', /another copy of Seed Hosting/i);
+  assert.ok(same((await other.getState()).server.serverDir, theirs.serverDir), 'nothing moved');
+  await other.cleanUp();
+  assert.deepEqual(await inventory(mine.serverDir), mineFiles, 'the first profile’s world is untouched');
 });
 
 test('moving between two drives’ folders and back to Seed Hosting’s own folder moves files and backups cleanly', async t => {

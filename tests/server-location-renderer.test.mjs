@@ -137,6 +137,52 @@ test('Files tab disables moving while running with a plain reason, and allows mo
   assert.match(await page.locator('#file-move-hint').textContent(), /this PC’s copy/i);
 });
 
+test('Move back to default asks first in the app’s own dialog, with Seed Hosting’s folder already chosen, before anything moves', async t => {
+  const custom = 'D:\\Games\\Seed Hosting servers\\bbbb';
+  const store = 'D:\\Games\\Seed Hosting servers\\backups\\1234567890abcdef';
+  const s = { ...server(), serverDir: custom, storeDir: store, location: { folder: custom, storeFolder: store, chosenFolder: 'D:\\Games', isDefault: false } };
+  const page = await renderer(t, appState(s));
+  await page.evaluate(() => {
+    const old = window.seedhost.call;
+    window.seedhost.call = async (method, payload) => {
+      if (method === 'serverMoveInfo') {
+        window.fixture.calls.push({ method, payload });
+        return { serverId: payload.id, serverName: 'Existing world', serverDir: window.fixture.state.server.serverDir, storeDir: window.fixture.state.server.storeDir,
+          chosenFolder: 'D:\\Games', isDefault: false, defaultFolder: 'C:\\Users\\Alex\\AppData\\Roaming\\SeedHost\\managed\\servers', defaultFreeBytes: 40 * 1024 ** 3,
+          last: null, worldBytes: 10 * 1024 ** 2, reserveBytes: 1024 ** 3, blocker: null };
+      }
+      if (method === 'moveServerFiles') { window.fixture.calls.push({ method, payload }); return { serverId: payload.id, serverDir: 'x', storeDir: 'y', chosenFolder: null, files: 3, snapshots: 1, bytes: 1, oldFolderRemoved: true, oldStoreRemoved: true, leftover: null }; }
+      return old(method, payload);
+    };
+  });
+  await page.locator('.server-row-name').click();
+  await page.locator('#server-files-tab').click();
+  await page.locator('#file-move-default').click();
+  await page.locator('#server-location-dialog[open]').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#location-choice-path').textContent(), /managed\\servers/);
+  assert.equal(await page.locator('#location-choice-badge').textContent(), 'Default folder');
+  const words = await page.locator('#server-location-dialog').textContent();
+  for (const jargon of [/AOT/, /atomic/i, /per-server/i]) assert.doesNotMatch(words, jargon, String(jargon));
+  assert.equal((await page.evaluate(() => window.fixture.calls)).some(c => c.method === 'moveServerFiles'), false, 'nothing moves before the user confirms');
+  await page.locator('#location-cancel').click();
+  await page.waitForFunction(() => !document.querySelector('#server-location-dialog').open);
+  assert.equal((await page.evaluate(() => window.fixture.calls)).some(c => c.method === 'moveServerFiles'), false, 'Cancel moves nothing');
+  await page.locator('#file-move-default').click();
+  await page.locator('#server-location-dialog[open]').waitFor({ state: 'visible' });
+  await page.locator('#location-confirm').click();
+  await page.waitForFunction(() => window.fixture.calls.some(c => c.method === 'moveServerFiles'));
+  const moveCall = (await page.evaluate(() => window.fixture.calls)).find(c => c.method === 'moveServerFiles');
+  assert.deepEqual(moveCall.payload, { id: s.id, locationToken: null });
+});
+
+test('Files tab and location dialog words are plain English for players', async t => {
+  const page = await renderer(t, appState(server()));
+  await page.locator('.server-row-name').click();
+  await page.locator('#server-files-tab').click();
+  const text = await page.locator('#server-files-panel').textContent();
+  for (const jargon of [/AOT/, /atomic/i, /per-server/i, /managed/i]) assert.doesNotMatch(text, jargon, String(jargon));
+});
+
 test('Friends Start server on a pending shared world shows location dialog with remembered folder, Use default, and free-space blocking', async t => {
   const page = await renderer(t, { ...appState(server()), account: { status: signedIn } });
   await page.evaluate(({ PIN, TOKEN_REMEMBERED, TOKEN_PICKED }) => {

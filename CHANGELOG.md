@@ -2,8 +2,17 @@
 
 ## Unreleased
 
-- **Choose where a shared world is saved.** When you start or download a shared hosting-group world that isn't on this PC yet, Seed Hosting now asks where to store its files and per-server backups — pre-filled to your last choice or the default folder, with **Use default** one click away. Before downloading, it shows the world size and checks free space on the chosen drive so you don't run out mid-download.
-- **Move server files and backups from the Files tab.** The Files tab now shows where the selected server's files and per-server backups live on this PC, with **Open folder**, **Change location…**, and **Move back to default**. Moving works while the server is stopped (including across drives, and for parked group copies without changing who holds the world): Seed Hosting copies and verifies every file and backup snapshot before switching atomically and deleting the old copy, with a live progress bar and automatic crash recovery if the app closes mid-move. Shared app data (such as Java runtimes and the AOT cache) stays in Seed Hosting's app folder.
+- **Choose where a shared world is saved.** When you start a group world that isn't on this PC yet, Seed Hosting now
+  asks where to save its files and backups. It starts on the folder you used last (or Seed Hosting's own folder), and
+  **Use default** is one click away. It shows how big the world is and how much space the drive has, and stops before
+  downloading if the drive is too full.
+- **Move a server's files from the Files tab.** The Files tab shows where the server's files and backups are saved,
+  with **Open folder**, **Change location…** and **Move back to default**. Moving works while the server is stopped,
+  also to another drive. Every file and backup is copied and checked before the server switches over, and only then is
+  the old copy deleted; a progress bar shows how far it is. If Seed Hosting closes during a move, it finishes or undoes
+  the move the next time it opens, so the world is never lost. A group world stored on your always-on PC can be moved
+  too: only where this PC keeps its copy changes. A folder that another copy of Seed Hosting already uses is refused,
+  so the two can't delete each other's worlds.
 - **New worlds start with the whitelist off**, so friends can join as soon as the server is up. This applies to worlds
   made in the setup guide or with New server…, modpacks, and imported folders that have no server settings of their
   own. Worlds you already have keep their settings. The Players page now says whether the whitelist is on or off, and

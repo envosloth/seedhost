@@ -93,6 +93,43 @@ export function isDedicatedStoreDir(root: string, storeDir: string): boolean {
 export class ServerLocationError extends Error {}
 function refuse(message: string): never { throw new ServerLocationError(message); }
 
+// ------------------------------------------------------------------ which Seed Hosting profile uses a chosen folder
+
+/**
+ * A chosen location's `Seed Hosting servers` folder belongs to exactly one Seed Hosting profile. Clean up removes server
+ * folders there that its own library no longer uses, so two profiles sharing the folder could delete each other's
+ * worlds. The marker names the profile (its device fingerprint); another profile is refused the folder.
+ */
+export const CONTAINER_OWNER_FILE = '.seedhost-profile';
+export const FOREIGN_CONTAINER = 'That folder already holds servers kept by another copy of Seed Hosting (another profile or another PC). Choose a different folder, so neither one deletes the other’s worlds.';
+/** The profile recorded for a `Seed Hosting servers` folder: its fingerprint, null when unmarked, 'unreadable' otherwise. */
+export async function containerOwner(container: string): Promise<string | null | 'unreadable'> {
+  const file = path.join(container, CONTAINER_OWNER_FILE);
+  let info;
+  try { info = await lstat(file); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unreadable'; }
+  if (info.isSymbolicLink() || !info.isFile() || info.size > 4096) return 'unreadable';
+  try {
+    const value = JSON.parse(await readFile(file, 'utf8')) as { version?: unknown; profile?: unknown };
+    return value?.version === 1 && typeof value.profile === 'string' && /^[a-f0-9]{64}$/u.test(value.profile) ? value.profile : 'unreadable';
+  } catch { return 'unreadable'; }
+}
+/** True only when this profile's marker is on the folder: the only case where its unused server folders may be removed. */
+export async function ownsContainer(container: string, profile: string): Promise<boolean> {
+  return (await containerOwner(container)) === profile;
+}
+/** Create (if needed) and mark a chosen location's `Seed Hosting servers` folder for this profile. Refuses another's. */
+export async function claimServerContainer(container: string, profile: string): Promise<void> {
+  await mkdir(container, { recursive: true });
+  const owner = await containerOwner(container);
+  if (owner === profile) return;
+  if (owner !== null) refuse(FOREIGN_CONTAINER);
+  const file = path.join(container, CONTAINER_OWNER_FILE);
+  try { const handle = await open(file, 'wx', 0o644); try { await handle.writeFile(JSON.stringify({ version: 1, profile })); await handle.sync(); } finally { await handle.close(); } }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  if (await containerOwner(container) !== profile) refuse(FOREIGN_CONTAINER);
+}
+
 export interface ServerFolderOwner { serverDir: string; storeDir: string }
 
 /**
@@ -104,7 +141,7 @@ export async function checkServerLocation(
   root: string,
   folder: unknown,
   servers: readonly ServerFolderOwner[],
-  { writeProbe = true, mirrorDirs = [] }: { writeProbe?: boolean; mirrorDirs?: readonly string[] } = {},
+  { writeProbe = true, mirrorDirs = [], profile }: { writeProbe?: boolean; mirrorDirs?: readonly string[]; profile?: string } = {},
 ): Promise<string> {
   if (typeof folder !== 'string' || !folder || folder.includes('\0') || !path.isAbsolute(folder)) refuse('Choose a full folder path, such as D:\\Minecraft.');
   const selected = path.resolve(folder as string);
@@ -141,6 +178,10 @@ export async function checkServerLocation(
     refuse(`Seed Hosting can’t create its “${SERVER_LOCATION_FOLDER}” folder there, because something else already has that name. Choose another folder.`);
   }
   if (existing) {
+    if (profile !== undefined) {
+      const owner = await containerOwner(container);
+      if (owner !== null && owner !== profile) refuse(FOREIGN_CONTAINER);
+    }
     const backupsDir = path.join(container, SERVER_BACKUPS_FOLDER);
     const existingBackups = await lstat(backupsDir).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
     if (existingBackups && (existingBackups.isSymbolicLink() || !existingBackups.isDirectory())) {
@@ -245,11 +286,13 @@ export async function readMoveJournal(root: string): Promise<MoveJournal | null 
 export async function tidyEmptyContainer(root: string, container: string): Promise<void> {
   if (samePath(container, defaultServerContainer(root)) || !sameName(path.basename(container), SERVER_LOCATION_FOLDER)) return;
   try {
-    const entries = await readdir(container);
+    const entries = (await readdir(container)).filter(name => name !== CONTAINER_OWNER_FILE);
     if (entries.length === 1 && sameName(entries[0]!, SERVER_BACKUPS_FOLDER)) {
       const backups = path.join(container, entries[0]!);
       if ((await readdir(backups)).length === 0) await rmdir(backups);
     }
+    const left = await readdir(container);
+    if (left.length === 1 && left[0] === CONTAINER_OWNER_FILE) await rm(path.join(container, CONTAINER_OWNER_FILE));
     if ((await readdir(container)).length === 0) await rmdir(container);
   } catch { /* still in use or already gone */ }
 }
@@ -482,35 +525,45 @@ export async function copyServerStore(
 }
 
 /**
- * Remove exact snapshot manifests that were safely moved out of a shared store (when no other server uses that store),
- * plus any valid content-addressed objects no surviving manifest in that store still references.
+ * After a server's backups were copied out of a store other servers still use, remove only that server's own
+ * revisions: a moved manifest that any `protectedRoots` revision still reaches through its parents stays, and so does
+ * every manifest that was not moved (another server's history, a verified copy kept for recovery). Objects go only
+ * when no remaining manifest references them. The caller holds the operation lock, so no transfer is writing here.
  */
-export async function removeMovedFromSharedStore(storeDir: string, movedSnapshotIds: readonly string[]): Promise<void> {
-  if (!movedSnapshotIds.length) return;
+export async function removeMovedFromSharedStore(storeDir: string, movedSnapshotIds: readonly string[], protectedRoots: readonly string[]): Promise<{ snapshotsRemoved: number; objectsRemoved: number }> {
+  const moved = new Set(movedSnapshotIds.filter(id => OBJECT_HASH_NAME.test(id)));
+  if (!moved.size) return { snapshotsRemoved: 0, objectsRemoved: 0 };
   await assertSafeStore(storeDir);
   const store = path.resolve(storeDir);
   const snapshotsDir = path.join(store, 'snapshots'), objectsDir = path.join(store, 'objects');
-  const existingSnaps = await readdir(snapshotsDir).catch(() => [] as string[]);
-  const movedSet = new Set(movedSnapshotIds.filter(id => OBJECT_HASH_NAME.test(id)));
-  const referenced = new Set<string>();
-  for (const name of existingSnaps) {
+  const manifests = new Map<string, Awaited<ReturnType<typeof loadManifest>>>();
+  for (const name of await readdir(snapshotsDir)) {
     const id = SNAPSHOT_ID_FILE.exec(name)?.[1];
-    if (!id) continue;
-    if (movedSet.has(id)) continue;
-    // Any manifest NOT in movedSet stays untouched, and all of its objects stay protected!
-    const manifest = await loadManifest(store, id);
+    // Anything unexpected in the store means it is not understood well enough to delete from.
+    if (!id) refuse(`The backup store has something unexpected in it (${name}), so the old backups were left in place.`);
+    manifests.set(id, await loadManifest(store, id));
+  }
+  const kept = new Set<string>();
+  for (const root of protectedRoots) {
+    let cursor: string | null = OBJECT_HASH_NAME.test(root) ? root : null;
+    while (cursor && !kept.has(cursor)) { kept.add(cursor); cursor = manifests.get(cursor)?.parentId ?? null; }
+  }
+  const remove = [...moved].filter(id => manifests.has(id) && !kept.has(id));
+  if (!remove.length) return { snapshotsRemoved: 0, objectsRemoved: 0 };
+  const referenced = new Set<string>();
+  for (const [id, manifest] of manifests) {
+    if (remove.includes(id)) continue;
     for (const file of manifest.files) referenced.add(file.hash);
   }
-  for (const id of movedSet) {
-    await rm(path.join(snapshotsDir, `${id}.json`), { force: true }).catch(() => undefined);
-  }
+  for (const id of remove) await rm(path.join(snapshotsDir, `${id}.json`), { force: true });
   await syncDirectory(snapshotsDir).catch(() => undefined);
-  const existingObjects = await readdir(objectsDir).catch(() => [] as string[]);
-  for (const name of existingObjects) {
+  let objectsRemoved = 0;
+  for (const name of await readdir(objectsDir).catch(() => [] as string[])) {
     if (!OBJECT_HASH_NAME.test(name) || referenced.has(name)) continue;
     const file = path.join(objectsDir, name);
     const info = await lstat(file).catch(() => null);
-    if (info && info.isFile() && !info.isSymbolicLink()) await rm(file, { force: true }).catch(() => undefined);
+    if (info && info.isFile() && !info.isSymbolicLink()) { await rm(file, { force: true }); objectsRemoved++; }
   }
   await syncDirectory(objectsDir).catch(() => undefined);
+  return { snapshotsRemoved: remove.length, objectsRemoved };
 }
