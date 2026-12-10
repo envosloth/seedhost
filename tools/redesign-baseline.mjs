@@ -123,6 +123,11 @@ export const KEEP_ONLINE_STATES = [
   { name: 'ao-on-offline', mutate: keepOnline('owner', keepStatus({ mode: 'address', ...HERE, address: null, addressState: 'error', addressDetail: 'playit says this agent is over your account’s agent limit.' })), go: sharingGroup },
   { name: 'ao-friend-address', mutate: keepOnline('member', keepStatus({ mode: 'address', keptBy: 'Mini PC', youOwn: false }), { hosting: 'bob' }), go: sharingGroup },
   { name: 'ao-friend-server', mutate: keepOnline('member', keepStatus({ mode: 'server', keptBy: 'Mini PC', youOwn: false })), go: sharingGroup },
+  // Address + server once the always-on PC actually runs the world: "Hosting now" names it (review round 1).
+  { name: 'ao-friend-server-running', mutate: f => { keepOnline('member', keepStatus({ mode: 'server', keptBy: 'Mini PC', youOwn: false }), { hosting: 'bob' })(f);
+    f.relayStatus = { ...f.relayStatus, owner: MINI, ownerName: 'Mini PC' }; f.friends = { ...f.friends, holder: 'Mini PC' };
+    f.responses.groupHostingOverview = { value: [{ serverId: 'alpha', hosting: true, holder: MINI, holderName: 'Mini PC', holderIsThisPc: false }] };
+    f.responses.groupHostStats = { value: { ...f.responses.groupHostStats.value, holderName: 'Mini PC' } }; return f; }, go: sharingGroup },
   { name: 'ao-friend-offline', mutate: keepOnline('member', null, { error: 'The PC that keeps this group online did not answer.' }), go: sharingGroup },
   { name: 'ao-friend-waiting', mutate: keepOnline('member', keepStatus({ mode: 'address', keptBy: 'Mini PC', youOwn: false, waitingForOwner: true })), go: sharingGroup },
   { name: 'ao-owner-request', mutate: keepOnline('owner', keepStatus({ request: { device: MINI, deviceName: 'Mini PC', mode: 'server', approved: false } })), go: sharingGroup },

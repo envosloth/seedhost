@@ -113,10 +113,12 @@ test('Sharing → Addresses points at the one group address while a PC keeps the
   assert.equal(await page.locator('#group-address-kept').isHidden(), true);
 });
 
-test('Address + server here says this PC runs the world while nobody else hosts, and a Java problem is shown', async () => {
+test('Address + server here, world stopped: Hosting now says nobody (muted), the rule is in the explain line, and a Java problem is shown', async () => {
   await open({ ...base, mode: 'server', ...here, problem: 'No Java runtime is installed on this PC.' });
   assert.equal(await text('#keep-online-mode-label'), 'Address + server');
-  assert.equal(await text('#keep-online-host'), 'This PC, while nobody else hosts');
+  assert.equal(await text('#keep-online-host'), 'Nobody right now', 'who hosts right now, never the rule');
+  assert.equal(await page.locator('#keep-online-host').evaluate(n => n.classList.contains('is-missing')), true, 'nobody hosting is muted');
+  assert.match(await text('#keep-online-explain'), /When nobody else hosts, this PC runs the world\./);
   assert.match(await text('#keep-online-explain'), /When a friend presses Start, .*hosting moves to their PC/);
   assert.match(await text('#keep-online-status'), /No Java runtime is installed on this PC\./);
 });
@@ -143,7 +145,12 @@ test('a friend in Address + hand-offs mode sees who keeps it online, who hosts n
 
 test('a friend in Address + server mode is told the world runs on the always-on PC and Start moves it to them', async () => {
   await open({ ...base, mode: 'server', keptBy: 'Mini PC', youOwn: false });
-  assert.equal(await text('#keep-online-host'), 'Mini PC, while nobody else hosts');
+  assert.equal(await text('#keep-online-host'), 'Nobody right now');
+  assert.equal(await page.locator('#keep-online-host').evaluate(n => n.classList.contains('is-missing')), true);
+  // Once the always-on PC actually runs it, it is named as the host (not muted).
+  await open({ ...base, mode: 'server', keptBy: 'Mini PC', youOwn: false }, { hosting: 'Mini PC' });
+  await page.waitForFunction(() => document.getElementById('keep-online-host').textContent === 'Mini PC');
+  assert.equal(await page.locator('#keep-online-host').evaluate(n => n.classList.contains('is-missing')), false);
   assert.match(await text('#keep-online-explain'), /Mini PC runs the world whenever nobody else hosts\..*Pressing Start moves hosting to your PC/s);
 });
 
@@ -189,4 +196,36 @@ test('the old always-on screens are gone: pairing codes, gateway and relay setti
   const html = await page.evaluate(() => document.body.innerText + [...document.querySelectorAll('button')].map(b => b.textContent).join(' '));
   assert.doesNotMatch(html, /\bPark\b|Hand off to always-on PC|Always-on relay|pairing code/i);
   assert.match(await text('#recovery-park'), /^Give the world back to the group$/);
+});
+
+test('Sharing → Group renders no stray "null" and the Disband card speaks plainly (no relays, no always-on PC)', async () => {
+  await open({ ...base });
+  const stray = await page.evaluate(() => { const out = []; const walk = document.createTreeWalker(document.getElementById('peers-panel'), NodeFilter.SHOW_TEXT); while (walk.nextNode()) if (walk.currentNode.nodeValue.trim() === 'null') out.push(walk.currentNode.parentElement?.className || 'root'); return out; });
+  assert.deepEqual(stray, [], 'no text node reads "null"');
+  const disband = await page.locator('#disband-group').evaluate(n => n.closest('section').innerText);
+  assert.doesNotMatch(disband, /relay|always-on/i);
+  assert.match(disband, /Older versions of Seed Hosting can’t confirm disbanding/);
+  assert.match(disband, /If the group is keeping the world, it comes back to this PC first\./);
+});
+
+test('Address + server: while the always-on PC runs the world, a friend can still press Start (it moves hosting to them)', async () => {
+  await open({ ...base, mode: 'server', keptBy: 'Mini PC', youOwn: false }, { hosting: 'Mini PC' });
+  await page.waitForFunction(() => document.getElementById('keep-online-host').textContent === 'Mini PC');
+  await page.waitForFunction(() => !document.getElementById('start-server').disabled);
+  assert.equal(await page.locator('#power-switch').getAttribute('data-mode'), 'start', 'Start is offered, not "hosted elsewhere"');
+  assert.match(await text('#server-status'), /Hosted by Mini PC/, 'the pill still says who runs it now');
+  assert.match(await text('#server-action-hint'), /Mini PC is running the world for the group\. Press Start to host it on this PC\./);
+  // The members list agrees with the header: the holder is hosting, not "hosting not observed".
+  await page.evaluate(() => { const f = window.dashboardFixture.read(); window.dashboardFixture.set({ friends: { ...f.friends, custody: 'held', holder: 'Mini PC' } }); });
+  await page.locator('#refresh-friends').click();
+  await page.waitForFunction(() => /Mini PC/.test(document.getElementById('friend-holder').textContent));
+  assert.equal(await text('#friend-holder'), 'Hosting: Mini PC · live now');
+  // Any other host (a friend, or the always-on PC in Address + hand-offs) still blocks Start.
+  await open({ ...base, mode: 'address', keptBy: 'Mini PC', youOwn: false }, { hosting: 'Mini PC' });
+  await page.waitForFunction(() => document.getElementById('keep-online-host').textContent === 'Mini PC');
+  assert.equal(await page.locator('#start-server').isDisabled(), true);
+  await open({ ...base, mode: 'server', keptBy: 'Mini PC', youOwn: false }, { hosting: 'Bob' });
+  await page.waitForFunction(() => document.getElementById('keep-online-host').textContent === 'Bob');
+  assert.equal(await page.locator('#start-server').isDisabled(), true);
+  assert.match(await text('#server-action-hint'), /Bob is hosting right now/);
 });

@@ -690,14 +690,11 @@
   $('settings-panel').querySelector('.page-inner').append($('advanced-peers'));
 
   const multiBody = $('peers-panel').querySelector('.page-inner');
-  // Legacy internal connection controls remain inert and hidden outside the guide.
-  // The supported optional role actions below are Multi-host-only, not setup stages.
-  multiBody.append($('setup-gateway'));
   $('peers-tab').querySelector('.nav-text').textContent = 'Group'; $('peers-tab').querySelector('.nav-sub').textContent = 'Hosting group & world hand-off';
   multiBody.querySelector('h1').textContent = 'Multi-host';
   const multiScope = el('p', 'field-help multi-host-scope', 'Shows the selected server’s hosting group. Friendships are app-wide; every group belongs to one server.'); multiScope.id = 'multi-host-scope';
   multiBody.querySelector('.page-header').after(multiScope, $('relay-card'));
-  const groupDanger = el('section', 'card dashboard-card'); groupDanger.innerHTML = '<h2>Disband hosting group</h2><p class="field-help">Only the group owner can disband, with the server stopped and the group’s always-on PC online. If the world is resting on the always-on PC, it comes back to this PC first. Older relays cannot verify disbanding; this never substitutes a local disconnect. Every member and outstanding invitation loses group access. Worlds, backups, accounts, friendships and Playit routes are kept; copies already held elsewhere cannot be erased. This group identity cannot be reused.</p><button id="disband-group" type="button" class="button button-danger">Disband group…</button><p id="disband-feedback" class="field-help" role="status"></p>'; multiBody.append(groupDanger);
+  const groupDanger = el('section', 'card dashboard-card'); groupDanger.innerHTML = '<h2>Disband hosting group</h2><p class="field-help">Only the group owner can disband, with the server stopped and the group reachable. If the group is keeping the world, it comes back to this PC first. Older versions of Seed Hosting can’t confirm disbanding, so this never just disconnects this PC on its own. Every member and outstanding invitation loses group access. Worlds, backups, accounts, friendships and Playit routes are kept; copies already held elsewhere cannot be erased. This group identity cannot be reused.</p><button id="disband-group" type="button" class="button button-danger">Disband group…</button><p id="disband-feedback" class="field-help" role="status"></p>'; multiBody.append(groupDanger);
   let groupMembership = null;
   function updateGroupMembership(value) { groupMembership = value; renderGroupActions(); }
   const leave = button('Leave group…', 'button'); leave.id = 'leave-group'; leave.hidden = true; $('disband-group').before(leave);

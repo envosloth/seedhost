@@ -1133,7 +1133,7 @@
   let alwaysOnStatus = null;
   // "Keep this group online": the last answer, the last good answer (kept while the group's PC can't be reached), the
   // group it belongs to, a change on its way, and a mode picked while off.
-  let keepOnline = null, keepOnlineLast = null, keepOnlineError = '', keepOnlineFor = null, keepOnlineTurning = null, keepOnlineModeDirty = false;
+  let keepOnline = null, keepOnlineLast = null, keepOnlineError = '', keepOnlineFor = null, keepOnlineTurning = null, keepOnlineModeDirty = false, keepOnlineRan = false;
   // ---------- Recovery: exact-evidence status for group worlds ----------
   // Read-only evidence only. Nothing here starts, publishes, or recovers automatically: the explicit
   // captured-world click and confirmation stay required, and main rechecks the context before the call.
@@ -1585,6 +1585,9 @@
     $('server-status').classList.toggle('is-working', ['starting', 'stopping'].includes(server?.state));
     $('server-status').classList.toggle('is-failed', server?.state === 'failed');
     const hostedBy = active ? null : hostedElsewhereBy();
+    // "Address + server": the always-on PC runs the world only while nobody else does, so a friend's Start is still
+    // offered there (the app asks that PC to hand the world over, docs/always-on.md). Any other host blocks Start.
+    const keeperRuns = typeof keepOnlineRunsIt === 'function' && keepOnlineRunsIt(hostedBy);
     if (hostedBy) {
       const dot = document.createElement('span'); dot.className = 'hosting-dot'; dot.setAttribute('aria-hidden', 'true');
       // The host's photo or colour sits next to their name (drawn by CSS: the status text stays the same).
@@ -1608,9 +1611,9 @@
     if (!$('rename-server-form').hidden && renameServerId !== (server?.id ?? null)) closeRename(false);
     $('start-server').disabled = blocked || !server || Boolean(server.modInstallError) || active || profileDirty || (!server.group && (!ownsServer() || !server.profile?.executable || !Array.isArray(server.profile?.args)));
     // Another member is live-hosting this group world: Start would only be refused, so it is not offered.
-    if (hostedBy) $('start-server').disabled = true;
+    if (hostedBy && !keeperRuns) $('start-server').disabled = true;
     $('stop-server').disabled = blocked || !server || Boolean(stopRecovery) || (!(server.processAlive ?? ['running', 'starting'].includes(server.state)) && !(server.group && isStopped() && ownership?.owner === state?.deviceId && ['owned', 'offered'].includes(ownership?.state)));
-    renderPowerSwitch(server, stopRecovery, hostedBy);
+    renderPowerSwitch(server, stopRecovery, keeperRuns ? null : hostedBy);
     $('force-stop-server').hidden = !stopRecovery;
     $('force-stop-server').disabled = blocked || !stopRecovery;
     $('stop-recovery-reminder').hidden = !stopRecovery;
@@ -1633,7 +1636,7 @@
       $('stop-timeout').value = server?.profile?.stopTimeoutSeconds ?? '';
     }
     $('profile-feedback').textContent = !server ? 'Create or import a server first.' : profileDirty ? 'Unsaved changes · save before starting.' : active ? 'Stop the server to edit these settings.' : 'Saved.';
-    const hint = !server ? '' : !bridgeReady ? 'Seed Hosting can’t reach its background service; buttons are paused.' : isBusy() ? '' : active ? '' : hostedBy ? `${hostedBy} is hosting right now; you can host after they stop.` : server.modInstallError ? `${server.modInstallError}. Repair the mod files before starting.` : pendingOffer() ? 'Your world is being handed to another PC. Use Retry on that PC if it didn’t finish; if they decline, it comes back here.' : !ownsServer() ? ownership?.state === 'uncertain' && ownership.owner === state.deviceId ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership before starting.' : server.group ? (server.groupCopy === 'behind' ? 'Press Start server to sync the latest world from the group and host it here.' : server.groupCopy === 'latest' ? 'You have the latest version of this world. Press Start server to host it here.' : 'Press Start server to host it here.') : 'This PC does not hold the latest copy of this world. Check the hand-over status before starting.' : profileDirty ? 'Save your launch settings before starting.' : '';
+    const hint = !server ? '' : !bridgeReady ? 'Seed Hosting can’t reach its background service; buttons are paused.' : isBusy() ? '' : active ? '' : hostedBy && keeperRuns ? `${hostedBy} is running the world for the group. Press Start to host it on this PC.` : hostedBy ? `${hostedBy} is hosting right now; you can host after they stop.` : server.modInstallError ? `${server.modInstallError}. Repair the mod files before starting.` : pendingOffer() ? 'Your world is being handed to another PC. Use Retry on that PC if it didn’t finish; if they decline, it comes back here.' : !ownsServer() ? ownership?.state === 'uncertain' && ownership.owner === state.deviceId ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership before starting.' : server.group ? (server.groupCopy === 'behind' ? 'Press Start server to sync the latest world from the group and host it here.' : server.groupCopy === 'latest' ? 'You have the latest version of this world. Press Start server to host it here.' : 'Press Start server to host it here.') : 'This PC does not hold the latest copy of this world. Check the hand-over status before starting.' : profileDirty ? 'Save your launch settings before starting.' : '';
     const needsJava = Boolean(server) && !hint && !active && (!server.profile?.executable || !server.profile?.args?.length);
     $('server-action-hint').textContent = needsJava ? 'Choose Java before starting: open the Setup guide → Memory → Advanced: change Java.' : hint; $('server-action-hint').hidden = !needsJava && !hint;
     renderPublishPending(blocked);
@@ -2153,10 +2156,11 @@
     $('group-status').textContent = !context ? 'No group' : !bridgeReady ? 'Not checked · app unavailable' : friendsLoading ? 'Checking members…' : groupClosed ? 'Group closed' : friendError ? 'Unreachable · retry' : friends ? 'Members confirmed' : 'Not checked';
     $('friend-last-checked').textContent = friendCheckedAt ? `Last checked ${new Date(friendCheckedAt).toLocaleTimeString()}${friendError ? ' · unsuccessful' : ''}. Membership is not online presence.` : '';
     const custodyLabels = {
-      unknown: 'Hosting: unknown · the always-on PC hasn’t stored this world yet.',
+      unknown: 'Hosting: unknown · the group hasn’t stored this world yet.',
       parked: 'Hosting: nobody · the world is waiting with the group.',
       pending: 'Hosting: a hand-over is in progress.',
-      held: `World held by ${friends?.holder} · hosting not observed`,
+      // The header already says the holder is live-hosting: say the same here rather than "not observed".
+      held: friends?.holder && typeof hostedElsewhereBy === 'function' && hostedElsewhereBy() === friends.holder ? `Hosting: ${friends.holder} · live now` : `World held by ${friends?.holder} · hosting not observed`,
     };
     $('friend-holder').textContent = !context ? 'Join a group to see its members.' : friendError ? `Members unavailable: ${friendError} Refresh to try again.` : friendsLoading ? 'Checking members…' : friends ? custodyLabels[friends.custody] || custodyLabels.unknown : 'Not checked yet';
     $('nav-friend-count').hidden = !friends?.members?.length;
@@ -2316,6 +2320,15 @@
       if (keepOnlineFor === fingerprint) { keepOnline = result; keepOnlineLast = result; keepOnlineError = ''; }
     } catch (error) { if (keepOnlineFor === fingerprint) { keepOnline = null; keepOnlineError = cleanError(error); } }
     renderKeepOnline();
+    // The header's Start depends on whether the host is the Address + server PC; repaint it when that answer changes.
+    const runs = keepOnlineRunsIt(hostedElsewhereBy());
+    if (runs !== keepOnlineRan) { keepOnlineRan = runs; render(); }
+  }
+  /** Whether `host` (the PC live-hosting this group world) is the PC that keeps the group online in Address + server
+   * mode, which hands the world over when a member presses Start. */
+  function keepOnlineRunsIt(host) {
+    const k = keepOnline ?? keepOnlineLast;
+    return Boolean(host && k && k.mode === 'server' && !k.keptByThisPc && k.keptBy && k.fingerprint === state?.server?.group?.fingerprint && k.keptBy === host);
   }
   /** Who is hosting this group world right now, in plain words. */
   function keepOnlineHost(k) {
@@ -2323,8 +2336,8 @@
     if (server && !isStopped()) return 'This PC';
     const other = typeof hostedElsewhereBy === 'function' ? hostedElsewhereBy() : null;
     if (other) return other;
-    if (k.mode === 'server') return `${k.keptByThisPc ? 'This PC' : k.keptBy || 'The always-on PC'}, while nobody else hosts`;
-    return 'Nobody right now';
+    // Only who hosts right now; the Address + server rule ("runs it whenever nobody else hosts") is in the explain line.
+    return null;
   }
   function renderKeepOnline() {
     const card = $('keep-online-card');
@@ -2392,7 +2405,9 @@
         delete address.dataset.shown; address.classList.remove('copy-field'); address.classList.add('is-missing');
         address.textContent = k.keptByThisPc ? 'Not set up yet' : `Shown on ${keeper}`;
       }
-      $('keep-online-host').textContent = keepOnlineHost(k);
+      const host = keepOnlineHost(k);
+      $('keep-online-host').textContent = host ?? 'Nobody right now';
+      $('keep-online-host').classList.toggle('is-missing', !host);
       const who = k.keptByThisPc ? 'this PC' : keeper;
       $('keep-online-explain').textContent = k.mode === 'server'
         ? (k.keptByThisPc
