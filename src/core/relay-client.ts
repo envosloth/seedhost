@@ -42,7 +42,7 @@ export interface RelayStuckHosting {
   connected: boolean;
   recoverable: boolean;
 }
-export interface RelayStatus extends RelayCustody { ownerName: string | null; pendingName: string | null; /** True only with a current authenticated host control session; null means unknown, never idle. */ hosting: true | null; /** Null for older relays: absence never proves no pending admission. */ pendingStart: boolean | null; /** The verified join address the current host session published, or null. Only meaningful while `hosting` is true. */ holderEndpoint: HostEndpoint | null; /** Set while a host admission is unresolved; drives the stuck-host recovery control. */ stuckHosting: RelayStuckHosting | null }
+export interface RelayStatus extends RelayCustody { ownerName: string | null; pendingName: string | null; /** True only with a current authenticated host control session; null means unknown, never idle. */ hosting: true | null; /** Null for older relays: absence never proves no pending admission. */ pendingStart: boolean | null; /** The verified join address the current host session published, or null. Only meaningful while `hosting` is true. */ holderEndpoint: HostEndpoint | null; /** Set while a host admission is unresolved; drives the stuck-host recovery control. */ stuckHosting: RelayStuckHosting | null; /** Total size in bytes of the latest stored world snapshot, or null on older relays. */ worldBytes?: number | null }
 export type RelayFriendsCustody = 'unknown' | 'parked' | 'pending' | 'held';
 export interface RelayFriends {
   serverMetadata?: { owner: string; name: string };
@@ -293,7 +293,8 @@ function parseStatus(frame: unknown): RelayStatus | null {
     pendingStart: typeof reply.pendingStart === 'boolean' ? reply.pendingStart : null,
     // Lenient: a missing or malformed endpoint is simply "not published", never a reply failure.
     holderEndpoint: validHostEndpoint(reply.holderEndpoint) ? reply.holderEndpoint : null,
-    stuckHosting };
+    stuckHosting,
+    worldBytes: typeof reply.worldBytes === 'number' && Number.isSafeInteger(reply.worldBytes) && reply.worldBytes >= 0 ? reply.worldBytes : null };
 }
 
 export async function relayWithdrawOffer(identity: PeerIdentity, relay: RelayPeer, offer: import('./ownership.js').TransferOffer) {

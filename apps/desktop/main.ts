@@ -41,6 +41,21 @@ const setupLinks: Record<string,string> = Object.freeze({
   relay:'https://github.com/envosloth/seedhost/blob/main/docs/relay.md',
 });
 const pickedMrpacks = new Map<string, string>();
+const pickedLocations = new Map<string, string>();
+function registerPickedLocation(folder: string): string {
+  for (const [existingToken, existingFolder] of pickedLocations.entries()) {
+    if (existingFolder === folder) return existingToken;
+  }
+  const token = randomUUID();
+  if (pickedLocations.size >= 32) { const oldest = pickedLocations.keys().next().value; if (oldest) pickedLocations.delete(oldest); }
+  pickedLocations.set(token, folder);
+  return token;
+}
+function resolvePickedLocation(token: string): string {
+  const folder = pickedLocations.get(token);
+  if (!folder) throw new Error('Choose that folder again before continuing.');
+  return folder;
+}
 let window:BrowserWindow;let tray:Tray;let backend:SeedHostApplication;let helpers:GroupHelpers;let publicAddress:PerServerPublicAddresses;let quitAllowed=false;let quitting=false;
 let appNotice:string|null=null;const incomingHandoff=new InlineHandoffConsent();
 // playit.gg's one-time approval opens inside Seed Hosting: a sandboxed window with its own cookie jar, no preload and
@@ -405,7 +420,30 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           return host.setControlRoute({host:p.host,port:p.port});
         }
         case 'listHostingGroups':return backend.listHostingGroups(helpers.list().flatMap(entry=>entry.host.localGroupFingerprints()));
+        case 'sharedInstallLocation':{
+          const info=await backend.sharedInstallLocationInfo(p.fingerprint);
+          return {...info,last:info.last?{...info.last,token:info.last.problem?null:registerPickedLocation(info.last.folder)}:null};
+        }
+        case 'serverMoveInfo':{
+          const info=await backend.serverMoveInfo(p.id);
+          return {...info,last:info.last?{...info.last,token:info.last.problem?null:registerPickedLocation(info.last.folder)}:null};
+        }
+        case 'pickServerLocation':{
+          const defaults=await backend.serverLocationDefaults().catch(()=>null);
+          const defaultPath=defaults?.last && !defaults.last.problem ? defaults.last.folder : undefined;
+          const picked=await dialog.showOpenDialog(window,{title:'Choose a folder for server files and backups',buttonLabel:'Choose folder',properties:['openDirectory','createDirectory'],...(defaultPath?{defaultPath}:{})});
+          if(picked.canceled||!picked.filePaths[0])return null;
+          const inspected=await backend.inspectServerLocation(picked.filePaths[0],{serverId:p.serverId});
+          return {...inspected,token:inspected.problem?null:registerPickedLocation(inspected.folder)};
+        }
+        case 'moveServerFiles':{
+          const state=await backend.getState();
+          if(!state.server||state.server.id!==p.id)throw new Error('The selected server changed. Refresh before continuing.');
+          const folder=p.locationToken===null?null:resolvePickedLocation(p.locationToken as string);
+          return backend.moveServerFiles(p.id,folder);
+        }
         case 'startGroup':{
+          const installOptions=p.locationToken===undefined?undefined:p.locationToken===null?{location:null}:{location:resolvePickedLocation(p.locationToken as string)};
           let captured:{id:string;dir:string}|null=null;
           const result=await backend.startGroupWithApproval(p.fingerprint,async approval=>{
             const helperPorts=await helpers.runningGamePorts(),minecraftPort=await readServerPort(approval.serverDir);
@@ -413,7 +451,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const snapshot=await backend.getState(),selected=snapshot.server;
             if(selected&&selected.serverDir===approval.serverDir){captured={id:selected.id,dir:approval.serverDir};publicAddress.invalidateVerification(selected.id);}
             return true;
-          });
+          },installOptions);
           if(captured&&process.env.SEEDHOST_TEST_LOOPBACK!=='1'){
             const world=captured as {id:string;dir:string};
             try{
@@ -432,7 +470,10 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           void publishHolderEndpointNow();
           return result;
         }
-        case 'claimPendingGroup':return backend.claimPendingGroup(p.fingerprint);
+        case 'claimPendingGroup':{
+          const installOptions=p.locationToken===undefined?undefined:p.locationToken===null?{location:null}:{location:resolvePickedLocation(p.locationToken as string)};
+          return backend.claimPendingGroup(p.fingerprint,installOptions);
+        }
         case 'respondIncomingHandoff':incomingHandoff.respond(p.id,p.accepted);return {responded:true};
         case 'accountStatus':return accounts.status();
         case 'accountRequests':return accounts.requests();
@@ -725,7 +766,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'createServer':{
           const input={...p} as CreateServerInput;
           if(input.eulaAccepted!==true)throw new Error('Explicit Minecraft EULA acceptance is required before creating a server');
-          const location=await dialog.showOpenDialog(window,{title:'Choose where to download server files (a separate managed working copy is kept by Seed Hosting)',buttonLabel:'Download here',properties:['openDirectory','createDirectory']});
+          const defaults=await backend.serverLocationDefaults().catch(()=>null);
+          const defaultPath=defaults?.last && !defaults.last.problem ? defaults.last.folder : undefined;
+          const location=await dialog.showOpenDialog(window,{title:'Choose where to download server files (a separate managed working copy is kept by Seed Hosting)',buttonLabel:'Download here',properties:['openDirectory','createDirectory'],...(defaultPath?{defaultPath}:{})});
           if(location.canceled||location.filePaths.length!==1)return null;
           const created=await backend.createServer(input,location.filePaths[0]);
           try {

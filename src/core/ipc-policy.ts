@@ -18,9 +18,10 @@ const modFilters=(p:Record<string,unknown>)=>({...('category' in p?{category:val
 const NO_PAYLOAD=new Set(['pickMrpack','exportClientMrpack','playitAgentStatus','playitAgentConnect','playitAgentOpenApproval','describeInstalledMods','listHostingGroups','accountFriends','accountFriendRequests','accountStartGroup','accountStatus','accountRequests','accountLogout','playitStatus','playitImport','playitCheck','playitCreate','playitDisconnect','playitSetup','getState','importServer','createSnapshot','startServer','stopServer','startPeerListener','cleanUp','parkAtRelay','claimFromRelay','checkRelay','syncGroupWorld','exportClientPack','createInvite','listFriends','listSnapshots','listServerVersions','discoverJava','pickJava','checkGameGateway','alwaysOnStatus','alwaysOnDisable','alwaysOnNewCode','groupRecoveryStatus','groupAddressSetup','groupHostingOverview',
   // Window chrome acts only on the trusted app window.
   'getWindowState','windowMinimize','windowToggleMaximize','windowToggleFullscreen','windowClose','quitApp','updateStatus','updateCheck','updateDownload','updateInstall']);
-const METHODS=new Set(['saveAppHostingPrefs','saveServerHostingPrefs','pickBackupMirrorDir','mirrorLatestBackup','pinSnapshot','listCrashReports','readCrashReport','manageOperator','probeTickHealth','searchModpacks','createServerFromMrpack','previewServerUpgrade','upgradeServer','forceStopServer','respondIncomingHandoff','openServerFolder','getHostingControlRoute','setHostingControlRoute','setGroupMemberInvites','updateMod','claimPendingGroup','startGroup','recoverStuckHosting','withdrawDirectHandoff','groupHostStats',...DASHBOARD_METHODS,...NO_PAYLOAD,'leaveGroup','disbandGroup','renameServer','setBedrock','publicAddressStatus','publicAddressEnable','publicAddressDisable','publicAddressReapprove','publicAddressOpenApproval','accountUpdateProfile','accountProfiles','accountProfileSave','accountProfilePhoto','accountRegister','accountLogin','accountSend','accountAccept','accountDecline','accountFriendSend','accountFriendAccept','accountFriendDecline','accountFriendRemove','removeFriend','saveProfile','sendCommand','saveSettings','addPeer','sendSnapshot','handoff','recoverStopped','groupRecoveryStatus','saveRelay','addMods','removeMod','searchMods','installMod','saveModTarget','openModPage','previewInvite','joinWithInvite','saveOnboarding','restoreSnapshot','createServer','configureSimpleProfile','saveGameGateway','openSetupLink','selectServer','deleteServer','alwaysOnEnable','pairAlwaysOn','setupFabricMods','searchSetupMods']);
+const METHODS=new Set(['sharedInstallLocation','serverMoveInfo','pickServerLocation','moveServerFiles','saveAppHostingPrefs','saveServerHostingPrefs','pickBackupMirrorDir','mirrorLatestBackup','pinSnapshot','listCrashReports','readCrashReport','manageOperator','probeTickHealth','searchModpacks','createServerFromMrpack','previewServerUpgrade','upgradeServer','forceStopServer','respondIncomingHandoff','openServerFolder','getHostingControlRoute','setHostingControlRoute','setGroupMemberInvites','updateMod','claimPendingGroup','startGroup','recoverStuckHosting','withdrawDirectHandoff','groupHostStats',...DASHBOARD_METHODS,...NO_PAYLOAD,'leaveGroup','disbandGroup','renameServer','setBedrock','publicAddressStatus','publicAddressEnable','publicAddressDisable','publicAddressReapprove','publicAddressOpenApproval','accountUpdateProfile','accountProfiles','accountProfileSave','accountProfilePhoto','accountRegister','accountLogin','accountSend','accountAccept','accountDecline','accountFriendSend','accountFriendAccept','accountFriendDecline','accountFriendRemove','removeFriend','saveProfile','sendCommand','saveSettings','addPeer','sendSnapshot','handoff','recoverStopped','groupRecoveryStatus','saveRelay','addMods','removeMod','searchMods','installMod','saveModTarget','openModPage','previewInvite','joinWithInvite','saveOnboarding','restoreSnapshot','createServer','configureSimpleProfile','saveGameGateway','openSetupLink','selectServer','deleteServer','alwaysOnEnable','pairAlwaysOn','setupFabricMods','searchSetupMods']);
 function boundedString(v:unknown,max:number):v is string{return typeof v==='string'&&v.length<=max&&!v.includes('\0');}
 function fingerprint(v:unknown):v is string{return typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);}
+function locationToken(v:unknown):v is string|null{return v===null||(typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v));}
 export interface TrustedIpcContext {senderId:number;expectedSenderId:number;isMainFrame:boolean}
 export function validateCall(method:unknown,payload:unknown,senderUrl:string,expectedUrl:string,context?:TrustedIpcContext):Record<string,any>{
   if(senderUrl!==expectedUrl||!context||!Number.isSafeInteger(context.senderId)||context.senderId<1||context.senderId!==context.expectedSenderId||context.isMainFrame!==true)throw new Error('Untrusted IPC sender');
@@ -95,12 +96,27 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'setGroupMemberInvites':
       if(Object.keys(p).sort().join(',')!=='enabled,fingerprint'||!fingerprint(p.fingerprint)||typeof p.enabled!=='boolean')throw new Error('Invalid group invitation setting');
       return {fingerprint:p.fingerprint,enabled:p.enabled};
+    case 'sharedInstallLocation':
     case 'getHostingControlRoute':
-    case 'startGroup':
-    case 'claimPendingGroup':
     case 'removeFriend':
       if(Object.keys(p).join(',')!=='fingerprint'||!fingerprint(p.fingerprint))throw new Error('Invalid friend');
       return {fingerprint:p.fingerprint};
+    case 'startGroup':
+    case 'claimPendingGroup':{
+      const keys=Object.keys(p).sort().join(',');
+      if(keys==='fingerprint'&&fingerprint(p.fingerprint))return {fingerprint:p.fingerprint};
+      if(keys==='fingerprint,locationToken'&&fingerprint(p.fingerprint)&&locationToken(p.locationToken))return {fingerprint:p.fingerprint,locationToken:p.locationToken};
+      throw new Error('Invalid hosting group request');
+    }
+    case 'serverMoveInfo':
+      if(Object.keys(p).join(',')!=='id'||!isServerId(p.id))throw new Error('Invalid server id');
+      return {id:p.id};
+    case 'pickServerLocation':
+      if(Object.keys(p).join(',')!=='serverId'||(p.serverId!==null&&!isServerId(p.serverId)))throw new Error('Invalid server location picker request');
+      return {serverId:p.serverId};
+    case 'moveServerFiles':
+      if(Object.keys(p).sort().join(',')!=='id,locationToken'||!isServerId(p.id)||!locationToken(p.locationToken))throw new Error('Invalid server move request');
+      return {id:p.id,locationToken:p.locationToken};
     case 'createServer':
       // The setup guide may add its world choices: difficulty and Hardcore (both optional).
       if(Object.keys(p).filter(key=>key!=='difficulty'&&key!=='hardcore').sort().join(',')!=='eulaAccepted,gameVersion,javaExecutable,loader,memoryMiB,name'||

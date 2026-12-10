@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Choose where a shared world is saved.** When you start or download a shared hosting-group world that isn't on this PC yet, Seed Hosting now asks where to store its files and per-server backups — pre-filled to your last choice or the default folder, with **Use default** one click away. Before downloading, it shows the world size and checks free space on the chosen drive so you don't run out mid-download.
+- **Move server files and backups from the Files tab.** The Files tab now shows where the selected server's files and per-server backups live on this PC, with **Open folder**, **Change location…**, and **Move back to default**. Moving works while the server is stopped (including across drives, and for parked group copies without changing who holds the world): Seed Hosting copies and verifies every file and backup snapshot before switching atomically and deleting the old copy, with a live progress bar and automatic crash recovery if the app closes mid-move. Shared app data (such as Java runtimes and the AOT cache) stays in Seed Hosting's app folder.
 - **New worlds start with the whitelist off**, so friends can join as soon as the server is up. This applies to worlds
   made in the setup guide or with New server…, modpacks, and imported folders that have no server settings of their
   own. Worlds you already have keep their settings. The Players page now says whether the whitelist is on or off, and

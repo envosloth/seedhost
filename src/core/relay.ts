@@ -6,7 +6,7 @@ import type { Duplex } from 'node:stream';
 import { createIdentity, isVerifiedPeerSocket, listenPeer, readInviteFrame, writeInviteFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { OwnershipLedger, canAcceptOffer } from './ownership.js';
 import { receiveSnapshot, sendSnapshot } from './transfers.js';
-import { pruneStore, syncDirectory } from './snapshots.js';
+import { loadManifest, pruneStore, syncDirectory } from './snapshots.js';
 import { RELAY_PROTOCOL_VERSION, validHostEndpoint, type HostEndpoint, type RelayCustody } from './relay-client.js';
 import { encodeInvite, USERNAME_INVITE_HOURS, type CreatedInvite } from './invites.js';
 import { validHostStats, HOST_STATS_SIGNAL_MS, type HostStats } from './host-stats.js';
@@ -136,6 +136,7 @@ export class RelayNode {
   private openedAt = Date.now();
   private contactWrite: Promise<void> = Promise.resolve();
   private readonly contactPersisted = new Map<string, number>();
+  private readonly snapshotBytesCache = new Map<string, number>();
   private readonly keepRevisions: number;
   private readonly log: (line: string) => void;
   private readonly defaultName: string;
@@ -189,6 +190,17 @@ export class RelayNode {
   get name(): string { return this.config.name ?? this.defaultName; }
   private get invites(): string { return path.join(this.root, 'invites'); }
   private get store(): string { return path.join(this.root, 'store'); }
+  private async snapshotBytes(snapshotId: string): Promise<number | null> {
+    const cached = this.snapshotBytesCache.get(snapshotId);
+    if (cached !== undefined) return cached;
+    try {
+      const manifest = await loadManifest(this.store, snapshotId);
+      const total = manifest.files.reduce((sum, file) => sum + file.size, 0);
+      if (this.snapshotBytesCache.size >= 32) this.snapshotBytesCache.clear();
+      this.snapshotBytesCache.set(snapshotId, total);
+      return total;
+    } catch { return null; }
+  }
   private ledger(): OwnershipLedger { return new OwnershipLedger(path.join(this.root, 'ownership.sqlite'), this.identity.fingerprint); }
 
   async open(): Promise<void> {
@@ -1024,7 +1036,8 @@ export class RelayNode {
         const current = custody?.state === 'transferred' && session && !session.socket.destroyed && session.generation === custody.generation && session.snapshotId === custody.snapshotId && this.config.trusted.some(member => member.fingerprint === custody.owner) ? session : null;
         const hosting: true | null = current ? true : null;
         const holderEndpoint = current?.endpoint ? { address: current.endpoint.address, verifiedAt: current.endpoint.verifiedAt } : null;
-        await writeFrame(socket, { type: 'relay-status', custody, hosting, pendingStart, holderEndpoint, stuckHosting,
+        const worldBytes = custody ? await this.snapshotBytes(custody.snapshotId) : null;
+        await writeFrame(socket, { type: 'relay-status', custody, hosting, pendingStart, holderEndpoint, stuckHosting, worldBytes,
           ownerName: this.nameOf(custody?.owner ?? null), pendingName: this.nameOf(custody?.pendingTarget ?? null) });
         socket.end();
         return;

@@ -34,6 +34,7 @@ import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
 import { hostname, totalmem } from 'node:os';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
 import { assertServerFileTransactionsComplete } from './server-file-recovery.js';
+import { PATH_TOO_LONG, SERVER_BACKUPS_FOLDER, SERVER_LOCATION_FOLDER, STORE_LONGEST_RELATIVE, ServerLocationError, checkServerLocation, chosenFolderOf, chosenStoreFolderOf, clearMoveJournal, copyServerFolder, copyServerStore, defaultServerContainer, formatBytes, freeBytesAt, isDedicatedStoreDir, isServerFolderName, newStoreFolderId, pathTooLong, readLastLocation, readMoveJournal, removeMovedFromSharedStore, samePath, scanServerFolder, scanServerStore, serverContainerFor, sharedDefaultStore, storeContainerFor, tidyEmptyContainer, tidyEmptyStoreContainer, within, writeLastLocation, writeMoveJournal } from './server-location.js';
 import { ServerMetrics } from './server-metrics.js';
 import { HOST_STATS_DEMAND_MS, HOST_STATS_INTERVAL_MS, MachineCpu, hostStatsRecord, machineMemory, type HostStats } from './host-stats.js';
 import { queryLocalMinecraft, type MinecraftStatusResult } from './minecraft-status.js';
@@ -130,7 +131,20 @@ interface ApplicationOptions {
   groupHandbackCheckMs?: number;
   /** How long Start or a change waits for another PC that holds the world without hosting it to hand it back. Default 45 s. */
   groupHandbackWaitMs?: number;
+  /** TEST-ONLY pauses inside a server-files move: after the verified copy, and right after the library is switched. */
+  serverMoveHooks?: { afterCopy?: () => Promise<void>; afterSwitch?: () => Promise<void> };
+  /** Free space a server-files move must leave on the destination drive. Default 1 GiB. */
+  serverMoveReserveBytes?: number;
 }
+
+/** A server-files move in progress, for the Files tab's progress bar. */
+export interface ServerMoveProgress { serverId: string; phase: 'checking' | 'copying' | 'switching' | 'cleaning'; doneBytes: number; totalBytes: number; doneFiles: number; totalFiles: number }
+export interface ServerMoveResult { serverId: string; serverDir: string; storeDir: string; chosenFolder: string | null; files: number; snapshots: number; bytes: number; oldFolderRemoved: boolean; oldStoreRemoved: boolean; leftover: string | null }
+export interface ServerLocationView { folder: string; serverFolder: string; freeBytes: number | null; problem: string | null }
+export interface SharedInstallLocationInfo { defaultFolder: string; defaultFreeBytes: number | null; last: ServerLocationView | null; worldBytes: number | null; requiredBytes: number | null; reserveBytes: number; groupName: string }
+export interface ServerMoveInfo { serverId: string; serverName: string; serverDir: string; storeDir: string; chosenFolder: string | null; isDefault: boolean; defaultFolder: string; defaultFreeBytes: number | null; last: ServerLocationView | null; worldBytes: number | null; reserveBytes: number; blocker: string | null }
+/** Where a shared world that is not on this PC yet is installed: a folder the user chose, or null for the default. */
+export interface SharedInstallOptions { location?: string | null }
 
 const DEFAULT_GROUP_LEASE_GRACE_MS = 2 * 60_000;
 const DEFAULT_GROUP_HANDBACK_CHECK_MS = 10_000;
@@ -259,6 +273,9 @@ export class SeedHostApplication {
   private operationToken?: symbol;
   /** Server-folder installs in flight, keyed by server id, so a retry joins the copy already running. */
   private readonly installs = new Map<string, Promise<void>>();
+  /** The server-files move in progress, if any (read by getState for the Files tab). */
+  private serverMove: ServerMoveProgress | null = null;
+  private serverMoveEmittedAt = 0;
   private legacyOnboardingScope: { id: string; ledgerKey: string } | null = null;
   private process?: ServerProcess;
   private controlledProcess?: ServerProcess;
@@ -326,6 +343,11 @@ export class SeedHostApplication {
       this.saved = parseSavedState(value);
       legacyState = (value as { version: number }).version === 1;
     }
+    try { this.hostingPrefs = await readHostingPrefs(this.root); }
+    catch (error) { this.hostingPrefs = defaultHostingPrefs(); this.log('Hosting preferences unreadable; defaults loaded: ' + String((error as Error).message).slice(0, 200)); }
+    // A server-files move the app did not finish (it quit or crashed) is finished or undone before anything else.
+    try { await this.recoverServerMove(); }
+    catch (error) { this.log('An interrupted move of a server’s files could not be tidied up yet; it is retried next time. ' + String((error as Error).message).slice(0, 300)); }
     // Recovery must never abort startup: reconciling is idempotent and the journal is durable, so a ledger that
     // cannot be read right now keeps the journal for a later attempt instead of taking the whole app down.
     // Nothing about ownership is assumed either way.
@@ -360,8 +382,6 @@ export class SeedHostApplication {
     }
     try { const snapshot = await readScheduleSnapshot(this.root); this.schedules = snapshot.jobs; this.scheduleRevision = snapshot.revision; this.scheduleError = null; }
     catch (error) { this.scheduleError = 'Scheduler disabled: ' + String((error as Error).message).slice(0, 240); this.log(this.scheduleError); }
-    try { this.hostingPrefs = await readHostingPrefs(this.root); }
-    catch (error) { this.hostingPrefs = defaultHostingPrefs(); this.log('Hosting preferences unreadable; defaults loaded: ' + String((error as Error).message).slice(0, 200)); }
     if (!this.scheduleTimer && !this.scheduleError) {
       this.scheduleTimer = setInterval(() => { void this.tickServerSchedules().catch(error => this.log('Scheduler: ' + String((error as Error).message))); }, 1000);
       this.scheduleTimer.unref();
@@ -425,6 +445,7 @@ export class SeedHostApplication {
         crashAutoRestart: this.crashAutoRestartState(active.id),
         lastCrash: this.lastCrashByServer.get(active.id) ?? null,
         ...(active.group ? { sharedGroupAddress: this.usesSharedGroupAddress(active) } : {}),
+        location: this.locationView(active),
         bedrock: await this.bedrockView(active, target.loader) };
     }
     const relay = this.relayReadback();
@@ -458,6 +479,7 @@ export class SeedHostApplication {
       logs: this.serverLogs(id),
       peerEndpoint: this.listener ? { host: this.listener.host, port: this.listener.port } : null,
       busy: this.busy,
+      serverMove: this.serverMove ? { ...this.serverMove } : null,
       onboarding: await readOnboarding(this.root, Boolean(active), this.onboardingServerScope(active)),
       newServerOnboarding: await readOnboarding(this.root, false, null),
       gateway: { ...gateway, ...this.gatewayState, ...(gateway.error ? {state: 'error', detail: gateway.error} : {}) },
@@ -612,16 +634,23 @@ export class SeedHostApplication {
     this.saved.activeServerId = entry.id;
   }
 
-  /** Every revision any server on this PC still needs. The content store is shared, so pruning must consider all of them. */
-  private async retainedRevisions(): Promise<string[]> {
+  /** Every revision any server sharing `storeDir` (or all servers if omitted) still needs. */
+  private async retainedRevisions(storeDir?: string): Promise<string[]> {
     const keep: string[] = [];
     for (const entry of this.saved.servers) {
+      if (storeDir !== undefined && !samePath(entry.storeDir, storeDir)) continue;
       keep.push(entry.snapshotId);
       try {
         const state = await new OwnershipLedger(entry.ledgerFile, this.identity.fingerprint).status();
         keep.push(state.snapshotId);
         if (state.offer) keep.push(state.offer.snapshotId);
       } catch { /* an unreadable ledger keeps its recorded revision, nothing more is assumed */ }
+      if (storeDir !== undefined) {
+        const prefs = this.serverHostingPrefs(entry.id);
+        for (const snapId of prefs.pinnedSnapshots) {
+          if (await stat(path.join(entry.storeDir, 'snapshots', `${snapId}.json`)).then(s => s.isFile()).catch(() => false)) keep.push(snapId);
+        }
+      }
     }
     return [...new Set(keep)];
   }
@@ -811,16 +840,32 @@ export class SeedHostApplication {
     const leftover: string[] = [];
     // The execution folder and the ownership record belong to this server alone. Only this profile's own managed
     // copy and ledger are ever deleted: a saved path anywhere else (a damaged or hand-edited profile) is left alone.
-    const ownFolder = path.dirname(path.resolve(entry.serverDir)) === path.resolve(this.root, 'managed', 'servers');
+    const chosen = chosenFolderOf(this.root, entry.serverDir), ownFolder = chosen !== undefined;
     const ownLedger = path.dirname(path.resolve(entry.ledgerFile)) === path.resolve(this.root);
     if (ownFolder) { try { await rm(entry.serverDir, { recursive: true, force: true }); } catch { leftover.push(entry.serverDir); } }
     else leftover.push(entry.serverDir + ' (not a Seed Hosting managed copy, so it was not deleted)');
+    // A folder the user chose keeps no leftovers of a deleted server: its older copies go too, and an emptied
+    // “Seed Hosting servers” folder is removed. Seed Hosting's own folder is tidied by Clean up as before.
+    if (typeof chosen === 'string') {
+      const container = path.dirname(path.resolve(entry.serverDir));
+      await this.sweepServerContainer(container).catch(() => undefined);
+      await tidyEmptyContainer(this.root, container);
+    }
     if (ownLedger) { try { await rm(entry.ledgerFile, { force: true }); } catch { leftover.push(entry.ledgerFile); } }
     else leftover.push(entry.ledgerFile + ' (outside Seed Hosting’s data folder, so it was not deleted)');
-    // The object store is shared by every server here: only its now-unreferenced revisions go.
+    // Per-server dedicated stores (in a chosen folder or managed/stores) are deleted outright once unused; the shared
+    // AppData store only prunes revisions no remaining server references.
     let pruned = null;
-    try { pruned = await pruneStore(entry.storeDir, { keep: await this.retainedRevisions(), ancestors: CLEANUP_ANCESTORS }); }
-    catch (error) { this.log('Deleted ' + entry.name + ', but its backups could not be pruned: ' + String((error as Error).message)); }
+    const storeStillUsed = this.saved.servers.some(other => samePath(other.storeDir, entry.storeDir));
+    if (!storeStillUsed && isDedicatedStoreDir(this.root, entry.storeDir)) {
+      try {
+        await rm(entry.storeDir, { recursive: true, force: true });
+        await tidyEmptyStoreContainer(this.root, path.dirname(path.resolve(entry.storeDir)));
+      } catch { leftover.push(entry.storeDir); }
+    } else {
+      try { pruned = await pruneStore(entry.storeDir, { keep: await this.retainedRevisions(entry.storeDir), ancestors: CLEANUP_ANCESTORS }); }
+      catch (error) { this.log('Deleted ' + entry.name + ', but its backups could not be pruned: ' + String((error as Error).message)); }
+    }
     if (leftover.length) this.log('Removed ' + entry.name + ' from the app, but some files could not be deleted: ' + leftover.join(', '));
     else this.log('Deleted ' + entry.name + ', its managed copy and its own backups' + (pruned ? ' (' + (pruned.bytesFreed / 1024 ** 2).toFixed(1) + ' MiB freed)' : '') + '. Other servers and your original folder were not touched.');
     this.lastCrashByServer.delete(id);
@@ -1441,6 +1486,385 @@ export class SeedHostApplication {
     return folder;
   }
 
+  // ---------------------------------------------------------------- where a server's files live
+
+  /** Where this server's folder and backup store live, and which folder the user chose (null = default). */
+  private locationView(server: SavedServer): { folder: string; storeFolder: string; chosenFolder: string | null; isDefault: boolean } {
+    const chosen = chosenFolderOf(this.root, server.serverDir);
+    return { folder: server.serverDir, storeFolder: server.storeDir, chosenFolder: chosen ?? null, isDefault: chosen === null };
+  }
+
+  /** All configured off-PC backup mirror folders across the library, to prevent circular/nested server moves. */
+  private allMirrorDirs(): string[] {
+    return Object.values(this.hostingPrefs.servers).map(prefs => prefs.backupMirrorDir).filter((dir): dir is string => typeof dir === 'string' && dir.length > 0);
+  }
+
+  /** All snapshot root IDs belonging to `server` (current, ledger, pinned, manual). */
+  private async serverSnapshotRoots(server: SavedServer): Promise<string[]> {
+    const roots = [server.snapshotId];
+    try {
+      const state = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).statusOrNull();
+      if (state?.snapshotId) roots.push(state.snapshotId);
+      if (state?.offer?.snapshotId) roots.push(state.offer.snapshotId);
+    } catch { /* readable roots still included */ }
+    const prefs = this.serverHostingPrefs(server.id);
+    roots.push(...prefs.pinnedSnapshots, ...prefs.manualSnapshots);
+    return [...new Set(roots)];
+  }
+
+  /** A new folder for another copy of this server, next to its current one (in the folder the user keeps it in). */
+  private newServerDirBeside(server: SavedServer): string {
+    const container = chosenFolderOf(this.root, server.serverDir) === undefined ? defaultServerContainer(this.root) : path.dirname(path.resolve(server.serverDir));
+    return path.join(container, randomUUID());
+  }
+
+  /** A folder the user picked, checked against this library. Refusals are plain sentences ending in what to do. */
+  private async checkLocation(folder: unknown): Promise<string> {
+    try { return await checkServerLocation(this.root, folder, this.saved.servers, { mirrorDirs: this.allMirrorDirs() }); }
+    catch (error) {
+      if (error instanceof ServerLocationError) throw new Error(error.message + ' Nothing was changed.');
+      throw error;
+    }
+  }
+
+  /** What the location prompt shows first: Seed Hosting's own folder and the last folder the user chose, with free space. */
+  async serverLocationDefaults(): Promise<{ defaultFolder: string; defaultFreeBytes: number | null; last: ServerLocationView | null }> {
+    const last = await readLastLocation(this.root);
+    return { defaultFolder: defaultServerContainer(this.root), defaultFreeBytes: await freeBytesAt(this.root), last: last ? await this.inspectServerLocation(last) : null };
+  }
+
+  /** Check a folder for server files without changing anything: its free space, or the plain reason it can't be used. */
+  async inspectServerLocation(folder: string, options: { serverId?: string | null } = {}): Promise<ServerLocationView> {
+    try {
+      const real = await checkServerLocation(this.root, folder, this.saved.servers, { mirrorDirs: this.allMirrorDirs() });
+      const serverFolder = serverContainerFor(this.root, real);
+      const storeFolder = storeContainerFor(this.root, real);
+      let problem: string | null = null;
+      if (options.serverId) {
+        const target = this.saved.servers.find(entry => entry.id === options.serverId);
+        if (target && samePath(path.dirname(path.resolve(target.serverDir)), serverFolder) &&
+            samePath(path.dirname(path.resolve(target.storeDir)), storeFolder)) {
+          problem = 'This server’s files are already in that folder.';
+        }
+      }
+      if (!problem && (pathTooLong(path.join(serverFolder, randomUUID()), null) || pathTooLong(path.join(storeFolder, newStoreFolderId()), STORE_LONGEST_RELATIVE))) {
+        problem = PATH_TOO_LONG;
+      }
+      return { folder: real, serverFolder, freeBytes: await freeBytesAt(real), problem };
+    } catch (error) {
+      if (!(error instanceof ServerLocationError)) throw error;
+      return { folder: String(folder), serverFolder: '', freeBytes: null, problem: error.message };
+    }
+  }
+
+  /** Location defaults plus the shared group world's size (when reachable) for the pre-download location prompt. */
+  async sharedInstallLocationInfo(fingerprint: string): Promise<SharedInstallLocationInfo> {
+    if (!fingerprintOK(fingerprint)) throw new Error('Invalid hosting group');
+    const defaults = await this.serverLocationDefaults();
+    const pending = this.saved.pendingGroups.find(entry => entry.fingerprint === fingerprint);
+    const peer = this.saved.peers.find(entry => entry.fingerprint === fingerprint);
+    const groupName = pending?.relayName ?? peer?.name ?? 'Shared world';
+    const reserveBytes = this.options.serverMoveReserveBytes ?? 1024 ** 3;
+    let worldBytes: number | null = null;
+    if (peer) {
+      try {
+        const status = await Promise.race([
+          this.reachRelay(peer, ''),
+          new Promise<null>(resolve => setTimeout(() => resolve(null), 3000).unref()),
+        ]);
+        if (status && typeof status.worldBytes === 'number' && Number.isSafeInteger(status.worldBytes) && status.worldBytes >= 0) {
+          worldBytes = status.worldBytes;
+        }
+      } catch { /* unreachable relay does not block opening the location prompt; download itself checks again */ }
+    }
+    // A first install stores both the verified backup snapshot and the working server folder on the destination drive.
+    const requiredBytes = worldBytes !== null ? worldBytes * 2 : null;
+    return { ...defaults, worldBytes, requiredBytes, reserveBytes, groupName };
+  }
+
+  /** Read-only summary for the Files tab's "Change location…" dialog: current paths, total size, defaults, and any blocker. */
+  async serverMoveInfo(id: string): Promise<ServerMoveInfo> {
+    const server = this.selectedServer(id);
+    const defaults = await this.serverLocationDefaults();
+    const reserveBytes = this.options.serverMoveReserveBytes ?? 1024 ** 3;
+    const loc = this.locationView(server);
+    let blocker: string | null = null;
+    if (this.process?.pid) blocker = 'Stop the server before moving its files.';
+    else if (server.installPending) blocker = 'This server is still being set up on this PC. Wait for it to finish, then move its files.';
+    else {
+      const ownership = await this.ledger().statusOrNull().catch(() => undefined);
+      if (!ownership) blocker = 'This server’s ownership record can’t be read, so its files can’t be moved safely right now.';
+      else if (ownership.state === 'hosting') blocker = 'Stop the server before moving its files.';
+      else if (ownership.state === 'uncertain') blocker = 'Seed Hosting isn’t sure the server stopped cleanly. Recover it on the Multi-host page first, then move its files.';
+      else if (ownership.state === 'offered' || ownership.offer) blocker = 'This world is being handed to another PC right now. Try again when that finishes.';
+      else if (ownership.state === 'transferred' && !(server.group && ownership.owner === server.group.fingerprint)) {
+        blocker = 'This world isn’t held by this PC right now. Take it back before moving its files.';
+      }
+    }
+    let worldBytes: number | null = null;
+    try {
+      const folderScan = await scanServerFolder(server.serverDir);
+      const storeShared = samePath(server.storeDir, sharedDefaultStore(this.root)) ||
+        this.saved.servers.some(other => other.id !== server.id && samePath(other.storeDir, server.storeDir));
+      const storePlan = await scanServerStore(server.storeDir, await this.serverSnapshotRoots(server), !storeShared);
+      worldBytes = folderScan.bytes + storePlan.bytes;
+    } catch { worldBytes = null; }
+    const last = defaults.last ? await this.inspectServerLocation(defaults.last.folder, { serverId: server.id }) : null;
+    return {
+      serverId: server.id, serverName: server.name, serverDir: server.serverDir, storeDir: server.storeDir,
+      chosenFolder: loc.chosenFolder, isDefault: loc.isDefault,
+      defaultFolder: defaults.defaultFolder, defaultFreeBytes: defaults.defaultFreeBytes,
+      last, worldBytes, reserveBytes, blocker,
+    };
+  }
+
+  /** The `Seed Hosting servers` folder a shared world is installed into, checked before anything is downloaded. */
+  private async sharedInstallContainer(location: string | null | undefined): Promise<string | undefined> {
+    if (location === undefined) return undefined;
+    if (location === null) { await writeLastLocation(this.root, null).catch(() => undefined); return undefined; }
+    const real = await this.checkLocation(location);
+    const container = serverContainerFor(this.root, real);
+    const storeContainer = storeContainerFor(this.root, real);
+    if (pathTooLong(path.join(container, randomUUID()), null) || pathTooLong(path.join(storeContainer, newStoreFolderId()), STORE_LONGEST_RELATIVE)) {
+      throw new Error(PATH_TOO_LONG + ' Nothing was changed.');
+    }
+    await writeLastLocation(this.root, real).catch(() => undefined);
+    return container;
+  }
+
+  /** Remove or prune the old backup store after a server has atomically switched to its new store. */
+  private async cleanOldServerStore(fromStore: string, movedSnapshots: readonly string[]): Promise<{ removed: boolean; leftover: string | null }> {
+    const resolved = path.resolve(fromStore);
+    const stillUsed = this.saved.servers.some(entry => samePath(entry.storeDir, resolved));
+    if (!stillUsed && isDedicatedStoreDir(this.root, resolved)) {
+      try {
+        await rm(resolved, { recursive: true, force: true });
+        await tidyEmptyStoreContainer(this.root, path.dirname(resolved));
+        return { removed: true, leftover: null };
+      } catch (error) {
+        return { removed: false, leftover: `The old backup folder in ${resolved} couldn’t be deleted yet (${String((error as NodeJS.ErrnoException).code ?? (error as Error).message)}). It isn’t used any more; you can delete it later.` };
+      }
+    }
+    if (samePath(resolved, sharedDefaultStore(this.root))) {
+      try {
+        const keep = await this.retainedRevisions(resolved);
+        if (keep.length > 0) {
+          await pruneStore(resolved, { keep, ancestors: CLEANUP_ANCESTORS });
+        } else if (!this.saved.activation && !this.saved.pendingGroups.length) {
+          await removeMovedFromSharedStore(resolved, movedSnapshots);
+        }
+        return { removed: true, leftover: null };
+      } catch {
+        // Best-effort cleanup of the shared store never fails an already-committed move.
+        return { removed: false, leftover: null };
+      }
+    }
+    return { removed: false, leftover: null };
+  }
+
+  /**
+   * Remove old copies in a `Seed Hosting servers` folder: server folders no library entry uses, and install staging that
+   * was clearly abandoned. Anything that is not one of this app's own folders is left alone. Returns how many went.
+   */
+  private async sweepServerContainer(container: string): Promise<number> {
+    let names: string[];
+    try { names = await readdir(container); } catch { return 0; }
+    const inUse = this.saved.servers.map(entry => entry.serverDir);
+    let removed = 0;
+    for (const name of names) {
+      const dir = path.join(container, name);
+      const info = await lstat(dir).catch(() => null);
+      if (!info || info.isSymbolicLink() || !info.isDirectory()) continue;
+      const staging = name.startsWith('.seedhost-staging-') || name.startsWith('.seedhost-previous-');
+      if (staging ? Date.now() - info.mtimeMs <= 10 * 60 * 1000 : !isServerFolderName(name)) continue;
+      if (inUse.some(used => samePath(used, dir))) continue;
+      try { await rm(dir, { recursive: true }); removed++; } catch { /* in use; the next clean up retries */ }
+    }
+    return removed;
+  }
+
+  /** Delete a server folder that was moved away, if it is one of this app's own copies and nothing uses it. */
+  private async removeOldServerFolder(from: string): Promise<{ removed: boolean; leftover: string | null }> {
+    const chosen = chosenFolderOf(this.root, from);
+    if (chosen === undefined) return { removed: false, leftover: `${from} was kept, because it isn’t one of Seed Hosting’s own folders.` };
+    if (this.saved.servers.some(entry => samePath(entry.serverDir, from))) return { removed: false, leftover: null };
+    try { await rm(from, { recursive: true, force: true }); }
+    catch (error) {
+      return { removed: false, leftover: `The old copy in ${from} couldn’t be deleted yet (${String((error as NodeJS.ErrnoException).code ?? (error as Error).message)}). It isn’t used any more; Clean up removes it later, or you can delete it yourself.` };
+    }
+    const container = path.dirname(path.resolve(from));
+    // A folder the user chose that no server lives in any more holds only old copies: they go too.
+    if (typeof chosen === 'string' && !this.saved.servers.some(entry => samePath(path.dirname(path.resolve(entry.serverDir)), container))) await this.sweepServerContainer(container);
+    await tidyEmptyContainer(this.root, container);
+    return { removed: true, leftover: null };
+  }
+
+  private reportMove(update: Partial<ServerMoveProgress>): void {
+    if (!this.serverMove) return;
+    this.serverMove = { ...this.serverMove, ...update };
+    const now = Date.now();
+    if (update.phase || now - this.serverMoveEmittedAt >= 250) { this.serverMoveEmittedAt = now; this.emitStateEvent(); }
+  }
+
+  /**
+   * Move the selected server's working folder (world, mods, settings) AND its per-server backup/snapshot history to a
+   * folder the user chose, or back to Seed Hosting's own folder with `null`. Shared app data (Java runtimes, AOT cache,
+   * ownership records) stays in AppData. Allowed only while stopped and held by this PC (or parked at this world's
+   * group relay, changing only where this PC's copy lives). Copy -> verify every file & backup -> atomic state.json
+   * switch -> clean up old copies. A journal recovers if the app quits or crashes mid-move.
+   */
+  async moveServerFiles(id: string, folder: string | null): Promise<ServerMoveResult> {
+    this.assertStopped();
+    if (folder !== null && typeof folder !== 'string') throw new Error('Choose a folder for this server’s files');
+    return this.operation('moveServerFiles', async () => {
+      const server = this.selectedServer(id);
+      this.assertStopped();
+      this.serverMove = { serverId: server.id, phase: 'checking', doneBytes: 0, totalBytes: 0, doneFiles: 0, totalFiles: 0 };
+      this.emitStateEvent();
+      try { return await this.moveInsideOperation(server, folder); }
+      finally { this.serverMove = null; this.emitStateEvent(); }
+    });
+  }
+
+  private async moveInsideOperation(server: SavedServer, folder: string | null): Promise<ServerMoveResult> {
+    const unchanged = ' Nothing was changed.';
+    if (server.installPending) throw new Error('This server is still being set up on this PC. Wait for it to finish, then move its files.' + unchanged);
+    const ownership = await this.ledger().statusOrNull().catch(() => undefined);
+    if (!ownership) throw new Error('This server’s ownership record can’t be read, so its files can’t be moved safely right now.' + unchanged);
+    if (ownership.state === 'hosting') throw new Error('Stop the server before moving its files.' + unchanged);
+    if (ownership.state === 'uncertain') throw new Error('Seed Hosting isn’t sure the server stopped cleanly. Recover it on the Multi-host page first, then move its files.' + unchanged);
+    if (ownership.state === 'offered' || ownership.offer) throw new Error('This world is being handed to another PC right now. Try again when that finishes.' + unchanged);
+    if (ownership.state === 'transferred' && !(server.group && ownership.owner === server.group.fingerprint)) {
+      throw new Error('This world isn’t held by this PC right now. Take it back before moving its files.' + unchanged);
+    }
+    if (server.group) await this.assertNoUnresolvedAdmission(server.id);
+    await Promise.all([assertModInstallComplete(server.serverDir), assertServerFileTransactionsComplete(server.serverDir)]);
+    const from = path.resolve(server.serverDir);
+    const fromStore = path.resolve(server.storeDir);
+    const chosen = folder === null ? null : await this.checkLocation(folder);
+    const container = serverContainerFor(this.root, chosen);
+    const storeContainer = storeContainerFor(this.root, chosen);
+    const alreadyInServerContainer = samePath(path.dirname(from), container);
+    const alreadyInDefaultStore = chosen === null && (samePath(fromStore, sharedDefaultStore(this.root)) || samePath(path.dirname(fromStore), storeContainer));
+    const alreadyInChosenStore = chosen !== null && samePath(path.dirname(fromStore), storeContainer);
+    if (alreadyInServerContainer && (alreadyInDefaultStore || alreadyInChosenStore)) {
+      throw new Error('This server’s files are already in that folder.' + unchanged);
+    }
+    if (within(container, from) || within(storeContainer, from) || within(container, fromStore) || within(storeContainer, fromStore)) {
+      throw new Error('Choose a folder outside this server’s own files.' + unchanged);
+    }
+    const scan = await scanServerFolder(from);
+    const storeShared = samePath(fromStore, sharedDefaultStore(this.root)) ||
+      this.saved.servers.some(other => other.id !== server.id && samePath(other.storeDir, fromStore));
+    const storePlan = await scanServerStore(fromStore, await this.serverSnapshotRoots(server), !storeShared);
+    const to = path.join(container, randomUUID());
+    const toStore = path.join(storeContainer, newStoreFolderId());
+    if (pathTooLong(to, scan.longest) || pathTooLong(toStore, STORE_LONGEST_RELATIVE)) throw new Error(PATH_TOO_LONG + unchanged);
+    const totalBytes = scan.bytes + storePlan.bytes;
+    const totalFiles = scan.files.length + storePlan.fileCount;
+    const reserve = this.options.serverMoveReserveBytes ?? 1024 ** 3;
+    const free = await freeBytesAt(chosen ?? this.root);
+    if (free !== null && free < totalBytes + reserve) {
+      throw new Error(`There isn’t enough free space on that drive: this server and its backups need ${formatBytes(totalBytes)} plus ${formatBytes(reserve)} to spare, and ${formatBytes(free)} is free. Free up some space or choose another drive.` + unchanged);
+    }
+    const staging = path.join(container, `.seedhost-staging-${randomUUID()}`);
+    const stagingStore = path.join(storeContainer, `.seedhost-staging-${randomUUID()}`);
+    const movedSnapshots = storePlan.snapshots.map(s => s.id);
+    await mkdir(container, { recursive: true });
+    await mkdir(storeContainer, { recursive: true });
+    await writeMoveJournal(this.root, {
+      version: 2, serverId: server.id, from, to, staging, fromStore, toStore, stagingStore, movedSnapshots, startedAt: Date.now(),
+    });
+    let switched = false, keepCopies = false;
+    try {
+      this.reportMove({ phase: 'copying', totalBytes, totalFiles });
+      await copyServerFolder(from, staging, scan, progress => this.reportMove(progress));
+      await copyServerStore(fromStore, stagingStore, storePlan, { doneBytes: scan.bytes, doneFiles: scan.files.length }, progress => this.reportMove(progress));
+      await this.options.serverMoveHooks?.afterCopy?.();
+      this.reportMove({ phase: 'switching' });
+      await rename(staging, to);
+      await rename(stagingStore, toStore);
+      // Nothing may have started a server or changed this one while its files were copied.
+      this.assertStopped();
+      if (this.activeServer() !== server || !samePath(server.serverDir, from) || !samePath(server.storeDir, fromStore)) {
+        throw new Error('The server changed while its files were being copied.' + unchanged);
+      }
+      server.serverDir = to;
+      server.storeDir = toStore;
+      try { await this.persist(); }
+      catch (error) {
+        // The save may or may not have reached the disk: put the old paths back, and keep both copies (and the journal)
+        // unless that is saved for certain. The next start sorts out whichever one the library points at.
+        server.serverDir = from;
+        server.storeDir = fromStore;
+        try { await this.persist(); } catch { keepCopies = true; }
+        throw error;
+      }
+      switched = true;
+    } catch (error) {
+      if (!switched && !keepCopies) {
+        await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        await rm(to, { recursive: true, force: true }).catch(() => undefined);
+        await rm(stagingStore, { recursive: true, force: true }).catch(() => undefined);
+        await rm(toStore, { recursive: true, force: true }).catch(() => undefined);
+        await clearMoveJournal(this.root).catch(() => undefined);
+        await tidyEmptyStoreContainer(this.root, storeContainer);
+        await tidyEmptyContainer(this.root, container);
+      }
+      if (error instanceof ServerLocationError) throw new Error(error.message);
+      throw error;
+    }
+    this.modDetailsCache = null;
+    this.modVerificationCache.clear();
+    await this.options.serverMoveHooks?.afterSwitch?.();
+    this.reportMove({ phase: 'cleaning' });
+    const oldStore = await this.cleanOldServerStore(fromStore, movedSnapshots);
+    const old = await this.removeOldServerFolder(from);
+    await clearMoveJournal(this.root);
+    if (chosen !== null) await writeLastLocation(this.root, chosen).catch(() => undefined);
+    const leftover = [old.leftover, oldStore.leftover].filter(Boolean).join(' ') || null;
+    this.log(`Moved ${server.name}’s files and ${storePlan.snapshots.length} backup(s) (${scan.files.length} files, ${formatBytes(totalBytes)}) to ${to}. ${old.removed ? 'The old copy was deleted.' : leftover ?? ''}`.trim(), server.id);
+    return {
+      serverId: server.id, serverDir: to, storeDir: toStore, chosenFolder: chosen,
+      files: scan.files.length, snapshots: storePlan.snapshots.length, bytes: totalBytes,
+      oldFolderRemoved: old.removed, oldStoreRemoved: oldStore.removed, leftover,
+    };
+  }
+
+  /**
+   * Finish or undo a server-files move that the app didn't finish (it quit or crashed). The saved library decides: if it
+   * already points at the new folder & store, the old copies are cleaned up; otherwise the half-made copies are removed
+   * and the server stays where it was. Only folders the move itself created are ever removed.
+   */
+  private async recoverServerMove(): Promise<void> {
+    const journal = await readMoveJournal(this.root);
+    if (journal === null) return;
+    if (journal === 'invalid') {
+      this.log('A note about an unfinished move of a server’s files couldn’t be read, so nothing was deleted. Your servers were not changed.');
+      await rename(path.join(this.root, 'server-move.json'), path.join(this.root, `server-move.unreadable-${Date.now()}.json`)).catch(() => undefined);
+      return;
+    }
+    const server = this.saved.servers.find(entry => entry.id === journal.serverId) ?? null;
+    const name = server?.name ?? 'A server';
+    if (server && samePath(server.serverDir, journal.to) && samePath(server.storeDir, journal.toStore)) {
+      const oldStore = await this.cleanOldServerStore(journal.fromStore, journal.movedSnapshots);
+      const old = await this.removeOldServerFolder(journal.from);
+      const leftover = [old.leftover, oldStore.leftover].filter(Boolean).join(' ') || '';
+      this.log(`Finished moving ${name}’s files and backups to ${journal.to}. ${old.removed ? 'The old copy was deleted.' : leftover}`.trim(), server.id);
+    } else {
+      for (const dir of [journal.staging, journal.to]) {
+        if (!this.saved.servers.some(entry => samePath(entry.serverDir, dir))) await rm(dir, { recursive: true, force: true });
+      }
+      for (const dir of [journal.stagingStore, journal.toStore]) {
+        if (!this.saved.servers.some(entry => samePath(entry.storeDir, dir))) await rm(dir, { recursive: true, force: true });
+      }
+      await tidyEmptyStoreContainer(this.root, path.dirname(path.resolve(journal.toStore)));
+      await tidyEmptyContainer(this.root, path.dirname(path.resolve(journal.to)));
+      this.log(`The move of ${name}’s files was interrupted before it finished, so it was undone. ${server ? `Its files are still in ${server.serverDir}.` : ''}`.trim(), server?.id);
+    }
+    await clearMoveJournal(this.root);
+  }
+
   async listServerFiles(id: string, relative: string) {
     const server = this.selectedServer(id);
     const result = await listManagedFiles(this.root, server.serverDir, relative);
@@ -1873,6 +2297,7 @@ export class SeedHostApplication {
       try { await this.persist(); }
       catch (error) { await new OwnershipLedger(ledgerFile, this.identity.fingerprint).markUncertain(); throw error; }
       if (downloadParent === undefined) await rm(staging, { recursive: true, force: true });
+      else await writeLastLocation(this.root, parent).catch(() => undefined);
       this.log(downloadParent === undefined ? 'Created a verified managed server. Nothing was started.' : 'Downloaded verified server files into the selected folder and created a separate managed working copy. Nothing was started.');
       return { serverId };
     });
@@ -2221,12 +2646,17 @@ export class SeedHostApplication {
   }
 
   /** Explicit group-targeted execution consent, including membership with no local server. */
-  async startGroup(fingerprint: string, approved: boolean): Promise<void> {
+  async startGroup(fingerprint: string, approved: boolean, options: SharedInstallOptions = {}): Promise<void> {
     if (!approved) throw new Error('Confirm that you trust the server executables and mods');
-    await this.startGroupWithApproval(fingerprint, async () => true);
+    await this.startGroupWithApproval(fingerprint, async () => true, options);
   }
 
-  async startGroupWithApproval(fingerprint: string, confirm: (approval: LaunchApproval) => Promise<boolean>): Promise<void> {
+  /**
+   * `options.location` is where a group world that is not on this PC yet is installed: a folder the user chose, or
+   * null / absent for Seed Hosting's own folder. It is checked before anything is asked of the group, and ignored when
+   * the world is already on this PC.
+   */
+  async startGroupWithApproval(fingerprint: string, confirm: (approval: LaunchApproval) => Promise<boolean>, options: SharedInstallOptions = {}): Promise<void> {
     if (!fingerprintOK(fingerprint)) throw new Error('Invalid hosting group');
     this.assertStopped();
     await this.operation('startGroup: syncing', async token => {
@@ -2238,6 +2668,7 @@ export class SeedHostApplication {
       if (bound.length > 1) throw new Error('Ambiguous hosting group binding');
       if (pending && bound.length) throw new Error('Conflicting hosting group binding');
       if (!pending && !bound[0]) throw new Error('This PC has not joined that hosting group');
+      const container = pending ? await this.sharedInstallContainer(options.location) : undefined;
       // Refuse a replacement start BEFORE any custody work: an unresolved admitted start (including a final
       // snapshot whose Stop acknowledgment was lost) still holds the exact reservation the relay can resolve.
       if (bound[0]) await this.assertNoUnresolvedAdmission(bound[0].id);
@@ -2275,7 +2706,7 @@ export class SeedHostApplication {
         }
       } else {
         this.setBusy('startGroup: acquiring');
-        if (pending) await this.claimIntoNewServer(pending, token);
+        if (pending) await this.claimIntoNewServer(pending, token, container);
         else {
           if (!bound[0]) throw new Error('This PC has not joined that hosting group');
           this.saved.activeServerId = bound[0].id;
@@ -2806,7 +3237,7 @@ export class SeedHostApplication {
       if (ownership.snapshotId !== server.snapshotId) throw new Error('Snapshot revision mismatch; reconcile metadata before restoring');
       await assertModInstallComplete(server.serverDir);
       if (!(await this.listSnapshots()).some((row) => row.id === snapshotId)) throw new Error('Choose a retained revision from this server’s history');
-      const serverDir = path.join(this.root, 'managed', 'servers', randomUUID());
+      const serverDir = this.newServerDirBeside(server);
       await materializeSnapshot(server.storeDir, snapshotId, serverDir);
       await assertModInstallComplete(serverDir);
       // Restored data is a NEW revision descending from a verified safety copy, not an authority rewind.
@@ -2978,6 +3409,12 @@ export class SeedHostApplication {
           serverDirsRemoved++;
         }
       }
+      // Folders the user chose hold only this app's server folders under “Seed Hosting servers”: old copies there go too.
+      const chosenContainers = new Map<string, string>();
+      for (const entry of this.saved.servers) {
+        if (typeof chosenFolderOf(this.root, entry.serverDir) === 'string') { const container = path.dirname(path.resolve(entry.serverDir)); chosenContainers.set(container.toLowerCase(), container); }
+      }
+      for (const container of chosenContainers.values()) serverDirsRemoved += await this.sweepServerContainer(container);
       for (const name of await readdir(server.storeDir)) {
         if (/^\.(?:staging|transfer)-/u.test(name)) await rm(path.join(server.storeDir, name), { recursive: true, force: true });
       }
@@ -2989,7 +3426,7 @@ export class SeedHostApplication {
           existingProtected.push(snapId);
         }
       }
-      const keep = [...new Set([server.snapshotId, ownership.snapshotId, ...(ownership.offer ? [ownership.offer.snapshotId] : []), ...existingProtected, ...(await this.retainedRevisions())])];
+      const keep = [...new Set([server.snapshotId, ownership.snapshotId, ...(ownership.offer ? [ownership.offer.snapshotId] : []), ...existingProtected, ...(await this.retainedRevisions(server.storeDir))])];
       const pruned = await pruneStore(server.storeDir, { keep, ancestors: Math.max(CLEANUP_ANCESTORS, prefs.backupRetentionCount - 1) });
       this.log(`Cleanup removed ${serverDirsRemoved} old server folder(s), ${pruned.snapshotsRemoved} old revision(s) and ${pruned.objectsRemoved} unused object(s) (${(pruned.bytesFreed / 1024 ** 2).toFixed(1)} MiB of objects).`);
       return { serverDirsRemoved, ...pruned };
@@ -3232,7 +3669,7 @@ export class SeedHostApplication {
       });
     } finally { socket.destroy(); }
     if (!received) throw new Error('The always-on PC sent no copy of the group’s world; this PC’s copy was not changed.');
-    const serverDir = path.join(this.root, 'managed', 'servers', randomUUID());
+    const serverDir = this.newServerDirBeside(server);
     await requireFreeSpaceFor(serverDir, received.files.reduce((sum, file) => sum + file.size, 0));
     await materializeSnapshot(server.storeDir, received.id, serverDir);
     // Nothing may have taken the world or switched servers while the copy was made.
@@ -4200,7 +4637,8 @@ export class SeedHostApplication {
       let decline: IncomingPreAcceptanceDecline | undefined;
       let installError: Error | undefined;
       try {
-        await receiveSnapshot(socket, relay.fingerprint, path.join(this.root, 'managed', 'store'), async (snapshot, source, offer) => {
+        const targetStore = this.activeServer()?.storeDir ?? sharedDefaultStore(this.root);
+        await receiveSnapshot(socket, relay.fingerprint, targetStore, async (snapshot, source, offer) => {
           try { accepted = await this.considerIncoming(socket, token, snapshot, source, offer, (pending) => { activation = pending; }, { approved: true, canonicalName, adoptNewerGroupRevision: true }); }
           catch (error) { if (!(error instanceof IncomingPreAcceptanceDecline)) throw error; decline = error; }
           return accepted;
@@ -4526,7 +4964,7 @@ export class SeedHostApplication {
    * Download a joined group's world on request, even while OTHER unrelated worlds are in the library: the newest
    * revision is materialized into a NEW library server bound to that group. Existing worlds are never replaced.
    */
-  async claimPendingGroup(fingerprint: string): Promise<void> {
+  async claimPendingGroup(fingerprint: string, options: SharedInstallOptions = {}): Promise<void> {
     this.assertStopped();
     if (typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error('Invalid hosting group');
     const pending = this.saved.pendingGroups.find((entry) => entry.fingerprint === fingerprint);
@@ -4536,11 +4974,11 @@ export class SeedHostApplication {
       if (bound.length > 0) throw new Error('That hosting group is already part of this library. Select its server and use Claim instead.');
       throw new Error('This PC has not joined that hosting group. Accept its invitation first.');
     }
-    await this.operation('claimPendingGroup', (token) => this.claimIntoNewServer(pending, token));
+    await this.operation('claimPendingGroup', async (token) => this.claimIntoNewServer(pending, token, await this.sharedInstallContainer(options.location)));
   }
 
   /** Claim the group's world into a NEW library server. Never touches the files or ledger of any existing world. */
-  private async claimIntoNewServer(group: SavedPendingGroup, token: symbol): Promise<void> {
+  private async claimIntoNewServer(group: SavedPendingGroup, token: symbol, container?: string): Promise<void> {
     const me = this.identity.fingerprint;
     this.assertCapacity(1);
     const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
@@ -4555,22 +4993,42 @@ export class SeedHostApplication {
       throw new Error(`The server is pending checkout to ${status.pendingName ?? 'another PC'}; that PC must retry its claim first.`);
     }
     const canonicalName = (await relayFriends(this.identity, peer)).serverMetadata?.name;
+    // Check free space on the destination drive against the world's size BEFORE claiming custody or downloading.
+    const reserve = this.options.serverMoveReserveBytes ?? 1024 ** 3;
+    const probeDir = container ? path.dirname(path.resolve(container)) : this.root;
+    const free = await freeBytesAt(probeDir);
+    const neededBytes = typeof status.worldBytes === 'number' && Number.isSafeInteger(status.worldBytes) && status.worldBytes >= 0 ? status.worldBytes * 2 : 0;
+    if (free !== null && free < neededBytes + reserve) {
+      throw new Error(neededBytes > 0
+        ? `There isn’t enough free space on that drive: this shared world needs about ${formatBytes(neededBytes)} (world and backup copy) plus ${formatBytes(reserve)} to spare, and ${formatBytes(free)} is free. Free up some space or choose another drive. Nothing was changed.`
+        : `There isn’t enough free space on that drive (${formatBytes(free)} free; Seed Hosting keeps ${formatBytes(reserve)} to spare). Free up some space or choose another drive. Nothing was changed.`);
+    }
+    const targetStoreDir = container ? path.join(container, SERVER_BACKUPS_FOLDER, newStoreFolderId()) : sharedDefaultStore(this.root);
+    if (container && pathTooLong(targetStoreDir, STORE_LONGEST_RELATIVE)) throw new Error(PATH_TOO_LONG + ' Nothing was changed.');
     const socket = await openRelayOperation(this.identity, peer, 'claim');
     let activation: Promise<void> | undefined;
     let accepted = false;
     let decline: IncomingPreAcceptanceDecline | undefined;
     let installError: Error | undefined;
     try {
-      await receiveSnapshot(socket, peer.fingerprint, path.join(this.root, 'managed', 'store'), async (snapshot, source, offer) => {
-        try { accepted = await this.considerIncoming(socket, token, snapshot, source, offer, (pending) => { activation = pending; }, { approved: true, appendGroup: group, canonicalName }); }
+      await receiveSnapshot(socket, peer.fingerprint, targetStoreDir, async (snapshot, source, offer) => {
+        try { accepted = await this.considerIncoming(socket, token, snapshot, source, offer, (pending) => { activation = pending; }, { approved: true, appendGroup: group, canonicalName, container, storeDir: targetStoreDir }); }
         catch (error) { if (!(error instanceof IncomingPreAcceptanceDecline)) throw error; decline = error; }
         return accepted;
       });
     } catch (error) {
+      if (container && !accepted) {
+        await rm(targetStoreDir, { recursive: true, force: true }).catch(() => undefined);
+        await tidyEmptyStoreContainer(this.root, path.dirname(targetStoreDir));
+      }
       throw new Error(`Claim did not complete (${(error as Error).message}). Nothing was started. A failed download does not grant ownership. If acceptance may have completed, retry this PC's exact claim to reconcile it safely; it is never applied twice.`, { cause: error });
     } finally {
       // The acknowledgment is already on the wire here; this only waits for the local install and its housekeeping.
       await activation?.catch((error) => { installError = error as Error; this.log('Claim activation failed: ' + String(error)); });
+      if (container && !accepted) {
+        await rm(targetStoreDir, { recursive: true, force: true }).catch(() => undefined);
+        await tidyEmptyStoreContainer(this.root, path.dirname(targetStoreDir));
+      }
       socket.destroy();
     }
     if (decline) throw decline;
@@ -4637,7 +5095,8 @@ export class SeedHostApplication {
       await this.operation('receiveSnapshot', async (token) => {
         let activation: Promise<void> | undefined;
         try {
-          await receiveSnapshot(socket, source, path.join(this.root, 'managed', 'store'),
+          const targetStore = this.activeServer()?.storeDir ?? sharedDefaultStore(this.root);
+          await receiveSnapshot(socket, source, targetStore,
             (snapshot, authenticatedSource, offer) => this.considerIncoming(socket, token, snapshot, authenticatedSource, offer,
               (pending) => { activation = pending; }));
         } finally {
@@ -4725,8 +5184,9 @@ export class SeedHostApplication {
    * housekeeping must never fail a claim that already owns the world.
    */
   private async reclaimSupersededServerDirs(currentDir: string, serverId: string): Promise<void> {
-    const serversDir = path.join(this.root, 'managed', 'servers');
-    if (path.resolve(path.dirname(path.resolve(currentDir))) !== path.resolve(serversDir)) return;
+    // Seed Hosting's own folder, or the “Seed Hosting servers” folder in a location the user chose.
+    if (chosenFolderOf(this.root, currentDir) === undefined) return;
+    const serversDir = path.dirname(path.resolve(currentDir));
     if (this.process?.pid) {
       this.log('Old server folders were left alone while a server process is running; the next claim or Clean up removes them.', serverId);
       return;
@@ -4780,10 +5240,10 @@ export class SeedHostApplication {
    */
   private async considerIncoming(socket: TLSSocket, token: symbol, snapshot: SnapshotManifest, authenticatedSource: string,
     offer: TransferOffer | undefined, track: (work: Promise<void>) => void,
-    { approved = false, appendGroup = null, canonicalName, adoptNewerGroupRevision = false }: { approved?: boolean; appendGroup?: SavedPendingGroup | null; canonicalName?: string; adoptNewerGroupRevision?: boolean } = {}): Promise<boolean> {
+    { approved = false, appendGroup = null, canonicalName, adoptNewerGroupRevision = false, container, storeDir: incomingStoreDir }: { approved?: boolean; appendGroup?: SavedPendingGroup | null; canonicalName?: string; adoptNewerGroupRevision?: boolean; container?: string; storeDir?: string } = {}): Promise<boolean> {
     this.log('Received verified snapshot ' + snapshot.id + ' from ' + (this.nameOf(authenticatedSource) ?? authenticatedSource) + '. Replication alone does not grant hosting ownership.');
     if (!offer) return false;
-    if (appendGroup) return this.materializeGroupIncoming(socket, token, snapshot, authenticatedSource, offer, track, appendGroup, canonicalName);
+    if (appendGroup) return this.materializeGroupIncoming(socket, token, snapshot, authenticatedSource, offer, track, appendGroup, canonicalName, container, incomingStoreDir);
     const previous = this.activeServer(), original = JSON.stringify(this.activeServer());
     /** Set when this claim legitimately adopts the group relay's newer revision over a stale local 'owned' copy. */
     let adoptFrom: string | undefined;
@@ -4844,8 +5304,9 @@ export class SeedHostApplication {
       revalidate();
       if (JSON.stringify(current) !== originalAuthority) throw new Error('Incoming ownership changed during approval');
     }
-    const storeDir = path.join(this.root, 'managed', 'store');
-    const serverDir = path.join(this.root, 'managed', 'servers', randomUUID());
+    const storeDir = previous ? previous.storeDir : sharedDefaultStore(this.root);
+    // A newer copy of a world already on this PC goes next to its current folder (wherever the user keeps it).
+    const serverDir = previous ? this.newServerDirBeside(previous) : path.join(defaultServerContainer(this.root), randomUUID());
     // Fast pre-acceptance check only: the copy needs room on its own volume. The copy itself is not made here.
     await this.requireIncomingInstallSpace(serverDir, snapshot);
     revalidate();
@@ -4908,13 +5369,14 @@ export class SeedHostApplication {
    * append back, while authority that may have committed is retained for explicit reconciliation.
    */
   private async materializeGroupIncoming(socket: TLSSocket, token: symbol, snapshot: SnapshotManifest, authenticatedSource: string,
-    offer: TransferOffer, track: (work: Promise<void>) => void, group: SavedPendingGroup, canonicalName?: string): Promise<boolean> {
+    offer: TransferOffer, track: (work: Promise<void>) => void, group: SavedPendingGroup, canonicalName?: string, container?: string, incomingStoreDir?: string): Promise<boolean> {
     // Clicking Claim is this PC's consent; there is no second dialog and no read of the selected world's ledger.
     this.assertStopped();
     const previousActive = this.saved.activeServerId;
     const previousPending = this.saved.pendingGroups;
-    const storeDir = path.join(this.root, 'managed', 'store');
-    const serverDir = path.join(this.root, 'managed', 'servers', randomUUID());
+    const storeDir = incomingStoreDir ?? sharedDefaultStore(this.root);
+    // The folder the user picked for this shared world (Seed Hosting's own folder when none was picked).
+    const serverDir = path.join(container ?? defaultServerContainer(this.root), randomUUID());
     // Fast pre-acceptance check only: the copy needs room on its own volume. The copy itself is not made here.
     await this.requireIncomingInstallSpace(serverDir, snapshot);
     // The durable marker is written before the acknowledgement so an interrupted install resumes locally.
