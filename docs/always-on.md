@@ -51,29 +51,32 @@ The authority moves as one unit; members keep their pin because the identity mov
 1. **Request** (`keep-online-request`, from the target PC T): recorded on the home H as
    `keepOnline: { device: T, mode, at }`. Refused unless T is a member.
 2. **Approve** (`keep-online-approve`, owner device only, or automatic when T is the owner device).
-3. **Freeze** (`home-move-begin`, from T after approval). H checks that nobody holds the world (it rests on H, no
-   pending start, no host session, no pending checkout) and durably writes `moving: { to: T, id }`. From now on H
-   refuses claims, parks, starts, invitations and edits with "This group is moving to <T>'s PC; try again in a
-   minute".
-4. **Copy**: H streams its group folder to T over the pinned group channel: `relay.json`, `contacts.json`,
-   `host-observation.json`, `invites/`, a consistent copy of `ownership.sqlite`, the world store, and the group's
-   private key (decrypted on H only for the stream, re-encrypted on T with T's own OS key store). Every file carries
-   its size and SHA-256; T verifies each one, writes into a staging folder, fsyncs, and renames it to
-   `always-on/groups/<uuid>` with a `home-pending.json` marker. T replies `installed`.
-5. **Commit** (`home-move-commit`): H durably writes `movedTo: { device: T, id }` and stops answering every member
-   operation (it answers only T's move-status questions). This write is the single commit point.
-6. **Activate**: T removes the marker, stops H from registering with the directory (`home-move-done`), and starts
-   serving: its listener, its directory registration, the always-on setting from the request.
+3. **Freeze and copy** (`home-move`, from T after approval). H checks that nobody holds the world (it rests on H, no
+   pending or running start, no host session, no pending checkout) and durably writes `moving: { to: T, id }`. From now
+   on every member operation on H waits ("This group is moving to <T>'s PC; try again in a minute"). H then streams its
+   group files over the pinned group channel: `relay.json` (with the always-on setting for T), `contacts.json`,
+   `host-observation.json`, `invites/`, a consistent copy of `ownership.sqlite` (`VACUUM INTO`) and the group's private
+   key, each with its size and SHA-256, then the stored world's current revision through the ordinary verified snapshot
+   transfer. (Older stored revisions stay on H as backups; only the current one moves.) T verifies everything into
+   `<groups>/<uuid>.staging`, re-encrypts the key with its own OS key store, fsyncs, and renames the folder into place
+   with a `home-pending.json` marker. If the copy fails on H's side, H drops `moving` at once.
+4. **Commit** (`home-move-status` with the move id, a new connection from T): H durably replaces `moving` with
+   `movedTo: { device: T, id, done: false }`. This write is the single commit point. From then on H refuses every
+   member operation ("This group now runs on <T>'s PC") and answers only T's move questions. T records `committed` in
+   its marker.
+5. **Hand over** (`home-move-done`): H marks the move done and stops serving the group (listener and directory
+   registration). T removes its marker and serves the group: its listener, its directory registration (only now, so the
+   two PCs never fight over the directory), the address and, in Address + server, the runner.
 
 Failure cases:
 
 | Crash / loss | Result |
 | --- | --- |
-| H dies before step 5 | On restart H finds `moving` without `movedTo`, cancels the move and serves again. T, asking for the commit, hears "no move in progress" and deletes its staging copy. Nothing changed for members. |
-| T dies before step 5 | H cancels the move after it cannot reach T for two minutes (or on the owner's Cancel) and serves again. T deletes its staging copy on restart. |
-| Lost commit reply | T asks `home-move-status`; H (in its moved state) answers "committed to you". |
-| H dies after step 5 | H never serves the group again (`movedTo` survives restarts); T asks again when H returns, or activates after it has asked for ten minutes and H is still unreachable (H cannot serve after the commit, so two homes can never run). |
-| T dies after step 5 | On restart T finds its committed marker and activates. |
+| H dies or the copy breaks before the commit | On restart H drops `moving` and serves again; T's staging copy is deleted and its later confirmation is answered "cancelled". Nothing changed for members. |
+| T never confirms (crash, network) | H's freeze expires after 10 minutes (`MOVE_CONFIRM_MS`); a confirmation after that is refused as stale, because members may have changed the world meanwhile. T deletes its copy. |
+| Lost commit reply | T asks `home-move-status` again; H answers "committed" for that id. |
+| H is unreachable after the commit | T keeps asking at start-up and every 15 s; after its committed marker is 10 minutes old it serves anyway. H can never serve again after the commit (`movedTo` survives restarts, and H does not even listen once it is done), so two PCs never run the group. |
+| T dies after the commit | On restart T finishes the hand-over from its marker, then serves. |
 
 Members are not told anything: their next connection to H's old address fails (nothing listens there) and falls back
 to the account directory, which reaches T by the group fingerprint. Members on the same LAN/Tailscale as T get T's
@@ -105,7 +108,7 @@ direct address in the next `status` answer (`route`), and remember it.
   PC: …") and keeps the previous mode.
 - Whenever the world rests on the home and nobody is starting or hosting it, the home starts it itself, a few seconds
   after the last stop (so a member's immediate re-start wins).
-- A member's Start while the home runs the world: the member's app sends `always-on-yield`. The home saves and stops
+- A member's Start (or mod/settings change) while the home runs the world: the member's app sends `always-on-yield`. The home saves and stops
   its server, the world goes back to the group exactly like any Stop, and the member's Start continues with the
   ordinary checkout. Players are disconnected for the switch and reconnect to the same address.
 - When that member stops, the world comes back to the home and the home starts it again.

@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Keep a hosting group online
+
+- **One switch: "Keep this group online".** On the PC that stays on (for example a mini PC), open the world's
+  Multi-host tab and choose how it keeps the group online. No pairing codes, network settings or commands: it uses
+  the group and account you already have, and works across different home networks. Off is the default and works as
+  before.
+  - **Address + hand-offs:** that PC keeps the group's address working and stores the world between hosts, so anyone
+    in the group can press Start even when the last host's PC is off. It never runs Minecraft itself.
+  - **Address + server:** the same, and that PC also runs the world whenever nobody else is hosting. When a friend
+    presses Start, it saves and stops the world and hosting moves to that friend's PC; when they stop, it runs the world
+    again. Players keep using the same address. It first checks that the PC can run Minecraft (Java) and says what's
+    missing if it can't.
+- **Turning it on from another PC asks the group owner.** When the switch is flipped on a member's PC, the owner sees
+  "<PC> wants to keep this group online" with Allow and Decline. Once allowed, the group (members, settings and the
+  world) moves to that PC by itself, safely: if either PC goes off in the middle, nothing changes and the group stays
+  where it was. Every member sees which PC keeps the group online.
+- **The group's address stays the same and doesn't need another playit agent.** It is one tunnel on the always-on
+  PC's own playit agent, and that PC forwards players to whoever is hosting over the group's encrypted connection. This
+  fixes the group address that never came online because playit refused an extra agent ("over the agent limit").
+- **"Nobody is hosting right now."** While nobody hosts, players who try the address see that in the server list and
+  when they join, instead of a timeout.
+- **Upgrading keeps everything where it is.** A group whose world was already stored on its PC becomes "Address +
+  hand-offs" on that PC automatically. No world is moved, rebuilt or deleted.
+- **Every PC in a group needs Seed Hosting 0.9.0 or newer.** An older PC that tries to host a group kept online is told
+  to update Seed Hosting first, instead of hosting where friends can't reach it.
+
+### Hand-offs
+
+- **No more "sync the latest world" right after you hosted.** The hint to sync now appears only when a friend has
+  hosted since and your copy really is behind; otherwise it says you have the latest version. Starting again on the
+  latest copy hosts it from the same folder, with no download and no second copy.
+
 ### Public addresses
 
 - **A clear reason when playit turns a new agent off.** If your playit.gg account already has more agents than its
