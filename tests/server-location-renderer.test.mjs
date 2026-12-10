@@ -231,8 +231,8 @@ test('Friends Start server on a pending shared world shows location dialog with 
   }, { PIN, TOKEN_REMEMBERED, TOKEN_PICKED });
 
   await page.locator('#friends-tab').click();
-  await page.locator(`[data-hosting-group="${PIN}"] button`).waitFor({ state: 'visible' });
-  await page.locator(`[data-hosting-group="${PIN}"] button`).click();
+  await page.locator(`[data-hosting-group="${PIN}"] .button`).waitFor({ state: 'visible' });
+  await page.locator(`[data-hosting-group="${PIN}"] .button`).click();
 
   // Dialog opens pre-filled with the remembered folder, which has insufficient space -> blocked with clear notice!
   await page.locator('#server-location-dialog[open]').waitFor({ state: 'visible' });
@@ -280,8 +280,8 @@ test('a shared world on Seed Hosting’s own folder is never blocked by the prom
     window.dispatchEvent(new Event('seedhost-account-changed'));
   }, { PIN });
   await page.locator('#friends-tab').click();
-  await page.locator(`[data-hosting-group="${PIN}"] button`).waitFor({ state: 'visible' });
-  await page.locator(`[data-hosting-group="${PIN}"] button`).click();
+  await page.locator(`[data-hosting-group="${PIN}"] .button`).waitFor({ state: 'visible' });
+  await page.locator(`[data-hosting-group="${PIN}"] .button`).click();
   await page.locator('#server-location-dialog[open]').waitFor({ state: 'visible' });
   assert.match(await page.locator('#location-choice-path').textContent(), /managed\\servers/);
   assert.equal(await page.locator('#location-dialog-problem').isVisible(), true);
