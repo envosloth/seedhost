@@ -213,7 +213,7 @@ const setup = async (qa, step) => {
 
 /** Each state: a name, the fixture change, how to get there, and whether its page scrolls (captured in parts). */
 export const STATES = [
-  { name: 'shell-splash', go: async qa => { await qa.page.evaluate(() => { document.body.classList.add('is-splashing'); document.getElementById('splash').hidden = false; }); await settle(qa, 900); } },
+  { name: 'shell-splash', go: async qa => { await qa.page.evaluate(() => { document.body.classList.add('is-splashing'); const s = document.getElementById('splash'); s.classList.remove('is-leaving'); s.hidden = false; }); await settle(qa, 900); } },
   { name: 'home-library', mutate: solo, scroll: true },
   { name: 'home-empty-first-run', mutate: empty, scroll: true },
   { name: 'home-server-running', mutate: f => running(f), scroll: true },
@@ -239,7 +239,7 @@ export const STATES = [
     await q.page.locator(`[data-hosting-group="${PIN}"] .card-menu > summary`).first().click(); await settle(q, 400);
   } },
   { name: 'dialog-storage-location', mutate: solo, go: async q => {
-    await q.page.evaluate(() => { void window.seedLocationDialog.chooseForShared({ groupName: 'Friends SMP', worldBytes: 1.8 * 1024 ** 3, defaultPath: 'C:\\Users\\you\\AppData\\Roaming\\SeedHost\\managed\\servers', freeBytes: 120 * 1024 ** 3 }); }); await settle(q, 600);
+    await q.page.evaluate(() => { void window.seedLocationDialog.chooseForShared({ groupName: 'Friends SMP', worldBytes: 1.8 * 1024 ** 3, defaultFolder: 'C:\\Users\\you\\AppData\\Roaming\\SeedHost\\managed\\servers', defaultFreeBytes: 120 * 1024 ** 3 }); // the shape sharedInstallLocation returns }); await settle(q, 600);
   } },
   { name: 'setup-1-create-form', mutate: empty, go: q => setup(q, 'server'), scroll: true },
   { name: 'setup-1-choose', mutate: empty, go: async q => { await setup(q, 'server'); if (await q.page.locator('#setup-create-form').isVisible()) { await q.page.locator('#setup-back').click(); await settle(q, 500); } }, scroll: true },

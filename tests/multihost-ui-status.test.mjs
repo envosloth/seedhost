@@ -91,13 +91,13 @@ test('while the Multi-host card is on screen, a take-over on another PC updates 
   await openWorkspace(page);
   await page.evaluate(() => window.seedDashboard.selectPage('peers', true));
   await page.waitForTimeout(150);
-  assert.match(await page.locator('#relay-holder').textContent(), /WAITING WITH THE GROUP/);
+  assert.equal(await page.locator('#relay-holder').textContent(), 'Waiting with the group'); // Redesign 7/7: sentence case, names keep their case
 
   // Bob takes over and starts hosting; nothing in THIS PC's state changes, only the relay knows.
   await page.evaluate((status) => { window.fixture.relay = status; }, remoteStatus(true));
   // The card polls its own read (8 s) instead of waiting for a manual Check status.
-  await page.waitForFunction(() => document.querySelector('#relay-holder').textContent.includes('WITH BOB-PC'), null, { timeout: 12000 });
-  assert.match(await page.locator('#relay-holder').textContent(), /HOSTING/);
+  await page.waitForFunction(() => document.querySelector('#relay-holder').textContent.includes('With Bob-PC'), null, { timeout: 12000 });
+  assert.match(await page.locator('#relay-holder').textContent(), /· hosting$/);
   await page.waitForFunction(() => document.querySelector('#relay-join').hidden === false, null, { timeout: 4000 });
   assert.equal((await page.locator('#relay-join-value').textContent()).trim(), 'shared-world.joinmc.link');
 });
@@ -118,7 +118,7 @@ test('a custody change reported by the group members refreshes the relay read im
   await page.click('#refresh-friends');
   await page.waitForFunction(() => document.querySelector('#friend-holder').textContent.includes('World held by Bob'));
   await page.waitForFunction((n) => window.fixture.calls.filter((c) => c.method === 'checkRelay').length > n, before, { timeout: 4000 });
-  await page.waitForFunction(() => document.querySelector('#relay-holder').textContent.includes('WITH BOB-PC'));
+  await page.waitForFunction(() => document.querySelector('#relay-holder').textContent.includes('With Bob-PC'));
 });
 
 test('a checked-out holder that is not hosting is never reported as hosting', async (t) => {
@@ -126,7 +126,7 @@ test('a checked-out holder that is not hosting is never reported as hosting', as
   await openWorkspace(page);
   await page.evaluate(() => window.seedDashboard.selectPage('peers', true));
   await page.waitForTimeout(150);
-  assert.equal((await page.locator('#relay-holder').textContent()).trim(), 'WITH BOB-PC · NOT HOSTING');
+  assert.equal((await page.locator('#relay-holder').textContent()).trim(), 'With Bob-PC · not hosting');
   assert.match(await page.locator('#relay-help').textContent(), /Ask Bob-PC to press Start server/);
   assert.equal(await page.locator('#relay-join-note').isVisible(), false, 'no join address is promised for an idle holder');
   assert.equal(await page.locator('#relay-join').isVisible(), false);

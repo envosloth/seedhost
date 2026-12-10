@@ -2516,13 +2516,14 @@
       const atRelay = ownership?.owner === relay.fingerprint;
       const here = ownership?.owner === state.deviceId;
       // "Checked out" is not "hosting": only a live host session makes the world joinable, so say which it is.
-      const holderName = String(relayStatus?.ownerName || 'ANOTHER PC').replace(/\s+/g, ' ').trim() || 'ANOTHER PC';
+      const holderName = String(relayStatus?.ownerName || 'another PC').replace(/\s+/g, ' ').trim() || 'another PC';
       const remoteHold = Boolean(relayStatus && relayStatus.state === 'transferred' && relayStatus.owner && relayStatus.owner !== state.deviceId && relayStatus.owner !== relay.fingerprint);
-      $('relay-holder').textContent = relayStatusError ? 'UNREACHABLE' : relayStatus === undefined ? 'EMPTY'
+      // Sentence case with names as people wrote them ("With Bob · hosting"), not shouted or lower-cased by CSS.
+      $('relay-holder').textContent = relayStatusError ? 'Unreachable' : relayStatus === undefined ? 'Empty'
         : relayStatus ? (relayStatus.state === 'transferred'
-          ? `WITH ${holderName.toUpperCase()} · ${relayStatus.hosting === true ? 'HOSTING' : 'NOT HOSTING'}`
-          : relayStatus.state === 'offered' ? 'HAND-OVER IN PROGRESS' : 'WAITING WITH THE GROUP')
-        : 'NOT CHECKED';
+          ? `With ${holderName} · ${relayStatus.hosting === true ? 'hosting' : 'not hosting'}`
+          : relayStatus.state === 'offered' ? 'Hand-over in progress' : 'Waiting with the group')
+        : 'Not checked';
       const pendingPark = ownership?.state === 'offered' && ownership.offer?.target === relay.fingerprint;
       // Giving a stopped world back to the group happens by itself on Stop; the button only appears when that didn't
       // finish (this PC still holds a stopped world, or a hand-back is pending), as the way to try again.
@@ -2545,6 +2546,8 @@
       if (!stuck || !stuck.recoverable) $('recover-stuck-confirm').hidden = true;
       $('relay-help').textContent = relayStatusError ? `Couldn’t reach the group’s PC: ${relayStatusError}`
         : !server ? 'No world on this PC yet. Use the group’s Start server action in Friends to sync it and host here.'
+        // The group's live answer beats this PC's own record: once a friend has the world, "waiting with the group" is stale.
+        : remoteHold && relayStatus.hosting === true ? `${holderName.charAt(0).toUpperCase() + holderName.slice(1)} is hosting the world right now. You can host it after they stop.`
         : atRelay ? (server.groupCopy === 'behind' ? 'The world is waiting with the group. Press Start server to sync it and host here safely.' : server.groupCopy === 'latest' ? 'The world is waiting with the group, and this PC already has its latest version. Press Start server to host it here.' : 'The world is waiting with the group. Press Start server to host it here.')
         : here && ownership?.state === 'uncertain' ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership on Performance before starting.'
         : ownership?.state === 'offered' ? 'A hand-over is pending. Hosting has not been confirmed; check its status before retrying.'
@@ -2561,7 +2564,9 @@
       $('relay-join-value').textContent = joinAddress || '';
       $('relay-join-copy').hidden = !joinAddress;
       $('relay-join-copy').disabled = blocked || !joinAddress;
-      $('relay-join-note').hidden = !hostedElsewhere || Boolean(joinAddress);
+      // The live-stats banner above may already show the host's address; then there is nothing missing to explain.
+      const bannerAddress = typeof window !== 'undefined' ? window.seedHosting?.currentStats?.(server?.id)?.reply?.endpoint?.address ?? null : null;
+      $('relay-join-note').hidden = !hostedElsewhere || Boolean(joinAddress) || Boolean(bannerAddress);
       $('relay-join-note').textContent = hostedElsewhere && !joinAddress ? 'The host has not published a join address yet — they can open Join address on their PC.' : '';
       // Always-on 2/2: "Keep this group online" shows who keeps the group online and who hosts. This card only appears
       // when there is something to do or know about the world itself: a problem reaching the group, a stuck host, a

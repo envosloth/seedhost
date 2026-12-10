@@ -534,7 +534,8 @@ test('Console uses selected-server logs and preserves guarded process command su
 test('Players shows sampled names and sends guarded kick/whitelist actions to this server', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
   assert.equal(await page.locator('#players-tab').count(), 1, 'Players navigation exists'); await click('#players-tab');
-  assert.match(await page.locator('#players-count').textContent(), /Unavailable/);
+  // Redesign 7/7: a stopped world says so plainly instead of "Unavailable / Unavailable online".
+  assert.equal(await page.locator('#players-count').textContent(), 'Server offline');
   assert.equal(await page.locator('#player-submit').isDisabled(), true, 'stopped server cannot manage players');
   const f = await fixture(); f.state.server.state = 'running'; f.state.server.ownership.state = 'hosting'; f.dashboard.alpha.players = { online: 1, max: 20, sample: [{ name: 'Alex' }], error: null };
   await set({ state: f.state, dashboard: f.dashboard }); await click('#dashboard-refresh');
@@ -733,4 +734,17 @@ test('Server files ignores a delayed failure after switching to another server',
   await set({fail:'openServerFolder'}); await page.evaluate(() => window.dashboardFixture.releaseCall('openServerFolder'));
   assert.doesNotMatch(await page.locator('#file-feedback').textContent(), /TEST failure/);
   assert.equal(await page.locator('#file-open-folder').isEnabled(), true);
+});
+
+// Redesign 7/7: while a world starts, Overview and Players say "starting" instead of "Not running" / "Offline".
+test('a starting world reads as starting on Performance, Tick health and Players', async () => {
+  await reset();
+  const f = await fixture(); f.state.server.state = 'starting'; f.state.server.processAlive = true; f.state.servers[0].state = 'starting'; f.dashboard.alpha.state = 'starting';
+  await set({ state: f.state, dashboard: f.dashboard });
+  await click('#server-list [data-action="open"][data-id="alpha"]');
+  await page.waitForFunction(() => document.querySelector('#performance-updated')?.textContent === 'Starting…');
+  assert.equal(await page.locator('#tick-health-badge').textContent(), 'Starting');
+  assert.match(await page.locator('#tick-health-detail').textContent(), /once the server has finished starting/);
+  await click('#players-tab');
+  assert.equal(await page.locator('#players-count').textContent(), 'Server starting…');
 });

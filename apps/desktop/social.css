@@ -221,8 +221,7 @@
 /* The group's world (recovery card): its holder label reads as a quiet pill, not tracked capitals. */
 #peers-panel #relay-card { padding: var(--s-6); border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface-1); box-shadow: none; }
 #peers-panel #relay-card h3 { color: var(--c-text); font: var(--t-heading); }
-#peers-panel #relay-holder { padding: var(--s-1) var(--s-4); border-radius: var(--r-full); display: inline-block; background: var(--c-surface-3); color: var(--c-text-2); font: var(--t-micro); letter-spacing: 0; text-transform: lowercase; }
-#peers-panel #relay-holder::first-letter { text-transform: uppercase; }
+#peers-panel #relay-holder { padding: var(--s-1) var(--s-4); border-radius: var(--r-full); display: inline-block; background: var(--c-surface-3); color: var(--c-text-2); font: var(--t-micro); letter-spacing: 0; text-transform: none; }
 #peers-panel #relay-card .text-button { color: var(--c-text-2); }
 #peers-panel #relay-card .text-button:hover:not(:disabled) { color: var(--c-text); }
 

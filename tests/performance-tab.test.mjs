@@ -43,6 +43,9 @@ test('view: this PC — server CPU is its share of the PC with the PC total besi
   assert.equal(partial.tick, null);
   const off = view({ where: 'here', running: false, stats: null, ageMs: 0, fetchedAt: now }, now);
   assert.equal(off.state, 'offline'); assert.equal(off.cpu.value, 'Unavailable'); assert.equal(off.updated, 'Not running');
+  // Redesign 7/7: a world that is starting or stopping is not "Not running" next to a Starting… button.
+  assert.equal(view({ where: 'here', running: false, phase: 'starting', stats: null, ageMs: 0, fetchedAt: now }, now).updated, 'Starting…');
+  assert.equal(view({ where: 'here', running: false, phase: 'stopping', stats: null, ageMs: 0, fetchedAt: now }, now).updated, 'Stopping…');
 });
 
 test('view: another PC — labelled with who hosts; greyed out and “waiting for Bob’s PC” once a reading is over 5 s old', () => {

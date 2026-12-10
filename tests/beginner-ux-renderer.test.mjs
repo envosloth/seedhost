@@ -289,7 +289,7 @@ for (const scenario of ['other group result','round trip result','same pin new e
     await page.waitForFunction(()=>window.fixture.relayRequests.length===1);
     if(scenario==='cached status cleared'){
       await finish(0);assert.match(await page.locator('#relay-holder').textContent(),/OLD GROUP HOLDER/);
-      await change('B');assert.equal(await page.locator('#relay-holder').textContent(),'NOT CHECKED');return;
+      await change('B');assert.equal(await page.locator('#relay-holder').textContent(),'Not checked');return;
     }
     if(scenario==='newer request wins'){
       await page.locator('#check-relay').click();await page.waitForFunction(()=>window.fixture.relayRequests.length===2);
@@ -300,7 +300,7 @@ for (const scenario of ['other group result','round trip result','same pin new e
     }
     await finish(0,scenario==='old error');
     // The holder line now carries the hosting state: a checked-out holder without a live host session is NOT HOSTING.
-    assert.equal(await page.locator('#relay-holder').textContent(),scenario==='newer request wins'?'WITH CURRENT HOLDER · NOT HOSTING':'NOT CHECKED');
+    assert.equal(await page.locator('#relay-holder').textContent(),scenario==='newer request wins'?'With CURRENT HOLDER · not hosting':'Not checked'); // Redesign 7/7: sentence case, names as given
     assert.doesNotMatch(await page.locator('#relay-help').textContent(),/OLD GROUP ERROR/);
   });
 

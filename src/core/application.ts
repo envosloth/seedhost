@@ -838,7 +838,7 @@ export class SeedHostApplication {
         try { await this.leaveGroup(id, listed.group.fingerprint); }
         catch (error) {
           const said = (failure: unknown, depth = 0): string => !failure || depth > 6 ? '' : String((failure as Error).message ?? failure) + ' ' + said((failure as Error).cause, depth + 1);
-          if (/owner cannot leave/i.test(said(error))) throw new Error('You own this group, so this world can’t be deleted while the group is open. Disband the group first (Multi-host tab → Disband group…), then delete the world.', { cause: error });
+          if (/owner cannot leave/i.test(said(error))) throw new Error('You own this group, so this world can’t be deleted while the group is open. Disband the group first (Sharing → Group → Disband group…), then delete the world.', { cause: error });
           throw error;
         }
         return;
@@ -1677,7 +1677,7 @@ export class SeedHostApplication {
       const ownership = await this.ledger().statusOrNull().catch(() => undefined);
       if (!ownership) blocker = 'This server’s ownership record can’t be read, so its files can’t be moved safely right now.';
       else if (ownership.state === 'hosting') blocker = 'Stop the server before moving its files.';
-      else if (ownership.state === 'uncertain') blocker = 'Seed Hosting isn’t sure the server stopped cleanly. Recover it on the Multi-host page first, then move its files.';
+      else if (ownership.state === 'uncertain') blocker = 'Seed Hosting isn’t sure the server stopped cleanly. Press Confirm stopped & recover at the top of its page first, then move its files.';
       else if (ownership.state === 'offered' || ownership.offer) blocker = 'This world is being handed to another PC right now. Try again when that finishes.';
       else if (ownership.state === 'transferred' && !(server.group && ownership.owner === server.group.fingerprint)) {
         blocker = 'This world isn’t held by this PC right now. Take it back before moving its files.';
@@ -1849,7 +1849,7 @@ export class SeedHostApplication {
     const ownership = await this.ledger().statusOrNull().catch(() => undefined);
     if (!ownership) throw new Error('This server’s ownership record can’t be read, so its files can’t be moved safely right now.' + unchanged);
     if (ownership.state === 'hosting') throw new Error('Stop the server before moving its files.' + unchanged);
-    if (ownership.state === 'uncertain') throw new Error('Seed Hosting isn’t sure the server stopped cleanly. Recover it on the Multi-host page first, then move its files.' + unchanged);
+    if (ownership.state === 'uncertain') throw new Error('Seed Hosting isn’t sure the server stopped cleanly. Press Confirm stopped & recover at the top of its page first, then move its files.' + unchanged);
     if (ownership.state === 'offered' || ownership.offer) throw new Error('This world is being handed to another PC right now. Try again when that finishes.' + unchanged);
     if (ownership.state === 'transferred' && !(server.group && ownership.owner === server.group.fingerprint)) {
       throw new Error('This world isn’t held by this PC right now. Take it back before moving its files.' + unchanged);
@@ -2154,7 +2154,7 @@ export class SeedHostApplication {
       // here instead of being silently skipped later. Only a CHANGE to on is an error: the renderer may send the
       // default autoRestartOnCrash:true together with unrelated preferences.
       if (server.group && patch.autoRestartOnCrash === true && !current.autoRestartOnCrash) throw new Error('Automatic crash restart is unavailable for a shared group world: hosting ownership must be recovered explicitly. Stop and recover the world, then start it again.');
-      if (server.group && patch.autoStart === true) throw new Error('Auto-start on launch is unavailable for a shared group world: launching it would take hosting away from the rest of the group. Use Multi-host Start instead.');
+      if (server.group && patch.autoStart === true) throw new Error('Auto-start on launch is unavailable for a shared group world: launching it would take hosting away from the rest of the group. Press Start server when you want to host it.');
       const next: ServerHostingPrefs = {
         ...current,
         ...patch,
@@ -5024,7 +5024,7 @@ export class SeedHostApplication {
             ? members.members.find(member => member.fingerprint === members.owner)?.name ?? 'the group owner' : null;
           this.log('The relay has no world yet and refused this PC as its first publisher. Ownership was restored on this PC.');
           throw new Error(ownerName
-            ? `This group has no world yet, and only its owner (${ownerName}) can publish it the first time. Ask ${ownerName} to press Multi-host Start once from the PC that has the world, then start it here.`
+            ? `This group has no world yet, and only its owner (${ownerName}) can publish it the first time. Ask ${ownerName} to press Start server once from the PC that has the world, then start it here.`
             : 'This group has no world yet and this PC may not establish it. Ask the group owner to start it once from the PC that has the world.');
         }
         const holder = ` It holds generation ${status.generation}${status.ownerName ? `, checked out by ${status.ownerName}` : ''}.`;
@@ -5169,7 +5169,7 @@ export class SeedHostApplication {
     const graceMinutes = Math.max(1, Math.round((release?.releaseAfterMs ?? 3 * 60_000) / 60_000));
     if (oldRelay) return `${name}’s PC has the world but isn’t hosting it, and it hasn’t handed it back. The group’s always-on PC runs an older Seed Hosting, so it can’t take the world back: update Seed Hosting on every PC in the group, then try again.`;
     if (release?.observed === 'hosting' && (release.silentForMs ?? 0) < 60_000) return `${name} is hosting right now — try again when they stop.`;
-    if (release?.observed === 'hosting') return `${name}’s PC was hosting the world and stopped answering. If that PC is gone for good, anyone in the group can take the world back with Multi-host → Recover stuck host… once it has been quiet for 10 minutes (anything played on it since its last hand-off is lost).`;
+    if (release?.observed === 'hosting') return `${name}’s PC was hosting the world and stopped answering. If that PC is gone for good, anyone in the group can take the world back with Sharing → Group → Recover stuck host… once it has been quiet for 10 minutes (anything played on it since its last hand-off is lost).`;
     if (release?.observed === 'stopped') return `${name} stopped the world, but their PC hasn’t finished handing it back, so the newest progress is only on that PC. Ask ${name} to open Seed Hosting so it can finish handing the world back.`;
     const quiet = release?.silentForMs ?? 0;
     const starting = release?.observed === 'starting' ? ' (its Start never finished)' : '';

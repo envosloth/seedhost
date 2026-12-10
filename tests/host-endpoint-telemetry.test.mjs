@@ -269,3 +269,18 @@ test('the relay card offers Join at <address> with a copy control in the page ma
   assert.match(html, /id="relay-join"[^>]*>\s*Join at\s*<code id="relay-join-value"/, 'the multi-host relay card offers a Join at line');
   assert.match(html, /id="relay-join-copy"[^>]*>Copy</);
 });
+
+// Redesign 7/7: this PC's ledger still says the world rests with the group, but the group says Bob checked it out and is
+// hosting. The card must say Bob is hosting, never "Press Start server to host it here" next to the "Hosted by Bob" banner.
+test('a friend hosting right now wins over this PC’s stale “waiting with the group” record', async () => {
+  const RELAY = 'c'.repeat(64);
+  const memberState = {
+    deviceId: 'a'.repeat(64),
+    relay: { fingerprint: RELAY, name: 'Friends SMP', parkOnStop: true },
+    peers: [],
+    server: { id: 'world-1', state: 'offline', group: { fingerprint: RELAY }, ownership: { state: 'transferred', owner: RELAY } },
+  };
+  const { get } = await relayHarness({ status: { state: 'transferred', owner: 'b'.repeat(64), ownerName: 'Bob', hosting: true, holderEndpoint: null }, state: memberState });
+  assert.match(get('relay-help').textContent, /Bob is hosting the world right now/);
+  assert.doesNotMatch(get('relay-help').textContent, /waiting with the group|Press Start server/);
+});

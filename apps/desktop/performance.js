@@ -56,7 +56,8 @@
 
     if (!input?.running) {
       return {
-        state: 'offline', where: remote ? 'remote' : 'here', hostPill, help, updated: 'Not running',
+        state: 'offline', where: remote ? 'remote' : 'here', hostPill, help,
+        updated: input?.phase === 'starting' ? 'Starting\u2026' : input?.phase === 'stopping' ? 'Stopping\u2026' : 'Not running',
         cpu: missingCell(), memory: missingCell(), pc: missingCell(), uptime: missingCell(),
         tick: null, players: null, ageMs: null,
       };
@@ -330,7 +331,8 @@
       const notice = fb.error || (fb.sampledAt ? `Sampled ${new Date(fb.sampledAt).toLocaleString()}` : '');
       return { id, model: base, mode: 'fallback', key: `${id}:here`, pid: finite(fb.pid) ? fb.pid : null, notice, memoryMaxMiB: stats.serverMemoryMaxMiB, localTick: dashboardFallback?.tickHealth ?? null, remote: null };
     }
-    const model = view({ where: 'here', running: false, stats: null, ageMs: 0, fetchedAt: now }, now);
+    const phase = state?.server?.id === id && ['starting', 'stopping'].includes(state.server.state) ? state.server.state : null;
+    const model = view({ where: 'here', running: false, phase, stats: null, ageMs: 0, fetchedAt: now }, now);
     const notice = fb?.error || '';
     return { id, model, mode: 'offline', key: null, pid: null, notice, memoryMaxMiB: null, localTick: null, remote: null };
   }

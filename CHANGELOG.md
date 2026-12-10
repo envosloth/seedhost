@@ -113,6 +113,15 @@
 - **Setup step 2:** the "Manage agents on playit.gg" button now waits like the other buttons while the app is busy.
 - **App settings → Advanced:** the direct PC-to-PC transfers section is labelled "This PC only" instead of
   "Fingerprints".
+- **No more "Multi-host" instructions.** The setup guide's Friends step and several messages (moving files, deleting a
+  group world, a stuck host, auto-start) still sent people to the old Multi-host page or a "Multi-host Start" button.
+  They now name Sharing → Group, the Friends page, Start server and Confirm stopped & recover.
+- **Starting and stopping read as such.** While a world starts or stops, Performance says "Starting…"/"Stopping…"
+  and Tick health says when it will be measured, instead of "Not running" next to a Starting… button. Players says
+  "Server offline", "Server starting…" or "Hosted by Bob" instead of "Unavailable / Unavailable online".
+- **Sharing → Group agrees with the banner.** When a friend is hosting, the group's world card says so ("Bob is hosting
+  the world right now") instead of "Press Start server to host it here", drops the "has not published a join address"
+  note when the banner already shows the address, and writes names as they are ("With Bob · hosting", not "With bob").
 
 ### Keep a hosting group online
 

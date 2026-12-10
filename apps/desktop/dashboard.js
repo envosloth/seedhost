@@ -52,7 +52,14 @@
   const canManagePlayers = () => !blocked && locallyOwned() && state?.server?.state === 'running';
   function renderPlayers() {
     const p = dashboard?.players;
-    $('players-count').textContent = `${sampled(p?.online) ? p.online : 'Unavailable'} / ${sampled(p?.max) ? p.max : 'Unavailable'} online`;
+    // Only a running world has a player count; otherwise say what the server is doing (never "Unavailable / Unavailable").
+    const phase = state?.server?.state;
+    $('players-count').textContent = phase === 'running' ? (sampled(p?.online) ? `${p.online} / ${sampled(p?.max) ? p.max : '?'} online` : 'Player count unavailable')
+      : phase === 'starting' ? 'Server starting…' : phase === 'stopping' ? 'Server stopping…' : (() => {
+        let elsewhere = null;
+        try { elsewhere = state?.server?.group ? window.seedHosting?.hostedElsewhere?.(state.server.id) ?? null : null; } catch { elsewhere = null; }
+        return elsewhere ? `Hosted by ${elsewhere}` : 'Server offline';
+      })();
     $('players-help').textContent = p?.error || 'Minecraft lists up to 12 online players, so a busy server may not show everyone. Kick, ban and the actions below work while this PC runs the world; the whitelist button also works while it is stopped.';
     const canManage = canManagePlayers();
     const signature = JSON.stringify([p?.sample, canManage]);
@@ -190,7 +197,7 @@
     if (opBtn && !opBtn.disabled) requestOperatorConfirm(opBtn.dataset.opAction, opBtn.dataset.listName);
   });
 
-  const tunnelsBody = addPage('tunnels', 'Tunnels', 'Player addresses & routing', 'i-globe');
+  const tunnelsBody = addPage('tunnels', 'Tunnels', 'How friends join', 'i-globe');
   const SOLO_TUNNELS_SCOPE = 'How friends join this world from anywhere. Each world gets its own free address from playit.gg, and friends type it into Minecraft → Multiplayer → Add Server.';
   const GROUP_TUNNELS_SCOPE = 'This world belongs to a hosting group. Once the group has its own address (Group address, below), friends use that one address whoever hosts; until then, they use the address of the PC that is hosting.';
   const tunnelsScope = el('p', 'field-help', SOLO_TUNNELS_SCOPE); tunnelsScope.id = 'tunnels-scope';
@@ -571,7 +578,7 @@
     const ownership = server.ownership;
     if (!ownership || ownership.state === 'unknown') return { allowed: false, hint: 'This server’s ownership record can’t be read right now, so its files can’t be moved safely.' };
     if (ownership.state === 'hosting') return { allowed: false, hint: 'Stop the server before moving its files.' };
-    if (ownership.state === 'uncertain') return { allowed: false, hint: 'Recover this server on the Multi-host page before moving its files.' };
+    if (ownership.state === 'uncertain') return { allowed: false, hint: 'Press Confirm stopped & recover at the top of this world’s page before moving its files.' };
     if (ownership.state === 'offered' || ownership.offer) return { allowed: false, hint: 'Wait for the pending hand-off to finish before moving its files.' };
     if (ownership.state === 'transferred') {
       if (server.group && ownership.owner === server.group.fingerprint) {
@@ -1029,6 +1036,11 @@
     let elsewhere = null;
     try { elsewhere = status === 'offline' && state?.server?.group && state.server.state === 'offline' ? window.seedHosting?.hostedElsewhere?.(state.server.id) ?? null : null; } catch { elsewhere = null; }
     if (elsewhere) { badge.textContent = 'Not on this PC'; detail.textContent = `${elsewhere} is hosting: their PC’s live stats are in the banner above.`; }
+    else if (status === 'offline' && ['starting', 'stopping'].includes(state?.server?.state)) {
+      const starting = state.server.state === 'starting';
+      badge.textContent = starting ? 'Starting' : 'Stopping'; badge.className = 'badge is-working';
+      detail.textContent = starting ? 'Measured once the server has finished starting.' : 'The server is stopping.';
+    }
     else if (status === 'offline') detail.textContent = 'Start the server to measure TPS and tick time.';
     else {
       const parts = [];
