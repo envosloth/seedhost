@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { createIdentity } from '../dist/src/core/peer-transport.js';
@@ -414,6 +414,54 @@ test('claimPendingGroup (member-download workflow) downloads files and backups i
   const server = (await okFixture.member.getState()).server;
   assert.ok(same(path.dirname(server.serverDir), path.join(okChosen, LOCATION)));
   assert.ok(same(path.dirname(server.storeDir), path.join(okChosen, LOCATION, BACKUPS)));
+});
+
+test('“Use default” for a shared world keeps the download’s own space checks: the up-front reserve applies to a chosen folder only', async t => {
+  // A reserve no drive can meet: a chosen folder is refused up front, the default folder is not (as before this feature,
+  // the transfer and the install still check the world's size plus their own reserve on that drive).
+  const { root, owner, member, relay, pin } = await groupFixture(t, { serverMoveReserveBytes: Number.MAX_SAFE_INTEGER - 1 });
+  await owner.parkAtRelay(); await relay.settled();
+  const chosen = path.join(root, 'Chosen'); await mkdir(chosen);
+  await assert.rejects(member.claimPendingGroup(pin, { location: chosen }), /enough free space on that drive/);
+  assert.equal((await relay.custody()).state, 'owned', 'refused before claiming');
+  await member.claimPendingGroup(pin, { location: null }); await relay.settled();
+  const server = (await member.getState()).server;
+  assert.ok(same(path.dirname(server.serverDir), path.join(root, 'member', 'managed', 'servers')), server.serverDir);
+  assert.equal(server.location.isDefault, true);
+});
+
+test('Clean up removes a backup folder an interrupted shared download left in the chosen folder, and keeps the live one', async t => {
+  const { root, owner, member, relay, pin } = await groupFixture(t);
+  await owner.parkAtRelay(); await relay.settled();
+  const chosen = path.join(root, 'Games'); await mkdir(chosen);
+  await member.claimPendingGroup(pin, { location: chosen }); await relay.settled();
+  const live = (await member.getState()).server.storeDir;
+  const backups = path.join(chosen, LOCATION, BACKUPS);
+  const abandoned = path.join(backups, '0123456789abcdef'), fresh = path.join(backups, 'fedcba9876543210');
+  for (const dir of [abandoned, fresh]) { await mkdir(path.join(dir, 'objects'), { recursive: true }); await writeFile(path.join(dir, 'objects', 'part'), 'x'); }
+  const old = new Date(Date.now() - 20 * 60 * 1000);
+  await utimes(abandoned, old, old);
+  await member.cleanUp();
+  assert.equal(await exists(abandoned), false, 'an abandoned download’s backup folder goes');
+  assert.equal(await exists(fresh), true, 'a folder touched in the last few minutes is left alone');
+  assert.equal(await exists(path.join(live, 'snapshots')), true, 'the server’s own backups stay');
+});
+
+test('Clean up also clears an interrupted download from the folder chosen last time, even when no server lives there', async t => {
+  const { root, owner, member, relay, pin } = await groupFixture(t, { serverMoveReserveBytes: Number.MAX_SAFE_INTEGER - 1 });
+  await owner.parkAtRelay(); await relay.settled();
+  const other = path.join(root, 'Other drive'); await mkdir(other);
+  // The folder is set up and remembered, then this download stops (here: refused for space; in real life the app closed).
+  await assert.rejects(member.claimPendingGroup(pin, { location: other }), /enough free space/);
+  assert.ok(same((await member.serverLocationDefaults()).last.folder, other));
+  const orphan = path.join(other, LOCATION, BACKUPS, 'aaaaaaaaaaaaaaaa');
+  await mkdir(path.join(orphan, 'objects'), { recursive: true }); await writeFile(path.join(orphan, 'objects', 'part'), 'x');
+  const old = new Date(Date.now() - 20 * 60 * 1000);
+  await utimes(orphan, old, old);
+  await member.importExisting(await source(root, 'local'), true);
+  await member.cleanUp();
+  assert.equal(await exists(path.join(other, LOCATION)), false, 'the abandoned download and its emptied folder go');
+  assert.equal(await exists(other), true, 'the user’s own folder stays');
 });
 
 test('an unusable location for a shared world is refused before anything is downloaded', async t => {

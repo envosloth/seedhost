@@ -92,7 +92,11 @@
       problemText = choice.problem;
       blocked = true;
     } else if (choice.kind !== 'pick-needed' && typeof choice.freeBytes === 'number') {
-      if (choice.freeBytes < required + reserve) {
+      if (!isMove && choice.kind === 'default' && choice.freeBytes < required + reserve) {
+        // Accepting the default never blocks a shared world: the download checks the drive itself and stops safely.
+        problemText = `This drive may not have enough free space (${formatBytes(choice.freeBytes)} free). The download checks again and stops without changing anything if the world doesn’t fit.`;
+        problemSeverity = 'warning';
+      } else if (choice.freeBytes < required + reserve) {
         problemText = required > 0
           ? `Not enough free space on this drive: needs ${formatBytes(required)} plus ${formatBytes(reserve)} to spare, and only ${formatBytes(choice.freeBytes)} is free. Free up space or choose another drive.`
           : `Not enough free space on this drive: only ${formatBytes(choice.freeBytes)} is free (Seed Hosting keeps ${formatBytes(reserve)} to spare). Choose another drive.`;

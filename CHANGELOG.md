@@ -4,8 +4,11 @@
 
 - **Choose where a shared world is saved.** When you start a group world that isn't on this PC yet, Seed Hosting now
   asks where to save its files and backups. It starts on the folder you used last (or Seed Hosting's own folder), and
-  **Use default** is one click away. It shows how big the world is and how much space the drive has, and stops before
-  downloading if the drive is too full.
+  **Use default** is one click away. It shows how big the world is and how much space the drive has. A folder you
+  pick is refused before downloading if its drive is too full (it needs room for the world and its backup, plus 1 GB
+  to spare). Seed Hosting's own folder is never blocked: if that drive looks tight you see a warning, and the download
+  checks the space itself and stops without changing anything if the world doesn't fit, as it did before. **Clean up**
+  also removes what an interrupted download left in a folder you chose.
 - **Move a server's files from the Files tab.** The Files tab shows where the server's files and backups are saved,
   with **Open folder**, **Change location…** and **Move back to default**. Moving works while the server is stopped,
   also to another drive. Every file and backup is copied and checked before the server switches over, and only then is

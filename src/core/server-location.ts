@@ -42,6 +42,7 @@ export function within(child: string, parent: string): boolean {
 const sameName = (a: string, b: string): boolean => windows ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 export function isServerFolderName(name: string): boolean { return SERVER_FOLDER_NAME.test(name); }
+export function isStoreFolderName(name: string): boolean { return STORE_FOLDER_NAME.test(name); }
 export function defaultServerContainer(root: string): string { return path.join(path.resolve(root), 'managed', 'servers'); }
 export function sharedDefaultStore(root: string): string { return path.join(path.resolve(root), 'managed', 'store'); }
 export function defaultStoreContainer(root: string): string { return path.join(path.resolve(root), 'managed', 'stores'); }

@@ -259,3 +259,57 @@ test('Friends Start server on a pending shared world shows location dialog with 
   const startCall = (await page.evaluate(() => window.fixture.calls)).find(c => c.method === 'startGroup');
   assert.deepEqual(startCall.payload, { fingerprint: PIN, locationToken: TOKEN_PICKED });
 });
+
+test('a shared world on Seed Hosting’s own folder is never blocked by the prompt: a tight drive only warns, and the download checks again', async t => {
+  const page = await renderer(t, { ...appState(server()), account: { status: signedIn } });
+  await page.evaluate(({ PIN }) => {
+    const old = window.seedhost.call;
+    window.seedhost.call = async (method, payload) => {
+      if (method === 'listHostingGroups') return [{ fingerprint: PIN, name: 'Weekend SMP', serverId: null, serverName: null, pending: true, localAuthority: false }];
+      if (method === 'sharedInstallLocation') {
+        return { defaultFolder: 'C:\\Users\\Alex\\AppData\\Roaming\\SeedHost\\managed\\servers', defaultFreeBytes: 2 * 1024 ** 3, last: null,
+          worldBytes: 1.5 * 1024 ** 3, requiredBytes: 3 * 1024 ** 3, reserveBytes: 1024 ** 3, groupName: 'Weekend SMP' };
+      }
+      if (method === 'startGroup') {
+        window.fixture.calls.push({ method, payload });
+        window.fixture.state.pendingGroups = [];
+        return undefined;
+      }
+      return old(method, payload);
+    };
+    window.dispatchEvent(new Event('seedhost-account-changed'));
+  }, { PIN });
+  await page.locator('#friends-tab').click();
+  await page.locator(`[data-hosting-group="${PIN}"] button`).waitFor({ state: 'visible' });
+  await page.locator(`[data-hosting-group="${PIN}"] button`).click();
+  await page.locator('#server-location-dialog[open]').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#location-choice-path').textContent(), /managed\\servers/);
+  assert.equal(await page.locator('#location-dialog-problem').isVisible(), true);
+  assert.match(await page.locator('#location-dialog-problem').textContent(), /may not have enough free space/i);
+  assert.equal(await page.locator('#location-confirm').isEnabled(), true, 'accepting the default is never blocked');
+  await page.locator('#location-confirm').click();
+  await page.waitForFunction(() => !document.querySelector('#server-location-dialog').open);
+  await page.waitForFunction(() => window.fixture.calls.some(c => c.method === 'startGroup'));
+  const startCall = (await page.evaluate(() => window.fixture.calls)).find(c => c.method === 'startGroup');
+  assert.deepEqual(startCall.payload, { fingerprint: PIN, locationToken: null });
+});
+
+test('while a move is in progress, an older “Opened this server’s folder” line under the bar is cleared', async t => {
+  const page = await renderer(t, appState(server()));
+  await page.evaluate(() => {
+    const old = window.seedhost.call;
+    window.seedhost.call = async (method, payload) => method === 'openServerFolder' ? undefined : old(method, payload);
+  });
+  await page.locator('.server-row-name').click();
+  await page.locator('#server-files-tab').click();
+  await page.locator('#file-open-folder').click();
+  await page.waitForFunction(() => /Opened this server/.test(document.querySelector('#file-feedback').textContent));
+  await page.evaluate(() => {
+    const s = window.fixture.state.server;
+    window.fixture.state.busy = 'moveServerFiles';
+    window.fixture.state.serverMove = { serverId: s.id, phase: 'copying', doneBytes: 1, totalBytes: 2, doneFiles: 1, totalFiles: 2 };
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.locator('#file-move-progress:not([hidden])').waitFor();
+  assert.equal(await page.locator('#file-feedback').textContent(), '');
+});

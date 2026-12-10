@@ -543,6 +543,8 @@
 
     const progress = state?.serverMove && state.serverMove.serverId === id ? state.serverMove : null;
     const movingNow = moveWorking || Boolean(progress);
+    // An older line ("Opened this server’s folder…") would read as if it were about the move.
+    if (movingNow) $('file-feedback').textContent = '';
     const { allowed, hint } = moveEligibility(server);
     const canMove = Boolean(id && allowed && !blocked && !filesBusy && !movingNow);
 

@@ -671,6 +671,19 @@ export const SCENARIOS = [
     await qa.shot('shared-prompt-default');
     await page.locator('#location-cancel').click();
     assert.equal((await qa.calls('startGroup')).length, 0, 'Cancel downloads nothing');
+    // Seed Hosting's own folder on a tight drive: a warning, never a blocked button (the download checks again).
+    await qa.reset(f => { solo(f); f.accountStatus = { configured: true, signedIn: true, online: true, username: 'pugsy', detail: 'Signed in' };
+      f.responses = { ...(f.responses ?? {}), listHostingGroups: { value: [{ fingerprint: PIN, name: 'Weekend SMP', serverId: null, serverName: null, pending: true, localAuthority: false }] },
+        sharedInstallLocation: { value: { defaultFolder: 'C:\\Users\\Alex\\AppData\\Roaming\\SeedHost\\managed\\servers', defaultFreeBytes: 2.2 * 1024 ** 3, last: null,
+          worldBytes: 1.4 * 1024 ** 3, requiredBytes: 2.8 * 1024 ** 3, reserveBytes: 1024 ** 3, groupName: 'Weekend SMP' } } }; });
+    await qa.page_('friends-tab');
+    await page.locator(`[data-hosting-group="${PIN}"] button`).first().click();
+    await page.locator('#server-location-dialog[open]').waitFor();
+    assert.match(await qa.text('#location-dialog-problem'), /may not have enough free space/);
+    assert.equal(await page.locator('#location-confirm').isEnabled(), true, 'accepting the default is never blocked');
+    await qa.audit({ clip: ['#location-choice-path', '#location-dialog-problem', '#server-location-dialog .button'], contrast: { '#location-dialog-problem': 4.5 } });
+    await qa.shot('shared-prompt-default-tight');
+    await page.locator('#location-cancel').click();
   } },
   { name: 'overview-long-address', async run(qa) {
     const long = 'mossy-hollow-survival-smp.gl.joinmc.link';

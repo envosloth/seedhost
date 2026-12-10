@@ -34,7 +34,7 @@ import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
 import { hostname, totalmem } from 'node:os';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
 import { assertServerFileTransactionsComplete } from './server-file-recovery.js';
-import { PATH_TOO_LONG, SERVER_BACKUPS_FOLDER, SERVER_LOCATION_FOLDER, STORE_LONGEST_RELATIVE, ServerLocationError, checkServerLocation, chosenFolderOf, claimServerContainer, ownsContainer, chosenStoreFolderOf, clearMoveJournal, copyServerFolder, copyServerStore, defaultServerContainer, formatBytes, freeBytesAt, isDedicatedStoreDir, isServerFolderName, newStoreFolderId, pathTooLong, readLastLocation, readMoveJournal, removeMovedFromSharedStore, samePath, scanServerFolder, scanServerStore, serverContainerFor, sharedDefaultStore, storeContainerFor, tidyEmptyContainer, tidyEmptyStoreContainer, within, writeLastLocation, writeMoveJournal } from './server-location.js';
+import { PATH_TOO_LONG, SERVER_BACKUPS_FOLDER, SERVER_LOCATION_FOLDER, STORE_LONGEST_RELATIVE, ServerLocationError, checkServerLocation, chosenFolderOf, claimServerContainer, ownsContainer, chosenStoreFolderOf, clearMoveJournal, copyServerFolder, copyServerStore, defaultServerContainer, formatBytes, freeBytesAt, isDedicatedStoreDir, isServerFolderName, isStoreFolderName, newStoreFolderId, pathTooLong, readLastLocation, readMoveJournal, removeMovedFromSharedStore, samePath, scanServerFolder, scanServerStore, serverContainerFor, sharedDefaultStore, storeContainerFor, tidyEmptyContainer, tidyEmptyStoreContainer, within, writeLastLocation, writeMoveJournal } from './server-location.js';
 import { ServerMetrics } from './server-metrics.js';
 import { HOST_STATS_DEMAND_MS, HOST_STATS_INTERVAL_MS, MachineCpu, hostStatsRecord, machineMemory, type HostStats } from './host-stats.js';
 import { queryLocalMinecraft, type MinecraftStatusResult } from './minecraft-status.js';
@@ -1697,6 +1697,24 @@ export class SeedHostApplication {
       if (inUse.some(used => samePath(used, dir))) continue;
       try { await rm(dir, { recursive: true }); removed++; } catch { /* in use; the next clean up retries */ }
     }
+    // Backup folders no server uses: what a shared download left when the app closed before it finished. Every caller
+    // holds the operation lock, so no download or move is writing here; anything touched in the last ten minutes and
+    // anything a pending move names is still left alone.
+    const backups = path.join(container, SERVER_BACKUPS_FOLDER);
+    const journal = await readMoveJournal(this.root).catch(() => 'invalid' as const);
+    if (journal === 'invalid') return removed;
+    const keep = [...this.saved.servers.map(entry => entry.storeDir), ...(journal ? [journal.fromStore, journal.toStore, journal.stagingStore] : [])];
+    let stores: string[];
+    try { stores = await readdir(backups); } catch { return removed; }
+    for (const name of stores) {
+      if (!isStoreFolderName(name)) continue;
+      const dir = path.join(backups, name);
+      const info = await lstat(dir).catch(() => null);
+      if (!info || info.isSymbolicLink() || !info.isDirectory() || Date.now() - info.mtimeMs <= 10 * 60 * 1000) continue;
+      if (keep.some(used => samePath(used, dir) || within(used, dir))) continue;
+      try { await rm(dir, { recursive: true }); } catch { /* in use; the next clean up retries */ }
+    }
+    await tidyEmptyStoreContainer(this.root, backups);
     return removed;
   }
 
@@ -3432,7 +3450,13 @@ export class SeedHostApplication {
       for (const entry of this.saved.servers) {
         if (typeof chosenFolderOf(this.root, entry.serverDir) === 'string') { const container = path.dirname(path.resolve(entry.serverDir)); chosenContainers.set(container.toLowerCase(), container); }
       }
-      for (const container of chosenContainers.values()) serverDirsRemoved += await this.sweepServerContainer(container);
+      // The folder chosen last time may hold only what an interrupted first download left (no server lives there yet).
+      const last = await readLastLocation(this.root);
+      if (last) { const container = serverContainerFor(this.root, last); chosenContainers.set(container.toLowerCase(), container); }
+      for (const container of chosenContainers.values()) {
+        serverDirsRemoved += await this.sweepServerContainer(container);
+        await tidyEmptyContainer(this.root, container);
+      }
       for (const name of await readdir(server.storeDir)) {
         if (/^\.(?:staging|transfer)-/u.test(name)) await rm(path.join(server.storeDir, name), { recursive: true, force: true });
       }
@@ -5011,12 +5035,14 @@ export class SeedHostApplication {
       throw new Error(`The server is pending checkout to ${status.pendingName ?? 'another PC'}; that PC must retry its claim first.`);
     }
     const canonicalName = (await relayFriends(this.identity, peer)).serverMetadata?.name;
-    // Check free space on the destination drive against the world's size BEFORE claiming custody or downloading.
+    // A folder the user chose: check its drive against the world's size BEFORE claiming custody or downloading, so the
+    // location prompt's "not enough space" is final. "Use default" keeps the checks every shared download already had
+    // (the transfer and the install each need the world's size plus a reserve on that drive, and decline before
+    // ownership is accepted), so default installs refuse exactly as before this feature.
     const reserve = this.options.serverMoveReserveBytes ?? 1024 ** 3;
-    const probeDir = container ? path.dirname(path.resolve(container)) : this.root;
-    const free = await freeBytesAt(probeDir);
+    const free = container ? await freeBytesAt(path.dirname(path.resolve(container))) : null;
     const neededBytes = typeof status.worldBytes === 'number' && Number.isSafeInteger(status.worldBytes) && status.worldBytes >= 0 ? status.worldBytes * 2 : 0;
-    if (free !== null && free < neededBytes + reserve) {
+    if (container && free !== null && free < neededBytes + reserve) {
       throw new Error(neededBytes > 0
         ? `There isn’t enough free space on that drive: this shared world needs about ${formatBytes(neededBytes)} (world and backup copy) plus ${formatBytes(reserve)} to spare, and ${formatBytes(free)} is free. Free up some space or choose another drive. Nothing was changed.`
         : `There isn’t enough free space on that drive (${formatBytes(free)} free; Seed Hosting keeps ${formatBytes(reserve)} to spare). Free up some space or choose another drive. Nothing was changed.`);
