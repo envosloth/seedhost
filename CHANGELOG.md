@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Simpler Friends tab.** The Friends page is now laid out cleanly from top to bottom in three areas: **Requests &
+  invites** (shown only when something is waiting, with plain-English cards and clear **Accept** / **Decline** buttons),
+  **Your hosting groups** (one card per group showing members, online status dots, and one main **Start server** or
+  **Open** button with secondary actions tucked into a **…** menu), and **Friends** (Add a friend at the top, online
+  status dots, and **Invite to group** / **Remove friend** in each friend's **…** menu).
+- **No more duplicate or closed "Start server" groups.** Hosting groups are deduplicated so each real group appears
+  once. Groups whose owner closed them (or removed this PC) are now checked and clearly labelled **Closed** with
+  **Remove from list** only — never a misleading **Start server** button.
+- **Hard-to-miss friend requests and group invitations.** A red numbered badge on **Friends** in the sidebar counts
+  waiting requests and invitations and stays visible until you answer them. New requests play a chime and show an in-app
+  toast while the window is open, or pop a Windows notification (clicking it jumps straight to the request) and badge
+  the tray icon and tooltip while the window is hidden or minimised.
+
 - **New worlds start with the whitelist off**, so friends can join as soon as the server is up. This applies to worlds
   made in the setup guide or with New server…, modpacks, and imported folders that have no server settings of their
   own. Worlds you already have keep their settings. The Players page now says whether the whitelist is on or off, and

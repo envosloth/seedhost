@@ -61,7 +61,7 @@ test('Friends keeps ordinary friendship controls separate from the global hostin
   assert.equal(await page.locator('#friends-panel').isVisible(), true);
   // Hosting/group controls must not exist in the Friends panel at all.
   assert.equal(await page.locator('#friends-panel #account-start-group, #friends-panel #account-create-group, #friends-panel #account-inbox, #friends-panel #username-friend-form, #friends-panel #hosting-start-group, #friends-panel #hosting-card').count(), 0);
-  assert.match(await page.locator('#friends-panel #account-card').textContent(), /no hosting or world-file access/i);
+  assert.match(await page.locator('#friends-panel #friends-list-card').textContent(), /no hosting or world-file access/i);
   // Add by username uses the ordinary friendship IPC only.
   await page.locator('#friend-add-username').fill('Newbie');
   await click('#friend-add-submit');
@@ -93,7 +93,8 @@ test('Friends keeps ordinary friendship controls separate from the global hostin
   await click('#friend-request-list [data-friend-decline="req-2"]');
   await page.waitForFunction(() => document.querySelector('#account-friends-feedback').textContent.includes('@pat declined'));
   assert.equal((await fixture()).calls.some(c => c.method === 'accountFriendDecline' && c.payload.id === 'req-2'), true);
-  // Remove.
+  // Remove (tucked into the friend's "…" menu).
+  await click('#account-friends-list [data-friend-username="alex"] .card-menu > summary');
   await click('#account-friends-list [data-friend-remove="alex"]');
   await page.waitForFunction(() => document.querySelector('#account-friends-feedback').textContent.includes('@alex was removed'));
   assert.equal((await fixture()).calls.some(c => c.method === 'accountFriendRemove' && c.payload.username === 'alex'), true);

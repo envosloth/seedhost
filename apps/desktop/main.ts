@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, safeStorage, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
@@ -23,6 +23,7 @@ import { onboardingChecks } from '../../src/core/onboarding.js';
 import { AlwaysOnHost } from '../../src/core/always-on.js';
 import { Updater } from '../../src/core/updater.js';
 import { GroupHelpers } from './group-helpers.js';
+import { createFriendAlerts, paintBadge } from './friend-alerts.js';
 import { InlineHandoffConsent } from './inline-consent.js';
 import { PerServerPublicAddresses, playitClaim } from '../../src/core/public-address.js';
 import { sharedJoinRecord, type SharedAddressStatus } from '../../src/core/group-address.js';
@@ -189,6 +190,29 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     if(app.isPackaged)window.webContents.on('devtools-opened',()=>window.webContents.closeDevTools());
     const pushToRenderer=(payload:unknown)=>{if(window&&!window.isDestroyed()&&!window.webContents.isDestroyed())window.webContents.send('seedhost:event',payload);};
     const pushWindowState=()=>pushToRenderer({type:'window',state:windowState()});
+    // Friend requests and hosting invitations: the count on the tray and taskbar, and a notification while the window is
+    // out of sight. Clicking the notification opens Friends at the request.
+    const trayIcon=image.resize({width:32,height:32,quality:'best'});
+    const trayBadgeIcon=nativeImage.createFromBitmap(paintBadge(trayIcon.toBitmap(),trayIcon.getSize().width,trayIcon.getSize().height),trayIcon.getSize());
+    const overlayIcon=nativeImage.createFromBitmap(paintBadge(Buffer.alloc(16*16*4,0),16,16),{width:16,height:16});
+    const shownNotifications=new Set<Notification>();
+    const friendAlerts=createFriendAlerts({
+      setTooltip:text=>{if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed())tray.setToolTip(text);},
+      setBadge:count=>{
+        if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed())tray.setImage(count?trayBadgeIcon:trayIcon);
+        if(!window.isDestroyed())window.setOverlayIcon(count?overlayIcon:null,count?`${count} waiting in Friends`:'');
+      },
+      windowHidden:()=>window.isDestroyed()||!window.isVisible()||window.isMinimized()||!window.isFocused(),
+      notify:(message,onClick)=>{
+        if(!Notification.isSupported())return false;
+        const note=new Notification({title:message.title,body:message.body,icon:image});
+        shownNotifications.add(note);
+        note.on('click',()=>{shownNotifications.delete(note);onClick();});
+        note.on('close',()=>shownNotifications.delete(note));
+        note.show();return true;
+      },
+      openFriends:destination=>{show();pushToRenderer({type:'open-friends',destination});},
+    });
     window.on('maximize',pushWindowState);
     window.on('unmaximize',pushWindowState);
     window.on('enter-full-screen',pushWindowState);
@@ -405,6 +429,10 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           return host.setControlRoute({host:p.host,port:p.port});
         }
         case 'listHostingGroups':return backend.listHostingGroups(helpers.list().flatMap(entry=>entry.host.localGroupFingerprints()));
+        // Asks each group's always-on PC who is in it and whether it is still open (a closed group is never startable).
+        case 'checkHostingGroups':return backend.checkHostingGroups(helpers.list().flatMap(entry=>entry.host.localGroupFingerprints()));
+        case 'accountFriendPresence':return accounts.socialPresence();
+        case 'friendAlerts':return friendAlerts.update(p as Parameters<typeof friendAlerts.update>[0]);
         case 'startGroup':{
           let captured:{id:string;dir:string}|null=null;
           const result=await backend.startGroupWithApproval(p.fingerprint,async approval=>{
@@ -953,7 +981,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         default:throw new Error('This operation is not available in this build');
       }
     });
-    tray=new Tray(image.resize({width:32,height:32,quality:'best'}));tray.setToolTip('Seed Hosting — Minecraft servers you share with friends');
+    tray=new Tray(trayIcon);tray.setToolTip('Seed Hosting — Minecraft servers you share with friends');
     tray.setContextMenu(Menu.buildFromTemplate([{label:'Open Seed Hosting',click:show},{type:'separator'},{label:'Quit safely',click:()=>{void quit();}}]));
     tray.on('double-click',show);
     Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate(app.isPackaged,{show,quit:()=>{void quit();}})));

@@ -74,6 +74,12 @@ export interface ServerGroupInfo {
 }
 /** Result of accepting an invitation through joinHostingGroup: which local world (if any) the group now belongs to. */
 export interface HostingGroupJoinResult { relayName: string; fingerprint: string; serverId: string | null; pending: boolean }
+/** One hosting group on the Friends page. `closed`: the group's own always-on PC said it no longer admits this PC. */
+export interface HostingGroupEntry { fingerprint: string; name: string; serverId: string | null; serverName: string | null; pending: boolean; localAuthority: boolean; closed: boolean }
+/** A group after asking its always-on PC: who is in it (empty when it could not be asked or is closed). */
+export interface HostingGroupCheck extends HostingGroupEntry { reachable: boolean; members: Array<{ name: string; you: boolean; owner: boolean }> }
+/** A group that doesn't answer within this long is shown as "can't be reached right now", never as closed. */
+const GROUP_CHECK_TIMEOUT_MS = 8000;
 /** Whether a running Minecraft holds this world's session lock (Windows locks the file; elsewhere this is never sure). */
 async function worldLockHeld(serverDir: string): Promise<boolean> {
   let level = 'world';
@@ -246,6 +252,10 @@ export class SeedHostApplication {
   private hostStatsCount = 0;
   private hostStatsFailureLogged = false;
   private readonly machineCpu = new MachineCpu();
+  /** Groups whose own always-on PC refused this PC after a verified handshake: the owner closed the group, or removed
+   *  this PC. Learned from the group itself, never guessed from a network failure. Kept for this session only. */
+  private readonly closedGroups = new Set<string>();
+  private groupCheckInFlight?: Promise<HostingGroupCheck[]>;
   private hostingOverviewInFlight?: Promise<Array<{ serverId: string; hosting: boolean | null; holder: string | null; holderName: string | null; holderIsThisPc: boolean; error: string | null }>>;
   private groupHostReservation?: AdmissionJournal;
   private gatewayTunnel?: { close: () => Promise<void> };
@@ -3430,21 +3440,50 @@ export class SeedHostApplication {
   async listHostingGroups(localHelperFingerprints: readonly string[] = []) {
     if (!Array.isArray(localHelperFingerprints) || !localHelperFingerprints.every(fingerprintOK)) throw new Error('Invalid local helper fingerprint');
     const local = new Set(localHelperFingerprints);
-    const groups = new Map<string, { fingerprint: string; name: string; serverId: string | null; serverName: string | null; pending: boolean; localAuthority: boolean }>();
+    const groups = new Map<string, HostingGroupEntry>();
     for (const server of this.saved.servers) {
       if (!server.group) continue;
       const fingerprint = server.group.fingerprint;
       if (!fingerprintOK(fingerprint)) throw new Error('Invalid hosting group fingerprint');
       if (!groups.has(fingerprint)) groups.set(fingerprint, { fingerprint, name: this.groupReadback(server.group).name,
-        serverId: server.id, serverName: server.name, pending: false, localAuthority: local.has(fingerprint) });
+        serverId: server.id, serverName: server.name, pending: false, localAuthority: local.has(fingerprint), closed: this.closedGroups.has(fingerprint) });
     }
     for (const group of this.saved.pendingGroups) {
       const fingerprint = group.fingerprint;
       if (!fingerprintOK(fingerprint)) throw new Error('Invalid hosting group fingerprint');
       if (!groups.has(fingerprint)) groups.set(fingerprint, { fingerprint, name: this.groupReadback(group, group.relayName).name,
-        serverId: null, serverName: null, pending: true, localAuthority: local.has(fingerprint) });
+        serverId: null, serverName: null, pending: true, localAuthority: local.has(fingerprint), closed: this.closedGroups.has(fingerprint) });
     }
     return [...groups.values()];
+  }
+
+  /**
+   * Asks each hosting group's own always-on PC who is in it, and whether it still admits this PC. A group whose owner
+   * closed it (or removed this PC) refuses after the verified handshake: it is reported closed, so the Friends page
+   * never offers to start it next to the real group. A group that can't be reached is only "not reachable now".
+   * Read-only: nothing is joined, left, downloaded or started.
+   */
+  async checkHostingGroups(localHelperFingerprints: readonly string[] = []): Promise<HostingGroupCheck[]> {
+    const groups = await this.listHostingGroups(localHelperFingerprints);
+    if (this.groupCheckInFlight) return this.groupCheckInFlight;
+    const run = Promise.all(groups.map(async (group): Promise<HostingGroupCheck> => {
+      const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
+      if (!peer) return { ...group, reachable: false, members: [] };
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        const friends = await Promise.race([relayFriends(this.identity, peer),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The group did not answer in time')), GROUP_CHECK_TIMEOUT_MS); })]);
+        this.closedGroups.delete(group.fingerprint);
+        return { ...group, closed: false, reachable: true,
+          members: friends.members.map((member) => ({ name: member.name, you: member.you, owner: member.fingerprint === friends.owner })) };
+      } catch (error) {
+        if (!deniedByRelay(error)) return { ...group, reachable: false, members: [] };
+        this.closedGroups.add(group.fingerprint);
+        return { ...group, closed: true, reachable: true, members: [] };
+      } finally { clearTimeout(timer); }
+    }));
+    this.groupCheckInFlight = run;
+    try { return await run; } finally { if (this.groupCheckInFlight === run) this.groupCheckInFlight = undefined; }
   }
 
   // ---------------------------------------------------------------- friends
@@ -3643,6 +3682,7 @@ export class SeedHostApplication {
         this.saved.pendingGroups = previousPending;
         throw new Error('Membership was revoked, but local cleanup could not be saved. Retry Leave on this PC.', {cause:error});
       }
+      this.closedGroups.delete(fingerprint);
       // Membership is revoked and saved: everything below is local cleanup. A failing step never skips the next one
       // or turns the verified leave into an error; what is left over is logged (and swept at the next start).
       const cleanupFailed = (what: string) => (error: unknown) => this.log(`Left the group, but ${what}: ${String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300)}`);
@@ -3738,7 +3778,11 @@ export class SeedHostApplication {
     try { return await relayFriends(this.identity, this.requireRelay()); }
     catch (error) {
       // The group's own always-on PC refused this PC (not offline): the owner closed the group or removed this PC.
-      if (deniedByRelay(error)) throw new Error('The group’s always-on PC no longer admits this PC: the group was closed or this PC was removed.', { cause: error });
+      if (deniedByRelay(error)) {
+        const closed = this.selectedGroup()?.relay.fingerprint;
+        if (closed) this.closedGroups.add(closed);
+        throw new Error('The group’s always-on PC no longer admits this PC: the group was closed or this PC was removed.', { cause: error });
+      }
       throw error;
     }
   }

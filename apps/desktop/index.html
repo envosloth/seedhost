@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="shell.css">
   <link rel="stylesheet" href="hosting.css">
   <link rel="stylesheet" href="profiles.css">
+  <link rel="stylesheet" href="friends.css">
   <script src="shell.js" defer></script>
   <script src="notifications.js" defer></script>
   <script src="profiles.js" defer></script>
@@ -158,7 +159,7 @@
       <div class="nav-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="nav-heading">
         <button id="operate-tab" class="nav-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="operate-panel" tabindex="0"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg></span><span class="nav-copy"><span class="nav-text">My server</span><span class="nav-sub">Start, backups &amp; mods</span></span><span id="nav-server-led" class="led" aria-hidden="true"></span></button>
         <button id="console-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="console-panel" tabindex="-1" hidden><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-console"/></svg></span><span class="nav-copy"><span class="nav-text">Console</span><span class="nav-sub">Live server output</span></span></button>
-        <button id="friends-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="friends-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">People &amp; requests</span></span></button>
+        <button id="friends-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="friends-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">People &amp; requests</span></span><span id="nav-requests-count" class="nav-count nav-alert-count" aria-hidden="true" hidden></span></button>
         <button id="peers-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="peers-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">Share hosting</span></span><span id="nav-friend-count" class="nav-count" hidden></span></button>
         <button id="settings-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><span class="nav-copy"><span class="nav-text">Settings</span><span class="nav-sub">Look, network &amp; app</span></span><span id="nav-update-badge" class="nav-count nav-update-badge" hidden>NEW</span></button>
       </div>
@@ -413,38 +414,38 @@
         </div>
       </section>
 
-      <!-- ===== Friends (ordinary social) ===== -->
-      <section id="friends-panel" class="page" role="tabpanel" aria-labelledby="friends-tab" hidden>
+      <!-- ===== Friends: requests & invites, hosting groups, friends (top to bottom) ===== -->
+      <section id="friends-panel" class="page friends-page" role="tabpanel" aria-labelledby="friends-tab" hidden>
         <div class="page-inner">
           <header class="page-header">
-            <div><h1>Friends</h1><p class="page-lead">Add people by username. Being friends never shares a world — you invite a friend to host from a server’s Multi-host tab.</p></div>
+            <div><h1>Friends</h1><p class="page-lead">Answer requests, play with your hosting groups and keep up with your friends.</p></div>
+            <div class="page-actions"><button id="friend-requests-refresh" type="button" class="button button-small" hidden>Refresh</button></div>
           </header>
-          <section id="account-card" class="card account-card" aria-labelledby="account-heading">
-            <div class="compact-heading"><h2 id="account-heading">Your Seed Hosting account</h2><button id="account-open" type="button" class="button button-primary">Create account / sign in</button></div>
-            <p id="account-status" class="field-help" role="status">Checking account…</p>
+          <section id="account-card" class="card account-card account-strip" aria-labelledby="account-heading">
+            <div class="account-strip-row"><div class="account-strip-copy"><h2 id="account-heading">Your Seed Hosting account</h2><p id="account-status" class="field-help" role="status">Checking account…</p></div><button id="account-open" type="button" class="button button-primary">Create account / sign in</button></div>
             <p id="account-directory-note" class="field-help">Usernames work with people using the same account directory. Worlds stay on your PCs.</p>
-            <form id="friend-add-form" class="account-invite-form" hidden>
-              <label for="friend-add-username">Add a friend by username</label>
-              <div class="account-input-row"><input id="friend-add-username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Their Seed Hosting username" required><button id="friend-add-submit" type="submit" class="button button-primary">Send friend request</button></div>
-              <p class="field-help">They accept it in their app — or, if they already asked you, you’re friends right away. Friendship alone gives no hosting or world-file access.</p>
-            </form>
-            <div class="compact-heading"><h3>Friend requests <span id="friend-requests-count" class="section-caption"></span></h3><button id="friend-requests-refresh" type="button" class="text-button" hidden>Refresh</button></div>
-            <ul id="friend-request-list" class="friend-list" aria-label="Friend requests"></ul>
-            <div class="compact-heading"><h3>Your friends <span id="friends-count" class="section-caption"></span></h3></div>
-            <ul id="account-friends-list" class="friend-list" aria-label="Your friends"></ul>
-            <p id="account-friends-feedback" class="field-help" role="status" aria-live="polite"></p>
           </section>
-          <section class="card" aria-labelledby="hosting-groups-heading">
-            <h2 id="hosting-groups-heading">Your hosting groups</h2>
-            <p class="field-help">Groups you created or joined. Joining never downloads or starts anything.</p>
-            <ul id="hosting-group-list" class="friend-list" aria-label="Your hosting groups"></ul>
+          <section id="friends-inbox" class="card friends-inbox" aria-labelledby="hosting-inbox-heading" hidden>
+            <div class="compact-heading"><h2 id="hosting-inbox-heading">Requests &amp; invites</h2><span id="friend-requests-count" class="inbox-count" aria-label="waiting"></span></div>
+            <ul id="friend-request-list" class="friend-list inbox-list" aria-label="Friend requests"></ul>
+            <ul id="hosting-request-list" class="friend-list inbox-list" aria-label="Hosting group invitations"></ul>
+          </section>
+          <p id="hosting-request-feedback" class="field-help inbox-feedback" role="status" aria-live="polite"></p>
+          <section id="hosting-groups-card" class="card groups-card" aria-labelledby="hosting-groups-heading">
+            <div class="compact-heading"><h2 id="hosting-groups-heading">Your hosting groups</h2><button id="hosting-requests-refresh" type="button" class="text-button" hidden>Check groups</button></div>
+            <p class="field-help">Take turns hosting a shared world with your group. Only one person hosts at a time.</p>
+            <ul id="hosting-group-list" class="friend-list group-list" aria-label="Your hosting groups"></ul>
             <p id="hosting-group-feedback" class="field-help" role="status" aria-live="polite"></p>
           </section>
-          <section class="card" aria-labelledby="hosting-inbox-heading">
-            <div class="compact-heading"><h2 id="hosting-inbox-heading">Hosting invitations</h2><button id="hosting-requests-refresh" type="button" class="text-button" hidden>Refresh</button></div>
-            <p class="field-help">Accepting lets this group share hosting and world files with you. Only accept people you trust.</p>
-            <ul id="hosting-request-list" class="friend-list" aria-label="Hosting invitations"></ul>
-            <p id="hosting-request-feedback" class="field-help" role="status" aria-live="polite"></p>
+          <section id="friends-list-card" class="card friends-card" aria-labelledby="friends-list-heading">
+            <div class="compact-heading"><h2 id="friends-list-heading">Friends <span id="friends-count" class="section-caption"></span></h2></div>
+            <form id="friend-add-form" class="account-invite-form friend-add-form" hidden>
+              <label for="friend-add-username">Add a friend</label>
+              <div class="account-input-row"><input id="friend-add-username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Their Seed Hosting username" required><button id="friend-add-submit" type="submit" class="button button-primary">Send friend request</button></div>
+              <p class="field-help">Being friends gives no hosting or world-file access. You choose who joins your hosting groups.</p>
+            </form>
+            <ul id="account-friends-list" class="friend-list" aria-label="Your friends"></ul>
+            <p id="account-friends-feedback" class="field-help" role="status" aria-live="polite"></p>
           </section>
           <p class="alpha-note">Seed Hosting never changes your router or firewall.</p>
         </div>

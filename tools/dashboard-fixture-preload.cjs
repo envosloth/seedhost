@@ -59,6 +59,10 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
     fixture.accountFriends = (fixture.accountFriends ?? []).filter(f => f.username !== payload.username);
     return { removed: true, username: payload.username };
   }
+  if (method === 'listHostingGroups') return clone(fixture.groups ?? []);
+  if (method === 'checkHostingGroups') return fixture.checkedGroups !== undefined ? clone(fixture.checkedGroups) : undefined;
+  if (method === 'accountFriendPresence') return clone(fixture.presence ?? { supported: false, online: [] });
+  if (method === 'friendAlerts') { fixture.alerts = [...(fixture.alerts ?? []), clone(payload)]; return { count: payload?.count ?? 0, notified: false }; }
   if (method === 'accountSend') { fixture.hostInvites = [...(fixture.hostInvites ?? []), payload.username]; return { sent: true, username: payload.username, group: payload.fingerprint }; }
   if (method === 'accountStartGroup') { fixture.state.relay = fixture.state.relay ?? { name: 'Fixture group', fingerprint: 'c'.repeat(64), parkOnStop: true }; return { created: true }; }
   // TEST-ONLY: the directory refuses an invitation from a closed group and drops it from the inbox.
@@ -187,6 +191,8 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
     if (!fixture.leaveReadbackMismatch) {
       fixture.state.relay = null;
       fixture.state.pendingGroups = (fixture.state.pendingGroups ?? []).filter(group=>group.fingerprint!==payload.fingerprint);
+      if (Array.isArray(fixture.groups)) fixture.groups = fixture.groups.filter(group => group.fingerprint !== payload.fingerprint);
+      if (Array.isArray(fixture.checkedGroups)) fixture.checkedGroups = fixture.checkedGroups.filter(group => group.fingerprint !== payload.fingerprint);
       if (deleted) {
         fixture.state.servers = fixture.state.servers.filter(entry=>entry.id!==payload.id);
         delete fixture.serverMap[payload.id];

@@ -61,7 +61,7 @@ const upload = (u, bytes) => u.client.call('profile-photo-set', { token: u.token
 test('the directory announces profile support without a session; capabilities are an explicit protocol version', async t => {
   const f = await fixture(t);
   const anonymous = new AccountClient(f.identities[4], f.endpoint());
-  assert.deepEqual(await anonymous.call('capabilities', {}), { protocol: 2, features: ['profiles'] });
+  assert.deepEqual(await anonymous.call('capabilities', {}), { protocol: 2, features: ['profiles', 'presence'] });
   await assert.rejects(anonymous.call('capabilities', { token: 'x' }), /Invalid account request/);
 });
 

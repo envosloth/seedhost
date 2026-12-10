@@ -2316,11 +2316,18 @@
       member: Boolean(verifiedMember && friends.canManage === false && friends.owner !== state.deviceId),
       closed: Boolean(groupClosed && !friendsLoading && state?.server?.group) });
   }
+  function openFriendsDestination(destination) {
+    window.seedDashboard.selectPage('friends', true);
+    const button = destination === 'hosting'
+      ? $('hosting-request-list')?.querySelector('[data-account-accept]:not(:disabled)')
+      : $('friend-request-list')?.querySelector('[data-friend-accept]:not(:disabled)');
+    const target = button || (!$('friends-inbox')?.hidden ? $('friends-inbox') : $('hosting-groups-card'));
+    target?.scrollIntoView?.({ block: 'center' });
+    if (button) button.focus();
+  }
   window.addEventListener('seedhost-notification-open', async event => {
     if (event.detail?.destination !== 'server') {
-      window.seedDashboard.selectPage('home');
-      window.seedDashboard.selectPage('friends', true);
-      (event.detail?.destination === 'hosting' ? $('hosting-inbox-heading') : $('friend-request-list')).scrollIntoView({ block: 'center' });
+      openFriendsDestination(event.detail?.destination === 'hosting' ? 'hosting' : 'friends');
       return;
     }
     const id = event.detail.serverId;
@@ -2341,7 +2348,7 @@
       window.dispatchEvent(new Event('seedhost-account-changed'));
     } else if (typeof group.serverId === 'string') {
       if (!await runAction('selectServer', { id: group.serverId })) return;
-      window.seedDashboard.selectPage('peers', true);
+      window.seedDashboard.selectPage(group.openPage === 'operate' ? 'operate' : 'peers', true);
     }
   });
   // A failed group Start has very different causes; send the user to the right fix instead of always blaming Java.
@@ -3206,6 +3213,7 @@
       if (msg.type === 'window' && msg.state) { renderWindowState(msg.state); return; }
       if (msg.type === 'update' && msg.status) { updateInfo = msg.status; renderUpdates(); return; }
       if (msg.type === 'updated' && typeof msg.version === 'string' && msg.version) { window.seedToast?.(`Updated to Seed Hosting v${msg.version}`, 'success'); return; }
+      if (msg.type === 'open-friends') { openFriendsDestination(msg.destination === 'hosting' ? 'hosting' : 'friends'); return; }
       if (msg.type === 'batch' && Array.isArray(msg.events)) {
         let needsState = false;
         for (const ev of msg.events) {

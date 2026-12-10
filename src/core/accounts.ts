@@ -27,6 +27,8 @@ export function accountPassword(value: unknown): string {
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const hashPassword = (s: string, salt: string) => new Promise<Buffer>((resolve,reject) => derive(s,salt,64,{N:32768,r:8,p:1,maxmem:64*1024*1024},(e,key)=>e?reject(e):resolve(key)));
 const DAY = 86400000;
+/** A friend counts as online for this long after their app last checked in (a hidden app checks in every minute). */
+const PRESENCE_MS = 150000;
 
 /** No world files, relay authority or game traffic ever pass through this directory. */
 export class AccountService {
@@ -36,7 +38,13 @@ export class AccountService {
   private hashing = 0;
   /** Splices encrypted group connections between a friend and a group's host PC that is not directly reachable. */
   readonly rendezvous = new RelayRendezvous();
-  constructor(readonly root: string, readonly identity: PeerIdentity) {}
+  /** When each account last checked in (any signed-in request; open apps poll every 15-60 s). Memory only: presence
+   *  is never stored, and a restarted directory simply shows everyone offline until their apps check in again. */
+  private readonly seen = new Map<string,number>();
+  private readonly presenceMs: number;
+  constructor(readonly root: string, readonly identity: PeerIdentity, options: {presenceMs?: number} = {}) {
+    this.presenceMs = Number.isSafeInteger(options.presenceMs) && options.presenceMs! > 0 ? options.presenceMs! : PRESENCE_MS;
+  }
   get endpoint() { return this.listener && {host:this.listener.host,port:this.listener.port}; }
   async listen(options: {host?:string;port?:number;proxyProtocolFrom?:string[]} = {}): Promise<void> {
     await mkdir(this.root,{recursive:true,mode:0o700});
@@ -138,6 +146,7 @@ export class AccountService {
     if(typeof token!=='string'||!fingerprintOK(token))throw new Error('Sign in again');
     const row=this.db!.prepare('SELECT username FROM sessions WHERE digest=? AND fingerprint=? AND expires>?').get(digest(token),fp,Date.now());
     if(!row)throw new Error('Sign in again');
+    this.seen.set(row.username as string,Date.now());
     return row.username as string;
   }
   private async perform(op:string,p:Record<string,unknown>,fp:string,ip:string,photo?:Buffer):Promise<unknown> {
@@ -181,6 +190,12 @@ export class AccountService {
     if(op==='friend-list') {
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
       return {friends:db.prepare('SELECT friend AS username,since FROM account_friends WHERE username=? ORDER BY friend').all(username)};
+    }
+    if(op==='friend-presence') {
+      // Only this account's own friends, and only whether their app checked in recently: nothing else about them.
+      if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
+      const now=Date.now(),friends=db.prepare('SELECT friend FROM account_friends WHERE username=? ORDER BY friend').all(username).map(r=>r.friend as string);
+      return {online:friends.filter(name=>now-(this.seen.get(name)??0)<this.presenceMs)};
     }
     if(op==='friend-inbox') {
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
