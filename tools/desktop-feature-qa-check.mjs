@@ -442,11 +442,14 @@ export const SCENARIOS = [
     await qa.open();
     await page.locator('#hosted-elsewhere-updated').filter({ hasText: /^Live/ }).waitFor({ timeout: 10000 });
     assert.equal(await qa.text('#server-status'), 'Hosted by Bob');
-    assert.equal(await page.evaluate(() => new Set([...document.querySelectorAll('#hosted-elsewhere-stats .metric')].map(m => Math.round(m.getBoundingClientRect().top))).size), 1, 'the five live stats sit on one row, so the banner does not push the page down');
     assert.notEqual(await qa.text('#overview-players'), 'Offline', 'the overview does not call a world Bob is hosting offline');
     assert.equal(await page.locator('#start-server').isDisabled(), true, 'Start is not offered while Bob hosts');
     assert.equal(await qa.text('#server-action-hint'), 'Bob is hosting right now; you can host after they stop.');
+    // Redesign 3/7: on Overview the Performance card shows the host's numbers; the strip's quick stats show on the other tabs.
+    await openTab(page, 'console-tab');
+    assert.equal(await page.evaluate(() => new Set([...document.querySelectorAll('#hosted-elsewhere-stats .metric')].map(m => Math.round(m.getBoundingClientRect().top))).size), 1, 'the five live stats sit on one row, so the banner does not push the page down');
     await qa.audit({ clip: ['#hosted-elsewhere strong', '#hosted-elsewhere dd', '#hosted-elsewhere dt', '#hosted-elsewhere-updated', '#server-status'], contrast: { '#hosted-elsewhere dd': 4.5, '#hosted-elsewhere dt': 3.5, '#hosted-elsewhere strong': 4.5, '#hosted-elsewhere-updated': 3.5 } });
+    await openTab(page, 'operate-tab');
     const address = await qa.whole('#overview-address');
     assert.equal(address.text, 'friends-smp.joinmc.link');
     assert.equal(address.fits, true, 'the join address is shown in full, never cut off with “…”');

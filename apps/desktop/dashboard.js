@@ -835,7 +835,8 @@
   // One header is shared by every server section; Home and App settings are renderer-only destinations.
   const serverHeader = el('section', 'server-workspace-header'); serverHeader.id = 'server-workspace-header';
   const lifecycleStepper = el('div', 'lifecycle-stepper'); lifecycleStepper.id = 'lifecycle-stepper'; lifecycleStepper.hidden = true; lifecycleStepper.setAttribute('role', 'status'); lifecycleStepper.setAttribute('aria-live', 'polite');
-  home.before(serverHeader); serverHeader.append(document.querySelector('.server-identity'), $('server-toolbar'), lifecycleStepper, $('server-start-trust'), $('server-recovery-reminder'), $('group-recovery-status'), $('group-recovery-actions'), $('server-action-hint'));
+  // The Start trust notice lives with the Java launch settings it is about (Settings → Server), not under every header.
+  home.before(serverHeader); serverHeader.append(document.querySelector('.server-identity'), $('server-toolbar'), lifecycleStepper, $('server-recovery-reminder'), $('group-recovery-status'), $('group-recovery-actions'), $('server-action-hint'));
   const dashboardBar = el('div', 'dashboard-bar');
   const dashboardStatus = el('p', 'field-help'); dashboardStatus.id = 'dashboard-status'; dashboardStatus.setAttribute('role', 'status');
   const dashboardRefresh = button('Refresh data'); dashboardRefresh.id = 'dashboard-refresh'; dashboardBar.append(dashboardStatus, dashboardRefresh); serverHeader.append(dashboardBar);
@@ -874,7 +875,7 @@
   performancePidWrap.append(textNode('Process ID '), performancePid);
   performanceFooter.append(performanceNotice, performancePidWrap);
   const tickRow = el('div', 'tick-health-bar'); tickRow.id = 'tick-health-bar';
-  tickRow.innerHTML = '<div class="tick-health-copy"><span class="subtle-label">TICK HEALTH</span><div class="tick-health-values"><span id="tick-health-badge" class="badge">Offline</span><span id="tick-health-detail" class="field-help">Start the server to measure TPS and tick time.</span></div></div><button id="probe-tps" type="button" class="button button-small" disabled>Check TPS</button>';
+  tickRow.innerHTML = '<div class="tick-health-copy"><span class="subtle-label">Tick health</span><div class="tick-health-values"><span id="tick-health-badge" class="badge">Offline</span><span id="tick-health-detail" class="field-help">Start the server to measure TPS and tick time.</span></div></div><button id="probe-tps" type="button" class="button button-small" disabled>Check TPS</button>';
   performance.append(perfHead, performanceHelp, metrics, tickRow, performanceFooter);
   $('operate-panel').querySelector('.page-inner').prepend(performance);
   // At a glance: the four facts people actually look for before starting or sharing a world.
@@ -884,7 +885,7 @@
   }
   performance.before(facts);
   const crashCard = el('section', 'card dashboard-card crash-diagnosis-card'); crashCard.id = 'crash-diagnosis-card'; crashCard.hidden = true; crashCard.setAttribute('role', 'alert');
-  crashCard.innerHTML = '<div class="compact-heading"><div><span id="crash-category-badge" class="badge is-failed">Crash</span><h2 id="crash-headline">Server crashed unexpectedly</h2></div><div class="page-actions"><button id="crash-open-reports" type="button" class="button button-small">Inspect crash reports</button><button id="crash-dismiss" type="button" class="text-button">Dismiss</button></div></div><p id="crash-suggestion" class="crash-suggestion"></p><p id="crash-meta" class="field-help"></p>';
+  crashCard.innerHTML = '<div class="compact-heading"><div><span id="crash-category-badge" class="badge is-failed">Crash</span><h2 id="crash-headline">Server crashed unexpectedly</h2></div><div class="page-actions"><button id="crash-start-again" type="button" class="button button-small" hidden>Start again</button><button id="crash-open-reports" type="button" class="button button-small">Inspect crash reports</button><button id="crash-dismiss" type="button" class="text-button">Dismiss</button></div></div><p id="crash-suggestion" class="crash-suggestion"></p><p id="crash-meta" class="field-help"></p>';
   facts.before(crashCard);
   let dismissedCrashAt = null, liveCrashOverride = null, tickProbeBusy = false;
   function currentCrash() {
@@ -909,7 +910,14 @@
     else if (restart?.pendingAt && restart.pendingAt > Date.now()) bits.push(`Restarting automatically at ${new Date(restart.pendingAt).toLocaleTimeString()}`);
     else if (restart?.enabled && restart.recentAttempts > 0 && state?.server?.state === 'running') bits.push('Restarted automatically');
     $('crash-meta').textContent = bits.join(' · ');
+    renderCrashStart();
   }
+  // The next step after a crash is to start again (after fixing the cause), offered where the explanation is.
+  function renderCrashStart() {
+    const server = state?.server, start = $('start-server');
+    $('crash-start-again').hidden = !server || !['failed', 'offline'].includes(server.state) || Boolean(server.processAlive) || !start || start.disabled;
+  }
+  $('crash-start-again').addEventListener('click', () => { const start = $('start-server'); if (!$('crash-start-again').hidden && start && !start.disabled) start.click(); });
   $('crash-dismiss').addEventListener('click', () => { const c = currentCrash(); if (c?.at) dismissedCrashAt = c.at; liveCrashOverride = null; renderCrashCard(); });
   $('crash-open-reports').addEventListener('click', () => {
     selectPage('console');
@@ -1021,18 +1029,49 @@
     $('overview-players').textContent = livePlayers !== null ? livePlayers : sampled(players?.online) ? `${players.online}${sampled(players?.max) ? ' / ' + players.max : ''}` : server?.state === 'running' || elsewhere ? '—' : 'Offline';
     $('overview-players').title = elsewhere ? `${elsewhere} is hosting: their live player count is in the banner above.` : '';
     const record = entry ? joinAddressRecord(entry) : null, address = $('overview-address');
-    if (record) { address.replaceChildren(el('code', 'mono', record.address)); address.title = record.reachability === 'verified' ? 'Reachability verified' : 'Reachability unverified'; }
+    // While another member hosts, the address friends use right now is the one their PC published.
+    let hostAddress = null;
+    try { hostAddress = elsewhere ? window.seedHosting?.currentStats?.(server.id)?.reply?.endpoint?.address ?? null : null; } catch { hostAddress = null; }
+    const shown = record?.address ?? (validJoinAddress(hostAddress) ? hostAddress.trim() : null);
+    if (shown) {
+      // Rebuilt only when the value changes, so polling never steals keyboard focus or the copied check.
+      if (address.dataset.shown !== shown || !$('overview-address-copy')) {
+        const value = el('code', 'mono', shown); value.id = 'overview-address-value';
+        const copy = el('button', 'icon-button icon-button-small copy-button'); copy.type = 'button'; copy.id = 'overview-address-copy';
+        copy.setAttribute('aria-label', 'Copy the join address'); copy.title = 'Copy the join address'; copy.dataset.copyValue = shown;
+        copy.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon copy-check" aria-hidden="true"><use href="#i-check"/></svg>';
+        address.replaceChildren(value, copy); address.dataset.shown = shown;
+      }
+      address.classList.add('copy-field');
+      address.title = !record ? `${elsewhere}’s PC is publishing this address while they host.` : record.reachability === 'verified' ? 'Reachability verified' : 'Reachability unverified';
+    }
     else {
+      address.classList.remove('copy-field'); delete address.dataset.shown;
       // A group world has one shared address, set up once by the group owner (Tunnels explains it to members).
       // A missing address is a muted value, not a green (success/link) button; solo worlds get the setup link.
-      if (entry?.group) { address.replaceChildren(el('span', 'overview-missing', 'No group address yet')); address.title = 'Tunnels explains the group’s shared address.'; }
+      if (entry?.group) { address.replaceChildren(el('span', 'overview-missing', 'No group address yet')); address.title = 'Sharing → Addresses explains the group’s shared address.'; }
       else { const setUp = button('Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels')); address.replaceChildren(setUp); address.title = ''; }
     }
-    $('overview-port').textContent = Number.isInteger(server?.playerPort) ? String(server.playerPort) : '—';
+    // The port players connect to: the core reads it from server.properties; the dashboard read is the fallback.
+    const port = Number.isInteger(server?.playerPort) ? server.playerPort : Number.isInteger(dashboard?.settings?.['server-port']) ? dashboard.settings['server-port'] : null;
+    $('overview-port').textContent = port === null ? '—' : String(port);
+    $('overview-port').classList.toggle('is-missing', port === null);
     const isPlugins = server?.mods?.loader === 'paper' || server?.mods?.loader === 'purpur';
     if ($('overview-mods-label')) $('overview-mods-label').textContent = isPlugins ? 'Server plugins' : 'Server mods';
     const mods = server?.mods?.server; $('overview-mods').textContent = Array.isArray(mods) ? String(mods.length) : '—';
   }
+
+  // Copy field: the copy icon morphs into a check for a moment, and a toast confirms it.
+  $('overview-address').addEventListener('click', async event => {
+    const copy = event.target instanceof Element ? event.target.closest('#overview-address-copy') : null; if (!copy) return;
+    try {
+      await navigator.clipboard.writeText(copy.dataset.copyValue || '');
+      copy.classList.add('is-copied'); setTimeout(() => copy.classList.remove('is-copied'), 1200);
+      window.seedToast?.('Join address copied', 'success');
+    } catch { window.seedToast?.('Couldn’t copy the address. Select it and copy it by hand.', 'error'); }
+  });
+  // A host's published address arrives with its live stats: show it as soon as it does.
+  window.addEventListener('seedhost-host-stats', () => { if (state?.server) renderFacts(); });
 
   const perfHistory = new Map();
   function paintSparkline(svgId, values) {
@@ -1341,7 +1380,7 @@
       $(group + '-tab').addEventListener('keydown', event => tabKeydown(group, event));
     }
     $('server-list').addEventListener('click', async event => {
-      if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea')) return;
+      if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,.delete-confirm')) return;
       const b = event.target.closest('.server-row'); if (!b || b.getAttribute('aria-disabled') === 'true' || !hooks) return;
       if (!state.servers.some(s => s.id === b.dataset.serverId && s.active)) {
         if (!await hooks.runAction('selectServer', { id: b.dataset.serverId })) return;
@@ -1388,14 +1427,19 @@
     if (!record) {
       // The current host's endpoint is not available to this PC yet. Never relabel this PC's old reserved
       // address as a join address: local reserved data stays secondary and is never copyable here.
+      if (hosting?.kind === 'elsewhere') {
+        // The world page asks the host's PC for the address it is using right now (Overview shows it).
+        row.append(el('span', 'field-help server-address-missing', `No public address yet on this PC — ${hosting.holderName || 'another member'} is hosting; open the world to see the address they’re using.`));
+        return row;
+      }
       if (remote) {
-        row.append(el('span', 'field-help server-address-missing', 'Playit address not set — this world is hosted on another PC; its current endpoint is not available to this PC yet.'));
+        row.append(el('span', 'field-help server-address-missing', 'No public address yet — this world is hosted on another PC, and its current address hasn’t reached this PC yet.'));
         if (validJoinAddress(entry.publicReservedAddress)) row.append(el('span', 'field-help', `Reserved local address (secondary, may not be current): ${entry.publicReservedAddress.trim()}`));
         return row;
       }
-      row.append(el('span', 'field-help server-address-missing', 'Playit address not set')); return row;
+      row.append(el('span', 'field-help server-address-missing', 'No public address yet')); return row;
     }
-    row.append(el('span', 'subtle-label', 'PLAYIT ADDRESS'), el('code', 'mono server-address-value', record.address));
+    row.append(el('span', 'server-address-label', 'Join address'), el('code', 'mono server-address-value', record.address));
     // While a group member hosts, the shared address is theirs to run: never ask this PC to start the world.
     const host = hosting?.kind === 'elsewhere' ? hosting.holderName || 'Another member' : null;
     row.append(el('span', 'field-help server-address-readiness', host ? `${host} is hosting right now${record.reachability === 'verified' ? ' · friends can join now.' : '.'}`
@@ -1404,7 +1448,7 @@
       : record.shared ? 'The group’s address: it works whenever someone in the group hosts.' : 'Start the server so friends can join.'));
     if (record.nameReady === false && record.numericAddress) row.append(el('span', 'field-help', `Brand-new address: if the name doesn’t connect yet, use ${record.numericAddress}`));
     const copy = button('Copy', 'text-button server-address-copy'); copy.dataset.copyAddress = entry.id;
-    copy.setAttribute('aria-label', `Copy Playit address for ${entry.name || 'this server'}`);
+    copy.setAttribute('aria-label', `Copy the join address for ${entry.name || 'this server'}`);
     const status = el('span', 'field-help server-address-status'); status.setAttribute('role', 'status');
     row.append(copy, status); return row;
   }
@@ -1429,7 +1473,7 @@
       try { verified = (await navigator.clipboard.readText()) === record.address; } catch { verified = null; }
       if (token !== addressCopyToken) return;
       label(verified === true ? 'Copied and verified against the clipboard.' : verified === false ? 'Copied, but the clipboard could not be verified. Copy again.' : 'Copied to the clipboard.');
-      if (verified !== false) window.seedToast?.('Playit address copied', 'success');
+      if (verified !== false) window.seedToast?.('Join address copied', 'success');
     } catch {
       if (token === addressCopyToken) label('Copy failed. Select the address and copy it manually.');
     } finally {
@@ -1443,7 +1487,9 @@
   }
   function hostingIndicator(hosting) {
     const node = el('span', 'hosting-indicator is-' + hosting.kind + (hosting.live ? ' is-live' : '')); node.dataset.hostingState = hosting.kind;
-    const dot = el('span', 'hosting-dot'); dot.setAttribute('aria-hidden', 'true');
+    // One status model everywhere: seed (stopped), sprout (starting/stopping), leaf (live here), info (a friend hosts), failed.
+    const dotState = hosting.kind === 'elsewhere' ? 'info' : hosting.kind === 'failed' ? 'failed' : hosting.kind === 'here' ? (hosting.live ? 'leaf' : 'sprout') : 'seed';
+    const dot = el('span', 'hosting-dot'); dot.setAttribute('aria-hidden', 'true'); dot.dataset.state = dotState;
     const label = el('span', 'hosting-label', hosting.label); label.title = hosting.label;
     node.append(dot);
     // Another member hosting: their photo or colour next to their name (CSS-drawn, so the label text is unchanged).
@@ -1463,6 +1509,10 @@
     const servers = Array.isArray(state?.servers) ? state.servers : state?.server ? [{ id: 'current', name: state.server.name, active: true, state: state.server.state, ownerName: state.server.ownerName ?? null, configured: Boolean(state.server.profile?.executable && state.server.profile?.args?.length) }] : [];
     const active = Boolean(state?.server && (!['offline', 'failed'].includes(state.server.state) || state.server.ownership?.state === 'hosting'));
     library.hidden = false; $('add-server').disabled = busy || active;
+    // The list heading and the one-at-a-time rule only mean something once there are worlds (two, for the rule).
+    if ($('server-library-title')) $('server-library-title').hidden = servers.length === 0;
+    limit.hidden = servers.length < 2;
+    if (pendingDelete && !servers.some(s => s.id === pendingDelete)) pendingDelete = null;
     selectionHint.textContent = active ? `Stop ${state.server.name} before switching to another server. Home stays available while it runs.` : '';
     stopFirst.hidden = !active; stopFirst.disabled = busy || !['running', 'starting'].includes(state?.server?.state);
     running.hidden = !active; openRunning.disabled = busy;
@@ -1479,6 +1529,7 @@
         row.setAttribute('aria-disabled', String(busy || (active && !entry?.active)));
         row.title = active && !entry?.active ? `Stop ${state.server.name} before switching` : `Open ${entry?.name}`;
         const remove = row.querySelector('button[data-action="delete"]'); if (remove) remove.disabled = busy || active;
+        const go = row.querySelector('.delete-confirm-go'); if (go) go.disabled = busy || active;
       }
       return;
     }
@@ -1493,7 +1544,7 @@
       const copy = el('div', 'server-card-copy'); copy.append(el('strong', 'server-row-name', entry.name || 'Untitled server'));
       // While a friend hosts a group world the indicator already names them; the local ledger's owner (often the
       // always-on PC) is not who is hosting, so the meta line leaves it out instead of contradicting the indicator.
-      const meta = [hosting.kind === 'elsewhere' ? null : `Hosted by ${entry.ownerName || 'unknown'}`, Number.isInteger(entry.playerPort) ? `Port ${entry.playerPort}` : null,
+      const meta = [hosting.kind === 'elsewhere' ? null : whereStored(entry.ownerName), Number.isInteger(entry.playerPort) ? `Port ${entry.playerPort}` : null,
         entry.group ? 'Shared group' : null, entry.autoStart ? 'Auto-start' : null].filter(Boolean);
       copy.append(el('span', 'server-card-meta', meta.join(' · ')));
       if (entry.configured !== true) copy.append(el('span', 'field-help server-card-warning', entry.configured === false ? 'Launch settings need setup' : 'Launch configuration unknown'));
@@ -1506,8 +1557,58 @@
       row.setAttribute('aria-disabled', String(busy || (active && !entry.active)));
       row.title = active && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name}`;
       const remove = button('Delete…', 'button button-small button-danger'); remove.dataset.action = 'delete'; remove.dataset.id = entry.id; remove.disabled = busy || active;
-      a.append(remove); row.append(top, copy, a); return row;
+      remove.setAttribute('aria-expanded', String(pendingDelete === entry.id)); remove.setAttribute('aria-controls', 'delete-confirm-' + entry.id);
+      a.append(remove); row.append(top, copy, a, deleteConfirm(entry, busy || active)); return row;
     }));
+  }
+  // Delete is confirmed in the card itself: what goes, what stays, Cancel first. The main process still asks the
+  // operating system for the final consent, so a compromised page can never delete a world on its own.
+  let pendingDelete = null;
+  const handedBack = entry => Boolean(entry.group) && entry.ownership?.state === 'transferred' && entry.ownership?.owner && entry.ownership.owner !== state?.deviceId;
+  function deleteConfirm(entry, disabled) {
+    const box = el('div', 'delete-confirm'); box.id = 'delete-confirm-' + entry.id; box.hidden = pendingDelete !== entry.id;
+    box.setAttribute('role', 'group'); box.setAttribute('aria-labelledby', 'delete-confirm-title-' + entry.id);
+    const name = entry.name || 'this world';
+    const title = el('strong', 'delete-confirm-title', `Delete ${name} from this PC?`); title.id = 'delete-confirm-title-' + entry.id;
+    const detail = el('p', 'delete-confirm-detail', handedBack(entry)
+      ? 'This PC leaves the hosting group and deletes its copy of the world, its backups and its public address. The group keeps the world. Other worlds are not touched. This cannot be undone.'
+      : 'This deletes the world, its backups and its public address from this PC. Other worlds and the folder you imported from are not touched. This cannot be undone.');
+    const cancel = button('Cancel', 'button button-small delete-confirm-cancel'); cancel.dataset.deleteCancel = entry.id;
+    const go = button('Delete world', 'button button-small button-danger-solid delete-confirm-go'); go.dataset.action = 'delete-confirmed'; go.dataset.id = entry.id; go.disabled = disabled;
+    const actions = el('div', 'delete-confirm-actions'); actions.append(cancel, go);
+    box.append(title, detail, actions); return box;
+  }
+  function openDeleteConfirm(id) {
+    if (pendingDelete && pendingDelete !== id) closeDeleteConfirm(false);
+    pendingDelete = id;
+    const row = [...$('server-list').querySelectorAll('.server-row')].find(r => r.dataset.serverId === id); if (!row) return;
+    row.querySelector('.delete-confirm').hidden = false; row.classList.add('is-confirming');
+    row.querySelector('button[data-action="delete"]')?.setAttribute('aria-expanded', 'true');
+    row.querySelector('.delete-confirm-cancel')?.focus();
+  }
+  function closeDeleteConfirm(focus = true) {
+    const id = pendingDelete; pendingDelete = null; if (!id) return;
+    const row = [...$('server-list').querySelectorAll('.server-row')].find(r => r.dataset.serverId === id); if (!row) return;
+    row.querySelector('.delete-confirm').hidden = true; row.classList.remove('is-confirming');
+    const remove = row.querySelector('button[data-action="delete"]'); remove?.setAttribute('aria-expanded', 'false');
+    if (focus) remove?.focus();
+  }
+  $('server-list').addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target : null; if (!target) return;
+    const remove = target.closest('button[data-action="delete"]');
+    if (remove && !remove.disabled) { if (pendingDelete === remove.dataset.id) closeDeleteConfirm(); else openDeleteConfirm(remove.dataset.id); return; }
+    if (target.closest('.delete-confirm-cancel')) { closeDeleteConfirm(); return; }
+    // renderer.js runs the delete for this button; the card closes its question either way.
+    if (target.closest('.delete-confirm-go') && !target.closest('.delete-confirm-go').disabled) closeDeleteConfirm(false);
+  });
+  $('server-list').addEventListener('keydown', event => { if (event.key === 'Escape' && pendingDelete) { event.preventDefault(); event.stopPropagation(); closeDeleteConfirm(); } });
+  /** The card meta says where the latest copy of the world is kept, in plain words (never "unknown" or "the relay"). */
+  function whereStored(ownerName) {
+    const name = typeof ownerName === 'string' ? ownerName.trim() : '';
+    if (!name) return null;
+    if (/^this pc$/i.test(name)) return 'Stored on this PC';
+    if (/^the relay$/i.test(name)) return 'Resting with the group';
+    return `Latest copy on ${name}’s PC`;
   }
   function notifyCrash(serverId, diagnosis) {
     if (!serverId || !diagnosis) return;
@@ -1518,7 +1619,20 @@
       if ($('crash-reports-details')?.open) void loadCrashReports();
     }
   }
+  // A world that reaches "running" after it was seen starting (Start returned early, or a scheduled/auto start) gets
+  // its result toast here; one simply found running (app opened on it) does not. While an action is in flight,
+  // renderer.js runAction reports its own result, so this stays quiet to avoid a second toast.
+  let lastLifecycle = null;
+  function announceTransition(next, busy) {
+    const server = next?.server; const now = server ? { id: server.id, state: server.state, name: server.name } : null;
+    const prev = lastLifecycle; lastLifecycle = now;
+    if (!prev || !now || prev.id !== now.id || prev.state === now.state || busy || next?.busy) return;
+    const name = now.name || 'The server';
+    if (now.state === 'running' && prev.state === 'starting') window.seedToast?.(`${name} is running`, 'success');
+    else if (now.state === 'offline' && prev.state === 'stopping') window.seedToast?.(`${name} stopped`, 'success');
+  }
   function update(next, busy) {
+    announceTransition(next, busy);
     state = next; blocked = busy;
     if (selectedId() !== dashboardId) {
       selectionGeneration++;
@@ -1528,6 +1642,7 @@
     }
     syncRoute();
     renderFacts();
+    renderCrashStart();
     renderGroupActions();
     if (dashboardPages.has(currentPage) && !blocked && !dashboardInFlight && Date.now() - requestedAt >= DASHBOARD_SAMPLE_INTERVAL) void refreshDashboard();
     renderConsole();

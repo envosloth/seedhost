@@ -29,8 +29,12 @@ const root = await mkdtemp(path.join(scratch, 'seed-friends-'));
 const apps = [], pageErrors = [];
 let workspaceSequence = 0;
 const serverTabs = ['operate', 'console', 'players', 'backups', 'scheduler', 'peers', 'mods', 'tunnels', 'server-settings', 'server-files'];
+// Redesign 2/7: Group/Addresses sit under Sharing and Server/Automation/Storage under the world Settings tab, so only the
+// top-level world tabs are on screen once a world is open; a sub-tab shows after its group is opened.
+const topTabs = ['operate', 'console', 'players', 'mods', 'backups', 'sharing', 'world-settings'];
+const SUBTAB_GROUP = { peers: 'sharing', tunnels: 'sharing', 'server-settings': 'world-settings', scheduler: 'world-settings', 'server-files': 'world-settings' };
 async function assertLibraryNavigation(page) {
-  for (const name of serverTabs) assert.equal(await page.locator('#' + name + '-tab').isVisible(), false, name + ' must stay hidden outside an opened server');
+  for (const name of [...serverTabs, 'sharing', 'world-settings']) assert.equal(await page.locator('#' + name + '-tab').isVisible(), false, name + ' must stay hidden outside an opened server');
 }
 async function enterWorkspace(page, app, tab) {
   await click(page, '#home-tab'); await assertLibraryNavigation(page);
@@ -45,7 +49,8 @@ async function enterWorkspace(page, app, tab) {
   // A remembered selection is not an opened workspace: use the real library action.
   await assertLibraryNavigation(page);
   await click(page, '#server-list .is-current[data-action="open"]');
-  for (const name of serverTabs) assert.equal(await page.locator('#' + name + '-tab').isVisible(), true);
+  for (const name of topTabs) assert.equal(await page.locator('#' + name + '-tab').isVisible(), true);
+  if (tab && SUBTAB_GROUP[tab]) await click(page, '#' + SUBTAB_GROUP[tab] + '-tab');
   if (tab) await click(page, '#' + tab + '-tab');
 }
 let previousClipboard, accountService;
@@ -364,7 +369,7 @@ const cases = {
     assert.equal(await page.locator('#home-title').count(), 1, 'the Home header replaces the marquee');
     const addressRow = page.locator('#server-list .server-card-address');
     assert.equal(await addressRow.count(), 1, 'each server card carries one address row');
-    assert.match(await addressRow.textContent(), /Playit address not set/, 'with no tunnel the card says so instead of inventing an address');
+    assert.match(await addressRow.textContent(), /No public address yet/, 'with no tunnel the card says so instead of inventing an address');
     assert.equal(await page.locator('#server-list [data-copy-address]').count(), 0, 'no copy button without a real address');
     await shot(page, 'home-widgets');
   },

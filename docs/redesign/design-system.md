@@ -11,6 +11,7 @@ Every rule here is implemented; file names say where.
 | `apps/desktop/style.css` | base element styles and the older feature styles. Its top block now only defines **legacy aliases** (`--bg`, `--muted`, `--line`, `--radius`…) that point at tokens; card 7 deletes each alias once nothing uses it. |
 | `playit.css`, `dashboard.css`, `mod-picker.css`, `accounts.css`, `shell.css`, `hosting.css`, `profiles.css`, `friends.css` | screen styles (restyled per screen in cards 3–6). All literal font sizes, radii, transition durations and heavy weights were converted to tokens in card 2. |
 | `apps/desktop/components.css` | **shared components** and the **app shell** (sidebar, world header tabs, sub-tabs, palette, sheet, toasts). Loaded last, so it is the source of truth for these patterns. |
+| `apps/desktop/worlds.css` | (card 3) **screen layer** for Home and the world pages: world cards, first-run welcome, in-card delete confirmation, world header status pill, hosted-elsewhere strip, Overview facts, copy field, crash card. Loaded after `components.css`; holds no shared component definitions. |
 | `apps/desktop/nav.js` | command palette, keyboard shortcuts, back/forward history, sidebar collapse, sliding tab indicator. |
 
 All stylesheets now load in one batch in `<head>` (before, two batches were split by scripts). New screen CSS must use

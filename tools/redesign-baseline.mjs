@@ -37,7 +37,7 @@ const running = (f, state = 'running') => {
   return f;
 };
 const crashed = f => {
-  running(f, 'failed');
+  running(f, 'failed'); f.state.server.processAlive = false; // a crashed server's process has exited
   f.dashboard.alpha.lastCrash = { at: Date.now() - 120_000, category: 'mod-conflict', headline: 'A mod failed to load', suggestion: 'Remove or update the suspected mod, then start again.', suspectedMods: ['sodium-extra-0.5.jar'], filename: 'crash-2026-12-10_12.05.02-server.txt' };
   f.dashboard.alpha.crashAutoRestart = { paused: true, recentAttempts: 3, maxAttempts: 3, pendingAt: null, enabled: true };
   f.crashReports = { alpha: [{ filename: 'crash-2026-12-10_12.05.02-server.txt', at: Date.now() - 120_000, bytes: 4096 }] };
@@ -162,6 +162,7 @@ export const STATES = [
   { name: 'server-multi-host-group-member', mutate: f => { account(f); groupWorld(f, { role: 'member', hosting: 'bob' }); }, go: async q => { await openServer(q); await tab(q, 'peers-tab'); await settle(q, 600); }, scroll: true },
   { name: 'server-tunnels-group-owner', mutate: ownerGroups, go: async q => { await openServer(q); await tab(q, 'tunnels-tab'); await settle(q, 600); }, scroll: true },
   { name: 'settings-advanced-direct-transfers-open', mutate: solo, go: async q => { await tab(q, 'settings-tab'); await q.page.evaluate(() => { for (const id of ['advanced-peers', 'add-peer-details']) document.getElementById(id).open = true; document.getElementById('advanced-peers').scrollIntoView({ block: 'start' }); }); await settle(q, 400); }, scroll: true },
+  { name: 'home-delete-confirm', mutate: solo, go: async q => { await q.page.locator('#server-list .server-row[data-server-id="bravo"] button[data-action="delete"]').click(); await settle(q, 400); } },
   { name: 'home-incoming-handoff', mutate: f => { solo(f); f.state.incomingHandoff = { id: 'offer-1', source: 'Bob’s PC', sourceName: 'Bob', snapshotId: 'bravo-backup', serverName: 'Sky Islands', expiresAt: Date.now() + 110_000 }; }, go: async q => settle(q, 700) },
   // Not reachable in 0.8.2 (kept hidden in Multi-host); forced visible so the old always-on screen is on record.
   { name: 'legacy-multi-host-always-on-forced', mutate: solo, go: async q => { await openServer(q); await tab(q, 'peers-tab'); await q.page.evaluate(() => { const g = document.getElementById('setup-gateway'); g.hidden = false; document.getElementById('setup-gateway-advanced').open = true; g.scrollIntoView({ block: 'start' }); }); await settle(q, 400); }, scroll: true },

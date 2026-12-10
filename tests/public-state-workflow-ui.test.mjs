@@ -466,7 +466,7 @@ test('home cards hold a remote endpoint unknown instead of repeating this PC’s
   const button=(label,cls)=>({tag:'button',label,cls,dataset:{},attrs:{},setAttribute(key,value){this.attrs[key]=value;}});
   const render=async(entry,state={deviceId:'me'})=>JSON.stringify((await run(el,button,state))(entry));
   const remote=await render({id:'w',name:'World',group:{fingerprint:'f'.repeat(64)},ownership:{state:'hosting',owner:'peer'}});
-  assert.match(remote,/Playit address not set/,'the card never fabricates an address');
+  assert.match(remote,/No public address yet/,'the card never fabricates an address');
   assert.match(remote,/another PC/i);
   assert.doesNotMatch(remote,/server-address-copy/,'no copy control for an unknown remote endpoint');
   const withReserved=await render({id:'w',name:'World',group:{fingerprint:'f'.repeat(64)},ownership:{state:'hosting',owner:'peer'},publicReservedAddress:'old-local.tun.ply.gg'});
@@ -474,7 +474,7 @@ test('home cards hold a remote endpoint unknown instead of repeating this PC’s
   assert.match(withReserved,/old-local\.tun\.ply\.gg/);
   assert.doesNotMatch(withReserved,/server-address-copy/,'the local reserved address is never a copyable join address');
   const plain=await render({id:'x',name:'Local'});
-  assert.match(plain,/Playit address not set/);
+  assert.match(plain,/No public address yet/);
   assert.doesNotMatch(plain,/another PC/i);
   const mine=await render({id:'y',name:'Mine',group:{fingerprint:'f'.repeat(64)},ownership:{state:'hosting',owner:'me'}});
   assert.doesNotMatch(mine,/another PC/i);

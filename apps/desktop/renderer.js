@@ -201,6 +201,16 @@
   };
   const setLed = (id, kind) => { $(id).className = kind ? `led led-${kind}` : 'led'; };
   const PROCESS_LABELS = { offline: 'Stopped', failed: 'Failed', running: 'Running', starting: 'Starting', stopping: 'Stopping' };
+  const serverStatusDot = Object.assign(document.createElement('span'), { className: 'status-dot' }); serverStatusDot.setAttribute('aria-hidden', 'true');
+  // The header's kind line: "Java server · Fabric 1.21.1" (sentence case, from the detected loader and version).
+  const LOADER_NAMES = { vanilla: 'Vanilla', fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge', paper: 'Paper', purpur: 'Purpur' };
+  function serverKindLine(server) {
+    if (!server) return 'Java server';
+    const target = server.modTarget || {}, loader = LOADER_NAMES[target.loader] || (typeof target.loader === 'string' && target.loader ? target.loader : null);
+    const version = typeof target.gameVersion === 'string' && target.gameVersion ? target.gameVersion : null;
+    const detail = [loader, version].filter(Boolean).join(' ');
+    return detail ? `Java server · ${detail}` : 'Java server';
+  }
   // Opens every page / settings category that contains a control, so focus and errors land on something visible.
   let selectPage = () => {};
   let selectCategory = () => {};
@@ -739,7 +749,8 @@
     if (!button || button.disabled) return;
     const id = button.dataset.id;
     if (button.dataset.action === 'select') return runAction('selectServer', { id }, () => { $('server-list').dataset.signature = ''; });
-    if (button.dataset.action === 'delete') return runAction('deleteServer', { id }, () => { $('server-list').dataset.signature = ''; });
+    // Delete… opens the card's own confirmation (dashboard.js); only its "Delete world" button deletes.
+    if (button.dataset.action === 'delete-confirmed') return runAction('deleteServer', { id }, () => { $('server-list').dataset.signature = ''; });
   });
   $('import-server-empty').addEventListener('click', () => { openSetup('server'); $('setup-import').focus(); });
   $('setup-choose-create').addEventListener('click', () => { if ($('setup-choose-create').disabled) return; setupMode = 'create'; renderSetup(); $('setup-name').focus(); });
@@ -1619,7 +1630,8 @@
   // One row per server on this PC. Only the server in use can run; deleting is guarded in the backend.
   function renderServers(blocked) { window.seedDashboard.renderServers(state, blocked); }
   function renderGettingStarted() {
-    const checks = { server: Boolean(state?.server), start: state?.server?.state === 'running', friends: Boolean(state?.relay), relay: state?.gateway?.enabled === true };
+    // Step 4 used to be "Add an always-on PC" (optional now, and set up per group); sharing an address is the next step.
+    const checks = { server: Boolean(state?.server), start: state?.server?.state === 'running', friends: Boolean(state?.relay), address: Array.isArray(state?.servers) && state.servers.some(s => typeof s?.publicJoinAddress?.address === 'string' && s.publicJoinAddress.address.trim()) };
     for (const item of $('getting-started').querySelectorAll('li')) item.classList.toggle('is-done', checks[item.dataset.check] === true);
   }
   // The consent gate declines an unanswered offer after two minutes. Say so, count it down, and keep an
@@ -1700,6 +1712,7 @@
     }
     $('app-version').textContent = state ? `v${state.version} · alpha` : 'App unavailable';
     $('server-name').textContent = server?.name || 'No server yet';
+    $('server-heading').textContent = serverKindLine(server);
     $('server-empty').hidden = Boolean(server);
     renderServers(blocked);
     $('server-info').hidden = !server;
@@ -1713,7 +1726,7 @@
     const processLabels = { offline: 'Stopped', failed: 'Failed', running: 'Hosting', starting: 'Starting', stopping: 'Stopping' };
     const stopRecovery = server?.stopRecovery;
     const finishingStop = typeof state?.busy === 'string' && state.busy.startsWith('stopServer');
-    $('server-status').textContent = server ? stopRecovery ? 'Shutdown incomplete' : finishingStop ? 'Finishing Stop…' : processLabels[server.state] || `Unknown state: ${server.state}` : 'Not configured';
+    const statusText = server ? stopRecovery ? 'Shutdown incomplete' : finishingStop ? 'Finishing Stop…' : processLabels[server.state] || `Unknown state: ${server.state}` : 'Not configured';
     $('server-status').className = 'badge';
     $('server-status').classList.toggle('is-running', server?.state === 'running');
     $('server-status').classList.toggle('is-working', ['starting', 'stopping'].includes(server?.state));
@@ -1726,7 +1739,15 @@
       if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(face, hostedBy);
       $('server-status').replaceChildren(dot, face, document.createTextNode('Hosted by ' + hostedBy));
       $('server-status').classList.add('is-elsewhere');
+    } else {
+      // One status model (seed · sprout · leaf · failed). The same dot node stays in place across renders, so its
+      // colour morphs (CSS transition) instead of being replaced; only the label text changes.
+      const pill = $('server-status');
+      serverStatusDot.dataset.state = !server ? 'seed' : stopRecovery || finishingStop || ['starting', 'stopping'].includes(server.state) ? 'sprout' : server.state === 'running' ? 'leaf' : server.state === 'failed' ? 'failed' : 'seed';
+      if (pill.firstChild === serverStatusDot && pill.childNodes.length === 2 && pill.lastChild.nodeType === 3) { if (pill.lastChild.nodeValue !== statusText) pill.lastChild.nodeValue = statusText; }
+      else pill.replaceChildren(serverStatusDot, document.createTextNode(statusText));
     }
+    $('server-status').dataset.state = hostedBy ? 'elsewhere' : server?.state || 'none';
     $('import-server').disabled = blocked || active;
     // Who may rename is decided in renderFriends (a group server's name belongs to the group owner).
     $('rename-server').disabled = blocked || Boolean(state?.busy);
@@ -1736,7 +1757,7 @@
     // Another member is live-hosting this group world: Start would only be refused, so it is not offered.
     if (hostedBy) $('start-server').disabled = true;
     $('stop-server').disabled = blocked || !server || Boolean(stopRecovery) || (!(server.processAlive ?? ['running', 'starting'].includes(server.state)) && !(server.group && isStopped() && ownership?.owner === state?.deviceId && ['owned', 'offered'].includes(ownership?.state)));
-    renderPowerSwitch(server, stopRecovery);
+    renderPowerSwitch(server, stopRecovery, hostedBy);
     $('force-stop-server').hidden = !stopRecovery;
     $('force-stop-server').disabled = blocked || !stopRecovery;
     $('stop-recovery-reminder').hidden = !stopRecovery;
@@ -1861,7 +1882,7 @@
   // Start and Stop share one slot: the button shows the one action that applies now, and morphs through
   // Starting… / Stopping… while the process changes state. Both keep their ids, rules and click handlers.
   let powerPhase = null;
-  function renderPowerSwitch(server, stopRecovery) {
+  function renderPowerSwitch(server, stopRecovery, hostedBy = null) {
     const slot = $('power-switch'); if (!slot) return;
     const busy = String(pendingMethod || state?.busy || '');
     const alive = Boolean(server) && Boolean(server.processAlive ?? ['running', 'starting', 'stopping'].includes(server.state));
@@ -1871,6 +1892,9 @@
     // Stop also stays reachable for a stopped group world whose publication must be retried.
     let mode = stopRecovery || alive || stopping || (stopUsable && !startUsable) ? 'stop' : 'start';
     if (starting && !alive && !stopRecovery) mode = 'start';
+    // A friend is hosting this group world: there is nothing to press here, so no disabled Start floats in the
+    // header; the status pill names the host and the hint says when this PC can host.
+    if (hostedBy && mode === 'start' && !starting) mode = 'elsewhere';
     const phase = stopping ? 'stopping' : starting ? 'starting' : mode === 'stop' ? 'running' : 'stopped';
     // While Minecraft boots, Stop is already live: it reads "Starting…" and offers "Cancel start" on hover.
     const booting = phase === 'starting' && mode === 'stop';
@@ -1880,7 +1904,8 @@
       if (powerPhase !== null) { slot.classList.remove('is-changing'); void slot.offsetWidth; slot.classList.add('is-changing'); }
       powerPhase = phase;
     }
-    $('start-server').querySelector('.power-label').textContent = phase === 'starting' && mode === 'start' ? 'Starting…' : 'Start server';
+    // After a crash the next step is to start again (the crash card on Overview says what to fix first).
+    $('start-server').querySelector('.power-label').textContent = phase === 'starting' && mode === 'start' ? 'Starting…' : server?.state === 'failed' && !alive ? 'Start again' : 'Start server';
     $('stop-server').querySelector('.power-label').textContent = phase === 'stopping' ? 'Stopping…' : booting ? 'Starting…' : 'Stop server';
     $('stop-server').classList.toggle('is-booting', booting);
     if (booting) $('stop-server').setAttribute('aria-label', 'Server is starting — stop it'); else $('stop-server').removeAttribute('aria-label');
@@ -2623,7 +2648,12 @@
       if (state?.relay) void refreshFriends();
       // One cue per verified action, from the central table in sounds.js; the toast stays silent so it is not doubled.
       window.seedSounds?.action(method);
-      if (actionToasts[method]) window.seedToast?.(actionToasts[method], 'success', 3000, null);
+      // Start and Stop name the world and say where it ended up (a slow world may still be starting: dashboard.js
+      // then announces "is running" when it gets there).
+      const worldName = state?.server?.name || 'The server';
+      const resultToast = method === 'startServer' ? (state?.server?.state === 'running' ? `${worldName} is running` : `Starting ${worldName}…`)
+        : method === 'stopServer' ? `${worldName} stopped and saved` : actionToasts[method];
+      if (resultToast) window.seedToast?.(resultToast, method === 'startServer' && state?.server?.state !== 'running' ? 'info' : 'success', 3000, null);
       return true;
     } catch (error) {
       const reason = errorMessage(error);
@@ -2654,6 +2684,13 @@
   }
 
   $('dismiss-error').addEventListener('click', () => { $('error-banner').hidden = true; });
+  // Copy details: the exact message, for a friend or a bug report (the banner keeps its plain-English text).
+  $('error-copy')?.addEventListener('click', async () => {
+    const copy = $('error-copy'), text = $('error-text').textContent || '';
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied ✓'; setTimeout(() => { if (copy.isConnected) copy.textContent = 'Copy details'; }, 2000); }
+    catch { window.seedToast?.('Couldn’t copy the details. Select the message and copy it by hand.', 'error'); }
+  });
   // Renaming is inline in the app's own window: no native prompt or confirmation. The core accepts up to 100 bytes
   // of UTF-8 (an accented letter or an emoji takes more than one), so the counter and the check count the same way.
   function renameBytes(value) { let bytes = 0; for (const ch of String(value ?? '').trim()) { const c = ch.codePointAt(0); bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return bytes; }

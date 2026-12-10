@@ -19,6 +19,8 @@ export async function openSelectedServer(page) {
   await page.waitForFunction(() => !document.querySelector('#operate-panel').hidden && !document.querySelector('#operate-tab').hidden);
 }
 
+const SUBTAB_GROUP = { 'peers-tab': 'sharing-tab', 'tunnels-tab': 'sharing-tab', 'server-settings-tab': 'world-settings-tab', 'scheduler-tab': 'world-settings-tab', 'server-files-tab': 'world-settings-tab' };
+
 // Pages and settings categories are tabs. Before a check touches a control, open whichever page /
 // category holds it through the real visible tab buttons, as a user would. No-op if already visible.
 export async function reveal(page, selector) {
@@ -36,6 +38,8 @@ export async function reveal(page, selector) {
       if (['home-tab', 'friends-tab', 'settings-tab'].includes(id)) await page.locator('#home-tab').click();
       else await openSelectedServer(page);
     }
+    // Redesign 2/7: a sub-tab is only on screen while its group (Sharing / world Settings) is open.
+    if (SUBTAB_GROUP[id] && await page.locator('#' + id).isHidden()) await page.locator('#' + SUBTAB_GROUP[id]).click();
     await page.locator('#' + id).click();
   }
 }

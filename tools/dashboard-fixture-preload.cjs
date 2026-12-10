@@ -100,6 +100,18 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
       : { ...base, photo: payload.data ? (payload.data.startsWith('iVBOR') ? 'data:image/png;base64,' : 'data:image/webp;base64,') + payload.data : null };
     return { supported: true, profile: clone(all[me]) };
   }
+  // TEST-ONLY lifecycle (opt-in with simulateLifecycle): Start/Stop/Delete change the fixture state the way the
+  // backend's read-back would, for whole-journey tests. Off by default so existing tests keep their no-op calls.
+  if (fixture.simulateLifecycle && ['startServer', 'stopServer', 'deleteServer'].includes(method)) {
+    const live = fixture.state.server;
+    const setState = (next, alive) => { if (!live) return; live.state = next; live.processAlive = alive; for (const e of fixture.state.servers) if (e.id === live.id) e.state = next; };
+    if (method === 'startServer') { setState('running', true); return { started: true }; }
+    if (method === 'stopServer') { setState('offline', false); return { stopped: true }; }
+    fixture.state.servers = fixture.state.servers.filter(e => e.id !== payload.id); delete fixture.serverMap[payload.id];
+    const next = fixture.state.servers[0]; if (next) next.active = true;
+    fixture.state.server = next ? fixture.serverMap[next.id] ?? null : null;
+    return { deleted: true };
+  }
   if (method === 'saveOnboarding') fixture.state.onboarding = {...payload,version:1,error:null};
   if (method === 'getState') return clone(fixture.state);
   if (method === 'checkRelay') return clone(fixture.relayStatus ?? null);

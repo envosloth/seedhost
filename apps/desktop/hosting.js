@@ -165,7 +165,7 @@
     const title = element('strong', '', ''); title.id = 'hosted-elsewhere-title';
     const meta = element('p', 'hosted-elsewhere-meta');
     const since = element('span', '', ''); since.id = 'hosted-elsewhere-since';
-    const addressLabel = element('span', 'subtle-label', 'ADDRESS');
+    const addressLabel = element('span', 'subtle-label', 'Address');
     const address = element('code', 'mono', ''); address.id = 'hosted-elsewhere-address';
     meta.append(since, addressLabel, address); copy.append(title, meta);
     const updated = element('span', 'hosted-elsewhere-updated', ''); updated.id = 'hosted-elsewhere-updated'; updated.setAttribute('role', 'status');

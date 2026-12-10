@@ -90,7 +90,7 @@ try{
  assert.equal((await state(pa)).server.ownership.generation,2);assert.equal(await readFile(path.join(source,'world.bin'),'utf8'),'original');
  await action(pa,'#clean-up');await idle(pa);assert.equal(await readFile(path.join((await state(pa)).server.serverDir,'world.bin'),'utf8'),'original');
  console.log('STEP 8 cancelled Delete is the only native confirmation; local/source data retained');
- await pa.locator('#home-tab').click();await pa.locator('.is-current button[data-action="delete"]').click();await idle(pa);assert.equal((await state(pa)).servers.length,1);assert.equal(await pa.locator('#home-panel').isVisible(),true);
+ await pa.locator('#home-tab').click();await pa.locator('.is-current button[data-action="delete"]').click();await pa.locator('.is-current .delete-confirm-go').click();await idle(pa);assert.equal((await state(pa)).servers.length,1);assert.equal(await pa.locator('#home-panel').isVisible(),true);
  const messages=await a.app.evaluate(()=>globalThis.__messages);assert.equal(messages.length,1);assert.equal(messages[0].defaultId,0);assert.equal(messages[0].cancelId,0);assert.deepEqual(messages[0].buttons,['Cancel','Delete server']);assert.deepEqual(await b.app.evaluate(()=>globalThis.__messages),[]);
  assert.deepEqual(errors,[]);await pa.locator('.server-row').focus();await pa.evaluate(()=>{window.__heldCard=document.activeElement;});await pa.screenshot({path:path.join(root,'handoff-complete-home.png')});
  console.log('PASS real isolated desktop UX and pinned TLS A to B to A; no Minecraft/WAN/provider allocation claim');

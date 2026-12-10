@@ -255,6 +255,11 @@ test('the guide links to the Friends page without moving the account card or gro
 
 test('Start and stopped recovery explain trust inline without another consent control', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
+  // Redesign 3/7: the trust notice is about the Java launch settings, so it sits with them (Settings → Server →
+  // Advanced launch settings) instead of under every world header; Start itself still asks the OS for consent.
+  assert.equal(await page.locator('#server-workspace-header #server-start-trust').count(), 0);
+  await click('#world-settings-tab'); await click('#server-settings-tab');
+  await page.locator('#profile-details').evaluate(d => { d.open = true; });
   assert.match(await page.locator('#server-start-trust').textContent(), /Start.*executes.*configured Java.*server.*mods/i);
   assert.equal(await page.locator('#server-start-trust').isVisible(), true);
   const f = await fixture(); f.state.server.state = 'failed'; f.state.server.ownership = {state:'uncertain',owner:f.state.deviceId};
@@ -393,7 +398,9 @@ test('Home begins with selectable server cards from the library and explicit one
   assert.equal(await page.locator('#home-panel').isVisible(), true, 'fresh renderer opens Home');
   assert.equal(await page.locator('#server-list .server-row').count(), 2);
   assert.match(await page.locator('#server-list').textContent(), /Mossy Hollow.*Sky Islands/s);
-  assert.match(await page.locator('#server-list').textContent(), /Unknown/i, 'unknown owner is not inferred');
+  // Redesign 3/7: an unknown owner is left out instead of printed as "Hosted by unknown"; it is still never inferred.
+  assert.match(await page.locator('#server-list .server-row[data-server-id="alpha"] .server-card-meta').textContent(), /Stored on this PC/);
+  assert.doesNotMatch(await page.locator('#server-list .server-row[data-server-id="bravo"] .server-card-meta').textContent(), /this PC|Stored|Latest copy|Resting/i, 'unknown owner is not inferred');
   assert.match(await page.locator('#home-concurrency').textContent(), /one server.*time/i);
   await click('#server-list [data-action="open"][data-id="bravo"]');
   await page.waitForFunction(() => document.querySelector('#server-name').textContent === 'Sky Islands');

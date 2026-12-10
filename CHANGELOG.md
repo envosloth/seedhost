@@ -20,6 +20,29 @@
 - **Smooth but quick transitions** between pages and tabs (a short fade, a sliding tab underline). Reduce motion in
   Windows or in App settings → Appearance → Motion turns them off everywhere.
 
+### Home and world pages (redesign, part 2)
+
+- **Home** greets a first-time user with one welcome, a **Create a server** button and four short steps (the old "Add
+  an always-on PC" step is gone; step 4 is now sharing a public address). With worlds, it shows "Your worlds" as
+  cards with a coloured status, where the latest copy is kept ("Stored on this PC", "Resting with the group") instead
+  of "Hosted by unknown", and the join address labelled plainly. A card without an address says "No public address
+  yet" in grey. The "one server at a time" note only appears once you have two or more worlds.
+- **Delete… asks in the card first**: it says what is removed (the world, its backups, its public address), what is
+  kept (other worlds, the folder you imported from) and that it can't be undone, with Cancel first; Esc cancels.
+  Windows still asks for the final confirmation.
+- **World header**: a sentence-case kind line ("Java server · Fabric 1.21.1"), and one status dot that changes colour
+  as the world starts (amber), runs (green), stops or fails (red). After a crash the main button reads **Start
+  again**, and the crash card on Overview has the same button. While a friend hosts a group world, the header no
+  longer shows a greyed-out Start: the status says who is hosting. The Java trust note moved from under every header
+  to Settings → Server → Advanced launch settings.
+- **Overview**: the join address is a copy field (full address, never cut off, a copy button that turns into a check);
+  while a friend hosts, it shows the address their PC is using right now instead of "No group address yet". Labels
+  are plain sentence case, numbers use the normal text colour, and missing values are grey. The port is read from the
+  server settings when the app doesn't have it yet.
+- **Start and Stop say how it went**: "Mossy Hollow is running", "Starting Mossy Hollow…", "Mossy Hollow stopped and
+  saved" (and "… is running" once a slow start finishes).
+- **Error banners** keep their plain message and gain **Copy details**.
+
 ## 0.8.2-alpha
 
 Unsigned portable Windows alpha. Mods that can't break your server, a redesigned Friends tab, profiles with photos,

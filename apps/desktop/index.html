@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="profiles.css">
   <link rel="stylesheet" href="friends.css">
   <link rel="stylesheet" href="components.css">
+  <link rel="stylesheet" href="worlds.css">
   <script src="loading.js" defer></script>
   <script src="sounds.js" defer></script>
   <script src="hosting.js" defer></script>
@@ -219,7 +220,7 @@
         </div>
       </div>
       <div id="error-banner" class="notice notice-error" role="alert" hidden>
-        <span id="error-text"></span><button id="error-undo-mods" type="button" class="button button-small" hidden>Undo the last mod change</button><button id="dismiss-error" type="button" class="text-button" aria-label="Dismiss error">Dismiss</button>
+        <span id="error-text"></span><button id="error-undo-mods" type="button" class="button button-small" hidden>Undo the last mod change</button><button id="error-copy" type="button" class="button button-small button-quiet">Copy details</button><button id="dismiss-error" type="button" class="text-button" aria-label="Dismiss error">Dismiss</button>
       </div>
 
       <!-- ===== My server ===== -->
@@ -228,24 +229,24 @@
           <section class="server-section" aria-labelledby="server-heading">
             <div class="server-card card">
               <div class="server-identity">
-                <div class="server-title"><p class="eyebrow" id="server-heading">JAVA SERVER</p><h2 id="server-name">No server yet</h2>
+                <div class="server-title"><p class="server-kind" id="server-heading">Java server</p><h2 id="server-name">No server yet</h2>
                   <form id="rename-server-form" class="rename-server-form" hidden novalidate><label for="rename-server-input">Server name</label><p id="rename-server-hint" class="field-help" hidden></p><div class="rename-server-row"><input id="rename-server-input" type="text" maxlength="100" autocomplete="off" spellcheck="false" required aria-describedby="rename-server-hint rename-server-count rename-server-error"><span class="rename-server-actions"><button id="rename-server-save" type="submit" class="button button-small button-primary">Save name</button><button id="rename-server-cancel" type="button" class="button button-small">Cancel</button></span></div><div class="rename-server-meta"><p id="rename-server-error" class="rename-server-error" role="alert" hidden></p><p id="rename-server-count" class="field-help" aria-live="polite"></p></div></form></div>
                 <div class="server-identity-actions"><span id="server-status" class="badge">Not configured</span><button id="rename-server" type="button" class="button button-small" aria-controls="rename-server-form" aria-expanded="false" hidden>Rename…</button><button id="import-server" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import a server…</button></div>
               </div>
               <div id="server-library" class="server-library" hidden>
                 <div class="server-library-head">
-                  <p class="eyebrow">Your servers</p>
+                  <h2 id="server-library-title" class="section-title">Your worlds</h2>
                   <button id="add-server" type="button" class="button button-small" disabled>New server…</button>
                 </div>
                 <ul id="server-list" class="server-list" aria-label="Servers on this PC"></ul>
                 <p class="field-help">Switching keeps each server's own world, launch settings and backups. Only the server in use can run.</p>
               </div>
-              <div id="server-empty" class="server-empty"><p>Your world starts here.</p><span>Seed Hosting runs a Minecraft Java server on this PC so you and your friends can play together. It takes about two minutes.</span><button id="create-server-empty" type="button" class="button button-primary create-server-empty" disabled>create a server</button><button id="import-server-empty" type="button" class="text-button" disabled>I already have a server folder</button>
+              <div id="server-empty" class="server-empty"><svg class="icon server-empty-art" aria-hidden="true"><use href="#i-sprout"/></svg><p>Your world starts here.</p><span>Seed Hosting runs a Minecraft Java server on this PC so you and your friends can play together. It takes about two minutes.</span><button id="create-server-empty" type="button" class="button button-primary create-server-empty" disabled>Create a server</button><button id="import-server-empty" type="button" class="text-button" disabled>I already have a server folder</button>
                 <ol id="getting-started" class="getting-started" aria-label="Getting started">
                   <li data-check="server"><strong>Create or import a server</strong><span>Vanilla or Fabric is downloaded for you.</span></li>
                   <li data-check="start"><strong>Start it and join from Minecraft</strong><span>Multiplayer → Add Server → <code>localhost</code></span></li>
                   <li data-check="friends"><strong>Invite friends</strong><span>Optional · take turns hosting the same world.</span></li>
-                  <li data-check="relay"><strong>Add an always-on PC</strong><span>Optional · keeps the world reachable when you're offline.</span></li>
+                  <li data-check="address"><strong>Share a public address</strong><span>Optional · friends join from anywhere with one address.</span></li>
                 </ol>
               </div>
               <div id="public-card" class="public-card" data-state="off">
@@ -293,7 +294,6 @@
                 <button id="recover-ownership" type="button" class="button" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Confirm stopped &amp; recover</button>
                 <button id="clean-up" type="button" class="button button-quiet" disabled title="Delete old server copies and backups that are no longer needed"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Free up space</button>
               </div>
-              <p id="server-start-trust" class="field-help">Clicking Start executes your configured Java command, server software and mods on this PC. Only use files and launch settings you trust.</p>
               <p id="stop-recovery-reminder" class="field-help" role="status" hidden>Java did not finish shutting down. Wait for it to exit, or use Force stop. Recent changes may be lost; the last verified backup stays unchanged.</p>
               <p id="server-recovery-reminder" class="field-help" hidden>Before recovering, check that all previous Java / server processes are stopped. Recovery restores local ownership; it does not stop orphaned processes.</p>
               <p id="group-recovery-status" class="field-help" role="status" hidden></p>
@@ -391,6 +391,7 @@
 
             <details id="profile-details" class="profile-details card">
               <summary><svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg><span class="summary-title">Advanced launch settings</span><span class="summary-meta">Java path &amp; arguments</span></summary>
+              <p id="server-start-trust" class="field-help">Clicking Start executes your configured Java command, server software and mods on this PC. Only use files and launch settings you trust.</p>
               <form id="profile-form" class="profile-form" novalidate>
                 <label for="java-executable">Java executable</label>
                 <input id="java-executable" type="text" placeholder="C:\Program Files\Java\…\bin\java.exe" autocomplete="off" spellcheck="false" disabled aria-describedby="java-help">

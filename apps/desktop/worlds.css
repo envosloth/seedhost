@@ -1,0 +1,177 @@
+/* Home and world pages (redesign 3/7): the worlds list, first-run welcome, in-card delete confirmation, the world
+   header and its status model, and Overview. Screen layer: loaded after components.css, so it may restyle the older
+   rules in style/shell/dashboard/hosting.css for these screens. Token names only (tokens.css). */
+
+/* ======================================================================== Home */
+#home-panel .page-header { margin-bottom: var(--s-7); }
+.home-actions .button { min-height: var(--h-md); font: var(--t-label); }
+
+/* Running now: the one live world, with its two actions. */
+.home-running { display: flex; align-items: center; gap: var(--s-6); margin: 0 0 var(--s-8); padding: var(--s-6) var(--s-7);
+  border: 1px solid color-mix(in srgb, var(--c-running) 28%, var(--c-border-subtle)); border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--c-running) 6%, var(--c-surface-1)); box-shadow: none;
+  animation: seed-rise var(--d-base) var(--ease-out); }
+.home-running .led { width: 10px; height: 10px; }
+.home-running .led.is-on { background: var(--c-running); box-shadow: 0 0 0 4px var(--c-running-soft); }
+.home-running-copy strong { font: var(--t-heading); color: var(--c-text); }
+.home-running-copy .field-help { color: var(--c-text-2); font: var(--t-small); }
+
+/* Your worlds */
+.home-library .server-library-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-5); margin: 0 0 var(--s-5); }
+#server-library-title { margin: 0; font: var(--t-heading); color: var(--c-text); }
+#server-library-title[hidden], #home-concurrency[hidden] { display: none; }
+#home-concurrency { margin: var(--s-6) 0 0; color: var(--c-text-3); font: var(--t-small); }
+.home-library .server-list { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--s-5); }
+.home-library .server-row { position: relative; gap: var(--s-5); padding: var(--s-6); border: 1px solid var(--c-border-subtle); border-radius: var(--r-lg);
+  background: var(--c-surface-1); box-shadow: none; opacity: 1;
+  transition: border-color var(--d-fast) var(--ease-standard), background-color var(--d-fast) var(--ease-standard); }
+.home-library .server-row:not([aria-disabled="true"]):hover { border-color: var(--c-border-strong); background: var(--c-surface-2); transform: none; }
+.home-library .server-row.is-current { border-color: color-mix(in srgb, var(--accent) 40%, var(--c-border)); box-shadow: none; }
+.home-library .server-row[aria-disabled="true"] { opacity: 1; }
+.home-library .server-row[aria-disabled="true"] .server-row-name { color: var(--c-text-2); }
+.home-library .server-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.home-library .server-row.is-hosted-elsewhere { border-color: color-mix(in srgb, var(--c-info) 35%, var(--c-border-subtle)); }
+.home-library .server-card-art { width: 36px; height: 36px; border-radius: var(--r-md); background: var(--c-surface-2); color: var(--c-text-2); box-shadow: none; }
+.home-library .server-card-art .icon { width: 18px; height: 18px; }
+.home-library .server-row.is-current .server-card-art { background: var(--accent-soft); color: var(--accent-text); }
+.home-library .server-card-copy { gap: var(--s-2); }
+.home-library .server-card-copy .server-row-name { font: var(--t-heading); font-family: var(--font-display); letter-spacing: -.01em; color: var(--c-text); }
+.home-library .server-card-meta { color: var(--c-text-3); font: var(--t-small); }
+.home-library .server-card-warning { color: var(--c-attention); font: var(--t-small); }
+
+/* Status on a card: one pill, the same colours as the header (green here, blue for a friend, red failed). */
+.hosting-indicator { gap: var(--s-3); padding: var(--s-1) var(--s-4) var(--s-1) var(--s-3); border-radius: var(--r-full); background: var(--c-surface-2); box-shadow: none; color: var(--c-text-2); font: var(--t-micro); letter-spacing: 0; text-transform: none; }
+.hosting-indicator.is-here { color: var(--c-running); background: var(--c-running-soft); }
+.hosting-indicator.is-failed { color: var(--c-danger-text); background: var(--c-danger-soft); }
+.hosting-indicator.is-elsewhere { color: var(--c-info); background: var(--c-info-soft); box-shadow: none; }
+.hosting-dot { transition: background-color var(--d-slow) var(--ease-standard), color var(--d-slow) var(--ease-standard); }
+.hosting-dot[data-state="seed"] { background: var(--c-led-off); color: var(--c-led-off); }
+.hosting-dot[data-state="sprout"] { background: var(--c-attention); color: var(--c-attention); }
+.hosting-dot[data-state="leaf"] { background: var(--c-running); color: var(--c-running); }
+.hosting-dot[data-state="info"], .hosting-indicator.is-elsewhere .hosting-dot, .badge.is-elsewhere .hosting-dot, .hosted-elsewhere .hosting-dot { background: var(--c-info); color: var(--c-info); }
+.hosting-dot[data-state="failed"] { background: var(--c-danger); color: var(--c-danger); }
+.hosting-indicator.is-here.is-live .hosting-dot::after { animation: hosting-pulse var(--d-ambient) var(--ease-out) infinite; }
+
+/* Join address on a card: a plain label and the full value (wraps; never cut). */
+.home-library .server-card-address { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-2) var(--s-4); margin-top: var(--s-3);
+  padding: var(--s-4) var(--s-5); border: 1px solid var(--c-border-subtle); border-radius: var(--r-md); background: var(--c-inset); box-shadow: none; }
+.home-library .server-card-address > * { grid-column: 1 / -1; }
+.home-library .server-card-address .server-address-label { color: var(--c-text-3); font: var(--t-micro); }
+.home-library .server-card-address .server-address-value { grid-column: 1; color: var(--c-text); font: var(--t-mono); font-weight: 500; overflow-wrap: anywhere; }
+.home-library .server-card-address .server-address-copy { grid-column: 2; grid-row: 2; justify-self: end; }
+.home-library .server-card-address .field-help { margin: 0; color: var(--c-text-3); font: var(--t-small); }
+.home-library .server-card-address:has(.server-address-missing) { padding: 0; border: 0; background: none; }
+.home-library .server-card-address .server-address-missing { color: var(--c-text-3); font: var(--t-small); }
+.home-library .server-row-actions { justify-content: flex-end; padding-top: 0; border-top: 0; margin-top: auto; }
+.home-library .server-row-actions .button-danger { min-height: var(--h-sm); border-color: transparent; background: none; box-shadow: none; color: var(--c-text-3); }
+.home-library .server-row-actions .button-danger:hover:not(:disabled) { color: var(--c-danger-text); background: var(--c-danger-soft); }
+.home-library .server-row-actions .button-danger[aria-expanded="true"] { color: var(--c-danger-text); }
+
+/* Delete… asks right in the card: what goes, what stays, Cancel first. */
+.delete-confirm { display: grid; gap: var(--s-3); padding: var(--s-5); border: 1px solid color-mix(in srgb, var(--c-danger) 35%, var(--c-border)); border-radius: var(--r-md);
+  background: var(--c-danger-soft); animation: seed-rise var(--d-base) var(--ease-out); cursor: default; }
+.delete-confirm[hidden] { display: none; }
+.delete-confirm-title { color: var(--c-text); font: var(--t-label); }
+.delete-confirm-detail { margin: 0; color: var(--c-text-2); font: var(--t-small); }
+.delete-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-3); margin-top: var(--s-2); }
+.button-danger-solid { background: var(--c-danger); border-color: transparent; color: var(--c-canvas); box-shadow: var(--e-1); }
+:root[data-theme="light"] .button-danger-solid { color: var(--c-surface-1); }
+.button-danger-solid:not(:disabled):hover { background: color-mix(in srgb, var(--c-danger) 86%, var(--c-text)); color: var(--c-canvas); border-color: transparent; }
+:root[data-theme="light"] .button-danger-solid:not(:disabled):hover { color: var(--c-surface-1); }
+@keyframes seed-rise { from { opacity: 0; transform: translateY(4px); } }
+
+/* First run: one welcome, two actions, four steps. */
+#home-panel .server-empty { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; justify-items: start; gap: var(--s-4) var(--s-6); padding: var(--s-9) var(--s-9) var(--s-8);
+  border: 1px solid var(--c-border-subtle); border-radius: var(--r-lg); background: var(--c-surface-1); }
+#home-panel .server-empty[hidden] { display: none; }
+#home-panel .server-empty > p, #home-panel .server-empty > span, #home-panel .server-empty > ol, #home-panel .server-empty > .server-empty-art { grid-column: 1 / -1; }
+#home-panel .server-empty > ol { justify-self: stretch; }
+#home-panel .server-empty-art { display: block; width: 40px; height: 40px; padding: var(--s-4); border-radius: var(--r-md); background: var(--accent-soft); color: var(--accent-text); box-sizing: border-box; }
+#home-panel .server-empty > p { margin: 0; font: var(--t-display); font-family: var(--font-display); letter-spacing: -.02em; color: var(--c-text); }
+#home-panel .server-empty > span { max-width: 60ch; margin: 0 0 var(--s-3); color: var(--c-text-2); font: var(--t-body-lg); }
+#home-panel .create-server-empty { min-height: var(--h-lg); margin: 0; padding: 0 var(--s-8); font: var(--t-label); font-size: var(--fs-body-lg); }
+#home-panel #import-server-empty { font: var(--t-label); }
+#home-panel .getting-started { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); margin: var(--s-7) 0 0; padding: var(--s-7) 0 0; border-top: 1px solid var(--c-border-subtle); }
+#home-panel .getting-started li { padding: var(--s-5) var(--s-6) var(--s-5) 52px; border: 1px solid var(--c-border-subtle); border-radius: var(--r-md); background: var(--c-surface-2); box-shadow: none; }
+#home-panel .getting-started li::before { left: var(--s-6); top: var(--s-5); width: 22px; height: 22px; background: var(--c-surface-3); color: var(--c-text-2); font: var(--t-micro); box-shadow: none; }
+#home-panel .getting-started li.is-done::before { background: var(--c-running-soft); color: var(--c-running); }
+#home-panel .getting-started strong { font: var(--t-label); color: var(--c-text); }
+#home-panel .getting-started span { color: var(--c-text-3); font: var(--t-small); }
+@media (max-width: 900px) { #home-panel .getting-started { grid-template-columns: minmax(0, 1fr); } }
+
+
+/* ======================================================================== world header */
+.server-workspace-header .server-kind, .server-workspace-header #server-heading { margin: 0; color: var(--c-text-3); font: var(--t-small); letter-spacing: 0; text-transform: none; }
+.server-workspace-header #server-name { font: var(--t-title); font-family: var(--font-display); letter-spacing: -.01em; }
+/* The status pill: one dot that morphs colour, the same words everywhere. */
+#server-status { gap: var(--s-3); padding: var(--s-1) var(--s-4) var(--s-1) var(--s-3); background: var(--c-surface-2); box-shadow: none; color: var(--c-text-2); font: var(--t-micro);
+  transition: color var(--d-slow) var(--ease-standard), background-color var(--d-slow) var(--ease-standard); }
+#server-status::before { display: none; }
+#server-status[data-state="running"] { color: var(--c-running); background: var(--c-running-soft); }
+#server-status:is([data-state="starting"], [data-state="stopping"]) { color: var(--c-attention); background: var(--c-attention-soft); }
+#server-status[data-state="failed"] { color: var(--c-danger-text); background: var(--c-danger-soft); }
+#server-status.is-elsewhere, #server-status[data-state="elsewhere"] { color: var(--c-info); background: var(--c-info-soft); box-shadow: none; }
+.server-workspace-header[data-phase] #server-status { animation: seed-status-pop var(--d-slow) var(--ease-out); }
+@keyframes seed-status-pop { 0% { transform: scale(.94); } 60% { transform: scale(1.03); } 100% { transform: none; } }
+/* A friend hosts this group world: no disabled Start floats on its own; the pill and the hint say why. */
+.power-switch[data-mode="elsewhere"] { display: none; }
+.server-workspace-header .action-hint { margin-top: var(--s-4); color: var(--c-text-2); font: var(--t-small); }
+.server-workspace-header .dashboard-bar #dashboard-refresh { background: transparent; border-color: transparent; box-shadow: none; color: var(--c-text-2); }
+.server-workspace-header .dashboard-bar #dashboard-refresh:hover:not(:disabled) { background: var(--c-surface-2); color: var(--c-text); }
+.server-workspace-header .dashboard-bar #dashboard-status { color: var(--c-text-3); font: var(--t-small); }
+
+/* Starting / stopping steps: done = green, now = amber, next = muted. */
+.lifecycle-stepper { padding: var(--s-3) var(--s-4); border: 1px solid var(--c-border-subtle); border-radius: var(--r-md); background: var(--c-surface-1); }
+.lifecycle-step { padding: var(--s-1) var(--s-4); border: 0; background: none; color: var(--c-text-3); font: var(--t-micro); }
+.lifecycle-step.is-done { color: var(--c-running); background: var(--c-running-soft); }
+.lifecycle-step.is-done .lifecycle-step-dot { background: var(--c-running); }
+.lifecycle-step.is-active { color: var(--c-attention); background: var(--c-attention-soft); }
+.lifecycle-step.is-active .lifecycle-step-dot { background: var(--c-attention); }
+.lifecycle-sep { color: var(--c-text-disabled); }
+
+/* Hosted on another PC: a slim strip under the title (who, since when, address, live numbers). */
+.hosted-elsewhere { gap: var(--s-4); margin: var(--s-5) 0 0; padding: var(--s-5) var(--s-6); border: 1px solid color-mix(in srgb, var(--c-info) 30%, var(--c-border-subtle)); border-radius: var(--r-md); background: var(--c-info-soft); box-shadow: none; }
+.hosted-elsewhere-head { gap: var(--s-5); }
+.hosted-elsewhere .hosting-dot { width: 10px; height: 10px; margin: 0 var(--s-2); }
+.hosted-elsewhere-copy strong { font: var(--t-label); color: var(--c-text); }
+.hosted-elsewhere-meta { color: var(--c-text-2); font: var(--t-small); }
+.hosted-elsewhere-meta .subtle-label { color: var(--c-text-3); font: var(--t-small); letter-spacing: 0; text-transform: none; }
+.hosted-elsewhere-meta code { font: var(--t-mono); color: var(--c-text); }
+.hosted-elsewhere-updated { color: var(--c-text-3); font: var(--t-small); }
+.hosted-elsewhere-stats { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: var(--s-3); }
+.hosted-elsewhere-stats .metric { padding: var(--s-3) var(--s-4); border: 0; border-radius: var(--r-sm); background: color-mix(in srgb, var(--c-surface-1) 70%, transparent); box-shadow: none; gap: var(--s-1); }
+.hosted-elsewhere-stats dt { color: var(--c-text-3); font: var(--t-micro); letter-spacing: 0; text-transform: none; }
+.hosted-elsewhere-stats dd { color: var(--c-text); font: var(--t-label); font-variant-numeric: tabular-nums; }
+/* On Overview the Performance card already shows the host's numbers in detail: the strip keeps who/since/address
+   there and shows its quick numbers on the other tabs, so the same value never appears twice in two units. */
+body:has(#operate-panel:not([hidden])) .hosted-elsewhere-stats { display: none; }
+
+/* ======================================================================== Overview */
+/* At a glance: sentence-case labels, real values in the text colour, missing values muted. */
+.overview-facts { border: 1px solid var(--c-border-subtle); border-radius: var(--r-lg); background: var(--c-border-subtle); }
+.overview-fact { gap: var(--s-3); padding: var(--s-5) var(--s-6); background: var(--c-surface-1); }
+.overview-fact dt { color: var(--c-text-3); font: var(--t-small); letter-spacing: 0; text-transform: none; }
+.overview-fact dd { color: var(--c-text); font: var(--t-heading); font-family: var(--font-display); font-variant-numeric: tabular-nums; }
+.overview-fact dd.is-missing, .overview-fact dd .overview-missing { color: var(--c-text-3); font: var(--t-body); font-weight: 500; }
+/* The join address is a copy field: full value (wraps, never "…"), copy button that turns into a check. */
+.overview-fact dd#overview-address.copy-field { display: flex; align-items: center; gap: var(--s-3); margin: 0; padding: var(--s-1) var(--s-1) var(--s-1) var(--s-4); overflow: visible; white-space: normal; }
+.overview-fact dd#overview-address.copy-field code { flex: 1; min-width: 0; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; white-space: normal; color: var(--c-text); font: var(--t-mono); font-weight: 500; }
+.copy-button { position: relative; display: inline-grid; place-items: center; flex: none; color: var(--c-text-2); border: 1px solid transparent; background: transparent; cursor: pointer; }
+.copy-button .icon { grid-area: 1 / 1; transition: opacity var(--d-fast) var(--ease-standard), transform var(--d-fast) var(--ease-spring); }
+.copy-button .copy-check { opacity: 0; transform: scale(.5); color: var(--c-running); }
+.copy-button.is-copied .icon:not(.copy-check) { opacity: 0; transform: scale(.5); }
+.copy-button.is-copied .copy-check { opacity: 1; transform: none; }
+
+/* Crash card: the red edge says what happened; Start again is the one primary action. */
+.crash-diagnosis-card { border: 1px solid color-mix(in srgb, var(--c-danger) 32%, var(--c-border-subtle)); border-left: 3px solid var(--c-danger); border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--c-danger) 5%, var(--c-surface-1)); box-shadow: none; animation: seed-shake var(--d-slow) var(--ease-standard) 1; }
+.crash-diagnosis-card h2 { margin: var(--s-3) 0 0; font: var(--t-heading); color: var(--c-text); }
+.crash-diagnosis-card .crash-suggestion { color: var(--c-text); font: var(--t-body-lg); }
+.crash-diagnosis-card .field-help { color: var(--c-text-3); font: var(--t-small); }
+.crash-diagnosis-card .page-actions { gap: var(--s-3); }
+@keyframes seed-shake { 0%, 100% { transform: none; } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+
+/* Performance and tick health: numbers in the text colour (green means "running", not "a number"). */
+#operate-panel .metric dt, #operate-panel .tick-health-copy .subtle-label { color: var(--c-text-3); font: var(--t-small); letter-spacing: 0; text-transform: none; }
+#operate-panel .metric dd { color: var(--c-text); }
+#operate-panel .metric dd.is-missing { color: var(--c-text-3); }

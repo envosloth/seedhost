@@ -195,6 +195,7 @@ test('server page: banner with host, since, address and live stats; stale and un
   await page.locator('#server-list .server-row[data-server-id="' + 'f'.repeat(32) + '"]').click();
   const banner = page.locator('#hosted-elsewhere');
   await banner.waitFor({ state: 'visible', timeout: 8000 });
+  await page.locator('#console-tab').click(); // Redesign 3/7: on Overview the Performance card shows the host's numbers, so the strip's quick stats show on the other tabs.
   await page.locator('#hosted-elsewhere-cpu').filter({ hasText: '42%' }).waitFor({ timeout: 8000 });
   assert.match(await page.locator('#hosted-elsewhere-title').textContent(), /Bob is hosting this server/);
   assert.match(await page.locator('#hosted-elsewhere-since').textContent(), /^Since \d{1,2}:\d{2}/);
@@ -246,6 +247,7 @@ test('server page header agrees with the banner: "Hosted by Bob" pill, no "host 
   const page = await openApp(t);
   await indicator(page, 'f'.repeat(32)).filter({ hasText: 'Hosted by Bob' }).waitFor({ timeout: 8000 });
   await page.locator('#server-list .server-row[data-server-id="' + 'f'.repeat(32) + '"]').click();
+  await page.locator('#console-tab').click(); // Redesign 3/7: on Overview the Performance card shows the host's numbers, so the strip's quick stats show on the other tabs.
   await page.locator('#hosted-elsewhere').waitFor({ state: 'visible', timeout: 8000 });
   await page.locator('#hosted-elsewhere-cpu').filter({ hasText: '42%' }).waitFor({ timeout: 8000 });
   await page.waitForFunction(() => window.fixture.calls.some(c => c.method === 'groupRecoveryStatus'));
@@ -276,6 +278,7 @@ test('at the minimum 1000×700 window every host stat value is readable in full'
   const page = await openApp(t, { viewport: { width: 1000, height: 700 } });
   await page.evaluate(() => { window.fixture.stats = { ...window.fixture.stats, stats: { cpuPercent: 100, memoryUsedMiB: 20890, memoryTotalMiB: 32646, serverMemoryMiB: 10035, playersOnline: null, playersMax: null, uptimeSeconds: 200000 } }; });
   await page.locator('#server-list .server-row[data-server-id="' + 'f'.repeat(32) + '"]').click();
+  await page.locator('#console-tab').click(); // Redesign 3/7: on Overview the Performance card shows the host's numbers, so the strip's quick stats show on the other tabs.
   await page.locator('#hosted-elsewhere-ram').filter({ hasText: '20.4 / 31.9 GB' }).waitFor({ timeout: 8000 });
   const cells = await page.evaluate(() => [...document.querySelectorAll('#hosted-elsewhere-stats dd')].map(dd => {
     const r = dd.getBoundingClientRect(), cell = dd.parentElement.getBoundingClientRect();

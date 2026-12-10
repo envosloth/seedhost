@@ -74,6 +74,7 @@ try {
   // Cancelling the native confirmation deletes nothing.
   await answer(0);
   await page.locator('#server-list .server-row.is-current button[data-action="delete"]').click();
+  await page.locator('#server-list .server-row.is-current .delete-confirm-go').click();
   await page.waitForFunction(() => document.querySelector('#activity-message').textContent.startsWith('Ready'));
   assert.equal(await rows.count(), 2, 'cancel keeps the server');
   assert.equal(await page.locator('#server-name').textContent(), 'alpha');
@@ -81,6 +82,7 @@ try {
   // Approving deletes it and falls back to the remaining server.
   await answer(1);
   await page.locator('#server-list .server-row.is-current button[data-action="delete"]').click();
+  await page.locator('#server-list .server-row.is-current .delete-confirm-go').click();
   await page.waitForFunction(() => document.querySelectorAll('#server-list .server-row').length === 1);
   assert.equal(await page.locator('#server-list .server-row-name').textContent(), 'bravo');
   assert.equal(await page.locator('#server-name').textContent(), 'bravo', 'the app falls back to the server that is left');

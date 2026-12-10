@@ -204,20 +204,20 @@ test('server cards show only the playit address attributed to that card; missing
   assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /mossy-hollow\.playit\.gg:25565/);
   assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /Start the server so friends can join|Checking that friends can reach it/);
   assert.doesNotMatch(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /Friends can join now/);
-  assert.match(await page.locator('#server-list [data-address-for="bravo"]').textContent(), /Playit address not set/);
+  assert.match(await page.locator('#server-list [data-address-for="bravo"]').textContent(), /No public address yet/);
   assert.doesNotMatch(await page.locator('#server-list [data-address-for="bravo"]').textContent(), /localhost|127\.0\.0\.1|192\.168/);
   // A record for another world, a foreign source, or a blank address never renders on this card.
   const f = await fixture();
   f.state.servers[0].publicJoinAddress = { address: 'attacker.example:1', reachability: 'verified', source: 'playit', targetServerId: 'bravo' };
   await set({ state: f.state });
-  assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /Playit address not set/);
+  assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /No public address yet/);
   assert.doesNotMatch(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /attacker/);
   f.state.servers[0].publicJoinAddress = { address: 'elsewhere.example:1', reachability: 'verified', source: 'other', targetServerId: 'alpha' };
   await set({ state: f.state });
-  assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /Playit address not set/);
+  assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /No public address yet/);
   f.state.servers[0].publicJoinAddress = { address: '   ', reachability: 'verified', source: 'playit', targetServerId: 'alpha' };
   await set({ state: f.state });
-  assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /Playit address not set/);
+  assert.match(await page.locator('#server-list [data-address-for="alpha"]').textContent(), /No public address yet/);
   // Restore valid addresses and copy: completion is verified against the OS clipboard.
   f.state.servers[0].publicJoinAddress = { address: 'mossy-hollow.playit.gg:25565', reachability: 'verified', source: 'playit', targetServerId: 'alpha' };
   f.state.servers[1].publicJoinAddress = { address: 'sky-islands.playit.gg:25566', reachability: 'unverified', source: 'playit', targetServerId: 'bravo' };

@@ -201,6 +201,7 @@ test('actions map to the documented cue: success, deliberate confirm and finishe
   await page.locator('#home-tab').click();
   await takeNotes(page);
   await page.locator('#server-list .server-row button[data-action="delete"]').first().click();
+  await page.locator('#server-list .server-row .delete-confirm-go').first().click(); // redesign 3/7: in-app confirmation first
   await page.waitForFunction(() => !document.querySelector('#server-list .server-row'));
   await page.waitForTimeout(500);
   assert.equal(signature(await takeNotes(page)), marks.confirm, 'deleting a server chimes the confirmation cue');

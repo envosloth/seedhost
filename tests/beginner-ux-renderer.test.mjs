@@ -212,7 +212,7 @@ test('Operate without a server shows a getting-started checklist', async t => {
   await page.locator('#setup-later').click(); await settled(page);
   assert.equal(await page.locator('#getting-started').isVisible(), true);
   assert.equal(await page.locator('#getting-started li').count(), 4);
-  assert.equal(await page.locator('#create-server-empty').textContent(), 'create a server');
+  assert.equal(await page.locator('#create-server-empty').textContent(), 'Create a server');
   assert.equal(await page.locator('#player-gateway').isVisible(), false, 'gateway jargon hidden until used');
   assert.equal(await page.locator('#advanced-peers').evaluate(d => d.open), false, 'fingerprints are advanced');
   assert.equal(await page.locator('#device-fingerprint').isVisible(), false);
@@ -229,7 +229,7 @@ test('Operate with a server uses plain words and keeps addresses honest', async 
   assert.equal(await page.locator('#server-details').evaluate(d => d.open), false, 'paths and IDs are folded away');
   assert.equal(await page.locator('#server-directory').isVisible(), false);
   assert.equal(await page.locator('#join-help, .marquee, #ticker-track').count(), 0, 'the recap and join widgets are gone');
-  assert.match(await page.locator('#server-list .server-card-address').textContent(), /Playit address not set/, 'no address is fabricated without a playit record');
+  assert.match(await page.locator('#server-list .server-card-address').textContent(), /No public address yet/, 'no address is fabricated without a playit record');
   await page.waitForFunction(() => document.querySelectorAll('#snapshot-list li').length === 1);
   assert.match(await page.locator('#snapshot-list').textContent(), /5\.0 MB/);
 });
