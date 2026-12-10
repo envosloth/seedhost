@@ -33,6 +33,20 @@
   seconds dim and show `Waiting for <name>’s PC…`, values clear as soon as the server stops, quiet TPS checks stay out
   of the Console, and the rolling 3-minute charts keep their history across refreshes and tab switches.
 
+- **Choose where a shared world is saved.** When you start a group world that isn't on this PC yet, Seed Hosting now
+  asks where to save its files and backups. It starts on the folder you used last (or Seed Hosting's own folder), and
+  **Use default** is one click away. It shows how big the world is and how much space the drive has. A folder you
+  pick is refused before downloading if its drive is too full (it needs room for the world and its backup, plus 1 GB
+  to spare). Seed Hosting's own folder is never blocked: if that drive looks tight you see a warning, and the download
+  checks the space itself and stops without changing anything if the world doesn't fit, as it did before. **Clean up**
+  also removes what an interrupted download left in a folder you chose.
+- **Move a server's files from the Files tab.** The Files tab shows where the server's files and backups are saved,
+  with **Open folder**, **Change location…** and **Move back to default**. Moving works while the server is stopped,
+  also to another drive. Every file and backup is copied and checked before the server switches over, and only then is
+  the old copy deleted; a progress bar shows how far it is. If Seed Hosting closes during a move, it finishes or undoes
+  the move the next time it opens, so the world is never lost. A group world stored on your always-on PC can be moved
+  too: only where this PC keeps its copy changes. A folder that another copy of Seed Hosting already uses is refused,
+  so the two can't delete each other's worlds.
 - **New worlds start with the whitelist off**, so friends can join as soon as the server is up. This applies to worlds
   made in the setup guide or with New server…, modpacks, and imported folders that have no server settings of their
   own. Worlds you already have keep their settings. The Players page now says whether the whitelist is on or off, and

@@ -13,6 +13,7 @@
   <script src="sounds.js" defer></script>
   <script src="hosting.js" defer></script>
   <script src="bedrock.js" defer></script>
+  <script src="location-dialog.js" defer></script>
   <script src="dashboard.js" defer></script>
   <script src="performance.js" defer></script>
   <script src="mod-picker.js" defer></script>
@@ -812,6 +813,35 @@
     <div class="account-input-row"><button id="notifications-mark-read" type="button" class="button button-small">Mark all read</button><button id="notifications-clear" type="button" class="text-button">Clear history</button></div>
     <ul id="notifications-list" class="friend-list" aria-label="Notification history"></ul>
     <p id="notifications-feedback" class="field-help" role="status" aria-live="polite"></p>
+  </dialog>
+  <dialog id="server-location-dialog" class="account-dialog location-dialog" aria-labelledby="location-dialog-title">
+    <div class="compact-heading">
+      <div>
+        <p id="location-dialog-eyebrow" class="eyebrow">SERVER STORAGE</p>
+        <h2 id="location-dialog-title">Choose where to store this server</h2>
+      </div>
+      <button id="location-dialog-close" type="button" class="icon-button" aria-label="Close location dialog" title="Close">✕</button>
+    </div>
+    <p id="location-dialog-lead" class="field-help location-dialog-lead"></p>
+    <div id="location-dialog-size" class="location-size-bar" hidden></div>
+    <div class="location-choice-box well">
+      <div class="location-choice-head">
+        <span id="location-choice-label" class="subtle-label">DESTINATION FOLDER</span>
+        <span id="location-choice-badge" class="badge">Default folder</span>
+      </div>
+      <code id="location-choice-path" class="mono location-path">—</code>
+      <p id="location-choice-free" class="field-help location-free-line" role="status"></p>
+    </div>
+    <p id="location-dialog-problem" class="notice location-dialog-problem" role="alert" hidden></p>
+    <div class="location-picker-actions">
+      <button id="location-browse" type="button" class="button">Choose folder…</button>
+      <button id="location-use-default" type="button" class="button">Use default</button>
+    </div>
+    <p id="location-dialog-note" class="field-help location-dialog-note"></p>
+    <footer class="location-dialog-footer">
+      <button id="location-cancel" type="button" class="button">Cancel</button>
+      <button id="location-confirm" type="button" class="button button-primary">Download &amp; start</button>
+    </footer>
   </dialog>
   <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
 </body>

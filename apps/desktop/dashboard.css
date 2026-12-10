@@ -129,3 +129,39 @@
 .whitelist-state[data-state="unknown"] { color: var(--muted); font-weight: 500; }
 /* Settings: why difficulty is locked while Hardcore is on. */
 .setting-lock { flex-basis: 100%; margin: 4px 0 0; }
+
+/* Files tab storage location + move progress, and shared location picker dialog. */
+.files-storage-card .compact-heading { align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.files-storage-card .compact-heading > div { flex: 1 1 260px; min-width: 0; }
+.location-summary { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; padding: 13px 15px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--well); }
+.location-summary-row { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.location-path { display: block; color: var(--text); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; word-break: break-word; user-select: text; }
+.location-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#file-move-hint { margin-top: 8px; }
+.move-progress { margin-top: 14px; padding: 13px 15px; border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--a1) 38%, var(--line)); background: var(--well); display: flex; flex-direction: column; gap: 8px; }
+.move-progress[hidden] { display: none; }
+.move-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.move-progress-head strong { color: var(--text); font-size: 13px; }
+.move-progress-head .mono { color: var(--accent-text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.move-progress-bar { appearance: none; -webkit-appearance: none; width: 100%; height: 8px; border: 1px solid var(--line); border-radius: 99px; background: var(--bg); overflow: hidden; }
+.move-progress-bar::-webkit-progress-bar { background: var(--bg); border-radius: 99px; }
+.move-progress-bar::-webkit-progress-value { background: var(--a1); border-radius: 99px; transition: width .2s ease; }
+.move-progress .field-help { margin: 0; }
+#file-move-feedback { margin-top: 8px; overflow-wrap: anywhere; }
+#file-move-feedback.is-error { color: var(--danger); }
+#file-move-feedback.is-success { color: var(--success); }
+
+.location-dialog { width: min(540px, calc(100vw - 48px)); padding: 24px 28px; }
+.location-dialog .compact-heading { align-items: flex-start; gap: 12px; }
+.location-dialog .compact-heading > div { flex: 1 1 240px; min-width: 0; }
+.location-dialog h2 { margin: 3px 0 0; font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
+.location-dialog-lead { margin: 10px 0 14px; }
+.location-size-bar { margin-bottom: 12px; padding: 9px 12px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--well); color: var(--text); font-size: 12.5px; overflow-wrap: anywhere; }
+.location-choice-box { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--well); }
+.location-choice-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.location-free-line { margin: 2px 0 0; font-size: 12px; }
+.location-dialog-problem { margin: 12px 0 0; }
+.notice-warning { border-color: color-mix(in srgb, var(--warning) 45%, transparent); background: color-mix(in srgb, var(--warning) 12%, var(--bg)); color: var(--warning); }
+.location-picker-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.location-dialog-note { margin: 10px 0 0; }
+.location-dialog-footer { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }

@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { windowsServerWrite } from './windows-server-writer.js';
 import { recoverManagedServerFiles, assertServerFileTransactionsComplete } from './server-file-recovery.js';
 import { validateRelativePath } from './paths.js';
+import { SERVER_LOCATION_FOLDER, chosenFolderOf } from './server-location.js';
 
 export const MAX_SERVER_TEXT_BYTES = 256 * 1024;
 const writableExtensions = new Set(['.properties', '.json', '.txt', '.yaml', '.yml', '.toml', '.cfg', '.conf', '.md', '.csv', '.xml']);
@@ -14,17 +15,27 @@ export function editableServerPath(relative: string): boolean {
   return writableExtensions.has(path.extname(relative).toLowerCase()) && !relative.split('/').some(part => /^\.seedhost/i.test(part));
 }
 
-/** Only ordinary components in this profile's managed copy. Never follow links or Windows junctions. */
+/**
+ * Only ordinary components in this profile's managed copy, or in a server folder the user placed in a folder of their
+ * own (`<folder>/Seed Hosting servers/<id>`). Never follow links or Windows junctions.
+ */
 export async function resolveServerPath(profileRoot: string, serverDir: string, relative: string, directory = false): Promise<string> {
   if (typeof relative !== 'string' || relative.length > 4096 || relative.includes('\\')) throw new Error('Unsafe server file path');
   const clean = relative === '' && directory ? '' : validateRelativePath(relative);
   const root = path.resolve(profileRoot);
   const managed = path.relative(root, path.resolve(serverDir)).replaceAll('\\', '/');
-  if (!/^managed\/servers\/[^/]+$/.test(managed)) throw new Error('Server files must stay inside this profile’s managed server copy');
-  const base = await lstat(root);
-  if (!base.isDirectory() || base.isSymbolicLink() || !samePath(await realpath(root), root)) throw new Error('Profile must be an ordinary directory');
-  let current = root;
-  const components = [...managed.split('/'), ...clean.split('/').filter(Boolean)];
+  let start: string, layout: string[];
+  if (/^managed\/servers\/[^/]+$/.test(managed)) { start = root; layout = managed.split('/'); }
+  else {
+    const chosen = chosenFolderOf(root, serverDir);
+    if (typeof chosen !== 'string') throw new Error(`Server files must stay inside this profile’s managed server copy or a “${SERVER_LOCATION_FOLDER}” folder`);
+    start = chosen; layout = [path.basename(path.dirname(path.resolve(serverDir))), path.basename(path.resolve(serverDir))];
+  }
+  const base = await lstat(start);
+  if (start !== root && base.isSymbolicLink()) throw new Error('Server file links and junctions are not allowed');
+  if (!base.isDirectory() || base.isSymbolicLink() || !samePath(await realpath(start), start)) throw new Error(start === root ? 'Profile must be an ordinary directory' : 'Server folder must not pass through links or junctions');
+  let current = start;
+  const components = [...layout, ...clean.split('/').filter(Boolean)];
   for (let i = 0; i < components.length; i++) {
     current = path.join(current, components[i]!);
     const stat = await lstat(current);

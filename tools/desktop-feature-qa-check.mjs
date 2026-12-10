@@ -582,6 +582,109 @@ export const SCENARIOS = [
     assert.equal(await page.locator('#server-list [data-server-id="alpha"]').count(), 0, 'the copy is gone from the list');
     await qa.shot('leave-result');
   } },
+  // Where a server's files are saved: the Files tab location row, the move dialog, the move's progress and result,
+  // and the location prompt for a shared world that is not on this PC yet.
+  { name: 'storage-location', async run(qa) {
+    const { page } = qa;
+    const appData = 'C:\\Users\\Alex\\AppData\\Roaming\\SeedHost', dir = appData + '\\managed\\servers\\0f6c1d2e-8a4b-4c3d-9e5f-1a2b3c4d5e6f', store = appData + '\\managed\\store';
+    const moved = 'D:\\Minecraft\\Seed Hosting servers\\7d2e9c10-5b4a-4f3e-8d2c-6b5a4f3e2d1c', movedStore = 'D:\\Minecraft\\Seed Hosting servers\\backups\\3c9d1e7a5b2f4a60';
+    const at = (f, folder, storeFolder, chosenFolder) => {
+      for (const s of [f.state.server, f.serverMap.alpha]) Object.assign(s, { serverDir: folder, storeDir: storeFolder, location: { folder, storeFolder, chosenFolder, isDefault: chosenFolder === null } });
+    };
+    const moveInfo = { serverId: 'alpha', serverName: 'Mossy Hollow', serverDir: dir, storeDir: store, chosenFolder: null, isDefault: true, defaultFolder: appData + '\\managed\\servers',
+      defaultFreeBytes: 41.5 * 1024 ** 3, last: null, worldBytes: 812 * 1024 ** 2, reserveBytes: 1024 ** 3, blocker: null };
+    const read = { '#file-current-path': 4.5, '#file-store-path': 4.5, '#server-files-panel .field-help': 3.5, '#file-location-badge': 3 };
+    const clip = ['#file-current-path', '#file-store-path', '#server-files-panel .location-card-actions .button', '#file-move-hint', '#file-move-feedback'];
+    await qa.reset(f => { solo(f); at(f, dir, store, null); f.responses = { ...(f.responses ?? {}), serverMoveInfo: { value: moveInfo },
+      pickServerLocation: { value: { folder: 'D:\\Minecraft', serverFolder: 'D:\\Minecraft\\Seed Hosting servers', freeBytes: 386 * 1024 ** 3, problem: null, token: '11111111-2222-4333-8444-555555555555' } },
+      moveServerFiles: { value: { serverId: 'alpha', serverDir: moved, storeDir: movedStore, chosenFolder: 'D:\\Minecraft', files: 1843, snapshots: 3, bytes: 812 * 1024 ** 2, oldFolderRemoved: true, oldStoreRemoved: true, leftover: null } } }; });
+    await qa.open(); await qa.tab('server-files-tab');
+    assert.equal(await qa.text('#file-location-badge'), 'Default folder');
+    assert.equal((await qa.whole('#file-current-path')).fits, true, 'the whole folder path wraps instead of being cut off');
+    assert.equal(await page.locator('#file-move-default').isHidden(), true, 'already in the default folder');
+    await qa.audit({ clip, contrast: read });
+    await qa.shot('files-location-default');
+    await page.locator('#file-change-location').click();
+    await page.locator('#server-location-dialog[open]').waitFor();
+    assert.equal(await page.locator('#location-confirm').isDisabled(), true, 'nothing to confirm until a folder is chosen');
+    await qa.audit({ clip: ['#server-location-dialog h2', '#location-choice-path', '#location-dialog-lead', '#server-location-dialog .button'], contrast: { '#location-dialog-title': 4.5, '#location-dialog-lead': 3.5, '#location-choice-path': 4.5 } });
+    await qa.shot('move-dialog-choose');
+    await page.locator('#location-browse').click();
+    await page.waitForFunction(() => document.querySelector('#location-choice-path').textContent.includes('D:\\Minecraft'));
+    assert.match(await qa.text('#location-choice-free'), /386\.0 GB free/);
+    assert.equal(await page.locator('#location-confirm').isEnabled(), true);
+    await qa.audit({ clip: ['#location-choice-path', '#location-choice-free', '#server-location-dialog .button'], contrast: { '#location-choice-path': 4.5, '#location-choice-free': 3.5 } });
+    await qa.shot('move-dialog-picked');
+    // The move finishes: the library now points at the new folder.
+    await page.evaluate(([folder, storeFolder]) => { const f = window.dashboardFixture.read();
+      for (const s of [f.state.server, f.serverMap.alpha]) Object.assign(s, { serverDir: folder, storeDir: storeFolder, location: { folder, storeFolder, chosenFolder: 'D:\\Minecraft', isDefault: false } });
+      window.dashboardFixture.set({ state: f.state, serverMap: f.serverMap }); }, [moved, movedStore]);
+    await page.locator('#location-confirm').click();
+    await page.waitForFunction(() => /Moved 1843 files and 3 backups/.test(document.querySelector('#file-move-feedback').textContent));
+    await page.waitForFunction(() => document.querySelector('#file-current-path').textContent.includes('D:\\Minecraft'));
+    assert.equal(await qa.text('#file-location-badge'), 'Custom folder');
+    assert.equal(await page.locator('#file-move-default').isVisible(), true);
+    await qa.audit({ clip, contrast: { ...read, '#file-move-feedback': 3.5 } });
+    await qa.shot('files-location-moved');
+    // Mid-move: the progress bar with plain-English words.
+    await qa.reset(f => { solo(f); at(f, dir, store, null); });
+    await qa.open(); await qa.tab('server-files-tab');
+    await page.evaluate(() => { const f = window.dashboardFixture.read(); f.state.busy = 'moveServerFiles';
+      f.state.serverMove = { serverId: 'alpha', phase: 'copying', doneBytes: 517 * 1024 ** 2, totalBytes: 812 * 1024 ** 2, doneFiles: 1204, totalFiles: 1843 };
+      window.dashboardFixture.set({ state: f.state }); document.dispatchEvent(new Event('visibilitychange')); });
+    await page.locator('#file-move-progress:not([hidden])').waitFor();
+    assert.match(await qa.text('#file-move-phase'), /Copying and checking|Copying and verifying/);
+    assert.equal(await qa.text('#file-move-percent'), '64%');
+    assert.equal(await page.locator('#file-change-location').isDisabled(), true, 'one move at a time');
+    await qa.audit({ clip: [...clip, '#file-move-detail', '#file-move-phase'], contrast: { '#file-move-phase': 4.5, '#file-move-detail': 3.5, '#file-move-percent': 3 } });
+    await qa.shot('files-move-progress');
+    // A running server can't be moved: the reason is said in words, not just a greyed-out button.
+    await qa.reset(f => { solo(f); at(f, dir, store, null); f.state.server.state = 'running'; f.state.server.processAlive = true; f.state.servers[0].state = 'running'; f.state.server.ownership = { state: 'hosting', owner: f.state.deviceId }; });
+    await qa.open(); await qa.tab('server-files-tab');
+    assert.equal(await page.locator('#file-change-location').isDisabled(), true);
+    assert.match(await qa.text('#file-move-hint'), /Stop the server/);
+    await qa.audit({ clip, contrast: { ...read, '#file-move-hint': 3.5 } });
+    await qa.shot('files-location-running');
+  } },
+  { name: 'shared-world-location-prompt', async run(qa) {
+    const { page } = qa;
+    await qa.reset(f => { solo(f); f.accountStatus = { configured: true, signedIn: true, online: true, username: 'pugsy', detail: 'Signed in' };
+      f.responses = { ...(f.responses ?? {}), listHostingGroups: { value: [{ fingerprint: PIN, name: 'Weekend SMP', serverId: null, serverName: null, pending: true, localAuthority: false }] },
+        sharedInstallLocation: { value: { defaultFolder: 'C:\\Users\\Alex\\AppData\\Roaming\\SeedHost\\managed\\servers', defaultFreeBytes: 41.5 * 1024 ** 3,
+          last: { folder: 'E:\\Small drive', serverFolder: 'E:\\Small drive\\Seed Hosting servers', freeBytes: 900 * 1024 ** 2, problem: null, token: '11111111-2222-4333-8444-555555555555' },
+          worldBytes: 1.4 * 1024 ** 3, requiredBytes: 2.8 * 1024 ** 3, reserveBytes: 1024 ** 3, groupName: 'Weekend SMP' } } }; });
+    await qa.page_('friends-tab');
+    const start = page.locator(`[data-hosting-group="${PIN}"] button`).first();
+    await start.waitFor();
+    await start.click();
+    await page.locator('#server-location-dialog[open]').waitFor();
+    assert.match(await qa.text('#location-dialog-title'), /Weekend SMP/);
+    assert.match(await qa.text('#location-dialog-size'), /1\.4 GB/);
+    assert.match(await qa.text('#location-dialog-problem'), /Not enough free space/);
+    assert.equal(await page.locator('#location-confirm').isDisabled(), true, 'a too-full drive is refused before downloading');
+    await qa.audit({ clip: ['#server-location-dialog h2', '#location-choice-path', '#location-dialog-size', '#location-dialog-problem', '#server-location-dialog .button'], contrast: { '#location-dialog-title': 4.5, '#location-dialog-problem': 4.5, '#location-dialog-size': 4.5 } });
+    await qa.shot('shared-prompt-drive-full');
+    await page.locator('#location-use-default').click();
+    assert.equal(await qa.text('#location-choice-badge'), 'Default folder');
+    assert.equal(await page.locator('#location-confirm').isEnabled(), true, 'Use default is one click away');
+    await qa.audit({ clip: ['#location-choice-path', '#location-choice-free', '#server-location-dialog .button'], contrast: { '#location-choice-path': 4.5, '#location-choice-free': 3.5 } });
+    await qa.shot('shared-prompt-default');
+    await page.locator('#location-cancel').click();
+    assert.equal((await qa.calls('startGroup')).length, 0, 'Cancel downloads nothing');
+    // Seed Hosting's own folder on a tight drive: a warning, never a blocked button (the download checks again).
+    await qa.reset(f => { solo(f); f.accountStatus = { configured: true, signedIn: true, online: true, username: 'pugsy', detail: 'Signed in' };
+      f.responses = { ...(f.responses ?? {}), listHostingGroups: { value: [{ fingerprint: PIN, name: 'Weekend SMP', serverId: null, serverName: null, pending: true, localAuthority: false }] },
+        sharedInstallLocation: { value: { defaultFolder: 'C:\\Users\\Alex\\AppData\\Roaming\\SeedHost\\managed\\servers', defaultFreeBytes: 2.2 * 1024 ** 3, last: null,
+          worldBytes: 1.4 * 1024 ** 3, requiredBytes: 2.8 * 1024 ** 3, reserveBytes: 1024 ** 3, groupName: 'Weekend SMP' } } }; });
+    await qa.page_('friends-tab');
+    await page.locator(`[data-hosting-group="${PIN}"] button`).first().click();
+    await page.locator('#server-location-dialog[open]').waitFor();
+    assert.match(await qa.text('#location-dialog-problem'), /may not have enough free space/);
+    assert.equal(await page.locator('#location-confirm').isEnabled(), true, 'accepting the default is never blocked');
+    await qa.audit({ clip: ['#location-choice-path', '#location-dialog-problem', '#server-location-dialog .button'], contrast: { '#location-dialog-problem': 4.5 } });
+    await qa.shot('shared-prompt-default-tight');
+    await page.locator('#location-cancel').click();
+  } },
   { name: 'overview-long-address', async run(qa) {
     const long = 'mossy-hollow-survival-smp.gl.joinmc.link';
     await qa.reset(f => { solo(f); f.state.servers[0].publicJoinAddress = { address: long, reachability: 'verified', source: 'playit', targetServerId: 'alpha' }; });

@@ -61,6 +61,10 @@
     exportClientMrpack: 'Exporting Modrinth .mrpack for friends…', previewServerUpgrade: 'Checking mod compatibility for upgrade…',
     upgradeServer: 'Creating safety backup and upgrading server… this can take a few minutes.',
     renameServer: 'Renaming the server…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
+    moveServerFiles: 'Moving this server’s files and backups…',
+    sharedInstallLocation: 'Checking storage location and free space…',
+    serverMoveInfo: 'Checking server size and drive space…',
+    pickServerLocation: 'Checking the chosen folder…',
   };
   let relayStatus = null;
   let renameServerId = null; // the world the open rename form belongs to; switching worlds closes the form
@@ -179,6 +183,7 @@
     createServerFromMrpack: 'Couldn’t install the modpack', exportClientMrpack: 'Couldn’t export the .mrpack',
     previewServerUpgrade: 'Couldn’t check upgrade compatibility', upgradeServer: 'Couldn’t upgrade the server',
     startGroup: 'Couldn’t start the shared world', leaveGroup: 'Couldn’t leave the group',
+    moveServerFiles: 'Couldn’t move this server’s files',
     disbandGroup: 'Couldn’t disband the group', checkRelay: 'Couldn’t check the always-on PC',
     recoverStuckHosting: 'Couldn’t recover the shared world', withdrawDirectHandoff: 'Couldn’t withdraw the hand-off',
     renameServer: 'Couldn’t rename the server', setBedrock: 'Couldn’t change Bedrock players',
@@ -2344,12 +2349,29 @@
     const group = event.detail;
     if (!group || !/^[a-f0-9]{64}$/.test(group.fingerprint) || isBusy()) return;
     if (group.pending) {
+      let locationToken;
+      let locationChosen = false;
+      if (window.seedLocationDialog && typeof window.seedhost?.call === 'function') {
+        let info = null;
+        try { info = await window.seedhost.call('sharedInstallLocation', { fingerprint: group.fingerprint }); }
+        catch { info = null; }
+        if (info && typeof info.defaultFolder === 'string') {
+          const picked = await window.seedLocationDialog.chooseForShared(info);
+          if (!picked?.confirmed) return;
+          locationToken = picked.locationToken;
+          locationChosen = true;
+        }
+      }
       $('hosting-group-feedback').textContent = 'Syncing the latest stopped server, acquiring hosting authority and starting…';
       let failure = '';
-      const ok = await runAction('startGroup', { fingerprint: group.fingerprint }, () => {
+      const verifyStarted = () => {
         const server = state?.servers?.find(s => s.group?.fingerprint === group.fingerprint);
         if (!server || state?.pendingGroups?.some(g => g.fingerprint === group.fingerprint)) throw new Error('The group server was not confirmed in the library.');
-      }, reason => { failure = reason; });
+      };
+      const onFailure = reason => { failure = reason; };
+      const ok = await (locationChosen
+        ? runAction('startGroup', { fingerprint: group.fingerprint, locationToken }, verifyStarted, onFailure)
+        : runAction('startGroup', { fingerprint: group.fingerprint }, verifyStarted, onFailure));
       $('hosting-group-feedback').textContent = ok ? 'Group Start completed.' : startGroupFeedback(failure);
       window.dispatchEvent(new Event('seedhost-account-changed'));
     } else if (typeof group.serverId === 'string') {

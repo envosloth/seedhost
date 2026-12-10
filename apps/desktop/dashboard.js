@@ -474,24 +474,183 @@
   settingsBody.append($('profile-details'));
   settingsBody.append(el('p', 'warning-copy', 'The launch profile (Java path and arguments) is unchanged and remains the only way to change how the server starts. Memory and Java are also reachable from the setup guide.'));
 
-  const filesBody = addPage('server-files', 'Files', 'Open managed folder', 'i-folder');
-  filesBody.insertAdjacentHTML('beforeend', '<section class="card dashboard-card"><h2>Managed server folder</h2><p class="field-help">Server files opens this world’s managed working copy in your system file manager. Stop the server before editing files. Downloaded originals and backups are separate; edits here are not automatically backed up.</p><button id="file-open-folder" type="button" class="button">Open folder again</button><p id="file-feedback" class="field-help" role="status" aria-live="polite"></p></section>');
-  let filesToken = 0, filesBusy = false;
-  function resetFiles() { filesToken++; filesBusy = false; $('file-feedback').textContent = ''; }
-  function renderFiles() { $('file-open-folder').disabled = blocked || filesBusy || !selectedId(); }
+  const filesBody = addPage('server-files', 'Files', 'Folder & storage location', 'i-folder');
+  filesBody.insertAdjacentHTML('beforeend',
+    '<section class="card dashboard-card files-storage-card">' +
+      '<div class="compact-heading">' +
+        '<div><h2>Server files &amp; storage</h2>' +
+        '<p class="field-help">Where this world’s files and backups are saved on this PC. Stop the server before editing or moving them. Java and other files Seed Hosting shares between servers stay in its own folder.</p></div>' +
+        '<span id="file-location-badge" class="badge">Default folder</span>' +
+      '</div>' +
+      '<div class="location-summary well">' +
+        '<div class="location-summary-row"><span class="subtle-label">SERVER FILES</span><code id="file-current-path" class="mono location-path">—</code></div>' +
+        '<div class="location-summary-row"><span class="subtle-label">BACKUPS</span><code id="file-store-path" class="mono location-path">—</code></div>' +
+      '</div>' +
+      '<div class="page-actions location-card-actions">' +
+        '<button id="file-open-folder" type="button" class="button">Open folder</button>' +
+        '<button id="file-change-location" type="button" class="button button-primary">Change location…</button>' +
+        '<button id="file-move-default" type="button" class="text-button" hidden>Move back to default</button>' +
+      '</div>' +
+      '<p id="file-move-hint" class="field-help" hidden></p>' +
+      '<div id="file-move-progress" class="move-progress well" hidden aria-live="polite">' +
+        '<div class="move-progress-head"><strong id="file-move-phase">Moving server files…</strong><span id="file-move-percent" class="mono">0%</span></div>' +
+        '<progress id="file-move-bar" class="move-progress-bar" max="100" value="0"></progress>' +
+        '<p id="file-move-detail" class="field-help"></p>' +
+      '</div>' +
+      '<p id="file-feedback" class="field-help" role="status" aria-live="polite"></p>' +
+      '<p id="file-move-feedback" class="field-help" role="status" aria-live="polite"></p>' +
+    '</section>');
+  let filesToken = 0, filesBusy = false, moveWorking = false, moveStatusText = '', moveStatusTone = '';
+  const fmtMoveBytes = bytes => window.seedLocationDialog ? window.seedLocationDialog.formatBytes(bytes) : `${Math.max(1, Math.ceil((bytes || 0) / 1024))} KB`;
+  function setMoveFeedback(text, tone = '') {
+    moveStatusText = text;
+    moveStatusTone = tone;
+    const node = $('file-move-feedback');
+    node.textContent = text;
+    node.classList.toggle('is-error', tone === 'error');
+    node.classList.toggle('is-success', tone === 'success');
+  }
+  function resetFiles() {
+    filesToken++; filesBusy = false; moveWorking = false;
+    $('file-feedback').textContent = '';
+    setMoveFeedback('', '');
+  }
+  function moveEligibility(server) {
+    if (!server) return { allowed: false, hint: '' };
+    if (server.installPending) return { allowed: false, hint: 'This server is still being set up on this PC. Wait for it to finish before moving its files.' };
+    if (!['offline', 'failed'].includes(server.state) || server.processAlive) return { allowed: false, hint: 'Stop the server before moving its files.' };
+    const ownership = server.ownership;
+    if (!ownership || ownership.state === 'unknown') return { allowed: false, hint: 'This server’s ownership record can’t be read right now, so its files can’t be moved safely.' };
+    if (ownership.state === 'hosting') return { allowed: false, hint: 'Stop the server before moving its files.' };
+    if (ownership.state === 'uncertain') return { allowed: false, hint: 'Recover this server on the Multi-host page before moving its files.' };
+    if (ownership.state === 'offered' || ownership.offer) return { allowed: false, hint: 'Wait for the pending hand-off to finish before moving its files.' };
+    if (ownership.state === 'transferred') {
+      if (server.group && ownership.owner === server.group.fingerprint) {
+        return { allowed: true, hint: 'Moving a group world only changes where this PC’s copy lives.' };
+      }
+      return { allowed: false, hint: 'This world isn’t held by this PC right now. Take it back before moving its files.' };
+    }
+    return { allowed: true, hint: '' };
+  }
+  function renderFiles() {
+    const server = state?.server ?? null;
+    const id = selectedId();
+    const loc = server?.location ?? null;
+    const isDefault = loc ? loc.isDefault === true : true;
+    $('file-current-path').textContent = loc?.folder || server?.serverDir || '—';
+    $('file-store-path').textContent = loc?.storeFolder || server?.storeDir || '—';
+    $('file-location-badge').textContent = !server ? '—' : isDefault ? 'Default folder' : 'Custom folder';
+
+    const progress = state?.serverMove && state.serverMove.serverId === id ? state.serverMove : null;
+    const movingNow = moveWorking || Boolean(progress);
+    // An older line ("Opened this server’s folder…") would read as if it were about the move.
+    if (movingNow) $('file-feedback').textContent = '';
+    const { allowed, hint } = moveEligibility(server);
+    const canMove = Boolean(id && allowed && !blocked && !filesBusy && !movingNow);
+
+    $('file-open-folder').disabled = blocked || filesBusy || movingNow || !id;
+    $('file-change-location').disabled = !canMove;
+    $('file-change-location').textContent = movingNow ? 'Moving…' : 'Change location…';
+    $('file-move-default').hidden = !server || isDefault;
+    $('file-move-default').disabled = !canMove;
+
+    const hintNode = $('file-move-hint');
+    hintNode.textContent = movingNow ? '' : hint;
+    hintNode.hidden = !hintNode.textContent;
+
+    const box = $('file-move-progress');
+    if (progress || moveWorking) {
+      box.hidden = false;
+      const phase = progress?.phase || 'checking';
+      let pct = 0, headline = 'Checking server files, backups and drive space…', detail = 'Checking the new folder and its free space before copying anything.';
+      if (phase === 'copying') {
+        const total = progress.totalBytes > 0 ? progress.totalBytes : Math.max(1, progress.totalFiles);
+        const done = progress.totalBytes > 0 ? progress.doneBytes : progress.doneFiles;
+        pct = Math.max(0, Math.min(95, Math.round((done / total) * 100)));
+        headline = 'Copying and verifying files and backups…';
+        detail = `${progress.doneFiles} of ${progress.totalFiles} files · ${fmtMoveBytes(progress.doneBytes)} of ${fmtMoveBytes(progress.totalBytes)}`;
+      } else if (phase === 'switching') {
+        pct = 96;
+        headline = 'Switching to the new folder…';
+        detail = 'Every file was copied and checked. The old copy stays until the switch is done.';
+      } else if (phase === 'cleaning') {
+        pct = 99;
+        headline = 'Cleaning up the old copy…';
+        detail = 'The server now uses the new folder; removing the old copy.';
+      }
+      $('file-move-phase').textContent = headline;
+      $('file-move-percent').textContent = `${pct}%`;
+      $('file-move-bar').value = pct;
+      $('file-move-detail').textContent = detail;
+    } else {
+      box.hidden = true;
+    }
+    // Preserve move result text across state polls for this server.
+    if ($('file-move-feedback').textContent !== moveStatusText) setMoveFeedback(moveStatusText, moveStatusTone);
+  }
   async function openServerFolder() {
     const id = selectedId(), generation = selectionGeneration;
-    if (!id || blocked || filesBusy) return;
+    if (!id || blocked || filesBusy || moveWorking) return;
     const token = ++filesToken, current = () => token === filesToken && generation === selectionGeneration && selectedId() === id;
-    filesBusy = true; renderFiles(); $('file-feedback').textContent = 'Opening managed server folder…';
+    filesBusy = true; renderFiles(); $('file-feedback').textContent = 'Opening this server’s folder…';
     try {
       await window.seedhost.call('openServerFolder', { id });
-      if (current()) $('file-feedback').textContent = 'Opened the managed server folder in your system file manager.';
+      if (current()) $('file-feedback').textContent = 'Opened this server’s folder in File Explorer.';
     } catch (error) {
       if (current()) $('file-feedback').textContent = `Couldn’t open this server’s folder: ${reason(error)}. Try again.`;
     } finally { if (current()) { filesBusy = false; renderFiles(); } }
   }
+  async function runServerMove(id, generation, locationToken) {
+    const current = () => generation === selectionGeneration && selectedId() === id;
+    moveWorking = true;
+    $('file-feedback').textContent = '';
+    setMoveFeedback('', '');
+    renderFiles();
+    let result = null, failure = '';
+    const ok = await hooks.runAction('moveServerFiles', { id, locationToken }, value => { result = value; }, err => { failure = err; });
+    if (!current()) return;
+    moveWorking = false;
+    renderFiles();
+    if (ok && result) {
+      const snaps = typeof result.snapshots === 'number' ? ` and ${result.snapshots} backup${result.snapshots === 1 ? '' : 's'}` : '';
+      const files = typeof result.files === 'number' ? `${result.files} file${result.files === 1 ? '' : 's'}` : 'files';
+      const leftover = result.leftover ? ` ${result.leftover}` : '';
+      setMoveFeedback(`Moved ${files}${snaps} to ${result.serverDir}.${leftover}`, 'success');
+      window.seedToast?.('Server files and backups moved', 'success');
+    } else {
+      const msg = reason(failure) || 'The move did not complete. Your files were not changed.';
+      setMoveFeedback(msg, 'error');
+      window.seedToast?.(msg, 'error');
+    }
+  }
+  async function openChangeLocationDialog(options = {}) {
+    const id = selectedId(), generation = selectionGeneration;
+    if (!id || blocked || filesBusy || moveWorking || !hooks || !window.seedLocationDialog) return;
+    const current = () => generation === selectionGeneration && selectedId() === id;
+    filesBusy = true; renderFiles();
+    let info = null;
+    try { info = await window.seedhost.call('serverMoveInfo', { id }); }
+    catch (error) {
+      if (current()) {
+        const msg = reason(error) || 'Could not check this server’s storage location.';
+        setMoveFeedback(msg, 'error');
+      }
+      return;
+    } finally {
+      if (current()) { filesBusy = false; renderFiles(); }
+    }
+    if (!current() || !info) return;
+    const picked = await window.seedLocationDialog.chooseForMove(info, id, options);
+    if (!current() || !picked?.confirmed) return;
+    await runServerMove(id, generation, picked.locationToken);
+  }
   $('file-open-folder').addEventListener('click', () => void openServerFolder());
+  $('file-change-location').addEventListener('click', () => void openChangeLocationDialog());
+  // Moving back is as big as any move: it asks first in the same dialog, with Seed Hosting's folder already chosen.
+  $('file-move-default').addEventListener('click', () => {
+    if ($('file-move-default').disabled) return;
+    void openChangeLocationDialog({ preferDefault: true });
+  });
 
   const modsBody = addPage('mods', 'Mods', 'Modrinth & client pack', 'i-puzzle'); modsBody.append($('mods-details'));
 

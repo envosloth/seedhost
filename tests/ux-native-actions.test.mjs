@@ -12,10 +12,13 @@ test('profile save uses the explicit action, never a native warning popup',async
 test('new server asks for a destination before creation and binds automatic Playit setup to returned world id',async()=>{
  const invoke=new AsyncFunction('p','dialog','window','backend','publicAddress','appNotice',await body('createServer','configureSimpleProfile'));
  const input={name:'World',eulaAccepted:true};let called=0;
- const backend={createServer:async(p,folder)=>{called++;assert.deepEqual(p,input);assert.equal(folder,'C:/fixture/downloads');return {serverId:'created-world'};},getState:async()=>({server:{id:'another-world'},servers:[{id:'created-world',playerPort:25565,state:'offline'},{id:'another-world',playerPort:25566,state:'offline'}]})};
+ // The folder chosen last time (for a new or a shared server) is where the picker opens.
+ const backend={serverLocationDefaults:async()=>({defaultFolder:'C:/fixture/profile/managed/servers',defaultFreeBytes:1,last:{folder:'D:/Minecraft',serverFolder:'D:/Minecraft/Seed Hosting servers',freeBytes:1,problem:null}}),createServer:async(p,folder)=>{called++;assert.deepEqual(p,input);assert.equal(folder,'C:/fixture/downloads');return {serverId:'created-world'};},getState:async()=>({server:{id:'another-world'},servers:[{id:'created-world',playerPort:25565,state:'offline'},{id:'another-world',playerPort:25566,state:'offline'}]})};
  const enabled=[],pending=[];let approved=true;
  const publicAddress={agentApproved:async()=>approved,markPending:async id=>{pending.push(id);},enable:async (server,all)=>{assert.equal(all.length,2);enabled.push(server.id);}};
- const cancelled=await invoke(input,{showOpenDialog:async()=>({canceled:true,filePaths:[]})},{},backend,publicAddress,null);
+ const opened=[];
+ const cancelled=await invoke(input,{showOpenDialog:async(_window,options)=>{opened.push(options.defaultPath);return {canceled:true,filePaths:[]};}},{},backend,publicAddress,null);
+ assert.deepEqual(opened,['D:/Minecraft'],'the picker opens on the folder chosen last time');
  assert.equal(cancelled,null);assert.equal(called,0);assert.deepEqual(enabled,[]);assert.deepEqual(pending,[]);
  const result=await invoke(input,{showOpenDialog:async()=>({canceled:false,filePaths:['C:/fixture/downloads']})},{},backend,publicAddress,null);
  assert.deepEqual(result,{serverId:'created-world'});assert.deepEqual(enabled,['created-world']);assert.deepEqual(pending,[]);
