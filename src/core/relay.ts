@@ -181,6 +181,15 @@ export class RelayNode {
   async listenGame(options: GameGatewayOptions = {}): Promise<void> {
     if (this.game) throw new Error('Player gateway is already listening');
     const game = new RelayGameGateway(() => this.gameRoute());
+    // With "keep this group online" on, the address always answers, even while nobody hosts.
+    game.idleAnswer = () => {
+      const on = this.config.alwaysOn;
+      if (!on) return null;
+      const world = this.config.serverMetadata?.name;
+      return on.mode === 'server'
+        ? { motd: `${world ?? 'The world'} is starting on the always-on PC`, kick: 'The world is starting on the always-on PC. Try again in a minute.' }
+        : { motd: `Nobody is hosting ${world ?? 'this world'} right now`, kick: 'Nobody is hosting right now. Ask someone in the group to press Start.' };
+    };
     await game.listen(options);
     this.game = game;
   }
