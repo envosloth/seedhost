@@ -91,3 +91,21 @@ test('Address + server through the switch: a member\'s Start moves hosting to th
   assert.notEqual((await f.owner.app.getState()).server.state, 'running');
   await f.mini.app.stopServer();
 });
+
+// Live run: after switching back from "Address + server" to "Address + hand-offs", the always-on PC kept running the
+// world it had started by itself. Hand-offs mode never runs Minecraft there, so it stops (and stores) that world.
+test('switching Address + server off stops the world the always-on PC was running by itself', async (t) => {
+  const f = await pcs(t);
+  await f.owner.service.restore();
+  await f.owner.service.set(f.pin, 'server');
+  for (let i = 0; i < 40 && (await f.owner.app.getState()).server.state !== 'running'; i++) await new Promise(r => setTimeout(r, 250));
+  assert.equal((await f.owner.app.getState()).server.state, 'running');
+  const back = await f.owner.service.set(f.pin, 'address');
+  assert.equal(back.mode, 'address');
+  for (let i = 0; i < 40 && (await f.owner.app.getState()).server.state === 'running'; i++) await new Promise(r => setTimeout(r, 250));
+  assert.notEqual((await f.owner.app.getState()).server.state, 'running', 'the world the always-on PC started by itself stopped');
+  // The world is stored on the group, so a member can start it.
+  await f.mini.app.startGroup(f.pin, true);
+  assert.equal((await f.mini.app.getState()).server.state, 'running');
+  await f.mini.app.stopServer();
+});

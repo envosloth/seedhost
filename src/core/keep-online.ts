@@ -239,6 +239,8 @@ export class AlwaysOnRunner {
   private timer?: NodeJS.Timeout;
   private ticking?: Promise<RunnerTick>;
   private yielding = false;
+  /** This runner started the world running here (not someone at this PC pressing Start). */
+  private startedHere = false;
   /** The last reason the world could not be started here, in plain words (shown on this PC). */
   lastError: string | null = null;
   constructor(private readonly app: AlwaysOnRunnerApp, private readonly relay: RelayNode, private readonly options: { settleMs?: number; log?: (line: string) => void } = {}) {
@@ -270,6 +272,7 @@ export class AlwaysOnRunner {
     if ((this.options.settleMs ?? 5000) > 0) await new Promise(resolve => setTimeout(resolve, this.options.settleMs ?? 5000));
     try {
       await this.app.startGroup(group, true);
+      this.startedHere = true;
       this.lastError = null;
       this.options.log?.('Nobody else is hosting, so this PC runs the group’s world.');
       return 'started';
@@ -287,7 +290,25 @@ export class AlwaysOnRunner {
       await this.ticking?.catch(() => undefined);
       const state = await this.app.getState();
       if (state.server?.group?.fingerprint === this.relay.identity.fingerprint && ['running', 'starting'].includes(state.server.state)) await this.app.stopServer();
+      this.startedHere = false;
     } finally { this.yielding = false; }
+  }
+
+  /**
+   * The PC no longer runs the world when nobody hosts (switched to Address + hand-offs, or off): stop the runner and,
+   * if it started the world running here, stop that world too (Stop stores it on the group as usual). A world someone
+   * at this PC started themselves keeps running.
+   */
+  async retire(): Promise<void> {
+    this.stop();
+    await this.ticking?.catch(() => undefined);
+    if (!this.startedHere) return;
+    this.startedHere = false;
+    const state = await this.app.getState();
+    if (state.server?.group?.fingerprint === this.relay.identity.fingerprint && ['running', 'starting'].includes(state.server.state)) {
+      await this.app.stopServer();
+      this.options.log?.('This PC no longer runs the group’s world when nobody hosts; it stopped and stored it.');
+    }
   }
 
   start(intervalMs = 15_000): void {

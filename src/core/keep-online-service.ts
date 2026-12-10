@@ -111,7 +111,7 @@ export class KeepOnlineService {
     }
     if (on?.mode === 'server' && on.device === this.me) {
       if (!runner) { const next = new AlwaysOnRunner(this.deps.app, local.relay, { log: line => this.log(line) }); next.start(); this.runners.set(fingerprint, next); void next.tick().catch(() => undefined); }
-    } else if (runner) { runner.stop(); this.runners.delete(fingerprint); }
+    } else if (runner) { this.runners.delete(fingerprint); await runner.retire(); }
   }
 
   async status(fingerprint: string): Promise<KeepOnlineStatus> {
