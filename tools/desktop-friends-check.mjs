@@ -288,7 +288,7 @@ const cases = {
     assert.match(await page.locator('#account-friends-list').textContent(), /@roundtrip_owner/);
     await click(owner.page, '#friends-tab');
     await wait(owner.page, () => document.querySelector('#account-friends-list').textContent.includes('@roundtrip_recipient'));
-    await page.bringToFront(); await click(page, '#account-friends-list [data-friend-remove]');
+    await page.bringToFront(); await click(page, '#account-friends-list .card-menu > summary'); await click(page, '#account-friends-list [data-friend-remove]');
     await wait(page, () => document.querySelector('#account-friends-feedback').textContent.includes('was removed'));
     assert.equal(await page.locator('#account-friends-list [data-friend-remove]').count(), 0);
     await shot(page, 'friends-roundtrip');

@@ -7,7 +7,7 @@ async function handlerBody(start,end){const main=await readFile(new URL('../dist
 test('cancelled download picker resolves null before backend or provider mutation',async()=>{
  const invoke=new AsyncFunction('p','dialog','window','backend','publicAddress','appNotice',await handlerBody('createServer','configureSimpleProfile'));
  let calls=0;const input={name:'Fixture world',loader:'vanilla',eulaAccepted:true};
- const backend={createServer:async p=>{calls++;return {serverId:'created'};},getState:async()=>({servers:[{id:'created',playerPort:25565,state:'offline'}]})};
+ const backend={serverLocationDefaults:async()=>({last:null}),createServer:async p=>{calls++;return {serverId:'created'};},getState:async()=>({servers:[{id:'created',playerPort:25565,state:'offline'}]})};
  const provider={agentApproved:async()=>true,enable:async()=>{calls++;}};
  assert.equal(await invoke(input,{showOpenDialog:async()=>({canceled:true,filePaths:[]})},{},backend,provider,null),null);assert.equal(calls,0);
  assert.deepEqual(await invoke(input,{showOpenDialog:async()=>({canceled:false,filePaths:['C:/fixture-downloads']})},{},backend,provider,null),{serverId:'created'});assert.equal(calls,2);
