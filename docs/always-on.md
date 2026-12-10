@@ -136,3 +136,33 @@ it.
 A member whose copy is already the group's latest revision (for example right after they stopped hosting) is not
 told to sync: the hint appears only when the group's latest revision differs from this PC's copy. Start then claims
 the world without downloading or re-copying it (the claimed revision is the copy already in the folder).
+
+## Live proof (this PC and the Omarchy mini PC, through the live account directory)
+
+`tools/live-keep-online/` drives two full Seed Hosting cores (app + group helpers + keep-online service), one per
+machine, from the same build. The group's helper advertises an unroutable address, so every connection between the
+machines goes through the live directory's encrypted rendezvous, and this PC reaches the directory over the public
+internet. Synthetic server processes (NOT Minecraft) and a 16 MB random world. The group address is the always-on PC's
+real loopback player port, but playit itself is faked: no playit agent was created on anyone's account, so a real
+playit tunnel in front of that port is untested here. The rig creates no directory accounts.
+
+Checked in one run (22 checks; two consecutive full passes after the fixes below):
+
+- The mini PC asks to keep the group online, the owner sees the request and allows it, and the group moves to the
+  mini PC by itself; the owner's PC records the move as done and stops serving the group; members see "Mini PC".
+- Address + hand-offs: nobody hosting, so the address answers "Nobody is hosting … right now"; the owner hosts and the
+  address reaches the owner; the owner stops and goes offline; pugsy starts and gets the owner's latest edits; the
+  same address reaches pugsy; the mini PC never runs the world.
+- Address + server: the mini PC runs the world with pugsy's edits and the address reaches it; pugsy presses Start and
+  hosting moves to pugsy with the mini PC's latest world, the mini PC stops its copy, the address follows; pugsy stops
+  and the mini PC runs it again; once more straight away.
+- Back to Address + hand-offs stops the world the mini PC ran by itself. With Seed Hosting closed on the mini PC,
+  pugsy's Start says the group's PC is offline; reopened, pugsy starts with the latest world, still kept online by the
+  mini PC.
+
+Bugs the live run found (each fixed test-first): a member's Start in Address + server was refused because restarting
+the runner's timer dropped its yield handler; a PC whose group moved away kept dialling the group's old loopback
+address with no fallback to the directory; switching back from Address + server left the world running; the PC that
+keeps the group online reached its own group through the internet directory (now `registerLocalPeer`: a group served
+in this process is dialled locally); and a host's single dropped answering connection to the directory left a friend
+waiting 15 s for "did not answer in time" (it now retries at once).
