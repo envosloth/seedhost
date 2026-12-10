@@ -130,6 +130,10 @@
   under the banner on its own row.
 - **Sharing → Group** opens with one plain line ("This is this world's group. Add friends on the Friends page, then
   invite them to host it here.") instead of a sentence about "the selected server's group page".
+- **Setup guide:** if the list of Minecraft versions (or installed Java) can't be read, it says so in plain words and
+  what to do, instead of showing a JavaScript error.
+- The tooltips on "Start with the app" and "Restart after a crash" for group worlds explain why they are off without
+  "multi-host" or "ownership hand-off" wording.
 
 ### Keep a hosting group online
 

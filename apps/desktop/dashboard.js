@@ -443,10 +443,10 @@
     const canEdit = !blocked && Boolean(server?.id);
     $('pref-autostart').checked = Boolean(prefs?.autoStart);
     $('pref-autostart').disabled = !canEdit || isGroup;
-    $('pref-autostart').title = isGroup ? 'Auto-start is disabled for shared multi-host groups to protect ownership handoffs.' : '';
+    $('pref-autostart').title = isGroup ? 'Starting with the app is off for group worlds, so the app never takes the world from a friend who is about to host.' : '';
     $('pref-autorestart').checked = Boolean(prefs?.autoRestartOnCrash) && !isGroup;
     $('pref-autorestart').disabled = !canEdit || isGroup;
-    $('pref-autorestart').title = isGroup ? 'Crash auto-restart is disabled for shared multi-host groups: ownership must be recovered explicitly so a world is never restarted unattended.' : '';
+    $('pref-autorestart').title = isGroup ? 'Restarting after a crash is off for group worlds: someone restarts it on purpose, so the world never starts by itself while a friend may host it.' : '';
     const crashState = dashboard?.crashAutoRestart || server?.crashAutoRestart;
     const statusEl = $('pref-crash-status');
     if (isGroup) {

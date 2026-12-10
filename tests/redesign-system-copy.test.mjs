@@ -94,7 +94,7 @@ test('no message points at the removed Settings → Relay control', async () => 
 // Redesign 7/7: Multi-host became Sharing → Group (and Recover/Disband live there), so no instruction may send people
 // to a "Multi-host" page, tab or button any more.
 test('no instruction names the old Multi-host page', async () => {
-  const OLD = /Multi-host (page|tab|Start|→)|in Multi-host|server’s Multi-host/;
+  const OLD = /Multi-host (page|tab|Start|→)|in Multi-host|server’s Multi-host|multi-host groups|ownership handoffs/;
   for (const file of ['../apps/desktop/index.html', '../apps/desktop/renderer.js', '../apps/desktop/dashboard.js', '../apps/desktop/accounts.js', '../src/core/application.ts']) {
     const source = await readFile(new URL(file, import.meta.url), 'utf8');
     const hit = source.split(/\r?\n/).find(line => OLD.test(line) && !/^\s*(\/\/|\*|<!--)/.test(line));
