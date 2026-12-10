@@ -7,9 +7,11 @@
   **Your hosting groups** (one card per group showing members, online status dots, and one main **Start server** or
   **Open** button with secondary actions tucked into a **…** menu), and **Friends** (Add a friend at the top, online
   status dots, and **Invite to group** / **Remove friend** in each friend's **…** menu).
-- **No more duplicate or closed "Start server" groups.** Hosting groups are deduplicated so each real group appears
-  once. Groups whose owner closed them (or removed this PC) are now checked and clearly labelled **Closed** with
-  **Remove from list** only — never a misleading **Start server** button.
+- **No more duplicate or closed "Start server" groups.** Each real group appears once. The app now asks each group
+  whether it is still open: a group its owner closed (or replaced with a newer group), or that removed this PC, is
+  labelled **Closed** with **Remove from list** only — never a misleading **Start server** button. A group that can't
+  be reached right now says so and offers **Check again** instead of a Start that would fail. Friends who have Seed
+  Hosting open show a green **Online** dot (once the account service is updated).
 - **Hard-to-miss friend requests and group invitations.** A red numbered badge on **Friends** in the sidebar counts
   waiting requests and invitations and stays visible until you answer them. New requests play a chime and show an in-app
   toast while the window is open, or pop a Windows notification (clicking it jumps straight to the request) and badge

@@ -200,7 +200,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
       setTooltip:text=>{if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed())tray.setToolTip(text);},
       setBadge:count=>{
         if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed())tray.setImage(count?trayBadgeIcon:trayIcon);
-        if(!window.isDestroyed())window.setOverlayIcon(count?overlayIcon:null,count?`${count} waiting in Friends`:'');
+        if(process.platform==='win32'&&!window.isDestroyed())window.setOverlayIcon(count?overlayIcon:null,count?`${count} waiting in Friends`:'');
       },
       windowHidden:()=>window.isDestroyed()||!window.isVisible()||window.isMinimized()||!window.isFocused(),
       notify:(message,onClick)=>{

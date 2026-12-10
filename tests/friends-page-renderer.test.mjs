@@ -78,6 +78,22 @@ test('a group its owner closed is shown as closed with Remove only, never Start 
  assert.equal(await page.locator('#hosting-group-list [data-hosting-group]').count(),1);
 });
 
+test('a group that can’t be reached offers Check again instead of a Start that would fail',async()=>{
+ const open=group(CLOVER,'envo_sloth’s group'),away=group(OLD,'Old group');
+ await reset({groups:[away,open],checked:[{...away,reachable:false,members:[]},{...open,reachable:true,members:[{name:'envo_sloth',you:false,owner:true},{name:'pugsy',you:true,owner:false}]}]});
+ await friendsPage();
+ const card=page.locator(`[data-hosting-group="${OLD}"]`);
+ await card.locator('.group-note').waitFor();
+ assert.equal(await card.getByRole('button',{name:/start/i}).count(),0,'only one group offers Start server');
+ assert.equal(await page.locator('#hosting-group-list').getByRole('button',{name:'Start server'}).count(),1);
+ const again=card.getByRole('button',{name:'Check again'});
+ const checksBefore=(await page.evaluate(()=>window.fixture.calls)).filter(c=>c.method==='checkHostingGroups').length;
+ await page.evaluate(([fp,open])=>{window.fixture.checked=[{...window.fixture.groups.find(g=>g.fingerprint===fp),reachable:true,members:[]},open];},[OLD,{...open,reachable:true,members:[]}]);
+ await again.click();
+ await card.getByRole('button',{name:'Start server'}).waitFor();
+ assert.ok((await page.evaluate(()=>window.fixture.calls)).filter(c=>c.method==='checkHostingGroups').length>checksBefore);
+});
+
 test('three areas top to bottom; Requests & invites appears only when something waits',async()=>{
  await reset({accountFriends:[{username:'envo_sloth',since:1720000000000}]});
  await friendsPage();

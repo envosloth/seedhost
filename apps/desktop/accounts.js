@@ -123,10 +123,11 @@
       const title=!closed&&g.pending&&g.localAuthority?'Your group — no world yet':g.name;
       head.append(element('p','group-name',title),element('span','group-pill',closed?'Closed':g.localAuthority?'Your group':'Joined'));
       li.append(head);
+      const unreachable=!closed&&Boolean(check)&&!check.reachable;
       const summaryText=closed
         ?'The owner closed this group, or removed this PC from it.'
         :g.pending
-          ?(g.localAuthority?'Created on this PC · Choose or create a world for it, then press Start server to host.':'World not on this PC yet · Press Start server to sync the latest world and host it.')
+          ?(g.localAuthority?(unreachable?'Created on this PC · Choose or create a world for it.':'Created on this PC · Choose or create a world for it, then press Start server to host.'):unreachable?'World not on this PC yet.':'World not on this PC yet · Press Start server to sync the latest world and host it.')
           :`World: ${g.serverName} · ${g.localAuthority?'Created on this PC':'Joined group'}`;
       li.append(element('p','field-help group-summary',summaryText));
       if(!closed&&check&&!check.reachable){
@@ -155,6 +156,20 @@
         remove.addEventListener('click',()=>{if(!remove.disabled)void removeClosedGroup(g);});
         actions.append(remove);
         li.append(actions);
+      }else if(g.pending&&check&&!check.reachable){
+        // Start needs the group's always-on PC; while it can't be reached, offer a fresh check instead of a Start that
+        // would only fail (and look like a second group to start).
+        const again=element('button','button button-small','Check again');again.type='button';again.dataset.groupRecheck=g.fingerprint;again.disabled=working;
+        again.addEventListener('click',()=>{if(!again.disabled)void checkGroups(true);});
+        actions.append(again);
+        const confirmBox=element('div','group-confirm');confirmBox.hidden=true;
+        const menu=makeMenu(`More options for ${g.name}`,m=>{
+          const leave=element('button','is-danger','Leave group…');leave.type='button';leave.dataset.groupLeave=g.fingerprint;leave.disabled=working;
+          leave.addEventListener('click',()=>{m.open=false;if(!leave.disabled)showGroupConfirm(confirmBox,g,'leave');});
+          return [leave];
+        });
+        actions.append(menu);
+        li.append(actions,confirmBox);
       }else{
         const primary=element('button',g.pending?'button button-primary button-small':'button button-small',g.pending?'Start server':'Open');
         primary.type='button';primary.disabled=working;
@@ -793,7 +808,9 @@
       }
       if(current())await readGroups(current);
       if(current()){listsLoaded=true;renderFriendLists();}
-      if(current()&&status.signedIn)await checkGroups(true);
+      // Asking every group's always-on PC is a network round trip each: do it while Friends is open (and once at start),
+      // at most every 15 seconds, and never hold the rest of the refresh for it.
+      if(current()&&status.signedIn&&(!$('friends-panel').hidden||!groupCheckAt)&&Date.now()-groupCheckAt>15000)void checkGroups(true);
     }catch(e){ if(current())$('account-friends-feedback').textContent=message(e); }
     finally{ finishLoading?.(); checking=false; if(updateAgain&&!working){updateAgain=false;void update();} }
   }
@@ -889,7 +906,7 @@
   bindFriendAdd('setup-friend-add-form','setup-friend-username','setup-friend-send','setup-friend-feedback');
   bindFriendAdd('hosting-add-form','hosting-add-username','hosting-add-submit','hosting-friend-feedback');
   $('friend-requests-refresh').addEventListener('click',()=>void refreshLists());
-  $('hosting-requests-refresh').addEventListener('click',()=>void refreshLists());
+  $('hosting-requests-refresh').addEventListener('click',()=>{void refreshLists();void checkGroups(true);});
   $('hosting-start-group').addEventListener('click',()=>{if($('hosting-start-group').disabled)return;void withOp('hosting-friend-feedback',async current=>{
     const result=await window.seedhost.call('accountStartGroup');
     if(!current())return;

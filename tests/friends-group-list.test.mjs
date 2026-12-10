@@ -100,6 +100,47 @@ test('two in-process apps: owner disbands an old group while keeping a live one;
  assert.equal(checked.find(g=>g.fingerprint===liveGroup.identity.fingerprint).members.length,2);
 });
 
+// The likeliest real case: an owner's always-on PC serves one group at a time. After they closed an old group and
+// made a new one, the old group's address now answers as the new group, so the old one can never answer again.
+async function replacementOnSamePort(t,root,owner,old,name){
+ const identity=await createIdentity();
+ const relay=new RelayNode(path.join(root,name.replace(/\W+/g,'-')),identity,{log(){},name});
+ await relay.open();await relay.trust('envo_sloth',owner.fingerprint);await relay.setOwner(owner.fingerprint);
+ await relay.listen({port:old.peer.port});
+ t.after(()=>relay.close());
+ return {relay,identity,peer:{fingerprint:identity.fingerprint,...relay.endpoint}};
+}
+test('a group replaced by a newer group on the owner’s always-on PC is closed, and Remove finishes on this PC',async t=>{
+ const {root,owner,friend}=await fixture(t);
+ const old=await groupHost(t,root,'envo_sloth’s group',owner);
+ await friend.joinHostingGroup({code:(await old.relay.createInvite()).code,name:'pugsy'});
+ await client.relayDisbandGroup(owner,old.peer);await old.relay.close();
+ const current=await replacementOnSamePort(t,root,owner,old,'Clover Springs');
+ assert.equal(current.peer.port,old.peer.port);
+ await friend.joinHostingGroup({code:(await current.relay.createInvite()).code,name:'pugsy'});
+ const checked=await friend.checkHostingGroups();
+ assert.equal(checked.length,2);
+ const stale=checked.find(g=>g.fingerprint===old.identity.fingerprint),live=checked.find(g=>g.fingerprint===current.identity.fingerprint);
+ assert.equal(stale.closed,true,'the old group was replaced: it is closed, not a second group to start');
+ assert.equal(live.closed,false);assert.equal(live.reachable,true);
+ // Its always-on PC can never answer for it again, and it has no world on this PC: removing it finishes here.
+ assert.equal((await friend.leaveGroup(null,old.identity.fingerprint)).left,true);
+ assert.deepEqual((await friend.listHostingGroups()).map(g=>g.fingerprint),[current.identity.fingerprint]);
+});
+test('a different PC answering at a group’s old address does not close the group on its own',async t=>{
+ const {root,owner,friend}=await fixture(t);
+ const old=await groupHost(t,root,'envo_sloth’s group',owner);
+ await friend.joinHostingGroup({code:(await old.relay.createInvite()).code,name:'pugsy'});
+ await old.relay.close();
+ // Someone else's group now listens at that address; this PC is not in it.
+ await replacementOnSamePort(t,root,await createIdentity(),old,'Stranger group');
+ const [entry]=await friend.checkHostingGroups();
+ assert.equal(entry.closed,false,'not proven closed: it may just have moved');
+ assert.equal(entry.reachable,false);
+ await assert.rejects(friend.leaveGroup(null,old.identity.fingerprint));
+ assert.equal((await friend.listHostingGroups()).length,1,'an unproven group is never dropped');
+});
+
 test('Friends IPC allows the read-only group check, presence and request alerts with strict payloads',()=>{
  const url='file:///seedhost/index.html',context={senderId:1,expectedSenderId:1,isMainFrame:true};
  const call=(method,payload)=>validateCall(method,payload,url,url,context);

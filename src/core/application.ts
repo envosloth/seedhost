@@ -13,7 +13,7 @@ import { readAdmission, saveAdmission, type AdmissionJournal } from './recovery-
 import { launchedBeforeBoot, processImageName, sameProgram } from './process-image.js';
 import { OwnershipLedger, canAcceptOffer, type TransferOffer } from './ownership.js';
 import { receiveSnapshot, requireFreeSpaceFor, sendSnapshotToPeer } from './transfers.js';
-import { listenPeer, connectPeer, type PeerIdentity } from './peer-transport.js';
+import { listenPeer, connectPeer, wrongPeerAnswered, type PeerIdentity } from './peer-transport.js';
 import { addMods, addModBatch, exportClientPack, isModKind, isModName, modsDirectory, ordinaryDirectory, removeMod, type ModKind } from './mods.js';
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSearchFilters, type ModSide, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
@@ -255,6 +255,8 @@ export class SeedHostApplication {
   /** Groups whose own always-on PC refused this PC after a verified handshake: the owner closed the group, or removed
    *  this PC. Learned from the group itself, never guessed from a network failure. Kept for this session only. */
   private readonly closedGroups = new Set<string>();
+  /** Closed groups whose always-on PC now answers as another group this PC is in: they can never answer again. */
+  private readonly replacedGroups = new Set<string>();
   private groupCheckInFlight?: Promise<HostingGroupCheck[]>;
   private hostingOverviewInFlight?: Promise<Array<{ serverId: string; hosting: boolean | null; holder: string | null; holderName: string | null; holderIsThisPc: boolean; error: string | null }>>;
   private groupHostReservation?: AdmissionJournal;
@@ -3466,22 +3468,35 @@ export class SeedHostApplication {
   async checkHostingGroups(localHelperFingerprints: readonly string[] = []): Promise<HostingGroupCheck[]> {
     const groups = await this.listHostingGroups(localHelperFingerprints);
     if (this.groupCheckInFlight) return this.groupCheckInFlight;
-    const run = Promise.all(groups.map(async (group): Promise<HostingGroupCheck> => {
-      const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
-      if (!peer) return { ...group, reachable: false, members: [] };
-      let timer: NodeJS.Timeout | undefined;
-      try {
-        const friends = await Promise.race([relayFriends(this.identity, peer),
-          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The group did not answer in time')), GROUP_CHECK_TIMEOUT_MS); })]);
-        this.closedGroups.delete(group.fingerprint);
-        return { ...group, closed: false, reachable: true,
-          members: friends.members.map((member) => ({ name: member.name, you: member.you, owner: member.fingerprint === friends.owner })) };
-      } catch (error) {
-        if (!deniedByRelay(error)) return { ...group, reachable: false, members: [] };
-        this.closedGroups.add(group.fingerprint);
-        return { ...group, closed: true, reachable: true, members: [] };
-      } finally { clearTimeout(timer); }
-    }));
+    const run = (async (): Promise<HostingGroupCheck[]> => {
+      const answers = await Promise.all(groups.map(async (group): Promise<{ check: HostingGroupCheck; wrongPeer: boolean }> => {
+        const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
+        if (!peer) return { check: { ...group, reachable: false, members: [] }, wrongPeer: false };
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          const friends = await Promise.race([relayFriends(this.identity, peer),
+            new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The group did not answer in time')), GROUP_CHECK_TIMEOUT_MS); })]);
+          this.closedGroups.delete(group.fingerprint);
+          this.replacedGroups.delete(group.fingerprint);
+          return { check: { ...group, closed: false, reachable: true,
+            members: friends.members.map((member) => ({ name: member.name, you: member.you, owner: member.fingerprint === friends.owner })) }, wrongPeer: false };
+        } catch (error) {
+          if (!deniedByRelay(error)) return { check: { ...group, reachable: false, members: [] }, wrongPeer: wrongPeerAnswered(error) };
+          this.closedGroups.add(group.fingerprint);
+          return { check: { ...group, closed: true, reachable: true, members: [] }, wrongPeer: false };
+        } finally { clearTimeout(timer); }
+      }));
+      // An always-on PC serves one group at a time. When another group this PC belongs to now answers (and admits this
+      // PC) at exactly the address saved for a group, that group was replaced there and can never answer again.
+      const address = (fingerprint: string) => { const peer = this.saved.peers.find((entry) => entry.fingerprint === fingerprint); return peer ? `${peer.host.toLowerCase()}:${peer.port}` : null; };
+      const liveAddresses = new Set(answers.filter(({ check }) => check.reachable && !check.closed).map(({ check }) => address(check.fingerprint)).filter(Boolean));
+      return answers.map(({ check, wrongPeer }) => {
+        if (!wrongPeer || !liveAddresses.has(address(check.fingerprint))) return check;
+        this.closedGroups.add(check.fingerprint);
+        this.replacedGroups.add(check.fingerprint);
+        return { ...check, closed: true };
+      });
+    })();
     this.groupCheckInFlight = run;
     try { return await run; } finally { if (this.groupCheckInFlight === run) this.groupCheckInFlight = undefined; }
   }
@@ -3660,8 +3675,11 @@ export class SeedHostApplication {
       catch (error) {
         // The group's own always-on PC refuses this PC (the group was disbanded, or this PC removed): the membership
         // already ended, so leaving finishes here. Offline or unverifiable answers still change nothing.
-        if (!(error instanceof RelayMembershipEnded)) throw error;
-        this.log('The group’s always-on PC no longer admits this PC (the group was closed or this PC was removed), so this PC has left it.');
+        // A group with no world on this PC whose always-on PC now answers as another of this PC's groups (it was
+        // replaced there) can never answer again: removing it from the list finishes here too.
+        const replaced = server === null && this.replacedGroups.has(fingerprint) && !deniedByRelay(error);
+        if (!(error instanceof RelayMembershipEnded) && !replaced) throw error;
+        this.log(replaced ? 'The group was replaced by a newer group on its always-on PC, so this PC removed it from its list.' : 'The group’s always-on PC no longer admits this PC (the group was closed or this PC was removed), so this PC has left it.');
       }
       if (server && (this.selectedServer(id!) !== server || server.group !== previous)) throw new Error('The selected group changed after leave; refresh to finish cleanup');
       // The relay refuses to let the holder of the newest world leave, so the group keeps every change. A copy this
@@ -3683,6 +3701,7 @@ export class SeedHostApplication {
         throw new Error('Membership was revoked, but local cleanup could not be saved. Retry Leave on this PC.', {cause:error});
       }
       this.closedGroups.delete(fingerprint);
+      this.replacedGroups.delete(fingerprint);
       // Membership is revoked and saved: everything below is local cleanup. A failing step never skips the next one
       // or turns the verified leave into an error; what is left over is logged (and swept at the next start).
       const cleanupFailed = (what: string) => (error: unknown) => this.log(`Left the group, but ${what}: ${String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300)}`);

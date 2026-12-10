@@ -240,6 +240,13 @@ const preferFallback = new Map<string, number>();
 const PREFER_FALLBACK_MS = 10 * 60_000;
 export function setPeerRouteFallback(fallback: PeerRouteFallback | undefined): void { routeFallback = fallback; preferFallback.clear(); }
 const LOOPBACK_HOST = /^(localhost|127(?:\.\d{1,3}){3}|::1|\[::1\])$/i;
+/** A different PC (another identity) answered at the address: the pinned peer is not there. Searches wrapped causes. */
+export function wrongPeerAnswered(error: unknown, depth = 0): boolean {
+  if (!error || typeof error !== 'object' || depth > 6) return false;
+  if ((error as { code?: unknown }).code === 'PEER_PIN_MISMATCH') return true;
+  const nested = (error as AggregateError).errors;
+  return wrongPeerAnswered((error as Error).cause, depth + 1) || (Array.isArray(nested) && nested.some((entry) => wrongPeerAnswered(entry, depth + 1)));
+}
 /** Only "could not reach it" failures use the second route. A refusal, wrong pin or protocol error is definitive. */
 export function isPeerRouteFailure(error: unknown): boolean {
   if (error instanceof PeerTransportError) return error.code === 'PEER_HANDSHAKE_TIMEOUT' || error.code === 'PEER_DISCONNECTED';
@@ -376,7 +383,7 @@ function establishPeer(identity: PeerIdentity, expectedFingerprint: string, targ
       const raw = socket.getPeerCertificate().raw;
       const fingerprint = raw && createHash("sha256").update(raw).digest();
       if (!fingerprint || !timingSafeEqual(fingerprint, expectedPin)) {
-        fail(new Error("Server certificate fingerprint does not match the expected pin"));
+        fail(Object.assign(new Error("Server certificate fingerprint does not match the expected pin"), { code: 'PEER_PIN_MISMATCH' }));
         return;
       }
       socket.disableRenegotiation();
