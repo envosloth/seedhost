@@ -20,6 +20,7 @@ import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificati
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
 import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayLiveStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, type RelayCustody, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
+import { relayAlwaysOnStatus, relayAlwaysOnYield, type AlwaysOnView } from './keep-online.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
 import { initializeOnboardingScope, readOnboarding, saveOnboarding, validateOnboarding, onboardingChecks, type SetupConfiguration } from './onboarding.js';
 import { ServerSetupClient, probeJava, SUPPORTED_SERVER_LOADERS, type CreateServerInput, type ServerLoader } from './server-setup.js';
@@ -295,6 +296,12 @@ export class SeedHostApplication {
   private readonly groupCustody = new Map<string, { state: string; owner: string; snapshotId: string }>();
   /** Set by a claim of the very revision this PC's folder already holds, so the claim reuses that folder. */
   private claimReuse?: { serverId: string; snapshotId: string };
+  /** This PC's standby tunnels to the group address on the always-on PC, while it hosts a group world. */
+  private groupGameTunnel?: { close: () => Promise<void> };
+  private groupTunnelEpoch = 0;
+  private groupTunnelState: { state: 'off' | 'connecting' | 'ready' | 'error'; detail: string } = { state: 'off', detail: 'This PC is not hosting a group world' };
+  /** What each group last said about "keep this group online" (group fingerprint → view; null = unknown/older group). */
+  private readonly groupKeepOnline = new Map<string, AlwaysOnView | null>();
   private gatewayTunnel?: { close: () => Promise<void> };
   private gatewayEpoch = 0;
   private gatewayState: {state: 'off' | 'connecting' | 'ready' | 'error'; detail: string} = { state: 'off', detail: 'No local host tunnel is active' };
@@ -1183,9 +1190,14 @@ export class SeedHostApplication {
   /** Lease holder only: run the group's agent here so the shared address answers from this PC. */
   private async startGroupSharedAddress(server: SavedServer): Promise<boolean> {
     const group = server.group;
-    if (!group || !this.options.groupAddress) return false;
+    if (!group) return false;
     const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
     if (!peer) return false;
+    // "Keep this group online": the group's one address lives on the always-on PC and forwards to whoever hosts.
+    const keep = await relayAlwaysOnStatus(this.identity, peer).catch(() => null);
+    this.groupKeepOnline.set(group.fingerprint, keep);
+    if (keep?.alwaysOn) return this.startGroupGameTunnel(server, peer, keep.alwaysOn.deviceName);
+    if (!this.options.groupAddress) return false;
     this.staleGroupAddressView(group.fingerprint);
     try {
       const remote = await relaySharedAddress(this.identity, peer);
@@ -1226,7 +1238,41 @@ export class SeedHostApplication {
    * Hosting stopped or is about to move: the group agent stops here first and the key is deleted. A failure to stop
    * the agent propagates, so the world is not handed on while this PC might still answer the group's address.
    */
+  /**
+   * Open this PC's standby tunnels to the always-on PC's player port, so the group's one address reaches the world
+   * running here. The always-on PC forwards a player only to the PC its ledger names as holding the world, and drops
+   * these tunnels the moment that changes; this PC closes them before the world can move (stopGroupSharedAddress).
+   */
+  private async startGroupGameTunnel(server: SavedServer, peer: SavedPeer, keptBy: string): Promise<boolean> {
+    await this.closeGroupGameTunnel();
+    try {
+      const ownership = await this.ledger().status();
+      if (!ownership.lineage || ownership.owner !== this.identity.fingerprint) return false;
+      const port = await readServerPort(server.serverDir);
+      const epoch = ++this.groupTunnelEpoch;
+      const tunnel = await startHostGameGateway(this.identity, peer, port, {
+        expectedRoute: { generation: ownership.generation, lineage: ownership.lineage },
+        onStatus: (status) => { if (epoch === this.groupTunnelEpoch) this.groupTunnelState = status; },
+      });
+      if (epoch !== this.groupTunnelEpoch) { await tunnel.close(); return false; }
+      this.groupGameTunnel = tunnel;
+      this.log(`Players reach this PC through the group’s address, which ${keptBy}’s PC keeps online.`, server.id);
+      return true;
+    } catch (error) {
+      this.log('The group’s address could not reach this PC: ' + String((error as Error)?.message ?? error).slice(0, 300), server.id);
+      return false;
+    }
+  }
+
+  private async closeGroupGameTunnel(): Promise<void> {
+    this.groupTunnelEpoch++;
+    const tunnel = this.groupGameTunnel; this.groupGameTunnel = undefined;
+    this.groupTunnelState = { state: 'off', detail: 'This PC is not hosting a group world' };
+    await tunnel?.close().catch((error) => this.log('Group address tunnel cleanup: ' + String(error)));
+  }
+
   private async stopGroupSharedAddress(): Promise<void> {
+    await this.closeGroupGameTunnel();
     const lease = this.groupLease;
     this.disarmGroupLease();
     // A lease check that is already releasing (or restarting) the agent finishes first; then nothing may restart it.
@@ -5074,12 +5120,26 @@ export class SeedHostApplication {
     let release: RelayIdleRelease | null = null;
     let oldRelay = false;
     let asked = 0;
+    let yielded = false;
     const previousBusy = this.busy;
     try {
       for (;;) {
         if (!status) throw new Error('The group’s always-on PC no longer has a copy of the world.' + unchanged);
         if (status.state !== 'transferred' || status.owner === me) return status;
         const name = status.ownerName ?? 'Another member';
+        if (status.hosting && !yielded) {
+          // "Address + server": the always-on PC runs the world only while nobody else does; it hands it over now.
+          const keep = await relayAlwaysOnStatus(this.identity, relay).catch(() => null);
+          if (keep?.alwaysOn?.mode === 'server' && keep.alwaysOn.device === status.owner) {
+            this.setBusy(`${purpose === 'edit' ? 'groupEdit' : 'startGroup'}: waiting for the always-on PC`);
+            yielded = true;
+            await relayAlwaysOnYield(this.identity, relay).catch((error) => {
+              throw new Error(`The always-on PC couldn’t hand the world over (${String((error as Error)?.message ?? error).replace(/^Relay refused: /, '')}).${unchanged}`, { cause: error });
+            });
+            status = await this.reachRelay(relay, unchanged.trim());
+            continue;
+          }
+        }
         if (status.hosting) throw new Error(`${name} is hosting right now — try again when they stop.${unchanged}`);
         this.setBusy(`${purpose === 'edit' ? 'groupEdit' : 'startGroup'}: waiting for hand-back`);
         // Ask now and every few seconds: the always-on PC may release a quiet PC as soon as its short grace is over.

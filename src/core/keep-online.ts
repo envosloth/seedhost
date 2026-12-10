@@ -218,3 +218,86 @@ export async function removeStagedHomes(groupsDir: string): Promise<void> {
     if (name.endsWith('.staging')) await rm(path.join(groupsDir, name), { recursive: true, force: true });
   }
 }
+
+// ---------------------------------------------------------------- "Address + server": the always-on PC runs the world
+
+/** The parts of the desktop application the always-on runner drives (SeedHostApplication satisfies it). */
+export interface AlwaysOnRunnerApp {
+  readonly identity: PeerIdentity;
+  getState(): Promise<{ busy: unknown; server: { state: string; group?: { fingerprint: string } | null } | null; servers: Array<{ id: string; state: string; group: { fingerprint: string } | null }> }>;
+  startGroup(fingerprint: string, approved: boolean): Promise<void>;
+  stopServer(): Promise<void>;
+}
+export type RunnerTick = 'off' | 'started' | 'running' | 'someone-else' | 'busy' | 'failed';
+
+/**
+ * On the PC that keeps a group online in "Address + server" mode: whenever the world rests here and nobody starts or
+ * hosts it, start it on this PC; when a member presses Start, stop it (Stop saves and hands the world back as usual)
+ * so their Start continues. Started by the desktop app for each group it runs; `tick` is also callable directly.
+ */
+export class AlwaysOnRunner {
+  private timer?: NodeJS.Timeout;
+  private ticking?: Promise<RunnerTick>;
+  private yielding = false;
+  /** The last reason the world could not be started here, in plain words (shown on this PC). */
+  lastError: string | null = null;
+  constructor(private readonly app: AlwaysOnRunnerApp, private readonly relay: RelayNode, private readonly options: { settleMs?: number; log?: (line: string) => void } = {}) {
+    relay.onYield = () => this.yieldWorld();
+  }
+
+  private mine(): boolean {
+    const on = this.relay.alwaysOn;
+    return Boolean(on && on.mode === 'server' && on.device === this.app.identity.fingerprint && !this.relay.movedAway);
+  }
+
+  tick(): Promise<RunnerTick> {
+    this.ticking ??= this.tickOnce().finally(() => { this.ticking = undefined; });
+    return this.ticking;
+  }
+
+  private async tickOnce(): Promise<RunnerTick> {
+    await this.relay.reload().catch(() => undefined);
+    if (!this.mine()) return 'off';
+    if (this.yielding) return 'busy';
+    const group = this.relay.identity.fingerprint;
+    const state = await this.app.getState();
+    if (state.busy) return 'busy';
+    const running = state.servers.find(server => server.state === 'running' || server.state === 'starting' || server.state === 'stopping');
+    if (running) return running.group?.fingerprint === group ? 'running' : 'busy';
+    const custody = await this.relay.custody().catch(() => null);
+    if (custody && custody.state !== 'owned') return custody.owner === this.app.identity.fingerprint ? 'busy' : 'someone-else';
+    if (!custody) return 'busy'; // The group stores no world yet.
+    if ((this.options.settleMs ?? 5000) > 0) await new Promise(resolve => setTimeout(resolve, this.options.settleMs ?? 5000));
+    try {
+      await this.app.startGroup(group, true);
+      this.lastError = null;
+      this.options.log?.('Nobody else is hosting, so this PC runs the group’s world.');
+      return 'started';
+    } catch (error) {
+      this.lastError = String((error as Error)?.message ?? error).slice(0, 400);
+      this.options.log?.('This PC could not run the group’s world: ' + this.lastError);
+      return /hosting right now|has the world|checked out|pending/i.test(this.lastError) ? 'someone-else' : 'failed';
+    }
+  }
+
+  /** A member pressed Start: stop the group's world here; Stop hands it back to the group. */
+  private async yieldWorld(): Promise<void> {
+    this.yielding = true;
+    try {
+      await this.ticking?.catch(() => undefined);
+      const state = await this.app.getState();
+      if (state.server?.group?.fingerprint === this.relay.identity.fingerprint && ['running', 'starting'].includes(state.server.state)) await this.app.stopServer();
+    } finally { this.yielding = false; }
+  }
+
+  start(intervalMs = 15_000): void {
+    this.stop();
+    this.timer = setInterval(() => { void this.tick().catch(() => undefined); }, intervalMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    clearInterval(this.timer); this.timer = undefined;
+    if (this.relay.onYield) this.relay.onYield = undefined;
+  }
+}
