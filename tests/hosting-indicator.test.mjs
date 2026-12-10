@@ -208,12 +208,12 @@ test('server page: banner with host, since, address and live stats; stale and un
   // It stays on every section of this server.
   await page.locator('#console-tab').click();
   assert.equal(await banner.isVisible(), true, 'the banner is in the shared server header');
-  // About every five seconds while open.
+  // About once a second while open.
   const first = await page.evaluate(() => window.fixture.calls.filter(c => c.method === 'groupHostStats').map(c => c.at));
   await page.waitForFunction(n => window.fixture.calls.filter(c => c.method === 'groupHostStats').length >= n + 1, first.length, { timeout: 8000 });
   const times = await page.evaluate(() => window.fixture.calls.filter(c => c.method === 'groupHostStats').map(c => c.at));
   const gap = times.at(-1) - times.at(-2);
-  assert.ok(gap >= 4500 && gap <= 7000, `refresh gap ${gap} ms`);
+  assert.ok(gap >= 700 && gap <= 2500, `refresh gap ${gap} ms`);
   // Stale: the host stopped sending fresh samples.
   await page.evaluate(() => { window.fixture.stats = { ...window.fixture.stats, statsAgeMs: 47000 }; });
   await page.locator('#hosted-elsewhere-updated').filter({ hasText: /^Last updated \d+s ago$/ }).waitFor({ timeout: 8000 });

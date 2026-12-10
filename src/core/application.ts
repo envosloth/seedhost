@@ -18,7 +18,7 @@ import { addMods, addModBatch, exportClientPack, isModKind, isModName, modsDirec
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSearchFilters, type ModSide, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
-import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayHostStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
+import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayLiveStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
 import { initializeOnboardingScope, readOnboarding, saveOnboarding, validateOnboarding, onboardingChecks, type SetupConfiguration } from './onboarding.js';
@@ -35,7 +35,7 @@ import { hostname, totalmem } from 'node:os';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
 import { assertServerFileTransactionsComplete } from './server-file-recovery.js';
 import { ServerMetrics } from './server-metrics.js';
-import { HOST_STATS_DEMAND_MS, HOST_STATS_INTERVAL_MS, MachineCpu, hostStatsRecord, machineMemory, type HostStats } from './host-stats.js';
+import { HOST_STATS_DEMAND_MS, HOST_STATS_INTERVAL_MS, HOST_STATS_MIN_ASK_MS, TICK_PROBE_INTERVAL_MS, MachineCpu, liveStatsRecord, logicalCores, machineMemory, parseMaxHeapMiB, serverCpuShare, type LiveStats } from './host-stats.js';
 import { queryLocalMinecraft, type MinecraftStatusResult } from './minecraft-status.js';
 import { computeNextScheduleRun, createSchedule, readScheduleSnapshot, writeSchedules, validateScheduleInput, type ServerSchedule } from './server-scheduler.js';
 import { newServerProperties, patchServerProperties, readServerProperties, validateServerProperties } from './server-properties.js';
@@ -50,7 +50,7 @@ import { describeBlockingIssues } from './mod-preflight.js';
 import { readTextTail } from './fabric-loader.js';
 import { mirrorSnapshotToFolder, validateMirrorDir, type MirrorResult } from './backup-mirror.js';
 import { buildOperatorPlayerCommand, buildRoutinePlayerCommand, isOperatorPlayerAction, isRoutinePlayerAction, readServerPlayerLists, requiresPlayerName } from './player-admin.js';
-import { TickHealthTracker, type TickHealthSample } from './tick-health.js';
+import { TICK_PROBE_COMMANDS, TickHealthTracker, isTickProbeLine, type TickHealthSample } from './tick-health.js';
 import { exportClientMrpack, inspectMrpack, parseMrpackArchive, populateServerDirFromMrpack, type MrpackInspection } from './mrpack.js';
 import { applyPreparedServerUpgrade, previewServerUpgrade, type ServerUpgradePreview } from './server-upgrade.js';
 import {
@@ -127,6 +127,11 @@ interface ApplicationOptions {
   /** Live host-stats sampling cadence; defaults are HOST_STATS_INTERVAL_MS / HOST_STATS_DEMAND_MS. Tests shorten them. */
   hostStatsTiming?: { intervalMs?: number; demandMs?: number };
   /**
+   * Tests only: stand-in readings for this PC's whole-machine CPU (os.cpus() shape, logical core count) and memory, so
+   * two apps in one process can be told apart. Never set in the desktop app.
+   */
+  hostMachine?: { cores?: number; cpus?: () => Array<{ times: Record<string, number> }>; memory?: () => { memoryUsedMiB: number | null; memoryTotalMiB: number | null } };
+  /**
    * How often this PC checks for a group world it holds without hosting it (a failed Start, a crash, an edit whose
    * hand-back failed, a state left by an older version) and hands it back. Default 10 s; 0 turns the check off (tests
    * use that to stand in for an older app: a failed Start then also keeps the world, as 0.8.1 did).
@@ -137,6 +142,8 @@ interface ApplicationOptions {
 }
 
 const DEFAULT_GROUP_LEASE_GRACE_MS = 2 * 60_000;
+/** A player-count status ping is reused this long (the Performance tab refreshes about once a second). */
+const PLAYER_SAMPLE_REUSE_MS = 2000;
 const DEFAULT_GROUP_HANDBACK_CHECK_MS = 10_000;
 const DEFAULT_GROUP_HANDBACK_WAIT_MS = 45_000;
 /** The longest the background hand-back check waits between tries after failures or no-op results (shorter than the
@@ -249,7 +256,13 @@ export class SeedHostApplication {
   private hostStatsRunning = false;
   private hostStatsCount = 0;
   private hostStatsFailureLogged = false;
-  private readonly machineCpu = new MachineCpu();
+  private machineCpuReader?: MachineCpu;
+  /** The -Xmx the running server was launched with (the scale for its memory). */
+  private launchHeap?: { process: ServerProcess; maxMiB: number | null };
+  /** Quiet TPS/MSPT questions to the running server while someone watches its performance; answers stay out of the Console. */
+  private tickProbe: { process?: ServerProcess; commands: string[]; ready: boolean; sentAt: number; hideUntil: number; sent: number } = { commands: [], ready: false, sentAt: 0, hideUntil: 0, sent: 0 };
+  /** Per relay: when this PC may next ask for live stats (the relay refuses a viewer asking faster than HOST_STATS_MIN_ASK_MS). */
+  private readonly liveStatsNextAsk = new Map<string, number>();
   private hostingOverviewInFlight?: Promise<Array<{ serverId: string; hosting: boolean | null; holder: string | null; holderName: string | null; holderIsThisPc: boolean; error: string | null }>>;
   private groupHostReservation?: AdmissionJournal;
   private gatewayTunnel?: { close: () => Promise<void> };
@@ -1390,7 +1403,7 @@ export class SeedHostApplication {
 
   private samplePlayers(serverId: string, port: number, pid: number): Promise<MinecraftStatusResult> {
     const identity = `${pid}:${port}`, existing = this.playerSamples.get(serverId);
-    if (existing?.identity === identity && Date.now() - existing.at < 5000) return existing.pending;
+    if (existing?.identity === identity && Date.now() - existing.at < PLAYER_SAMPLE_REUSE_MS) return existing.pending;
     // Bounded cache; process stop/start explicitly invalidates it. No remote/public probes.
     if (this.playerSamples.size > this.saved.servers.length) this.playerSamples.clear();
     const entry = { identity, at: Date.now(), pending: queryLocalMinecraft(port) };
@@ -1426,8 +1439,10 @@ export class SeedHostApplication {
       }
       catch { players = { online: null, max: null, sample: [], error: 'Minecraft server status unavailable' }; }
       if (players.online === 0 && players.max === null && players.error === null) players = { online: null, max: null, sample: [], error: 'Minecraft status is unavailable: the running process is not accepting loopback status requests.' };
-      const performance = await performancePending;
+      const raw = await performancePending;
       assertCurrent();
+      // CPU as the server's share of the whole PC (0..100), the same number the Performance tab and group viewers get.
+      const performance = { ...raw, cpuPercent: serverCpuShare(raw.cpuPercent, this.machineCores()), memoryMaxMiB: this.launchHeapOf(sampledProcess) };
       return { serverId: id, state: sampledState, performance, players, playerLists,
         tickHealth: this.tickHealth.snapshot(true), hostingPrefs, crashAutoRestart, lastCrash,
         settings, settingsError, schedules: this.schedules.filter(job => job.serverId === id).map(job => ({ ...job })), scheduleError: this.scheduleError, logs: this.serverLogs(id) };
@@ -1572,6 +1587,8 @@ export class SeedHostApplication {
     const detected = index ? await modTarget(server.serverDir, index).catch(() => null) : null;
     const cmd = isPluginLoader(detected?.loader) ? 'tps' : 'tick query';
     const beforeAt = this.tickHealth.snapshot(true).sampledAt;
+    this.trackTickProbe(this.process);
+    this.tickProbe.hideUntil = Date.now() + 3000;
     this.process.sendCommand(cmd);
     for (let i = 0; i < 6; i++) {
       await new Promise((r) => setTimeout(r, 80));
@@ -2454,10 +2471,12 @@ export class SeedHostApplication {
         });
         this.process = launched;
         this.controlledProcess = launched;
+        this.launchHeap = { process: launched, maxMiB: parseMaxHeapMiB(launchArgs) };
         this.bedrockLaunch = bedrockPort === null ? undefined : { process: launched, serverId: server.id, port: bedrockPort };
         if (bedrockPort !== null) this.log(`Bedrock players can join on UDP port ${bedrockPort}${bedrockPort === wantedBedrockPort ? '' : ` (${wantedBedrockPort} is in use on this PC)`}.`, server.id);
         launched.on('line', (line: string) => {
           this.tickHealth.ingestLine(line);
+          if (this.hideTickProbeReply(launched, line)) return;
           this.log(line, server.id);
         });
         launched.on('state', (state: string) => {
@@ -4167,12 +4186,39 @@ export class SeedHostApplication {
     void tick();
   }
 
-  /** Numbers only: whole-PC CPU and memory, the hosted server's memory, uptime and player counts. */
-  private async sampleHostStats(): Promise<HostStats> {
+  /** Numbers only: the same live reading this PC's own Performance tab shows. */
+  private async sampleHostStats(): Promise<LiveStats> {
+    return (await this.sampleLive()).stats;
+  }
+
+  private machineCpu(): MachineCpu { return this.machineCpuReader ??= new MachineCpu(this.options.hostMachine?.cpus); }
+  private machineCores(): number | null {
+    const cores = this.options.hostMachine?.cores;
+    return typeof cores === 'number' && Number.isSafeInteger(cores) && cores > 0 ? cores : logicalCores();
+  }
+  private launchHeapOf(process: ServerProcess | undefined): number | null {
+    return process && this.launchHeap?.process === process ? this.launchHeap.maxMiB : null;
+  }
+
+  /**
+   * One live reading of the server running on this PC: whole-PC CPU and memory, the server process tree's CPU share
+   * and memory (with its -Xmx), players and TPS/MSPT from the server itself, and uptime from the server's start.
+   * Group viewers receive exactly this record. A first reading waits briefly so CPU is a measurement, not "unknown".
+   */
+  private async sampleLive(): Promise<{ stats: LiveStats; pid: number | null; processCount: number | null; sampledAt: number; error: string | null }> {
     const hosted = this.process;
     const pid = hosted?.state === 'running' ? hosted.pid : undefined;
     const server = this.activeServer();
-    const performance = pid !== undefined ? await this.metrics.sample(pid) : null;
+    this.quietTickProbe();
+    const cpu = this.machineCpu();
+    if (!cpu.primed()) cpu.sample();
+    let performance = pid !== undefined ? await this.metrics.sample(pid) : null;
+    if (performance && performance.cpuPercent === null && !performance.error && pid !== undefined) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      if (this.process === hosted && hosted?.state === 'running') performance = await this.metrics.sample(pid);
+    } else if (!cpu.primed() || performance === null) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
     let playersOnline: number | null = null, playersMax: number | null = null;
     if (pid !== undefined && server) {
       try {
@@ -4181,8 +4227,63 @@ export class SeedHostApplication {
         if (!players.error && !(players.online === 0 && players.max === null)) { playersOnline = players.online; playersMax = players.max; }
       } catch { /* unknown player count stays null */ }
     }
-    return hostStatsRecord({ cpuPercent: this.machineCpu.sample(), ...machineMemory(), serverMemoryMiB: performance?.memoryMiB ?? null,
-      playersOnline, playersMax, uptimeSeconds: performance?.uptimeSeconds ?? null });
+    const running = pid !== undefined && this.process === hosted;
+    const tick = this.tickHealth.snapshot(running);
+    const memory = this.options.hostMachine?.memory?.() ?? machineMemory();
+    const stats = liveStatsRecord({ cpuPercent: cpu.sample(), memoryUsedMiB: memory.memoryUsedMiB, memoryTotalMiB: memory.memoryTotalMiB,
+      serverMemoryMiB: running ? performance?.memoryMiB ?? null : null, playersOnline, playersMax, uptimeSeconds: running ? performance?.uptimeSeconds ?? null : null,
+      serverCpuPercent: running ? serverCpuShare(performance?.cpuPercent ?? null, this.machineCores()) : null, serverMemoryMaxMiB: running ? this.launchHeapOf(hosted) : null,
+      tps: running ? tick.tps1m : null, mspt: running ? tick.mspt : null });
+    return { stats, pid: running ? pid! : null, processCount: running ? performance?.processCount ?? null : null, sampledAt: Date.now(),
+      error: !running ? 'Server is not running' : performance?.error ?? null };
+  }
+
+  /** The Performance tab's live reading for the server on this PC (about once a second while the tab is open). */
+  async getServerPerformance(id: string) {
+    this.selectedServer(id);
+    const live = await this.sampleLive();
+    this.selectedServer(id);
+    return { serverId: id, state: this.process?.state ?? 'offline', ...live, cores: this.machineCores(), tickHealth: this.tickHealth.snapshot(live.pid !== null) };
+  }
+
+  /** How many quiet TPS questions this PC has sent to its server (diagnostics and tests). */
+  tickProbesSent(): number { return this.tickProbe.sent; }
+
+  private trackTickProbe(process: ServerProcess): void {
+    if (this.tickProbe.process === process) return;
+    this.tickProbe = { process, commands: [], ready: false, sentAt: 0, hideUntil: 0, sent: this.tickProbe.sent };
+    const server = this.activeServer();
+    const probe = this.tickProbe;
+    void (async () => {
+      const index = server ? await readModIndex(server.serverDir).catch(() => null) : null;
+      const loader = server && index ? (await modTarget(server.serverDir, index).catch(() => null))?.loader : undefined;
+      probe.commands = isPluginLoader(loader) ? [TICK_PROBE_COMMANDS.plugins] : loader === 'forge' ? [TICK_PROBE_COMMANDS.vanilla, TICK_PROBE_COMMANDS.forge]
+        : loader === 'neoforge' ? [TICK_PROBE_COMMANDS.vanilla, TICK_PROBE_COMMANDS.neoforge] : [TICK_PROBE_COMMANDS.vanilla];
+      probe.ready = true;
+      if (this.tickProbe === probe) this.quietTickProbe();
+    })();
+  }
+
+  /** Ask the running server for its tick speed at most every TICK_PROBE_INTERVAL_MS, only while someone is watching. */
+  private quietTickProbe(): void {
+    const process = this.process;
+    if (process?.state !== 'running' || process.pid === undefined) return;
+    this.trackTickProbe(process);
+    const probe = this.tickProbe, now = Date.now();
+    if (!probe.ready || !probe.commands.length || now - probe.sentAt < TICK_PROBE_INTERVAL_MS) return;
+    probe.sentAt = now; probe.hideUntil = now + 3000; probe.sent++;
+    try { process.sendCommand(probe.commands[0]!); } catch { /* the next reading tries again */ }
+  }
+
+  /**
+   * True for a reply to one of those questions (kept out of the Console). A server too old for the command answers
+   * "unknown command": the next command in the list is tried, and with none left the server is not asked again.
+   */
+  private hideTickProbeReply(process: ServerProcess, line: string): boolean {
+    const probe = this.tickProbe;
+    if (probe.process !== process || Date.now() > probe.hideUntil || !isTickProbeLine(line)) return false;
+    if (/Unknown or incomplete command|Unknown command\./i.test(line) && probe.sentAt) { probe.commands.shift(); probe.sentAt = 0; }
+    return true;
   }
 
   private groupPeer(serverId: string): { server: SavedServer; peer: SavedPeer } {
@@ -4198,7 +4299,11 @@ export class SeedHostApplication {
   /** Who is hosting this group server right now, since when, at which address, and that PC's live stats. Read-only. */
   async groupHostStats(serverId: string) {
     const { peer } = this.groupPeer(serverId);
-    const reply = await relayHostStats(this.identity, peer);
+    // Never ask one relay faster than it answers a viewer (a second page or a manual refresh waits its turn).
+    const now = Date.now(), next = Math.max(now, (this.liveStatsNextAsk.get(peer.fingerprint) ?? 0));
+    this.liveStatsNextAsk.set(peer.fingerprint, next + HOST_STATS_MIN_ASK_MS + 50);
+    if (next > now) await new Promise((resolve) => setTimeout(resolve, next - now));
+    const reply = await relayLiveStats(this.identity, peer);
     return { serverId, ...reply, holderIsThisPc: reply.holder === this.identity.fingerprint };
   }
 

@@ -22,6 +22,33 @@ function clampMspt(value: number): number {
   return Math.round(Math.max(0, Math.min(60_000, value)) * 10) / 10;
 }
 
+/** The commands Seed Hosting sends to ask a server for its tick speed, by loader family. */
+export const TICK_PROBE_COMMANDS = Object.freeze({ vanilla: 'tick query', plugins: 'tps', forge: 'forge tps', neoforge: 'neoforge tps' });
+
+const PROBE_REPLIES = [
+  /^The game is (?:running|frozen|stepping|sprinting)\b/i,
+  /^Target tick rate:/i,
+  /^Average time per tick:/i,
+  /^Percentiles: P50:/i,
+  /TPS from last 1m,\s*5m,\s*15m:/i,
+  /^(?:Overall|Dim\b.*?)\s*:.*(?:Mean tick time|ms\/tick)/i,
+  /^Unknown or incomplete command, see below for error/i,
+  /^Unknown command\. Type "\/help" for help\.?$/i,
+  /^(?:tick query|tps|forge tps|neoforge tps)<--\[HERE\]$/i,
+];
+
+/**
+ * True for a server line that answers one of Seed Hosting's tick-speed questions (TICK_PROBE_COMMANDS), including the
+ * "unknown command" reply of a server too old to have one. These lines are kept out of the Console the user reads.
+ */
+export function isTickProbeLine(line: string): boolean {
+  if (typeof line !== 'string' || !line || line.length > 512) return false;
+  const clean = line.replace(/\u001b\[[0-9;]*m/g, '').replace(/§[0-9a-fk-or]/gi, '');
+  // Drop "[12:00:00] [Server thread/INFO] [logger]:" style prefixes; a chat line ("<Steve> ...") keeps its text.
+  const message = clean.replace(/^\s*(?:\[[^\]]*\]\s*)+:?\s*/, '').trim();
+  return PROBE_REPLIES.some((pattern) => pattern.test(message));
+}
+
 /**
  * Passive + on-demand tick health tracker fed by server stdout lines.
  * Parses Vanilla /tick query, Paper/Spigot/Purpur /tps, Spark/Carpet summaries, and overload warnings.
@@ -89,6 +116,24 @@ export class TickHealthTracker {
         this.mspt = clampMspt(mspt);
         this.sampledAt = now;
       }
+      return;
+    }
+
+    // Forge `forge tps`: "Overall: Mean tick time: 12.500 ms. Mean TPS: 20.000" (per-dimension lines are ignored).
+    const forge = /Overall\s*:\s*Mean tick time:\s*(\d+(?:\.\d+)?)\s*ms\.?\s*Mean TPS:\s*(\d+(?:\.\d+)?)/i.exec(clean);
+    if (forge) {
+      this.mspt = clampMspt(Number(forge[1]));
+      this.tps1m = clampTps(Number(forge[2]));
+      this.sampledAt = now;
+      return;
+    }
+
+    // NeoForge `neoforge tps`: "Overall: 18.2 TPS (54.9 ms/tick)"
+    const neoforge = /Overall\s*:\s*(\d+(?:\.\d+)?)\s*TPS\s*\((\d+(?:\.\d+)?)\s*ms\/tick\)/i.exec(clean);
+    if (neoforge) {
+      this.tps1m = clampTps(Number(neoforge[1]));
+      this.mspt = clampMspt(Number(neoforge[2]));
+      this.sampledAt = now;
       return;
     }
 

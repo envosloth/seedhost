@@ -8,7 +8,7 @@ import { RelayNode } from '../dist/src/core/relay.js';
 import { AccountService } from '../dist/src/core/accounts.js';
 import { DirectoryRelayHost, directoryRouteFallback } from '../dist/src/core/directory-relay.js';
 import { relayRequest, relayHostStats, openRelayHostSession } from '../dist/src/core/relay-client.js';
-import { validHostStats, MachineCpu, HOST_STATS_KEYS } from '../dist/src/core/host-stats.js';
+import { validHostStats, validLiveStats, MachineCpu, HOST_STATS_KEYS } from '../dist/src/core/host-stats.js';
 
 // Live host stats travel host PC -> group relay -> members over the group's pinned TLS channel. Every socket below is
 // real pinned TLS (loopback, or the account directory's splice); the "Minecraft server" is tools/fake-java-server.mjs.
@@ -86,7 +86,7 @@ test('a viewer’s request asks the host for stats; the host publishes them thro
   const view = await owner.groupHostStats(ownerServerId);
   assert.equal(view.serverId, ownerServerId);
   assert.equal(view.hosting, true); assert.equal(view.holderName, 'Bob'); assert.equal(view.holderIsThisPc, false);
-  assert.equal(validHostStats(view.stats), true);
+  assert.equal(validLiveStats(view.stats), true, 'the app returns the full live record: server CPU share, -Xmx, TPS and MSPT on top of the seven numbers');
   // Nobody looks any more: after the demand window the host stops publishing, so the stats only age.
   const counter = member.hostStatsPublished();
   await new Promise(r => setTimeout(r, member.hostStatsTiming().demandMs + member.hostStatsTiming().intervalMs + 500));

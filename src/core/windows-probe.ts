@@ -19,12 +19,68 @@ export function windowsPowerShellPath(systemRoot: string | undefined): string {
 
 const PROBE_CSHARP = [
   'using System;',
+  'using System.Collections.Generic;',
   'using System.Diagnostics;',
+  'using System.Runtime.InteropServices;',
   'using System.Globalization;',
   'using System.IO;',
   'using System.Text;',
   'using System.Threading;',
   'public static class SeedHostWinProbe {',
+  '  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]',
+  '  struct ProcessEntry { public uint dwSize; public uint cntUsage; public uint th32ProcessID; public IntPtr th32DefaultHeapID; public uint th32ModuleID; public uint cntThreads; public uint th32ParentProcessID; public int pcPriClassBase; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile; }',
+  '  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);',
+  '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);',
+  '  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);',
+  '  [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);',
+  '  static Dictionary<int, List<int>> ChildMap() {',
+  '    var map = new Dictionary<int, List<int>>();',
+  '    IntPtr snapshot = CreateToolhelp32Snapshot(2, 0);',
+  '    if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return map;',
+  '    try {',
+  '      var entry = new ProcessEntry(); entry.dwSize = (uint)Marshal.SizeOf(typeof(ProcessEntry));',
+  '      if (!Process32FirstW(snapshot, ref entry)) return map;',
+  '      do {',
+  '        int child = (int)entry.th32ProcessID, parent = (int)entry.th32ParentProcessID;',
+  '        if (child != parent && child != 0) { List<int> list; if (!map.TryGetValue(parent, out list)) { list = new List<int>(); map[parent] = list; } list.Add(child); }',
+  '      } while (Process32NextW(snapshot, ref entry));',
+  '    } finally { CloseHandle(snapshot); }',
+  '    return map;',
+  '  }',
+  '  static string Reading(Process p, out DateTime start) {',
+  '    p.Refresh();',
+  '    start = p.StartTime.ToUniversalTime();',
+  '    double cpu = p.TotalProcessorTime.TotalSeconds;',
+  '    long mem = p.WorkingSet64;',
+  '    double up = (DateTime.UtcNow - start).TotalSeconds;',
+  '    if (up < 0) up = 0;',
+  '    return p.Id.ToString(CultureInfo.InvariantCulture) + (char)9 + cpu.ToString("R", CultureInfo.InvariantCulture) + (char)9 + mem.ToString(CultureInfo.InvariantCulture) + (char)9 + start.Ticks.ToString(CultureInfo.InvariantCulture) + (char)9 + up.ToString("R", CultureInfo.InvariantCulture);',
+  '  }',
+  '  static string Tree(int root) {',
+  '    var output = new StringBuilder("TREE");',
+  '    DateTime rootStart;',
+  '    using (var p = Process.GetProcessById(root)) output.Append((char)9).Append(Reading(p, out rootStart));',
+  '    var map = ChildMap();',
+  '    var queue = new Queue<KeyValuePair<int, DateTime>>(); queue.Enqueue(new KeyValuePair<int, DateTime>(root, rootStart));',
+  '    var seen = new HashSet<int>(); seen.Add(root); int count = 1;',
+  '    while (queue.Count > 0 && count < 64) {',
+  '      var parent = queue.Dequeue(); List<int> children;',
+  '      if (!map.TryGetValue(parent.Key, out children)) continue;',
+  '      foreach (int child in children) {',
+  '        if (count >= 64 || !seen.Add(child)) continue;',
+  '        try {',
+  '          using (var c = Process.GetProcessById(child)) {',
+  '            if (string.Equals(c.ProcessName, "conhost", StringComparison.OrdinalIgnoreCase)) continue;',
+  '            DateTime childStart; string line = Reading(c, out childStart);',
+  '            if (childStart < parent.Value) continue;',
+  '            output.Append((char)9).Append(line); count++;',
+  '            queue.Enqueue(new KeyValuePair<int, DateTime>(child, childStart));',
+  '          }',
+  '        } catch (Exception) { }',
+  '      }',
+  '    }',
+  '    return output.ToString();',
+  '  }',
   '  static bool IsVanished(Exception ex) {',
   '    for (var c = ex; c != null; c = c.InnerException) {',
   '      if (c is FileNotFoundException || c is DirectoryNotFoundException) return true;',
@@ -97,6 +153,8 @@ const PROBE_CSHARP = [
   '            if (up < 0) up = 0;',
   '            Console.Out.WriteLine("PROC" + (char)9 + p.Id.ToString(CultureInfo.InvariantCulture) + (char)9 + cpu.ToString("R", CultureInfo.InvariantCulture) + (char)9 + mem.ToString(CultureInfo.InvariantCulture) + (char)9 + start.Ticks.ToString(CultureInfo.InvariantCulture) + (char)9 + up.ToString("R", CultureInfo.InvariantCulture));',
   '          }',
+  '        } else if (parts[0] == "T" && parts.Length == 2) {',
+  '          Console.Out.WriteLine(Tree(int.Parse(parts[1], CultureInfo.InvariantCulture)));',
   '        } else {',
   '          Console.Out.WriteLine("ERR" + (char)9 + "Unknown probe request");',
   '        }',
@@ -316,4 +374,30 @@ export async function readWindowsProcess(pid: number, systemRoot?: string, timeo
     throw new Error('Invalid process metrics reading');
   }
   return reading;
+}
+
+/** The server process and its child processes (root first, at most 64), measured in one probe round trip. */
+export async function readWindowsProcessTree(pid: number, systemRoot?: string, timeoutMs = 4_000): Promise<WindowsProcessReading[]> {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) {
+    throw new Error('Invalid server PID');
+  }
+  const reply = await sendRequest(`T\t${pid}`, timeoutMs, systemRoot);
+  if (reply.startsWith('ERR\t')) throw new Error(reply.slice(4));
+  const parts = reply.split('\t');
+  if (parts[0] !== 'TREE' || parts.length < 6 || (parts.length - 1) % 5 !== 0) throw new Error('Invalid process metrics reading');
+  const readings: WindowsProcessReading[] = [];
+  for (let index = 1; index < parts.length; index += 5) {
+    const reading: WindowsProcessReading = {
+      pid: Number(parts[index]), cpuSeconds: Number(parts[index + 1]), memoryBytes: Number(parts[index + 2]),
+      identity: parts[index + 3]!, uptimeSeconds: Number(parts[index + 4]),
+    };
+    if (!Number.isSafeInteger(reading.pid) || ![reading.cpuSeconds, reading.memoryBytes, reading.uptimeSeconds]
+      .every(number => typeof number === 'number' && Number.isFinite(number) && number >= 0)
+      || !Number.isSafeInteger(reading.memoryBytes) || !reading.identity) {
+      throw new Error('Invalid process metrics reading');
+    }
+    readings.push(reading);
+  }
+  if (readings[0]!.pid !== pid) throw new Error('Invalid process metrics reading');
+  return readings;
 }
