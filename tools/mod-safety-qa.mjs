@@ -127,7 +127,7 @@ export const SCENARIOS = [
   } },
   { name: 'mod-safety-error-banner-undo', async run(qa) {
     const { page } = qa;
-    const startError = 'The server stopped while it was starting (exit code 1). Mod or plugin compatibility error. A mod/plugin crashed or is missing a dependency. Suspected: crashy. Update or remove the conflicting jar in the Mods tab, or restore your last backup. The mods changed since this world last started: press “Undo the last mod change” in the Mods tab to put back the mods that worked.';
+    const startError = 'The server stopped while it was starting (exit code 1). Clumps and Fabric API need a newer Fabric Loader (0.20.1 or later); this server has 0.19.5. Press Start again so Seed Hosting can update Fabric Loader by itself, or remove Clumps and Fabric API in the Mods tab. The mods changed since this world last started: press “Undo the last mod change” in the Mods tab to put back the mods that worked.';
     await qa.reset(f => {
       fabricWorld(f, {
         undo: { available: true, savedAt: Date.now() - 120_000, server: ['fabric-api-0.169.3+26.4.jar'] },
@@ -141,7 +141,7 @@ export const SCENARIOS = [
     assert.equal(await qa.visible('#error-banner'), true);
     assert.equal(await qa.visible('#error-undo-mods'), true, 'Undo button appears in the red banner after a mod crash');
     assert.equal(await page.locator('#error-undo-mods').isEnabled(), true);
-    assert.match(await qa.text('#error-text'), /Suspected: crashy/);
+    assert.match(await qa.text('#error-text'), /Clumps and Fabric API need a newer Fabric Loader \(0\.20\.1 or later\)/);
     assert.doesNotMatch(await qa.text('#error-text'), /AOTCache|\[warning\]\[aot\]/);
     await qa.audit({ clip: CLIP, contrast: READ });
     await qa.shot('mod-safety-error-banner-undo');
