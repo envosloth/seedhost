@@ -720,7 +720,7 @@
     const closed = matched && groupMembership.closed === true && !owner;
     const member = matched && (groupMembership.member === true || closed);
     groupDanger.querySelector('h2').textContent = owner ? 'Disband hosting group' : member ? 'Leave hosting group' : 'Hosting group membership';
-    groupDanger.querySelector('.field-help').textContent = owner ? ownerGroupHelp : closed ? 'This group was closed by its owner, or you were removed from it, so this PC can no longer host it. Leave to remove your outdated copy of this world from this PC.' : member ? 'Leaving removes your copy of this world from this PC. The group keeps the world with every change you handed back, and other members and your account friendships stay. Stop the world so it is handed back to the group before leaving; the relay must be online to verify removal.' : 'Refresh group members to verify which actions are available to you.';
+    groupDanger.querySelector('.field-help').textContent = owner ? ownerGroupHelp : closed ? 'This group was closed by its owner, or you were removed from it, so this PC can no longer host it. Leave to remove your outdated copy of this world from this PC.' : member ? 'Leaving removes your copy of this world from this PC. The group keeps the world with every change you handed back, and other members and your account friendships stay. Stop the world first so it is handed back to the group. The group must be reachable to confirm you left.' : 'Refresh group members to verify which actions are available to you.';
     // No group on this world: nothing to leave or disband, so the danger zone is not shown at all.
     groupDanger.hidden = !state?.relay?.fingerprint && !$('disband-feedback').textContent;
     $('disband-group').hidden = !owner;
@@ -739,7 +739,7 @@
     clearDisbandConfirm();
     pendingLeave = { id: selectedId(), fingerprint: state.relay.fingerprint, name: state.server?.name || 'This world', generation: selectionGeneration };
     $('leave-confirm-title').textContent = `Leave “${state.relay.name || 'this hosting group'}” and delete this world from this PC?`;
-    $('leave-confirm-text').textContent = `“${pendingLeave.name}” and its SeedHost backups will be deleted from this PC. The group keeps the world with every change you handed back, so other members can keep playing and you can be invited again later.`;
+    $('leave-confirm-text').textContent = `“${pendingLeave.name}” and its backups will be deleted from this PC. The group keeps the world with every change you handed back, so other members can keep playing and you can be invited again later.`;
     leaveConfirm.hidden = false;
     $('disband-feedback').textContent = '';
     $('leave-confirm-no').focus();
@@ -765,7 +765,7 @@
       return;
     }
     if (!current()) return;
-    if (!ok) { $('disband-feedback').textContent = 'Leave not verified. Keep the local group and retry when the relay is available; stop and publish first if you hold the world.'; return; }
+    if (!ok) { $('disband-feedback').textContent = 'Couldn’t confirm that you left. The group may be offline, so nothing was removed. Stop the world if it is running here, then try again later.'; return; }
     const saved = await window.seedhost.call('getState').catch(()=>null);
     if (!current()) return;
     const removed = saved?.server?.id === id && saved.server.group === null && saved.relay === null && Array.isArray(saved.pendingGroups) && !saved.pendingGroups.some(group=>group.fingerprint===fingerprint);
@@ -794,7 +794,7 @@
     if (!ok) { $('disband-feedback').textContent = 'Disband not confirmed or cancelled. No local disconnect is claimed; check the error above before retrying.'; return; }
     const saved = await window.seedhost.call('getState').catch(() => null);
     if (!current()) return;
-    $('disband-feedback').textContent = result?.disbanded === true && result.serverId === id && result.fingerprint === fingerprint && saved?.server?.id === id && saved.relay === null ? 'Verified disband and local group removal. Worlds, backups and account friendships are kept.' : 'Group removal could not be confirmed. Refresh and check the relay before retrying.';
+    $('disband-feedback').textContent = result?.disbanded === true && result.serverId === id && result.fingerprint === fingerprint && saved?.server?.id === id && saved.relay === null ? 'Verified disband and local group removal. Worlds, backups and account friendships are kept.' : 'Group removal could not be confirmed. Refresh and check the group is online before retrying.';
   });
 
   const schedulerBody = addPage('scheduler', 'Scheduler', 'Jobs while app is open', 'i-settings');

@@ -202,3 +202,29 @@ test('signed out, Profile shows only the account part, without a switch', async 
   assert.equal(await page.locator('#profile-signin').isVisible(), true);
   assert.match(await page.locator('#profile-signin').getAttribute('class'), /button-primary/);
 });
+
+// Review round 2: the member's Leave flow spoke of "the relay" and "SeedHost backups". It is plain words now.
+test('a member\u2019s Leave help, confirmation and failure say nothing about relays or SeedHost', async () => {
+  await reset({ responses: { leaveGroup: { error: 'Group unreachable' } } });
+  await page.evaluate(() => {
+    const f = window.dashboardFixture.read(), pin = 'c'.repeat(64);
+    f.state.relay = { name: 'Group', fingerprint: pin, parkOnStop: true };
+    f.state.server.group = { name: 'Group', fingerprint: pin, parkOnStop: true };
+    f.state.server.ownership = { state: 'transferred', owner: pin };
+    f.state.pendingGroups = [];
+    window.dashboardFixture.set({ state: f.state, friends: { members: [{ name: 'Member', fingerprint: f.state.deviceId, you: true }], canManage: false, owner: 'd'.repeat(64), custody: 'parked', holder: null } });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#sharing-tab'); await click('#peers-tab');
+  await page.waitForFunction(() => !document.getElementById('leave-group').hidden);
+  const help = await page.locator('#leave-group').locator('..').locator('.field-help').first().textContent();
+  assert.match(help, /removes your copy of this world from this PC/);
+  assert.doesNotMatch(help, /relay|SeedHost\b/i);
+  await click('#leave-group');
+  const confirm = await page.locator('#leave-confirm').textContent();
+  assert.match(confirm, /deleted from this PC/);
+  assert.doesNotMatch(confirm, /relay|SeedHost\b/i);
+  await click('#leave-confirm-yes');
+  await page.waitForFunction(() => /couldn\u2019t confirm|could not/i.test(document.querySelector('#disband-feedback').textContent));
+  assert.doesNotMatch(await page.locator('#disband-feedback').textContent(), /relay|SeedHost\b|publish/i);
+});

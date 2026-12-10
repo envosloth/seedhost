@@ -73,6 +73,8 @@
   out, it says so once instead of four times. Invite buttons simply read **Invite**.
 - **Disband now asks first**, right on the page ("Disband “Friends SMP”?", with Cancel first). Before, Sharing → Group
   disbanded on the first click. Leave already asked.
+- **Leaving a group is explained in plain words:** the Leave help, its confirmation and the message when leaving
+  can't be confirmed no longer mention "the relay"; they say the group must be reachable to confirm you left.
 - **Group settings** opens as a panel from the right, and the group's owner can open it from Sharing → Group too
   (**Group settings…**), not only from the Friends page. Its wording is plainer: "Invitation address", "Address",
   "Port", with a note that most groups never need to change it.

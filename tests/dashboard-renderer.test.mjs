@@ -111,7 +111,7 @@ test('manual friend-inbox refresh has progress without animating routine account
 test('disband refuses a forged success with unchanged group readback', async () => {
   await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,disbandReadbackMismatch:true});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');await click('#disband-group');await click('#disband-confirm-yes');
   await page.waitForFunction(()=>document.querySelector('#disband-feedback').textContent.includes('could not be confirmed'));
-  assert.doesNotMatch(await page.locator('#disband-feedback').textContent(),/Verified disband/);assert.ok((await fixture()).state.relay);
+  assert.doesNotMatch(await page.locator('#disband-feedback').textContent(),/Verified disband/);assert.doesNotMatch(await page.locator('#disband-feedback').textContent(),/relay/i);assert.ok((await fixture()).state.relay);
 });
 
 test('disband stale A-B-A completion cannot overwrite the newer group feedback', async () => {
