@@ -650,6 +650,9 @@ export class PublicAddress {
  * address away from anyone.
  */
 export interface PublicServer { id: string; playerPort: number; state: string; group?: unknown; sharedGroupAddress?: boolean }
+/** Binding id of a group's "keep this group online" address (never a library world id, which are UUID-like). */
+export const groupGatewayId = (groupFingerprint: string): string => `group-${groupFingerprint.slice(0, 40)}`;
+const isGroupGatewayId = (id: string): boolean => /^group-[a-f0-9]{40}$/.test(id);
 const GROUP_SHARED_DETAIL = 'This world uses the hosting group’s one shared public address, not an address of its own.';
 export type PerServerPublicDeps = Omit<PublicAddressDeps, 'target' | 'agentOnly' | 'validateTarget'> & {
   servers?: () => Promise<PublicServer[]>;
@@ -674,10 +677,13 @@ export class PerServerPublicAddresses {
       const port = server.playerPort;
       const id = server.id;
       const directory = createHash('sha256').update(server.id).digest('hex');
+      const gateway = isGroupGatewayId(id);
       binding = { port, generation: 0, public: new PublicAddress(path.join(this.root, 'public-servers', directory), {
         ...this.deps, serverId: id, agentOnly: false, externalAgent: true, openBrowser: undefined,
         adoptKey: () => this.agentKey(), target: () => ({ host: '127.0.0.1', port }),
         validateTarget: async () => {
+          // The group address points at this PC's own loopback player port for that group, never at a world.
+          if (gateway) { if (this.bindings.get(id)?.port !== port) throw new Error('The group address port changed. No public tunnel was rebound.'); return; }
           if (this.deps.servers) {
             const servers = await this.deps.servers(), current = servers.find(server => server.id === id);
             if (!current || current.playerPort !== port) throw new Error('The captured server or Minecraft port changed. No public tunnel was rebound.');
@@ -945,6 +951,46 @@ export class PerServerPublicAddresses {
       return result;
     } finally { ++this.reservationRevision; }
   }
+  /**
+   * "Keep this group online": the group's one address, a tunnel on this PC's own approved agent to the loopback player
+   * port where this PC forwards players to whoever hosts. No new agent is ever approved for it.
+   */
+  async enableGroupGateway(groupFingerprint: string, port: number): Promise<PublicStatus> {
+    if (!/^[a-f0-9]{64}$/.test(groupFingerprint)) throw new Error('Invalid hosting group');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid player port');
+    const server: PublicServer = { id: groupGatewayId(groupFingerprint), playerPort: port, state: 'running' };
+    const existing = this.bindings.get(server.id);
+    if (existing && existing.port !== port) { ++existing.generation; existing.pending = undefined; await existing.public.close(); this.bindings.delete(server.id); }
+    const binding = this.binding(server);
+    if (binding.pending) return this.groupGatewayStatus(groupFingerprint);
+    const generation = ++binding.generation;
+    ++this.reservationRevision;
+    binding.error = undefined; binding.attemptAt = Date.now();
+    binding.pending = (async () => {
+      await binding.public.validateSaved();
+      if (this.closed || binding.generation !== generation) return;
+      await this.agentKey();
+      if (this.closed || binding.generation !== generation) return;
+      await binding.public.enable(); await binding.public.settled();
+    })().catch(error => { if (binding.generation === generation) binding.error = String((error as Error).message).slice(0, 300); })
+      .finally(() => { ++this.reservationRevision; if (binding.generation === generation) binding.pending = undefined; });
+    return this.groupGatewayStatus(groupFingerprint);
+  }
+
+  groupGatewayStatus(groupFingerprint: string): PublicStatus {
+    const id = groupGatewayId(groupFingerprint), binding = this.bindings.get(id);
+    if (!binding) return { state: 'off', address: null, detail: 'The group address is off on this PC.', approveUrl: null };
+    if (binding.error) return { state: 'error', address: null, detail: binding.error.replace(/[a-fA-F0-9]{32,}/g, '[redacted]'), approveUrl: null };
+    const status = binding.public.status();
+    if (binding.pending && status.state === 'off') return { ...this.owner.status(), address: null, state: 'starting' };
+    return status;
+  }
+
+  async disableGroupGateway(groupFingerprint: string): Promise<void> {
+    const binding = this.bindings.get(groupGatewayId(groupFingerprint));
+    if (binding) { ++binding.generation; binding.pending = undefined; await binding.public.disable(); binding.error = undefined; }
+  }
+
   /** Remove addresses left behind by servers that no longer exist on this PC (deleted before automatic cleanup
    * existed, or a deletion playit could not confirm). Bindings of servers still in the library are never touched. */
   async releaseOrphans(liveServerIds: Iterable<string>): Promise<Array<{ serverId: string; released: boolean; detail: string }>> {
@@ -957,7 +1003,7 @@ export class PerServerPublicAddresses {
       if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
       const saved = await readFile(path.join(base, entry.name, 'public-address', 'playit.json'), 'utf8').then(JSON.parse).catch(() => null);
       const serverId = saved?.serverId;
-      if (typeof serverId !== 'string' || !/^[\w-]{1,128}$/.test(serverId) || createHash('sha256').update(serverId).digest('hex') !== entry.name || live.has(serverId)) continue;
+      if (typeof serverId !== 'string' || !/^[\w-]{1,128}$/.test(serverId) || createHash('sha256').update(serverId).digest('hex') !== entry.name || live.has(serverId) || isGroupGatewayId(serverId)) continue;
       try { results.push({ serverId, ...await this.release(serverId) }); }
       catch (error) { results.push({ serverId, released: false, detail: String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300) }); }
     }
