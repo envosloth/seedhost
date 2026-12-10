@@ -51,6 +51,8 @@
       ? `Live stats from ${who}. Unavailable means no measurement, not zero usage.`
       : 'Live process samples from this PC. Unavailable means no measurement, not zero usage.';
     const missingCell = (detail = '') => ({ value: 'Unavailable', missing: true, detail });
+    // Before the first reading arrives a cell is "Measuring…" (muted), never "Unavailable": nothing has failed yet.
+    const pendingCell = () => ({ value: 'Measuring\u2026', missing: true, pending: true, detail: '' });
 
     if (!input?.running) {
       return {
@@ -64,7 +66,7 @@
       return {
         state: 'waiting', where: remote ? 'remote' : 'here', hostPill, help,
         updated: remote ? `Waiting for ${who}\u2026` : 'Measuring\u2026',
-        cpu: missingCell(), memory: missingCell(), pc: missingCell(), uptime: missingCell(),
+        cpu: pendingCell(), memory: pendingCell(), pc: pendingCell(), uptime: pendingCell(),
         tick: null, players: null, ageMs: null,
       };
     }
@@ -270,6 +272,7 @@
     if (node) {
       node.textContent = cell.value;
       node.classList.toggle('is-missing', Boolean(cell.missing));
+      node.classList.toggle('is-pending', Boolean(cell.pending));
     }
     if (detailId && $(detailId)) $(detailId).textContent = cell.detail || '';
   }

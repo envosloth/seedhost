@@ -67,7 +67,7 @@ try{
  const imported=(await state(pa)).server;assert.equal(await readFile(path.join(imported.serverDir,'world.bin'),'utf8'),'original');
  await pa.locator('#home-tab').click();assert.equal(await pa.locator('button[data-action="open"]').count(),0);const card=pa.locator('.server-row');await card.focus();await card.press('Enter');await pa.waitForFunction(()=>!document.querySelector('#operate-panel').hidden);
  console.log('STEP 3 folder opens exact managed path; visible Mods options and optional guide');
- await pa.locator('#world-settings-tab').click(); await pa.locator('#server-files-tab').click();await pa.waitForFunction(()=>document.querySelector('#file-feedback').textContent.startsWith('Opened'));assert.deepEqual(await a.app.evaluate(()=>globalThis.__folderPaths),[imported.serverDir]);
+ await pa.locator('#world-settings-tab').click(); await pa.locator('#server-files-tab').click();await pa.locator('#file-open-folder').click();await pa.waitForFunction(()=>document.querySelector('#file-feedback').textContent.startsWith('Opened'));assert.deepEqual(await a.app.evaluate(()=>globalThis.__folderPaths),[imported.serverDir]);
  await assert.rejects(pa.evaluate(id=>window.seedhost.call('openServerFolder',{id,path:'C:/arbitrary'}),imported.id),/Invalid server id/);
  await pa.locator('#mods-tab').click();assert.equal(await pa.locator('#mods-details').evaluate(e=>e.tagName),'SECTION');assert.equal(await pa.locator('#mods-details select:visible').count(),0);
  for(const id of ['mod-query','server-mods','client-mods'])assert.equal(await pa.locator('#'+id).isVisible(),true);

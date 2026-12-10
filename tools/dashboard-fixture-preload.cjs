@@ -112,6 +112,17 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
     fixture.state.server = next ? fixture.serverMap[next.id] ?? null : null;
     return { deleted: true };
   }
+  // TEST-ONLY mods (opt-in with simulateMods): Add .jar adds one fixture mod, Remove drops one, and either makes
+  // "Undo the last mod change" available; undoModChange puts back the mods from before the first change.
+  if (fixture.simulateMods && ['addMods', 'removeMod', 'undoModChange'].includes(method)) {
+    const live = fixture.state.server; live.mods ??= { server: [], client: [] }; fixture.serverMap[live.id] = live;
+    if (method === 'undoModChange') { if (fixture.modsBefore) live.mods = fixture.modsBefore; fixture.modsBefore = null; live.modSafety = { notice: null, undo: { available: false } }; return { restored: true }; }
+    fixture.modsBefore ??= clone(live.mods);
+    if (method === 'addMods') live.mods[payload.kind] = [...(live.mods[payload.kind] ?? []), { name: 'fixture-mod-1.0.jar', size: 2048 }];
+    else live.mods[payload.kind] = (live.mods[payload.kind] ?? []).filter(m => m.name !== payload.name);
+    live.modSafety = { notice: null, undo: { available: true } };
+    return method === 'addMods' ? ['fixture-mod-1.0.jar'] : { removed: true };
+  }
   if (method === 'saveOnboarding') fixture.state.onboarding = {...payload,version:1,error:null};
   if (method === 'getState') return clone(fixture.state);
   if (method === 'checkRelay') return clone(fixture.relayStatus ?? null);

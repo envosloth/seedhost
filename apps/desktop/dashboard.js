@@ -53,7 +53,7 @@
   function renderPlayers() {
     const p = dashboard?.players;
     $('players-count').textContent = `${sampled(p?.online) ? p.online : 'Unavailable'} / ${sampled(p?.max) ? p.max : 'Unavailable'} online`;
-    $('players-help').textContent = p?.error || 'Names are the server’s reported sample; the sample may not include every online player. Player actions below need this PC to own the running server; the whitelist button also works while it is stopped.';
+    $('players-help').textContent = p?.error || 'Minecraft lists up to 12 online players, so a busy server may not show everyone. Kick, ban and the actions below work while this PC runs the world; the whitelist button also works while it is stopped.';
     const canManage = canManagePlayers();
     const signature = JSON.stringify([p?.sample, canManage]);
     if ($('players-list').dataset.signature !== signature) {
@@ -199,8 +199,16 @@
   tunnelsBody.append(tunnelsScope, $('public-card'), ...[$('group-address')].filter(Boolean), $('player-gateway'), $('playit-panel'));
 
   const settingsBody = addPage('server-settings', 'Settings', 'Properties & launch', 'i-settings');
-  const PROPERTY_FIELDS = [['motd', 'Message of the day', 'text', 200], ['server-port', 'Server port', 'number', null], ['max-players', 'Max players', 'number', null], ['difficulty', 'Difficulty', 'select', ['peaceful', 'easy', 'normal', 'hard']], ['gamemode', 'Game mode', 'select', ['survival', 'creative', 'adventure', 'spectator']], ['pvp', 'Player versus player', 'boolean', null], ['white-list', 'Whitelist', 'boolean', null], ['view-distance', 'View distance (chunks)', 'number', null], ['simulation-distance', 'Simulation distance (chunks)', 'number', null], ['hardcore', 'Hardcore (permanent death; takes effect on next start)', 'boolean', null], ['spawn-protection', 'Spawn protection radius (0 disables)', 'number', null], ['allow-flight', 'Allow flight (avoid kicking flight-enabled players)', 'boolean', null]];
-  settingsBody.insertAdjacentHTML('beforeend', '<section class="card dashboard-card"><h2>Server properties</h2><p id="properties-help" class="field-help"></p><form id="properties-form" class="dashboard-form"></form><p id="properties-feedback" class="field-help" role="status"></p></section>');
+  // Each server.properties key keeps its field id (property-<key>, also the guard-tested hook) and is shown in a
+  // plain-language group with one line of help; the key itself stays visible, small, for people who know the file.
+  const PROPERTY_GROUPS = [
+    ['World', [['motd', 'Message of the day', 'text', 200, 'Shown under the world’s name in the multiplayer list.'], ['difficulty', 'Difficulty', 'select', ['peaceful', 'easy', 'normal', 'hard'], ''], ['gamemode', 'Game mode', 'select', ['survival', 'creative', 'adventure', 'spectator'], 'For players joining for the first time.'], ['hardcore', 'Hardcore', 'boolean', null, 'Permanent death. Takes effect on the next start.'], ['pvp', 'Player versus player', 'boolean', null, 'Players can hurt each other.']]],
+    ['Players', [['max-players', 'Max players', 'number', null, ''], ['white-list', 'Whitelist', 'boolean', null, 'Only players on the list can join. Manage it on the Players tab.'], ['allow-flight', 'Allow flight', 'boolean', null, 'Stops the server kicking players who fly with mods.'], ['spawn-protection', 'Spawn protection', 'number', null, 'Blocks around spawn that only operators can change. 0 turns it off.']]],
+    ['Performance', [['view-distance', 'View distance', 'number', null, 'Chunks each player can see. Lower is lighter on this PC.'], ['simulation-distance', 'Simulation distance', 'number', null, 'Chunks where mobs, crops and farms keep running.']]],
+    ['Connection', [['server-port', 'Server port', 'number', null, 'Players on your network join on this port. Each world needs its own.']]],
+  ];
+  const PROPERTY_FIELDS = PROPERTY_GROUPS.flatMap(([, fields]) => fields);
+  settingsBody.insertAdjacentHTML('beforeend', '<section class="card dashboard-card properties-card"><h2>Server properties</h2><p id="properties-help" class="field-help"></p><form id="properties-form" class="properties-form"></form><p id="properties-feedback" class="field-help" role="status"></p></section>');
   const propertyInput = field => $('property-' + field);
   const propertiesDirty = new Set();
   const propertyRevisions = new Map();
@@ -210,21 +218,28 @@
     if (kind === 'number') return value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : undefined;
     return value;
   }
-  for (const [field, label, kind, extra] of PROPERTY_FIELDS) {
-    // The field name is both the server.properties key and the guard-tested hook; label text stays human.
-    const group = el('div', kind === 'boolean' ? 'setting-row switch-row' : 'setting-block'); const input = el(kind === 'select' ? 'select' : 'input');
-    input.id = 'property-' + field; input.name = field; input.dataset.field = field;
-    if (kind === 'select') input.append(...extra.map(v => { const o = el('option', '', v); o.value = v; return o; }));
-    else { input.type = kind === 'boolean' ? 'checkbox' : kind; if (extra != null) input.maxLength = extra; if (kind === 'number') input.min = field === 'server-port' ? 1 : 0; if (field === 'server-port') input.max = 65535; }
-    const text = el('label', 'setting-label', label + ' '); text.htmlFor = input.id; text.append(el('small', '', field));
-    group.append(text, input); $('properties-form').append(group);
-    if (field === 'difficulty') {
-      const lock = el('p', 'field-help setting-lock', 'Hardcore worlds always use Hard difficulty'); lock.id = 'property-difficulty-lock'; lock.hidden = true;
-      input.setAttribute('aria-describedby', lock.id); group.append(lock);
+  for (const [title, fields] of PROPERTY_GROUPS) {
+    const groupBox = el('div', 'settings-group'); const groupTitle = el('h3', 'settings-group-title', title);
+    groupTitle.id = 'properties-group-' + title.toLowerCase(); groupBox.setAttribute('role', 'group'); groupBox.setAttribute('aria-labelledby', groupTitle.id);
+    groupBox.append(groupTitle); $('properties-form').append(groupBox);
+    for (const [field, label, kind, extra, help] of fields) {
+      const group = el('div', 'property-row' + (kind === 'boolean' ? ' switch-row' : kind === 'text' ? ' is-wide' : '')); const input = el(kind === 'select' ? 'select' : 'input');
+      input.id = 'property-' + field; input.name = field; input.dataset.field = field;
+      if (kind === 'select') input.append(...extra.map(v => { const o = el('option', '', v.charAt(0).toUpperCase() + v.slice(1)); o.value = v; return o; }));
+      else { input.type = kind === 'boolean' ? 'checkbox' : kind; if (kind === 'boolean') input.className = 'switch'; if (extra != null) input.maxLength = extra; if (kind === 'number') input.min = field === 'server-port' ? 1 : 0; if (field === 'server-port') input.max = 65535; }
+      const text = el('label', 'setting-label'); text.htmlFor = input.id; text.append(el('span', 'setting-name', label), el('small', 'setting-key', field));
+      const copy = el('div', 'property-copy'); copy.append(text);
+      if (help) { const note = el('p', 'field-help setting-help', help); note.id = input.id + '-help'; copy.append(note); input.setAttribute('aria-describedby', note.id); }
+      group.append(copy, input); groupBox.append(group);
+      if (field === 'difficulty') {
+        const lock = el('p', 'field-help setting-lock', 'Hardcore worlds always use Hard difficulty'); lock.id = 'property-difficulty-lock'; lock.hidden = true;
+        input.setAttribute('aria-describedby', lock.id); copy.append(lock);
+      }
     }
   }
   const propertiesSave = button('Save properties', 'button button-primary'); propertiesSave.id = 'properties-save'; propertiesSave.type = 'submit';
-  const propertiesActions = el('div', 'page-actions'); propertiesActions.append(propertiesSave); $('properties-form').append(propertiesActions);
+  const propertiesDirtyNote = el('span', 'field-help properties-dirty'); propertiesDirtyNote.id = 'properties-dirty'; propertiesDirtyNote.setAttribute('role', 'status');
+  const propertiesActions = el('div', 'page-actions properties-actions'); propertiesActions.append(propertiesDirtyNote, propertiesSave); $('properties-form').append(propertiesActions);
   function readProperties() {
     const values = {}; for (const [field, , kind] of PROPERTY_FIELDS) { const input = propertyInput(field); if (!propertiesDirty.has(field)) continue; if (kind === 'boolean') values[field] = input.checked; else values[field] = kind === 'number' ? Number(input.value) : input.value; }
     return values;
@@ -246,10 +261,12 @@
     if (hardcore) propertyInput('difficulty').disabled = true;
     $('property-difficulty-lock').hidden = !hardcore;
     const unknown = Array.isArray(dashboard?.settings?.unknownKeys) ? ` ${dashboard.settings.unknownKeys.length} unsupported key(s) are left untouched.` : '';
-    $('properties-help').textContent = !dashboard ? 'Refresh data to read this server’s properties.' : dashboard.settingsError ? `Properties unavailable: ${dashboard.settingsError}. Saving is blocked; refresh after repairing the file.` : `${stopped ? 'Only edited properties are saved and verified against server.properties. Indeterminate boxes mean the file does not set that value.' : 'Stop this owned server before changing properties. The launch profile below is read-only while it runs.'}${unknown}`;
+    $('properties-help').textContent = !dashboard ? 'Refresh data to read this server’s properties.' : dashboard.settingsError ? `Properties unavailable: ${dashboard.settingsError}. Saving is blocked; refresh after repairing the file.` : `${stopped ? 'Only the settings you change are written to server.properties. They apply the next time the world starts.' : 'Stop the server to change these settings.'}${unknown}`;
     if (groupEditBlocker()) $('properties-help').textContent = groupEditBlocker();
     else if (stopped && stoppedGroupCopy() && dashboard && !dashboard.settingsError) $('properties-help').textContent += ' Saved properties are shared with everyone in your hosting group.';
     $('properties-save').disabled = blocked || !stopped || !dashboard || Boolean(dashboard.settingsError);
+    const unsaved = Object.entries(readProperties()).filter(([field, value]) => value !== propertyValue(field, current)).length;
+    $('properties-dirty').textContent = unsaved ? `${unsaved} unsaved change${unsaved === 1 ? '' : 's'}` : '';
   }
   $('properties-form').addEventListener('input', event => { const field = event.target.dataset.field; if (field) { propertiesDirty.add(field); propertyRevisions.set(field, (propertyRevisions.get(field) || 0) + 1); } renderProperties(); });
   $('properties-form').addEventListener('submit', async event => {
@@ -482,10 +499,10 @@
         '<p class="field-help">Where this world’s files and backups are saved on this PC. Stop the server before editing or moving them. Java and other files Seed Hosting shares between servers stay in its own folder.</p></div>' +
         '<span id="file-location-badge" class="badge">Default folder</span>' +
       '</div>' +
-      '<div class="location-summary well">' +
-        '<div class="location-summary-row"><span class="subtle-label">SERVER FILES</span><code id="file-current-path" class="mono location-path">—</code></div>' +
-        '<div class="location-summary-row"><span class="subtle-label">BACKUPS</span><code id="file-store-path" class="mono location-path">—</code></div>' +
-      '</div>' +
+      '<dl class="location-summary">' +
+        '<div class="location-summary-row"><dt>Server files</dt><dd class="copy-field"><code id="file-current-path" class="mono location-path">—</code>' + '<button id="file-copy-current" type="button" class="icon-button icon-button-small copy-button" aria-label="Copy the server files folder" title="Copy the server files folder"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon copy-check" aria-hidden="true"><use href="#i-check"/></svg></button>' + '</dd></div>' +
+        '<div class="location-summary-row"><dt>Backups</dt><dd class="copy-field"><code id="file-store-path" class="mono location-path">—</code>' + '<button id="file-copy-store" type="button" class="icon-button icon-button-small copy-button" aria-label="Copy the backups folder" title="Copy the backups folder"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon copy-check" aria-hidden="true"><use href="#i-check"/></svg></button>' + '</dd></div>' +
+      '</dl>' +
       '<div class="page-actions location-card-actions">' +
         '<button id="file-open-folder" type="button" class="button">Open folder</button>' +
         '<button id="file-change-location" type="button" class="button button-primary">Change location…</button>' +
@@ -539,6 +556,7 @@
     const isDefault = loc ? loc.isDefault === true : true;
     $('file-current-path').textContent = loc?.folder || server?.serverDir || '—';
     $('file-store-path').textContent = loc?.storeFolder || server?.storeDir || '—';
+    for (const [pathId, buttonId] of [['file-current-path', 'file-copy-current'], ['file-store-path', 'file-copy-store']]) { const missing = $(pathId).textContent === '—'; $(pathId).classList.toggle('is-missing', missing); $(buttonId).disabled = missing; }
     $('file-location-badge').textContent = !server ? '—' : isDefault ? 'Default folder' : 'Custom folder';
 
     const progress = state?.serverMove && state.serverMove.serverId === id ? state.serverMove : null;
@@ -645,6 +663,18 @@
     await runServerMove(id, generation, picked.locationToken);
   }
   $('file-open-folder').addEventListener('click', () => void openServerFolder());
+  // Each folder is a copy field: the check replaces the copy icon for a moment and a toast confirms it.
+  for (const [buttonId, pathId] of [['file-copy-current', 'file-current-path'], ['file-copy-store', 'file-store-path']]) {
+    $(buttonId).addEventListener('click', async () => {
+      const value = $(pathId).textContent || '';
+      if (!value || value === '—') return;
+      try {
+        await navigator.clipboard.writeText(value);
+        $(buttonId).classList.add('is-copied'); setTimeout(() => $(buttonId).classList.remove('is-copied'), 1200);
+        window.seedToast?.('Folder path copied', 'success');
+      } catch { window.seedToast?.('Couldn’t copy the folder path. Select it and copy it by hand.', 'error'); }
+    });
+  }
   $('file-change-location').addEventListener('click', () => void openChangeLocationDialog());
   // Moving back is as big as any move: it asks first in the same dialog, with Seed Hosting's folder already chosen.
   $('file-move-default').addEventListener('click', () => {
@@ -747,7 +777,7 @@
   const optionalRole = el('section', 'card dashboard-card'); optionalRole.innerHTML = '<h2>Always-on PC <span class="optional-tag">optional</span></h2><p id="multi-always-on-help" class="field-help">Off by default for new groups. Group control works while this app is open without a player gateway. This PC’s always-on role is app-wide; enabling or disabling it can affect other groups using this helper, not your separate local Playit routes. Existing opt-ins are kept.</p><p id="multi-always-on-status" class="field-help" role="status">Not checked</p><div class="page-actions"><button id="multi-always-on-enable" type="button" class="button">Enable this PC’s always-on role</button><button id="multi-always-on-disable" type="button" class="button">Disable this PC’s always-on role</button></div>'; multiBody.append(optionalRole);
 
   const schedulerBody = addPage('scheduler', 'Scheduler', 'Jobs while app is open', 'i-settings');
-  schedulerBody.innerHTML += '<section class="card dashboard-card"><p id="scheduler-help" class="field-help">Schedules run only while this app is open. These are not Windows scheduled tasks. Backups require a stopped, owned world; stop, restart, and command jobs require a running, owned server.</p><ul id="schedule-list" class="dashboard-list" aria-label="Server schedules"></ul><h2 id="schedule-form-title">New schedule</h2><form id="schedule-form" class="dashboard-form"><div><label for="schedule-name">Name</label><input type="text" id="schedule-name" maxlength="80" required autocomplete="off"></div><div><label for="schedule-action">Action</label><select id="schedule-action"><option value="backup">Save backup</option><option value="restart">Restart server (with countdown)</option><option value="stop">Stop server</option><option value="command">Console command</option></select></div><div id="schedule-warn-field" hidden><label for="schedule-warn">In-game warning before restart</label><select id="schedule-warn"><option value="300">5 minutes before</option><option value="60" selected>1 minute before</option><option value="30">30 seconds before</option><option value="0">No countdown</option></select></div><div id="schedule-command-field" hidden><label for="schedule-command">One console command</label><input type="text" id="schedule-command" maxlength="4096" autocomplete="off" spellcheck="false"></div><div><label for="schedule-cadence">Timing</label><select id="schedule-cadence"><option value="interval">Every N minutes</option><option value="daily">Daily at clock time</option></select></div><div id="schedule-interval-field"><label for="schedule-interval">Interval (minutes)</label><input id="schedule-interval" type="number" min="1" step="1" value="60" required></div><div id="schedule-daily-field" hidden><label for="schedule-daily-time">Daily time (24h local)</label><input id="schedule-daily-time" type="time" value="04:00"></div><label class="inline-check"><input id="schedule-enabled" type="checkbox" checked> Enabled</label><div class="page-actions"><button id="schedule-save" type="submit" class="button button-primary">Save schedule</button><button id="schedule-cancel" type="button" class="button" hidden>Cancel edit</button></div></form><p id="schedule-feedback" class="field-help" role="status"></p></section>';
+  schedulerBody.innerHTML += '<section class="card dashboard-card"><p id="scheduler-help" class="field-help">Schedules run only while this app is open on this PC. Backups need the world stopped here; restart, stop and command schedules need it running here.</p><ul id="schedule-list" class="dashboard-list" aria-label="Server schedules"></ul><h2 id="schedule-form-title">New schedule</h2><form id="schedule-form" class="dashboard-form"><div><label for="schedule-name">Name</label><input type="text" id="schedule-name" maxlength="80" required autocomplete="off"></div><div><label for="schedule-action">Action</label><select id="schedule-action"><option value="backup">Save backup</option><option value="restart">Restart server (with countdown)</option><option value="stop">Stop server</option><option value="command">Console command</option></select></div><div id="schedule-warn-field" hidden><label for="schedule-warn">In-game warning before restart</label><select id="schedule-warn"><option value="300">5 minutes before</option><option value="60" selected>1 minute before</option><option value="30">30 seconds before</option><option value="0">No countdown</option></select></div><div id="schedule-command-field" hidden><label for="schedule-command">One console command</label><input type="text" id="schedule-command" maxlength="4096" autocomplete="off" spellcheck="false"></div><div><label for="schedule-cadence">Timing</label><select id="schedule-cadence"><option value="interval">Every N minutes</option><option value="daily">Daily at clock time</option></select></div><div id="schedule-interval-field"><label for="schedule-interval">Interval (minutes)</label><input id="schedule-interval" type="number" min="1" step="1" value="60" required></div><div id="schedule-daily-field" hidden><label for="schedule-daily-time">Daily time (24h local)</label><input id="schedule-daily-time" type="time" value="04:00"></div><label class="inline-check"><input id="schedule-enabled" type="checkbox" checked> Enabled</label><div class="page-actions"><button id="schedule-save" type="submit" class="button button-primary">Save schedule</button><button id="schedule-cancel" type="button" class="button" hidden>Cancel edit</button></div></form><p id="schedule-feedback" class="field-help" role="status"></p></section>';
   let editingSchedule = null;
   const stoppedOwned = () => !blocked && locallyOwned() && state?.server?.ownership?.state === 'owned' && ['offline', 'failed'].includes(state?.server?.state) && !state?.server?.modInstallError;
   // Stopped and resting on its own group's always-on PC: Disband takes it back to this PC first.
@@ -760,6 +790,7 @@
   const stoppedShared = () => stoppedOwned() || (stoppedGroupCopy() && !groupEditBlocker());
   const stoppedLocal = () => stoppedOwned() || stoppedGroupCopy();
   const dateLabel = value => value ? new Date(value).toLocaleString() : 'Not scheduled';
+  const SCHEDULE_ACTIONS = { backup: 'Save backup', restart: 'Restart', stop: 'Stop server', command: 'Console command' };
   function syncScheduleFormFields() {
     const action = $('schedule-action').value;
     const daily = $('schedule-cadence').value === 'daily';
@@ -773,7 +804,7 @@
   function renderSchedules() {
     const jobs = Array.isArray(dashboard?.schedules) ? dashboard.schedules : [];
     const unavailable = !dashboard || Boolean(dashboard.scheduleError);
-    $('scheduler-help').textContent = dashboard?.scheduleError ? `Scheduling unavailable: ${dashboard.scheduleError}. Repair the schedule metadata and refresh before trying again.` : 'Schedules run only while this app is open. These are not Windows scheduled tasks. Backups require a stopped, owned world; stop, restart, and command jobs require a running, owned server.';
+    $('scheduler-help').textContent = dashboard?.scheduleError ? `Scheduling unavailable: ${dashboard.scheduleError}. Repair the schedule metadata and refresh before trying again.` : 'Schedules run only while this app is open on this PC. Backups need the world stopped here; restart, stop and command schedules need it running here.';
     const signature = JSON.stringify([jobs, blocked, locallyOwned(), state?.server?.state, unavailable]);
     if ($('schedule-list').dataset.signature !== signature) {
       $('schedule-list').dataset.signature = signature;
@@ -781,12 +812,12 @@
         const item = el('li', 'dashboard-list-row'); const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', job.name));
         const cadenceText = job.dailyTime ? `daily at ${job.dailyTime}` : `every ${job.intervalMinutes} minutes`;
         const warnText = job.action === 'restart' && typeof job.warnSeconds === 'number' ? (job.warnSeconds > 0 ? ` · ${job.warnSeconds}s warning` : ' · immediate') : '';
-        copy.append(el('p', 'field-help', `${job.action}${warnText} · ${cadenceText} · ${job.enabled ? 'Enabled' : 'Paused'}`));
+        copy.append(el('p', 'field-help', `${SCHEDULE_ACTIONS[job.action] || job.action}${warnText} · ${cadenceText} · ${job.enabled ? 'On' : 'Paused'}`));
         copy.append(el('p', 'field-help', `Next: ${dateLabel(job.nextRunAt)} · Last: ${job.lastRunAt ? dateLabel(job.lastRunAt) : 'Never'} · ${job.lastOutcome == null ? 'No outcome yet' : typeof job.lastOutcome === 'string' ? job.lastOutcome : JSON.stringify(job.lastOutcome)}`));
         const actions = el('div', 'page-actions');
         for (const [action, text] of [['edit', 'Edit'], ['run', 'Run now'], ['delete', 'Delete']]) { const b = button(text); b.dataset.jobAction = action; b.dataset.jobId = job.id; b.disabled = blocked || unavailable || !locallyOwned() || (action === 'run' && !(job.action === 'backup' ? stoppedOwned() : canManagePlayers())); if (action === 'run' && b.disabled) b.title = job.action === 'backup' ? 'Stop this owned server before saving a backup' : 'Start this owned server before running this job'; actions.append(b); }
         item.append(copy, actions); return item;
-      }) : [el('li', 'field-help', dashboard ? 'No schedules for this server yet.' : 'Refresh data to load schedules.')]));
+      }) : [el('li', 'field-help empty-line', dashboard ? 'No schedules yet. Add one below.' : 'Refresh data to load schedules.')]));
     }
     for (const n of $('schedule-form').querySelectorAll('input,select,button')) n.disabled = blocked || !locallyOwned() || unavailable;
   }
@@ -828,7 +859,17 @@
       $('schedule-enabled').checked = job.enabled; $('schedule-command').value = job.command || '';
       syncScheduleFormFields(); $('schedule-form-title').textContent = 'Edit schedule'; $('schedule-cancel').hidden = false; $('schedule-name').focus(); return;
     }
-    if (b.dataset.jobAction === 'delete') { if (await panelAction('deleteServerSchedule', { scheduleId: job.id }, 'schedule-feedback', d => !d.schedules?.some(j => j.id === job.id), 'Verified removal.')) resetSchedule(); }
+    if (b.dataset.jobAction === 'delete') {
+      if (!await panelAction('deleteServerSchedule', { scheduleId: job.id }, 'schedule-feedback', d => !d.schedules?.some(j => j.id === job.id), 'Verified removal.')) return;
+      resetSchedule();
+      // Undo saves the same schedule again (as a new one: its run history is not restored).
+      const id = selectedId(), generation = selectionGeneration;
+      const copy = { name: job.name, action: job.action, ...(job.action === 'command' ? { command: job.command } : {}), ...(job.action === 'restart' && typeof job.warnSeconds === 'number' ? { warnSeconds: job.warnSeconds } : {}), ...(job.dailyTime ? { dailyTime: job.dailyTime } : {}), intervalMinutes: job.intervalMinutes, enabled: job.enabled };
+      window.seedToast?.(`Deleted “${job.name}”`, 'success', 6000, null, { label: 'Undo', title: 'Add this schedule back', run: () => {
+        if (selectedId() !== id || generation !== selectionGeneration) return;
+        void panelAction('saveServerSchedule', { schedule: copy }, 'schedule-feedback', d => d.schedules?.some(j => j.name === copy.name && j.action === copy.action), `Added “${job.name}” back.`);
+      } });
+    }
     else await panelAction('runServerSchedule', { scheduleId: job.id }, 'schedule-feedback', d => d.schedules?.some(j => j.id === job.id && j.lastOutcome != null), 'Runner outcome loaded below; check whether it succeeded.');
   });
 
@@ -1151,34 +1192,68 @@
     }
     return span;
   }
+  // The log is appended to, not rebuilt: at a 1 s refresh only new lines are added and lines that fell off the
+  // 1000-line cap are removed, so a long console never re-lays out every line (and keeps any text selection).
+  let renderedLines = [], renderedFilter = '', consoleWarns = 0, consoleErrs = 0, consoleCountsPainted = false;
+  function consoleAtBottom() { const out = $('console-output'); return !out || out.scrollTop + out.clientHeight >= out.scrollHeight - 8; }
+  function paintConsoleCounts() {
+    const counts = $('console-counts'); if (!counts) return;
+    const pills = [];
+    if (consoleErrs > 0) pills.push(el('span', 'console-pill console-pill-error', `${consoleErrs} error${consoleErrs === 1 ? '' : 's'}`));
+    if (consoleWarns > 0) pills.push(el('span', 'console-pill console-pill-warn', `${consoleWarns} warn${consoleWarns === 1 ? '' : 's'}`));
+    counts.replaceChildren(...pills);
+    counts.hidden = pills.length === 0;
+  }
   function renderConsole() {
     const logs = logsFor(state);
     const filter = ($('console-filter')?.value || '').trim().toLocaleLowerCase();
     const visible = filter ? logs.filter(l => l.toLocaleLowerCase().includes(filter)) : logs;
-    const key = filter + '\0' + visible.length + '\0' + (visible[0] || '') + '\0' + (visible.at(-1) || '');
+    const key = filter + '\0' + logs.length + '\0' + visible.length + '\0' + (visible[0] || '') + '\0' + (visible.at(-1) || '');
     if (key !== renderedConsoleKey) {
       renderedConsoleKey = key;
-      const nodes = [];
+      const lines = $('console-lines'), n = renderedLines.length;
+      // How many old lines dropped off the front (0 when nothing did); -1 when the new list is not a continuation.
+      let dropped = -1;
+      if (filter === renderedFilter && n && visible.length && lines.firstChild !== undefined && typeof document.createDocumentFragment === 'function') {
+        for (let k = 0; k < n && k <= 1000; k++) {
+          if (renderedLines[k] !== visible[0]) continue;
+          const overlap = n - k;
+          if (overlap <= visible.length && renderedLines[n - 1] === visible[overlap - 1] && (overlap < 2 || renderedLines[k + 1] === visible[1])) { dropped = k; break; }
+        }
+      }
+      if (dropped >= 0) {
+        for (let i = 0; i < dropped; i++) { const first = lines.firstChild; if (first) first.remove(); const sep = lines.firstChild; if (sep && sep.nodeType === 3) sep.remove(); }
+        const added = visible.slice(n - dropped), frag = document.createDocumentFragment();
+        for (const line of added) { if (frag.childNodes.length || lines.childNodes.length) frag.append(textNode('\n')); frag.append(buildLogLineNode(line)); }
+        lines.append(frag);
+      } else {
+        const nodes = [];
+        for (let i = 0; i < visible.length; i++) { if (i > 0) nodes.push(textNode('\n')); nodes.push(buildLogLineNode(visible[i])); }
+        lines.replaceChildren(...nodes);
+      }
+      renderedLines = visible.slice(); renderedFilter = filter;
       let warns = 0, errs = 0;
       for (let i = 0; i < logs.length; i++) { const c = classifyLog(logs[i]); if (c === 'warn') warns++; else if (c === 'error') errs++; }
-      for (let i = 0; i < visible.length; i++) {
-        if (i > 0) nodes.push(textNode('\n'));
-        nodes.push(buildLogLineNode(visible[i]));
-      }
-      $('console-lines').replaceChildren(...nodes);
-      const counts = $('console-counts');
-      if (counts) {
-        const pills = [];
-        if (errs > 0) pills.push(el('span', 'console-pill console-pill-error', `${errs} error${errs === 1 ? '' : 's'}`));
-        if (warns > 0) pills.push(el('span', 'console-pill console-pill-warn', `${warns} warn${warns === 1 ? '' : 's'}`));
-        counts.replaceChildren(...pills);
-        counts.hidden = pills.length === 0;
-      }
+      if (warns !== consoleWarns || errs !== consoleErrs || !consoleCountsPainted) { consoleWarns = warns; consoleErrs = errs; consoleCountsPainted = true; paintConsoleCounts(); }
       if ($('follow-logs').checked) $('console-output').scrollTop = $('console-output').scrollHeight;
     }
     $('console-empty').hidden = logs.length > 0;
     $('console-peek-line').textContent = logs.at(-1) || 'No process output yet.';
+    if ($('console-jump')) $('console-jump').hidden = $('follow-logs').checked || logs.length === 0;
   }
+  // Following pauses by itself when someone scrolls up to read, and resumes from Jump to latest or at the bottom.
+  $('console-output')?.addEventListener('scroll', () => {
+    const follow = $('follow-logs'), atBottom = consoleAtBottom();
+    if (follow.checked === atBottom) return;
+    follow.checked = atBottom;
+    $('console-jump').hidden = atBottom;
+  }, { passive: true });
+  function jumpToLatest() {
+    $('follow-logs').checked = true; $('console-jump').hidden = true;
+    $('console-output').scrollTop = $('console-output').scrollHeight;
+  }
+  $('console-jump')?.addEventListener('click', () => { jumpToLatest(); $('server-command')?.disabled ? $('console-output').focus() : $('server-command').focus(); });
+  $('follow-logs')?.addEventListener('change', () => { if ($('follow-logs').checked) jumpToLatest(); else $('console-jump').hidden = false; });
   function appendLogLine(serverId, line) {
     if (!state || selectedId() !== serverId) return;
     if (Array.isArray(state.logs)) {
@@ -1196,7 +1271,13 @@
   $('console-copy')?.addEventListener('click', async () => {
     const text = $('console-lines').textContent || '';
     if (!text) return;
-    try { await navigator.clipboard.writeText(text); window.seedToast?.('Console copied to clipboard', 'success'); }
+    const copy = $('console-copy');
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.classList.add('is-copied'); copy.querySelector('.console-copy-label').textContent = 'Copied';
+      clearTimeout(copy.copiedTimer); copy.copiedTimer = setTimeout(() => { copy.classList.remove('is-copied'); copy.querySelector('.console-copy-label').textContent = 'Copy'; }, 1200);
+      window.seedToast?.('Console copied to clipboard', 'success');
+    }
     catch { window.seedToast?.('Could not copy console', 'error'); }
   });
   function formatUptime(seconds) {
@@ -1372,7 +1453,7 @@
   function bind(callbacks) {
     hooks = callbacks;
     for (const p of pages) {
-      $(p + '-tab').addEventListener('click', () => { selectPage(p); if (p === 'server-files') void openServerFolder(); });
+      $(p + '-tab').addEventListener('click', () => selectPage(p));
       $(p + '-tab').addEventListener('keydown', event => tabKeydown(p, event));
     }
     for (const group of Object.keys(TAB_GROUPS)) {
@@ -1636,7 +1717,7 @@
     state = next; blocked = busy;
     if (selectedId() !== dashboardId) {
       selectionGeneration++;
-      memoryDirty = false; renderedConsoleKey = null;
+      memoryDirty = false; renderedConsoleKey = null; renderedLines = [];
       dismissedCrashAt = null; liveCrashOverride = null;
       dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); clearLeaveConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; renderDashboard();
     }

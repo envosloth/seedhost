@@ -698,7 +698,10 @@ test('Server settings handles actual properties text values and preserves unsave
 });
 
 test('Server files opens the selected managed directory without in-app browsing', async () => {
+  // Redesign 4/7: opening Storage is navigation only; Open folder is the button that opens File Explorer.
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#world-settings-tab'); await click('#server-files-tab');
+  assert.equal((await fixture()).calls.some(c => c.method === 'openServerFolder'), false, 'the tab itself opens nothing');
+  await click('#file-open-folder');
   await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'openServerFolder'));
   assert.deepEqual((await fixture()).calls.find(c => c.method === 'openServerFolder').payload, { id: 'alpha' });
   assert.equal(await page.locator('#file-editor, #file-list').count(), 0);
@@ -707,16 +710,16 @@ test('Server files opens the selected managed directory without in-app browsing'
 test('Server files reports native folder refusal inline and offers retry', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
   await set({fail:'openServerFolder'});
-  await click('#world-settings-tab'); await click('#server-files-tab'); await page.waitForFunction(() => document.querySelector('#file-feedback').textContent.includes('TEST failure for openServerFolder'));
+  await click('#world-settings-tab'); await click('#server-files-tab'); await click('#file-open-folder'); await page.waitForFunction(() => document.querySelector('#file-feedback').textContent.includes('TEST failure for openServerFolder'));
   assert.equal(await page.locator('#file-feedback').isVisible(), true);
   assert.equal(await page.locator('#file-open-folder').isEnabled(), true);
 });
 test('Server files ignores a delayed failure after switching to another server', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
   await set({holdCalls:['openServerFolder']});
-  await click('#world-settings-tab'); await click('#server-files-tab'); await page.waitForFunction(() => !!window.dashboardFixture.read().heldCalls?.openServerFolder);
+  await click('#world-settings-tab'); await click('#server-files-tab'); await click('#file-open-folder'); await page.waitForFunction(() => !!window.dashboardFixture.read().heldCalls?.openServerFolder);
   await set({holdCalls:[]});
-  await click('#home-tab'); await click('#server-list [data-action="open"][data-id="bravo"]'); await click('#world-settings-tab'); await click('#server-files-tab');
+  await click('#home-tab'); await click('#server-list [data-action="open"][data-id="bravo"]'); await click('#world-settings-tab'); await click('#server-files-tab'); await click('#file-open-folder');
   await page.waitForFunction(() => document.querySelector('#file-feedback').textContent.includes('Opened'));
   await set({fail:'openServerFolder'}); await page.evaluate(() => window.dashboardFixture.releaseCall('openServerFolder'));
   assert.doesNotMatch(await page.locator('#file-feedback').textContent(), /TEST failure/);

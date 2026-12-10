@@ -1,0 +1,83 @@
+/* Redesign 4/7: screen layer for a world's tools: Console, Mods, Performance, Backups and the Settings sub-tabs
+   (Server properties, Automation, Storage). Loaded after worlds.css. Tokens and shared components only. */
+
+/* ---------------------------------------------------------------- shared: flat sections, missing values */
+.settings-group { display: grid; gap: 0; margin: 0; }
+.settings-group + .settings-group { margin-top: var(--s-8); }
+.settings-group-title { margin: 0 0 var(--s-3); color: var(--c-text-2); font: var(--t-label); }
+.empty-line { padding: var(--s-6) 0; color: var(--c-text-3); list-style: none; }
+.location-path.is-missing, .backup-mirror-path.is-missing { color: var(--c-text-3); font: var(--t-body); }
+
+/* ---------------------------------------------------------------- Settings → Server: properties */
+.properties-form { display: block; margin-top: var(--s-6); }
+.property-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 220px); align-items: center; gap: var(--s-3) var(--s-8); margin: 0; padding: var(--s-5) 0; border: 0; border-top: 1px solid var(--c-border-subtle); border-radius: 0; background: none; box-shadow: none; cursor: default; }
+.settings-group-title + .property-row { border-top: 0; }
+.property-row.is-wide { grid-template-columns: minmax(0, 1fr) minmax(220px, 340px); }
+.property-row.switch-row { grid-template-columns: minmax(0, 1fr) auto; }
+.property-copy { display: grid; gap: var(--s-1); min-width: 0; }
+.property-row .setting-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-2) var(--s-4); margin: 0; color: var(--c-text); font: var(--t-label); }
+.property-row .setting-key { display: inline; margin: 0; color: var(--c-text-3); font: var(--t-micro); font-family: var(--font-mono); font-weight: 400; }
+.property-row .setting-help, .property-row .setting-lock { margin: 0; color: var(--c-text-3); }
+.property-row .setting-lock { color: var(--c-attention); }
+.property-row > input:not([type="checkbox"]), .property-row > select { width: 100%; min-width: 0; }
+.property-row > input[type="number"] { font-variant-numeric: tabular-nums; }
+.properties-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-6); margin-top: var(--s-6); padding: var(--s-5) 0 var(--s-2); border-top: 1px solid var(--c-border-subtle); background: var(--c-surface-1); }
+.properties-dirty { margin: 0; color: var(--c-attention); font: var(--t-small); }
+.properties-dirty:empty { display: none; }
+
+/* ---------------------------------------------------------------- Settings → Storage */
+.files-storage-card .location-summary { display: grid; gap: var(--s-5); margin: var(--s-6) 0; padding: 0; border: 0; background: none; }
+.files-storage-card .location-summary-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: var(--s-6); }
+.files-storage-card .location-summary-row dt { color: var(--c-text-2); font: var(--t-label); }
+.files-storage-card .location-summary-row dd { margin: 0; }
+.files-storage-card .location-summary-row .copy-field { background: var(--c-inset); }
+.files-storage-card .location-path { flex: 1; min-width: 0; overflow: visible; overflow-wrap: anywhere; white-space: normal; text-overflow: clip; }
+.files-storage-card .copy-button:disabled { visibility: hidden; }
+.move-progress-bar { width: 100%; height: 6px; accent-color: var(--accent); }
+
+/* ---------------------------------------------------------------- Console */
+.console-bezel { position: relative; }
+.console-jump { position: absolute; right: var(--s-8); bottom: calc(var(--h-md) + var(--s-8)); z-index: 2; box-shadow: var(--e-2); animation: seed-tools-rise var(--d-base) var(--ease-out); }
+.console-jump .icon { transform: rotate(90deg); }
+.copy-button-text { position: relative; }
+.copy-button-text .copy-check { display: none; color: var(--c-running); }
+.copy-button-text.is-copied .icon:not(.copy-check) { display: none; }
+.copy-button-text.is-copied .copy-check { display: inline-block; animation: seed-tools-pop var(--d-fast) var(--ease-spring); }
+.console-lines { contain: content; }
+
+/* ---------------------------------------------------------------- Performance: a reading on its way */
+#operate-panel .metric dd.is-pending, .metric dd.is-pending { color: var(--c-text-3); font: var(--t-body-lg); font-weight: 500; }
+.metric dd { contain: layout paint; }
+
+/* ---------------------------------------------------------------- Mods: calmer, denser installed list */
+/* The letter tile is neutral (the accent is for the one primary action; P-33); a real Modrinth icon still shows. */
+.mods-workspace .mod-card-icon, .mod-results .mod-icon { background: var(--c-surface-3); color: var(--c-text-2); box-shadow: inset 0 0 0 1px var(--c-border); }
+.mods-workspace .mod-card-icon { flex-basis: 40px; height: 40px; border-radius: var(--r-md); font: var(--t-heading); }
+.mods-workspace .mod-card-head { gap: var(--s-5); padding: var(--s-5) var(--s-6) var(--s-4); }
+.mods-workspace .mod-card-title { font: var(--t-label); }
+.mods-workspace .mod-card-description { margin-top: var(--s-1); font: var(--t-small); }
+.mods-workspace .mod-card-foot { padding: var(--s-2) var(--s-3) var(--s-2) var(--s-6); background: none; }
+.mods-workspace .mod-card:hover { border-color: var(--c-border-strong); box-shadow: none; }
+.mods-workspace .mod-list.mod-grid { gap: var(--s-4); }
+.mods-warning { color: var(--c-text-3); }
+
+/* ---------------------------------------------------------------- Players and Automation: flat rows, not boxes */
+#players-list, #schedule-list { gap: 0; }
+#players-list > .dashboard-list-row, #schedule-list > .dashboard-list-row { padding: var(--s-4) 0; border: 0; border-top: 1px solid var(--c-border-subtle); border-radius: 0; background: none; }
+#players-list > .dashboard-list-row:first-child, #schedule-list > .dashboard-list-row:first-child { border-top: 0; }
+#players-list > .dashboard-list-row strong { font: var(--t-label); }
+#schedule-list .dashboard-row-copy p { margin: var(--s-1) 0 0; }
+#operator-form, #player-form { margin-top: var(--s-5); }
+
+/* ---------------------------------------------------------------- Backups */
+.backup-mirror-label { color: var(--c-text); font: var(--t-label); }
+.backup-mirror-note { margin: 0 0 var(--s-2); }
+.backup-mirror-copy { gap: var(--s-1); }
+
+@keyframes seed-tools-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes seed-tools-pop { from { transform: scale(.5); } to { transform: none; } }
+
+@media (max-width: 1100px) {
+  .property-row, .property-row.is-wide { grid-template-columns: minmax(0, 1fr) minmax(140px, 200px); }
+  .files-storage-card .location-summary-row { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
+}

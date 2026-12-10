@@ -54,7 +54,9 @@
   }
   window.seedLoading = Object.freeze({begin, run, detail});
 
-  function showToast(message, kind = 'info', durationMs = 3000, sound) {
+  // `action` ({ label, run }) adds one button, e.g. "Undo": such a toast stays longer, pauses while the pointer or
+  // keyboard focus is on it, and closes when its button is used.
+  function showToast(message, kind = 'info', durationMs = 3000, sound, action = null) {
     const text = typeof message === 'string' ? message.trim() : '';
     const stack = document.getElementById('toast-stack');
     if (!text || !stack) return;
@@ -65,13 +67,25 @@
     const toast = document.createElement('div');
     toast.className = `toast toast-${kind}`;
     toast.textContent = text;
+    const reduced = document.documentElement.dataset.motion === 'reduced' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    let timer = null;
+    const leave = () => { clearTimeout(timer); toast.classList.add('is-leaving'); setTimeout(() => toast.remove(), reduced ? 0 : 200); };
+    const hasAction = Boolean(action && typeof action.run === 'function' && action.label);
+    const wait = hasAction ? Math.max(6000, durationMs) : Math.max(1200, durationMs);
+    if (hasAction) {
+      toast.classList.add('toast-has-action');
+      const label = document.createElement('span'); label.className = 'toast-text'; label.textContent = text;
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'toast-action'; button.textContent = action.label;
+      if (action.title) button.title = action.title;
+      button.addEventListener('click', () => { leave(); try { action.run(); } catch { /* the action reports its own errors */ } });
+      toast.replaceChildren(label, button);
+      const pause = () => clearTimeout(timer), resume = () => { clearTimeout(timer); if (!toast.matches(':hover, :focus-within')) timer = setTimeout(leave, 2500); };
+      toast.addEventListener('mouseenter', pause); toast.addEventListener('focusin', pause);
+      toast.addEventListener('mouseleave', resume); toast.addEventListener('focusout', resume);
+    }
     stack.append(toast);
     while (stack.children.length > 4) stack.firstElementChild?.remove();
-    const reduced = document.documentElement.dataset.motion === 'reduced' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    setTimeout(() => {
-      toast.classList.add('is-leaving');
-      setTimeout(() => toast.remove(), reduced ? 0 : 200);
-    }, Math.max(1200, durationMs));
+    timer = setTimeout(leave, wait);
   }
   window.seedToast = showToast;
 })();

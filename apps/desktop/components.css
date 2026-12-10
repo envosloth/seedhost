@@ -134,6 +134,11 @@ dialog.sheet[open] { animation: seed-sheet-in var(--d-slow) var(--ease-out); }
 .toast.toast-warn { border-left-color: var(--c-attention); }
 .toast.toast-error { border-left-color: var(--c-danger); }
 .toast.is-leaving { opacity: 0; transform: translateY(8px); }
+.toast.toast-has-action { pointer-events: auto; justify-content: space-between; gap: var(--s-6); }
+.toast-action { flex: none; height: var(--h-sm); padding: 0 var(--s-5); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); background: var(--c-surface-2); color: var(--accent-text); font: var(--t-label); cursor: pointer; transition: background-color var(--d-fast) var(--ease-standard); }
+.toast-action:hover { background: var(--c-surface-1); }
+.toast-action:active { transform: scale(.98); }
+.toast-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @keyframes seed-toast-in { from { opacity: 0; transform: translateY(8px); } }
 /* One app banner slot: errors first, then an incoming hand-off, then an update. */
 .workspace > .notice { border-radius: var(--r-md); }

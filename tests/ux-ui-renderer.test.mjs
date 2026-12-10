@@ -18,10 +18,13 @@ test('UX library whole card opens via click Enter Space without Open button; nes
 test('UX folder navigation opens selected managed folder and reports failure inline',async t=>{
  const page=await renderer(t,appState(server()));await page.locator('.server-row-name').click();
  await page.locator('#world-settings-tab').click(); await page.locator('#server-files-tab').click();
+ // Redesign 4/7: the Storage tab opens nothing by itself; Open folder does.
+ assert.equal(await page.evaluate(()=>window.fixture.calls.some(c=>c.method==='openServerFolder')),false);
+ await page.locator('#file-open-folder').click();
  await page.waitForFunction(()=>window.fixture.calls.some(c=>c.method==='openServerFolder'),{},{timeout:4000});
  assert.deepEqual(await page.evaluate(()=>window.fixture.calls.find(c=>c.method==='openServerFolder').payload),{id:server().id});
  assert.equal(await page.locator('#file-editor').count(),0);
- await page.evaluate(()=>{window.fixture.failure='openServerFolder';});await page.locator('#world-settings-tab').click(); await page.locator('#server-files-tab').click();
+ await page.evaluate(()=>{window.fixture.failure='openServerFolder';});await page.locator('#file-open-folder').click();
  await page.waitForFunction(()=>document.querySelector('#file-feedback').textContent.includes('Fixture refusal'));
  assert.equal(await page.locator('#file-feedback').isVisible(),true);
  assert.equal(await page.evaluate(()=>window.fixture.calls.some(c=>c.method==='listServerFiles')),false);

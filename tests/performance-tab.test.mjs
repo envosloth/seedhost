@@ -59,7 +59,9 @@ test('view: another PC — labelled with who hosts; greyed out and “waiting fo
   assert.equal(stale.updated, 'Waiting for Bob’s PC… (last update 6s ago)');
   assert.equal(stale.uptime.value, '1h 2m', 'a stale uptime is not counted on');
   const first = view({ where: 'remote', holderName: 'Bob', running: true, stats: null, ageMs: null, fetchedAt: now }, now);
-  assert.equal(first.state, 'waiting'); assert.equal(first.updated, 'Waiting for Bob’s PC…'); assert.equal(first.cpu.value, 'Unavailable');
+  assert.equal(first.state, 'waiting'); assert.equal(first.updated, 'Waiting for Bob’s PC…');
+  // Redesign 4/7: before the first reading nothing has failed yet, so a cell says "Measuring…" (muted), not "Unavailable".
+  assert.equal(first.cpu.value, 'Measuring…'); assert.equal(first.cpu.missing, true);
   // An older host shares only the original seven numbers: the server's own CPU and TPS are unknown, not borrowed from the PC total.
   const older = view({ where: 'remote', holderName: 'Bob', running: true, stats: { ...LIVE, serverCpuPercent: null, serverMemoryMaxMiB: null, tps: null, mspt: null }, ageMs: 0, fetchedAt: now }, now);
   assert.equal(older.cpu.value, 'Unavailable'); assert.equal(older.cpu.detail, 'Whole PC: 34%');

@@ -12,6 +12,7 @@ Every rule here is implemented; file names say where.
 | `playit.css`, `dashboard.css`, `mod-picker.css`, `accounts.css`, `shell.css`, `hosting.css`, `profiles.css`, `friends.css` | screen styles (restyled per screen in cards 3–6). All literal font sizes, radii, transition durations and heavy weights were converted to tokens in card 2. |
 | `apps/desktop/components.css` | **shared components** and the **app shell** (sidebar, world header tabs, sub-tabs, palette, sheet, toasts). Loaded last, so it is the source of truth for these patterns. |
 | `apps/desktop/worlds.css` | (card 3) **screen layer** for Home and the world pages: world cards, first-run welcome, in-card delete confirmation, world header status pill, hosted-elsewhere strip, Overview facts, copy field, crash card. Loaded after `components.css`; holds no shared component definitions. |
+| `apps/desktop/tools.css` | (card 4) **screen layer** for a world's tools: Console (jump to latest, copy tick), Mods list density, Performance "Measuring…", grouped server properties rows, Storage copy fields, Backups mirror row. Loaded after `worlds.css`. |
 | `apps/desktop/nav.js` | command palette, keyboard shortcuts, back/forward history, sidebar collapse, sliding tab indicator. |
 
 All stylesheets now load in one batch in `<head>` (before, two batches were split by scripts). New screen CSS must use
@@ -118,7 +119,7 @@ switched off by name. Progress bars still move (width, not animation). The 9 sca
 | Tooltip | `[data-tooltip="…"]` | 500 ms delay, CSS only; icon buttons also keep `title` |
 | Dialog | `<dialog class="account-dialog">` | `--r-xl`, `--e-3`, scale .97→1 |
 | Sheet | `<dialog class="sheet">` | right side, slides 24 px; for Group settings and Profile (card 5) |
-| Toast | `window.seedToast(text, 'success'|'error'|'warn'|'info')` | bottom-right stack, slide-up |
+| Toast | `window.seedToast(text, 'success'|'error'|'warn'|'info', ms, sound, action)` | bottom-right stack, slide-up; optional `action = { label, title, run }` (e.g. Undo) adds a `.toast-action` button, stays ≥ 6 s and pauses on hover/focus |
 | App banner slot | `#error-banner`, `#incoming-handoff`, `#update-banner` | one at a time: an error or an incoming hand-off hides the update banner |
 | Badge / status pill | `.badge` (+`.is-running` `.is-working` `.is-failed`), `.pill` | soft status background, dot |
 | Status dot | `<span class="status-dot" data-state="seed|sprout|leaf|failed|info">` | sprout and leaf pulse a ring every `--d-ambient` |
@@ -156,8 +157,8 @@ Sidebar                                         World workspace (a world selecte
   same keyboard row via `aria-owns`), every world tab and panel id. New: `command-open`, `sidebar-collapse`,
   `sharing-tab`, `world-settings-tab`, `sharing-subtabs`, `world-settings-subtabs`, `command-palette`,
   `command-input`, `command-list`, `command-empty`, `shortcuts-dialog`.
-- Sub-tab buttons keep their old ids, panels and click behaviour (Storage still opens the folder on click until
-  card 4 changes that). A group remembers its last sub-tab. Sub-tabs are only on screen while their group is open,
+- Sub-tab buttons keep their old ids, panels and click behaviour (since card 4, Storage no longer opens the folder
+  on click; its **Open folder** button does). A group remembers its last sub-tab. Sub-tabs are only on screen while their group is open,
   so scripts and tests open the group first (`tools/desktop-feature-qa-check.mjs` `openTab()`).
 - `window.seedNav` (read-only): `select(name)`, `current()`, `group(name)`, `worldOpen()`, `worldTabs()`,
   `groups()`.

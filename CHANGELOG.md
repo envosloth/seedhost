@@ -43,6 +43,23 @@
   saved" (and "… is running" once a slow start finishes).
 - **Error banners** keep their plain message and gain **Copy details**.
 
+### A world's tools (redesign, part 3)
+
+- **Console** pauses following by itself when you scroll up to read, and a **Jump to latest** button brings you back.
+  New lines are added without redrawing the whole log, so a busy server's console stays smooth. Copy shows a tick.
+- **Mods:** after adding or removing a mod, the result message has an **Undo** button (it puts back the mods this
+  world last started with, like "Undo the last mod change"). The installed list is calmer and more compact.
+- **Performance** says "Measuring…" in grey until the first reading arrives, instead of "Unavailable".
+- **Settings → Server:** server properties are grouped into World, Players, Performance and Connection, each with a
+  plain name and one line of help (the server.properties key stays visible, small). Switches are no longer boxed, and
+  "2 unsaved changes" next to Save shows what you haven't saved yet.
+- **Settings → Storage** no longer opens File Explorer just because you opened the tab; use **Open folder**. Both
+  folders are shown in full with a copy button.
+- **Settings → Automation:** a deleted schedule can be brought back with **Undo**; schedules read "Save backup · daily
+  at 04:00 · On" instead of internal names, and the help text is plainer.
+- **Players** and **Automation** lists are flat rows instead of boxes, and the Players help text is plainer.
+- **Backups:** "Copy to another drive" replaces the shouty "OFF-PC MIRROR" label, and an empty folder reads "Not set".
+
 ## 0.8.2-alpha
 
 Unsigned portable Windows alpha. Mods that can't break your server, a redesigned Friends tab, profiles with photos,

@@ -1519,7 +1519,7 @@
       $('backup-retention').value = opt ? retention : '1';
     }
     const mirrorDir = typeof prefs.backupMirrorDir === 'string' && prefs.backupMirrorDir ? prefs.backupMirrorDir : '';
-    if ($('backup-mirror-path')) { $('backup-mirror-path').textContent = mirrorDir || 'Not configured'; $('backup-mirror-path').title = mirrorDir; }
+    if ($('backup-mirror-path')) { $('backup-mirror-path').textContent = mirrorDir || 'Not set'; $('backup-mirror-path').title = mirrorDir; $('backup-mirror-path').classList.toggle('is-missing', !mirrorDir); }
     const policyLocked = !bridgeReady || isBusy() || !server || backupPolicyBusy;
     if ($('backup-retention')) $('backup-retention').disabled = policyLocked;
     if ($('pick-backup-mirror')) $('pick-backup-mirror').disabled = policyLocked;
@@ -2653,7 +2653,10 @@
       const worldName = state?.server?.name || 'The server';
       const resultToast = method === 'startServer' ? (state?.server?.state === 'running' ? `${worldName} is running` : `Starting ${worldName}…`)
         : method === 'stopServer' ? `${worldName} stopped and saved` : actionToasts[method];
-      if (resultToast) window.seedToast?.(resultToast, method === 'startServer' && state?.server?.state !== 'running' ? 'info' : 'success', 3000, null);
+      // A mod change that can be put back offers Undo right in its result (the same action as "Undo the last mod change").
+      const undoMods = (method === 'addMods' || method === 'removeMod') && state?.server?.modSafety?.undo?.available && $('mod-undo')
+        ? { label: 'Undo', title: 'Put back the mods this world last started with', run: () => $('mod-undo').click() } : null;
+      if (resultToast) window.seedToast?.(resultToast, method === 'startServer' && state?.server?.state !== 'running' ? 'info' : 'success', 3000, null, undoMods);
       return true;
     } catch (error) {
       const reason = errorMessage(error);
