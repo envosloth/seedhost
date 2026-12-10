@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.8.2-alpha
+
+Unsigned portable Windows alpha. Mods that can't break your server, a redesigned Friends tab, profiles with photos,
+an accurate Performance tab, a choice of where server files are kept, and many hosting-group fixes. **Update every PC
+in a group** (the owner and every friend) to 0.8.2-alpha before hosting together: friends on 0.8.1 or older can't
+accept invitations from another network. Keep independent world backups.
 
 ### Mods & Fabric Loader
 
