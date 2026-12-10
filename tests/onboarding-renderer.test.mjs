@@ -181,7 +181,7 @@ test('guide excludes gateway stages and leaves the optional role in Multi-host',
   await page.locator('#setup-next').click(); await settled(page);
   assert.equal(await page.evaluate(() => window.fixture.state.onboarding.completed), true);
     await page.locator('.server-row-name').click();
-    await page.locator('#peers-tab').click();
+    await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
   assert.equal(await page.locator('#multi-always-on-enable').isVisible(), true);
   assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.method === 'alwaysOnEnable')), false);
 });

@@ -112,7 +112,7 @@ test('Players turns the whitelist on through the running server when it is runni
 });
 
 test('Settings: Hardcore sets difficulty to Hard and locks it with the reason; off unlocks and keeps Hard', async () => {
-  await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#server-settings-tab');
+  await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#world-settings-tab'); await click('#server-settings-tab');
   await page.waitForFunction(() => document.querySelector('#property-difficulty').value === 'normal');
   assert.equal(await page.locator('#property-difficulty-lock').isVisible(), false);
   await page.locator('#property-hardcore').check();

@@ -205,7 +205,13 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
     await page.waitForFunction(() => document.querySelector('#splash')?.hasAttribute('hidden'));
     for (const name of serverTabs) assert.equal(await page.locator('#' + name + '-tab').isHidden(), true, name + ' stays hidden on Home with remembered selection');
     await openSelectedServer(page);
-    for (const name of serverTabs) assert.equal(await page.locator('#' + name + '-tab').isVisible(), true, name + ' is exposed by Open server');
+    // Redesign 2/7: seven world tabs; Group/Addresses and Server/Automation/Storage show inside Sharing and Settings.
+    for (const name of ['operate', 'console', 'players', 'mods', 'backups', 'sharing', 'world-settings']) assert.equal(await page.locator('#' + name + '-tab').isVisible(), true, name + ' is exposed by Open server');
+    for (const [group, subs] of [['sharing', ['peers', 'tunnels']], ['world-settings', ['server-settings', 'scheduler', 'server-files']]]) {
+      await page.locator('#' + group + '-tab').click();
+      for (const name of subs) assert.equal(await page.locator('#' + name + '-tab').isVisible(), true, name + ' is exposed inside ' + group);
+    }
+    await page.locator('#operate-tab').click();
     await page.screenshot({ path: path.join(root, 'opened-server.png') });
     // Status lights follow real state: a loopback-only peer listener lights the listener LED.
     await page.locator('#home-tab').click();
@@ -237,7 +243,7 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
         assert.deepEqual(await layoutProblems(page), [], theme + ' settings/' + cat + ' at minimum size');
       }
       await openSelectedServer(page);
-      await page.locator('#peers-tab').click();
+      await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
       assert.equal(await page.locator('#advanced-peers').isVisible(), false, 'Multi-host does not expose fingerprint enrollment');
       assert.deepEqual(await layoutProblems(page), [], theme + ' username Multi-host page at minimum size');
       await page.locator('#home-tab').click();

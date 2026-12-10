@@ -29,7 +29,7 @@ async function set(value) { await page.evaluate(v => window.dashboardFixture.set
 
 test('slow actions display an animated loading status until verified completion', async () => {
   await reset(); const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};
-  await set({state:f.state,holdGroupOp:true}); await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await set({state:f.state,holdGroupOp:true}); await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   try {
     await click('#disband-group');await page.waitForFunction(()=>window.dashboardFixture.read().groupHeld);
     assert.equal(await page.locator('#action-loading').isVisible(),true,'a held real renderer action has visible progress');
@@ -86,7 +86,7 @@ test('manual performance refresh shows loading while automatic sampling stays qu
 });
 
 test('public-address actions keep a loading animation while the backend is pending', async () => {
-  await reset();await click('#server-list [data-action="open"][data-id="alpha"]');await click('#tunnels-tab');
+  await reset();await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#tunnels-tab');
   await page.evaluate(()=>window.dashboardFixture.set({holdCalls:['publicAddressEnable']}));
   try {
     await click('#public-go');await page.waitForFunction(()=>window.dashboardFixture.read().heldCalls?.publicAddressEnable);
@@ -109,27 +109,27 @@ test('manual friend-inbox refresh has progress without animating routine account
 });
 
 test('disband refuses a forged success with unchanged group readback', async () => {
-  await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,disbandReadbackMismatch:true});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');await click('#disband-group');
+  await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,disbandReadbackMismatch:true});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');await click('#disband-group');
   await page.waitForFunction(()=>document.querySelector('#disband-feedback').textContent.includes('could not be confirmed'));
   assert.doesNotMatch(await page.locator('#disband-feedback').textContent(),/Verified disband/);assert.ok((await fixture()).state.relay);
 });
 
 test('disband stale A-B-A completion cannot overwrite the newer group feedback', async () => {
-  await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,holdGroupOp:true});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');await click('#disband-group');
+  await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,holdGroupOp:true});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');await click('#disband-group');
   await page.waitForFunction(()=>window.dashboardFixture.read().groupHeld);
   await page.evaluate(()=>{const f=window.dashboardFixture.read(),a=f.state,b=structuredClone(a);b.server=f.serverMap.bravo;b.servers.forEach(s=>s.active=s.id==='bravo');window.seedDashboard.update(b,false);window.seedDashboard.update(a,false);document.querySelector('#disband-feedback').textContent='Newer group feedback';window.dashboardFixture.release();});await settle();
   assert.equal(await page.locator('#disband-feedback').textContent(),'Newer group feedback');
 });
 
 test('clearing a numeric property never silently saves zero', async () => {
-  await reset();await click('#server-list [data-action="open"][data-id="alpha"]');await click('#server-settings-tab');
+  await reset();await click('#server-list [data-action="open"][data-id="alpha"]');await click('#world-settings-tab'); await click('#server-settings-tab');
   await page.locator('#property-spawn-protection').fill('12');await page.locator('#property-spawn-protection').fill('');await click('#properties-save');await settle();
   assert.equal((await fixture()).calls.some(c=>c.method==='saveServerSettings'),false);
 });
 
 test('Multi-host disband captures selected group, cancellation retains it, and verifies local readback', async () => {
   await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,cancelMethod:'disbandGroup'});
-  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   assert.equal(await page.locator('#disband-group').isEnabled(),true);await click('#disband-group');await settle();
   assert.equal((await fixture()).state.relay.fingerprint,'c'.repeat(64));assert.doesNotMatch(await page.locator('#disband-feedback').textContent(),/Verified disband/);
   await page.evaluate(()=>window.dashboardFixture.set({cancelMethod:null}));await click('#disband-group');
@@ -138,7 +138,7 @@ test('Multi-host disband captures selected group, cancellation retains it, and v
 });
 
 test('Multi-host offers explicit optional always-on enable and disable without opening the wizard', async () => {
-  await reset();await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await reset();await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   assert.equal(await page.locator('#multi-always-on-enable').isVisible(),true);assert.equal(await page.locator('#multi-always-on-disable').isVisible(),true);
   assert.match(await page.locator('#multi-always-on-help').textContent(),/optional|off by default/i);
   await click('#multi-always-on-enable');await settle();assert.ok((await fixture()).calls.some(c=>c.method==='alwaysOnEnable'));
@@ -166,7 +166,7 @@ test('signed-in guide sends and accepts friends inline while preserving progress
 });
 
 test('Hardcore and safe additional controls save only edited fields and verify readback', async () => {
-  await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#server-settings-tab');
+  await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#world-settings-tab'); await click('#server-settings-tab');
   for (const id of ['hardcore', 'allow-flight', 'spawn-protection']) assert.equal(await page.locator('#property-' + id).count(), 1);
   await page.locator('#property-hardcore').check(); await page.locator('#property-allow-flight').check(); await page.locator('#property-spawn-protection').fill('0');
   await click('#properties-save'); await page.waitForFunction(() => document.querySelector('#properties-feedback').textContent.includes('Verified'));
@@ -202,7 +202,7 @@ test('Friends and Multi-host keep one account card in the Friends page without m
   assert.equal(await page.locator('#account-open').isDisabled(), true);
   assert.equal(await page.locator('#friends-panel #account-card').isVisible(), true);
   assert.equal(await page.locator('#friends-panel #account-card').count(), 1);
-  await click('#home-tab'); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#peers-tab');
+  await click('#home-tab'); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#sharing-tab'); await click('#peers-tab');
   assert.equal(await page.locator('#peers-panel #hosting-card').isVisible(), true);
   assert.equal(await page.locator('#peers-panel #friends-controls').isVisible(), true);
   assert.equal(await page.locator('#peers-panel #account-card').count(), 0, 'the ordinary account card is never moved into hosting');
@@ -224,7 +224,7 @@ test('failed local uncertain ownership requires recovery, never self-takeover or
   assert.doesNotMatch(await page.locator('#server-action-hint').textContent(), /This server is stopped/i);
   assert.equal(await page.locator('#recover-ownership').isVisible(), true);
   assert.equal(await page.locator('#recover-ownership').isEnabled(), true);
-  await click('#peers-tab');
+  await click('#sharing-tab'); await click('#peers-tab');
   assert.equal(await page.locator('#claim-relay').count(), 0, 'no self-takeover action exists; explicit stopped-process recovery remains available');
   assert.doesNotMatch(await page.locator('#relay-help').textContent(), /is hosting|take over/i);
   assert.match(await page.locator('#relay-help').textContent(), /No server process is tracked here.*Confirm previous processes are stopped.*recover/i);
@@ -238,7 +238,7 @@ test('failed local uncertain ownership requires recovery, never self-takeover or
 
 test('the guide links to the Friends page without moving the account card or group controls', async () => {
   await reset(); const f = await fixture(); f.state.onboarding.step = 'friends'; await set({state:f.state});
-  await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#peers-tab');
+  await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#sharing-tab'); await click('#peers-tab');
   await click('#nav-setup');
   await page.waitForFunction(() => !document.querySelector('#setup-friends').hidden);
   assert.equal(await page.locator('#setup-friends-slot #account-card').count(), 0, 'the guide never adopts the account card');
@@ -267,7 +267,9 @@ test('Start and stopped recovery explain trust inline without another consent co
 test('global Friends and Settings sit below Home, outside server-only navigation', async () => {
   await reset();
   assert.equal(await page.locator('#friends-tab').count(), 1, 'global Friends destination exists');
-  assert.deepEqual(await page.locator('.nav-tabs > button').evaluateAll(nodes => nodes.filter(n => !n.hidden).map(n => n.id)), ['home-tab', 'friends-tab', 'settings-tab']);
+  // Redesign 2/7: Home and Friends lead the sidebar; App settings moved to the sidebar footer (same id, same keyboard row).
+  assert.deepEqual(await page.locator('.nav-tabs > button').evaluateAll(nodes => nodes.filter(n => !n.hidden).map(n => n.id)), ['home-tab', 'friends-tab']);
+  assert.equal(await page.locator('.sidebar-footer #settings-tab').isVisible(), true);
   await click('#friends-tab');
   assert.equal(await page.locator('#friends-panel #account-card').isVisible(), true);
   assert.equal(await page.locator('#friends-panel #friends-controls').count(), 0, 'hosting controls stay out of the ordinary Friends page');
@@ -280,9 +282,13 @@ test('global Friends and Settings sit below Home, outside server-only navigation
   // Two navigation levels: the sidebar keeps app destinations; the server's own sections are header tabs.
   assert.equal(await page.locator('.sidebar #settings-tab').isVisible(), true, 'app settings stay one click away in the sidebar');
   assert.equal(await page.locator('.sidebar #friends-tab').isVisible(), true);
-  assert.equal(await page.locator('#server-tabs #server-settings-tab').isVisible(), true, 'server settings live in the server header tabs');
+  // Redesign 2/7: server settings are the first sub-tab of the world's Settings tab (header tabs, never the sidebar).
+  assert.equal(await page.locator('#server-tabs #world-settings-tab').isVisible(), true, 'world settings live in the server header tabs');
+  await click('#world-settings-tab');
+  assert.equal(await page.locator('#server-workspace-header #server-settings-tab').isVisible(), true, 'server settings are a sub-tab in the world header');
+  await click('#operate-tab');
   assert.equal(await page.locator('.sidebar #server-settings-tab').count(), 0, 'server sections never mix into app navigation');
-  assert.equal(await page.locator('#peers-tab .nav-text').textContent(), 'Multi-host');
+  assert.equal(await page.locator('#peers-tab .nav-text').textContent(), 'Group', 'Multi-host is now Sharing → Group');
   assert.equal(await page.locator('#peers-panel #account-card').count(), 0);
   await click('#home-tab');
   await click('#friends-tab');
@@ -400,11 +406,16 @@ test('Home begins with selectable server cards from the library and explicit one
 
 test('server sections are hidden on Home until a server is opened, then hidden again on return', async () => {
   await reset();
-  const sections = ['operate', 'console', 'players', 'backups', 'scheduler', 'peers', 'mods', 'tunnels', 'server-settings', 'server-files'];
+  const sections = ['operate', 'console', 'players', 'backups', 'scheduler', 'peers', 'mods', 'tunnels', 'server-settings', 'server-files', 'sharing', 'world-settings'];
   for (const section of sections) assert.equal(await page.locator('#' + section + '-tab').isVisible(), false, section + ' must not appear on library Home');
   assert.equal(await page.locator('#server-workspace-header').isVisible(), false);
   await click('#server-list [data-action="open"][data-id="alpha"]');
-  for (const section of sections) assert.equal(await page.locator('#' + section + '-tab').isVisible(), true, section + ' appears in opened server workspace');
+  // Redesign 2/7: seven world tabs; the moved tools are sub-tabs, on screen while their group (Sharing/Settings) is open.
+  for (const section of ['operate', 'console', 'players', 'mods', 'backups', 'sharing', 'world-settings']) assert.equal(await page.locator('#' + section + '-tab').isVisible(), true, section + ' appears in opened server workspace');
+  for (const [group, subs] of [['sharing', ['peers', 'tunnels']], ['world-settings', ['server-settings', 'scheduler', 'server-files']]]) {
+    await page.locator('#' + group + '-tab').click();
+    for (const section of subs) assert.equal(await page.locator('#' + section + '-tab').isVisible(), true, section + ' appears inside ' + group);
+  }
   await click('#home-tab');
   for (const section of sections) assert.equal(await page.locator('#' + section + '-tab').isVisible(), false, section + ' hides when returning Home');
   assert.equal(await page.locator('#home-stop-first').isVisible(), false);
@@ -484,8 +495,10 @@ test('every per-server section lays out at the minimum window size without clipp
     }
     return problems;
   });
+  const groupOf = { peers: 'sharing', tunnels: 'sharing', 'server-settings': 'world-settings', scheduler: 'world-settings', 'server-files': 'world-settings' };
   for (const name of ['home', 'friends', 'settings', 'operate', 'console', 'players', 'backups', 'scheduler', 'peers', 'mods', 'tunnels', 'server-settings', 'server-files']) {
-    if (name !== 'home' && !await page.locator('#' + name + '-tab').isVisible()) { await click('#home-tab'); await click('#server-list [data-action="open"][data-id="alpha"]'); }
+    if (name !== 'home' && !await page.locator('#' + (groupOf[name] || name) + '-tab').isVisible()) { await click('#home-tab'); await click('#server-list [data-action="open"][data-id="alpha"]'); }
+    if (groupOf[name] && !await page.locator('#' + name + '-tab').isVisible()) await click('#' + groupOf[name] + '-tab');
     await click('#' + name + '-tab');
     await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))));
     assert.deepEqual(await audit(), [], 'layout problems in ' + name);
@@ -571,7 +584,7 @@ test('Backups relocates the real history/actions and follows the selected world 
 
 test('Scheduler creates, edits, runs and deletes a real per-server schedule with read-back', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
-  assert.equal(await page.locator('#scheduler-tab').count(), 1, 'Scheduler navigation exists'); await click('#scheduler-tab');
+  assert.equal(await page.locator('#scheduler-tab').count(), 1, 'Scheduler navigation exists'); await click('#world-settings-tab'); await click('#scheduler-tab');
   assert.match(await page.locator('#scheduler-help').textContent(), /app.*open/i);
   await page.bringToFront(); await page.locator('#schedule-name').fill('World backup'); await page.locator('#schedule-interval').fill('30'); await click('#schedule-save');
   await page.waitForFunction(() => document.querySelector('#schedule-feedback').textContent.includes('Verified'));
@@ -587,7 +600,7 @@ test('Scheduler creates, edits, runs and deletes a real per-server schedule with
 });
 
 test('new dashboard text controls retain the existing themed input styling', async () => {
-  await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#scheduler-tab');
+  await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#world-settings-tab'); await click('#scheduler-tab');
   const styles = await page.evaluate(() => {
     const text = getComputedStyle(document.querySelector('#schedule-name'));
     const number = getComputedStyle(document.querySelector('#schedule-interval'));
@@ -599,7 +612,7 @@ test('new dashboard text controls retain the existing themed input styling', asy
 
 test('Multi-host reuses group/relay controls, explicitly distinguishes app-wide group from selected-world handoff', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
-  assert.equal(await page.locator('#peers-tab .nav-text').textContent(), 'Multi-host'); await click('#peers-tab');
+  assert.equal(await page.locator('#peers-tab .nav-text').textContent(), 'Group'); await click('#sharing-tab'); await click('#peers-tab');
   assert.match(await page.locator('#multi-host-scope').textContent(), /selected server.*group/i);
   assert.equal(await page.locator('#peers-panel #relay-card').count(), 1);
   assert.equal(await page.locator('#peers-panel #hosting-card').count(), 1);
@@ -609,7 +622,7 @@ test('Multi-host reuses group/relay controls, explicitly distinguishes app-wide 
   assert.equal(await page.locator('#friends-panel #friends-controls').count(), 0);
   assert.equal(await page.locator('#friends-panel #account-card').count(), 1);
   assert.equal(await page.locator('#friend-code, #invite-code').count(), 0);
-  await click('#home-tab'); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#peers-tab');
+  await click('#home-tab'); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#sharing-tab'); await click('#peers-tab');
   const f = await fixture(); f.state.relay = { name: 'Shared relay', fingerprint: 'c'.repeat(64), parkOnStop: false }; f.state.peers = [{ name: 'Shared relay', fingerprint: 'c'.repeat(64), host: '127.0.0.1', port: 1234 }];
   await set({ state: f.state });
   assert.equal(await page.locator('#park-relay').isEnabled(), true);
@@ -631,7 +644,7 @@ test('Mods retains Modrinth search and local JAR actions inside its per-server s
 
 test('Tunnels retains public/playit/gateway controls with per-server Playit addresses', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
-  assert.equal(await page.locator('#tunnels-tab').count(), 1, 'Tunnels navigation exists'); await click('#tunnels-tab');
+  assert.equal(await page.locator('#tunnels-tab').count(), 1, 'Tunnels navigation exists'); await click('#sharing-tab'); await click('#tunnels-tab');
   for (const id of ['public-card', 'playit-panel', 'player-gateway']) assert.equal(await page.locator('#tunnels-panel #' + id).count(), 1, 'relocated ' + id);
   assert.equal(await page.locator('#home-panel #join-help, #home-panel .marquee').count(), 0, 'the recap and join widgets are gone from Home');
   const tunnelsScope = await page.locator('#tunnels-scope').textContent();
@@ -645,7 +658,7 @@ test('Tunnels retains public/playit/gateway controls with per-server Playit addr
 
 test('Server settings reads properties, sends only changed allowed keys, verifies read-back and blocks running edits', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="bravo"]');
-  assert.equal(await page.locator('#server-settings-tab').count(), 1, 'Server settings navigation exists'); await click('#server-settings-tab');
+  assert.equal(await page.locator('#server-settings-tab').count(), 1, 'Server settings navigation exists'); await click('#world-settings-tab'); await click('#server-settings-tab');
   assert.equal(await page.locator('#server-settings-panel #profile-form').count(), 1, 'existing launch profile retained');
   await page.waitForFunction(() => document.querySelector('#property-motd').value === 'bravo world');
   await page.bringToFront(); await page.locator('#property-motd').fill('Weekend world'); await page.locator('#property-max-players').fill('12'); await click('#properties-save');
@@ -663,7 +676,7 @@ test('Server settings handles actual properties text values and preserves unsave
   f.dashboard.alpha.settings = { motd: 'alpha world', 'max-players': '20', pvp: 'true', 'white-list': 'false' };
   await set({ dashboard: f.dashboard });
   await click('#server-list [data-action="open"][data-id="alpha"]');
-  await click('#server-settings-tab');
+  await click('#world-settings-tab'); await click('#server-settings-tab');
   await page.waitForFunction(() => document.querySelector('#property-max-players').value === '20');
   assert.equal(await page.locator('#property-pvp').isChecked(), true, 'actual server.properties stores booleans as strings');
   await page.bringToFront(); await page.locator('#property-pvp').uncheck();
@@ -678,7 +691,7 @@ test('Server settings handles actual properties text values and preserves unsave
 });
 
 test('Server files opens the selected managed directory without in-app browsing', async () => {
-  await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#server-files-tab');
+  await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#world-settings-tab'); await click('#server-files-tab');
   await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'openServerFolder'));
   assert.deepEqual((await fixture()).calls.find(c => c.method === 'openServerFolder').payload, { id: 'alpha' });
   assert.equal(await page.locator('#file-editor, #file-list').count(), 0);
@@ -687,16 +700,16 @@ test('Server files opens the selected managed directory without in-app browsing'
 test('Server files reports native folder refusal inline and offers retry', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
   await set({fail:'openServerFolder'});
-  await click('#server-files-tab'); await page.waitForFunction(() => document.querySelector('#file-feedback').textContent.includes('TEST failure for openServerFolder'));
+  await click('#world-settings-tab'); await click('#server-files-tab'); await page.waitForFunction(() => document.querySelector('#file-feedback').textContent.includes('TEST failure for openServerFolder'));
   assert.equal(await page.locator('#file-feedback').isVisible(), true);
   assert.equal(await page.locator('#file-open-folder').isEnabled(), true);
 });
 test('Server files ignores a delayed failure after switching to another server', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
   await set({holdCalls:['openServerFolder']});
-  await click('#server-files-tab'); await page.waitForFunction(() => !!window.dashboardFixture.read().heldCalls?.openServerFolder);
+  await click('#world-settings-tab'); await click('#server-files-tab'); await page.waitForFunction(() => !!window.dashboardFixture.read().heldCalls?.openServerFolder);
   await set({holdCalls:[]});
-  await click('#home-tab'); await click('#server-list [data-action="open"][data-id="bravo"]'); await click('#server-files-tab');
+  await click('#home-tab'); await click('#server-list [data-action="open"][data-id="bravo"]'); await click('#world-settings-tab'); await click('#server-files-tab');
   await page.waitForFunction(() => document.querySelector('#file-feedback').textContent.includes('Opened'));
   await set({fail:'openServerFolder'}); await page.evaluate(() => window.dashboardFixture.releaseCall('openServerFolder'));
   assert.doesNotMatch(await page.locator('#file-feedback').textContent(), /TEST failure/);

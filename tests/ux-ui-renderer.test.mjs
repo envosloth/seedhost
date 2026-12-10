@@ -17,11 +17,11 @@ test('UX library whole card opens via click Enter Space without Open button; nes
 });
 test('UX folder navigation opens selected managed folder and reports failure inline',async t=>{
  const page=await renderer(t,appState(server()));await page.locator('.server-row-name').click();
- await page.locator('#server-files-tab').click();
+ await page.locator('#world-settings-tab').click(); await page.locator('#server-files-tab').click();
  await page.waitForFunction(()=>window.fixture.calls.some(c=>c.method==='openServerFolder'),{},{timeout:4000});
  assert.deepEqual(await page.evaluate(()=>window.fixture.calls.find(c=>c.method==='openServerFolder').payload),{id:server().id});
  assert.equal(await page.locator('#file-editor').count(),0);
- await page.evaluate(()=>{window.fixture.failure='openServerFolder';});await page.locator('#server-files-tab').click();
+ await page.evaluate(()=>{window.fixture.failure='openServerFolder';});await page.locator('#world-settings-tab').click(); await page.locator('#server-files-tab').click();
  await page.waitForFunction(()=>document.querySelector('#file-feedback').textContent.includes('Fixture refusal'));
  assert.equal(await page.locator('#file-feedback').isVisible(),true);
  assert.equal(await page.evaluate(()=>window.fixture.calls.some(c=>c.method==='listServerFiles')),false);
@@ -88,7 +88,7 @@ test('explicit peer handoff runs without a warning popup and keeps transfer cons
 test('UX optional always-on role status lives in Multi-host without requiring guide',async t=>{
  const page=await renderer(t,appState(server()));
  await page.evaluate(()=>{const old=window.seedhost.call;window.seedhost.call=async(m,p)=>m==='alwaysOnStatus'?{enabled:false,running:false}:old(m,p);});
- await page.locator('.server-row-name').click();await page.locator('#peers-tab').click();
+ await page.locator('.server-row-name').click();await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
  await page.waitForFunction(()=>document.querySelector('#multi-always-on-status').textContent==='Off. Your group and worlds are kept.',{},{timeout:4000});
  assert.equal(await page.locator('#setup-dialog').isVisible(),false);
 });

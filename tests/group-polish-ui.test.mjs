@@ -50,7 +50,7 @@ test('installed mods come first, filter both sections, and keep discovery and op
 test('group hosting has only normal Start, never a separate Take over action', async () => {
   await reset();
   await page.evaluate(()=>{const f=window.dashboardFixture.read();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:true};f.state.server.group={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:true,endpoint:{host:'192.168.1.5',port:8443}};f.state.server.ownership={state:'transferred',owner:'c'.repeat(64)};window.dashboardFixture.set({state:f.state});document.dispatchEvent(new Event('visibilitychange'));});
-  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   assert.equal(await page.locator('#claim-relay').count(),0,'redundant button is removed from DOM, not hidden');
   assert.doesNotMatch(await page.locator('#relay-help').textContent(),/take over/i);
   await click('#operate-tab');
@@ -83,7 +83,7 @@ test('group actions show Leave only to members and Disband only to the verified 
     window.dashboardFixture.set({state:f.state,friends:{members:[{name:'Member',fingerprint:f.state.deviceId,you:true}],canManage:false,owner:'d'.repeat(64),custody:'parked',holder:null}});
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   await page.waitForFunction(()=>document.getElementById('leave-group')&&!document.getElementById('leave-group').hidden);
   assert.equal(await page.locator('#disband-group').isVisible(),false);
   assert.equal(await page.locator('#leave-group').isEnabled(),true);
@@ -115,7 +115,7 @@ test('a member whose group was closed sees why and can still Leave to remove the
     window.dashboardFixture.set({state:f.state,responses:{listFriends:{error:'Error invoking remote method \'seedhost:call\': Error: The group’s always-on PC no longer admits this PC: the group was closed or this PC was removed.'}}});
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   await page.waitForFunction(()=>document.getElementById('leave-group')&&!document.getElementById('leave-group').hidden);
   assert.equal(await page.locator('#group-status').textContent(),'Group closed');
   assert.equal(await page.locator('#disband-group').isVisible(),false);
@@ -137,7 +137,7 @@ test('an unreachable always-on PC still hides Leave (offline is not "closed")', 
     window.dashboardFixture.set({state:f.state,responses:{listFriends:{error:'connect ECONNREFUSED 127.0.0.1:47627'}}});
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   await page.waitForFunction(()=>document.getElementById('group-status').textContent.includes('Unreachable'));
   assert.equal(await page.locator('#leave-group').isVisible(),false);
 });
@@ -152,7 +152,7 @@ test('Cancel keeps the group and the world', async () => {
     window.dashboardFixture.set({state:f.state,friends:{members:[{name:'Member',fingerprint:f.state.deviceId,you:true}],canManage:false,owner:'d'.repeat(64),custody:'parked',holder:null}});
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   await page.waitForFunction(()=>!document.getElementById('leave-group').hidden);
   await click('#leave-group'); await click('#leave-confirm-no');
   assert.equal(await page.locator('#leave-confirm').isVisible(),false);
@@ -170,7 +170,7 @@ test('Leave never reports success when local group removal cannot be read back',
     window.dashboardFixture.set({state:f.state,leaveReadbackMismatch:true,friends:{members:[{name:'Member',fingerprint:f.state.deviceId,you:true}],canManage:false,owner:'d'.repeat(64),custody:'parked',holder:null}});
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   await page.waitForFunction(()=>!document.getElementById('leave-group').hidden);
   await click('#leave-group'); await click('#leave-confirm-yes');
   await page.waitForFunction(()=>document.getElementById('disband-feedback').textContent.includes('could not be confirmed'));
@@ -188,7 +188,7 @@ test('verified group owner sees Disband and cannot Leave', async () => {
     window.dashboardFixture.set({state:f.state,friends:{members:[{name:'Owner',fingerprint:f.state.deviceId,you:true}],canManage:true,owner:f.state.deviceId,custody:'held',holder:'Owner'}});
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   await page.waitForFunction(()=>!document.getElementById('disband-group').hidden);
   assert.equal(await page.locator('#disband-group').isEnabled(),true);
   assert.equal(await page.locator('#leave-group').isVisible(),false);

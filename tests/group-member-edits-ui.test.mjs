@@ -54,7 +54,7 @@ test('a member can add, remove and update mods and change the version on a parke
 
 test('a member can change shared server properties and the version/type, and its own RAM', async () => {
   await memberCopy(parked);
-  await click('#server-settings-tab');
+  await click('#world-settings-tab'); await click('#server-settings-tab');
   await page.waitForFunction(() => !document.querySelector('#property-motd').disabled);
   assert.equal(await page.locator('#property-motd').isEnabled(), true);
   await page.locator('#property-motd').fill('Member motd');
@@ -70,7 +70,7 @@ test('while another member hosts, shared edits are disabled with their name; thi
   await click('#mods-tab');
   await page.waitForFunction(() => /Bob is hosting right now — try again when they stop/.test(document.querySelector('#group-edit-hint').textContent));
   for (const id of ['#add-server-mods', '#add-client-mods', '#mod-loader']) assert.equal(await page.locator(id).isDisabled(), true, id);
-  await click('#server-settings-tab');
+  await click('#world-settings-tab'); await click('#server-settings-tab');
   assert.equal(await page.locator('#property-motd').isDisabled(), true);
   assert.match(await page.locator('#properties-help').textContent(), /Bob is hosting right now — try again when they stop/);
   assert.equal(await page.locator('#upgrade-check').isDisabled(), true);

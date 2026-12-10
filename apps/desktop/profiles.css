@@ -21,14 +21,14 @@
 /* Avatars: initials are drawn by CSS (names and list text stay exactly as written); a photo covers them. */
 .profile-avatar {
   display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%;
-  background: var(--tint) center / cover no-repeat; color: var(--accent-text); font-size: 11px; font-weight: 700; line-height: 1; vertical-align: middle;
+  background: var(--tint) center / cover no-repeat; color: var(--accent-text); font-size: var(--fs-micro); font-weight: 600; line-height: 1; vertical-align: middle;
 }
 .profile-avatar::before { content: attr(data-initial); }
 .profile-avatar[data-profile-color] { background-color: var(--profile-bg); color: #fff; }
 .profile-avatar[data-profile-photo] { background-image: var(--profile-photo); }
 .profile-avatar[data-profile-photo]::before { content: ''; }
-.profile-avatar-small { width: 18px; height: 18px; margin: 0 6px 0 2px; font-size: 9.5px; }
-.profile-avatar-large { width: 84px; height: 84px; font-size: 34px; }
+.profile-avatar-small { width: 18px; height: 18px; margin: 0 6px 0 2px; font-size: var(--fs-micro); }
+.profile-avatar-large { width: 84px; height: 84px; font-size: var(--fs-display); }
 .avatar[data-profile-color] { background: var(--profile-bg); border-color: transparent; color: #fff; }
 .avatar[data-profile-photo] { background: var(--profile-photo) center / cover no-repeat; border-color: transparent; color: transparent; }
 .friend-list li[data-profile-color]::before { background: var(--profile-bg); color: #fff; }
@@ -36,23 +36,23 @@
 
 /* ---------- Profile page ---------- */
 .account-dialog.profile-dialog { width: min(780px, calc(100vw - 48px)); padding: 24px 28px 26px; }
-.profile-dialog h2 { margin: 0; font-size: 17px; letter-spacing: -.2px; }
+.profile-dialog h2 { margin: 0; font-size: var(--fs-heading); letter-spacing: -.2px; }
 .profile-look { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 26px; margin-top: 10px; }
 .profile-look[hidden] { display: none; }
 .profile-preview { margin: 0; }
 .profile-preview figcaption { margin-top: 10px; text-align: center; }
 .profile-card {
-  overflow: hidden; padding: 0 18px 18px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--well); text-align: center;
+  overflow: hidden; padding: 0 18px 18px; border: 1px solid var(--line-strong); border-radius: var(--r-xl); background: var(--well); text-align: center;
 }
 .profile-card:not([data-profile-color]) { --profile-bg: var(--a2); }
 .profile-card-banner { display: block; height: 72px; margin: 0 -18px; background: linear-gradient(135deg, var(--profile-bg), color-mix(in srgb, var(--profile-bg) 50%, #0b0e13)); }
 .profile-card .profile-avatar-large { margin: -42px auto 10px; border: 4px solid var(--well); box-sizing: content-box; }
-.profile-card-name { margin: 0 0 4px; overflow-wrap: anywhere; font-size: 17px; font-weight: 700; }
-.profile-card-bio { margin: 0; overflow-wrap: anywhere; color: var(--text); font-size: 13px; line-height: 1.4; }
+.profile-card-name { margin: 0 0 4px; overflow-wrap: anywhere; font-size: var(--fs-heading); font-weight: 600; }
+.profile-card-bio { margin: 0; overflow-wrap: anywhere; color: var(--text); font-size: var(--fs-body); line-height: 1.4; }
 .profile-card-bio.is-empty { color: var(--muted); font-style: italic; }
 .profile-look-controls { min-width: 0; }
 .account-dialog .profile-field-label { display: flex; align-items: baseline; justify-content: space-between; margin: 16px 0 8px; font-weight: 600; }
-.profile-look-note { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--well); color: var(--muted); font-size: 13px; line-height: 1.4; }
+.profile-look-note { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--well); color: var(--muted); font-size: var(--fs-body); line-height: 1.4; }
 .profile-look-note[hidden] { display: none; }
 .profile-colors { display: flex; flex-wrap: wrap; gap: 8px; }
 .profile-swatch {
@@ -67,7 +67,7 @@
 .profile-swatch:disabled { cursor: not-allowed; opacity: .4; }
 .profile-photo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .profile-photo-row [hidden] { display: none; }
-.profile-cropper { display: flex; align-items: center; gap: 18px; margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--well); }
+.profile-cropper { display: flex; align-items: center; gap: 18px; margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--well); }
 .profile-cropper[hidden] { display: none; }
 .profile-crop-canvas { flex: none; width: 150px; height: 150px; border: 2px solid var(--line-strong); border-radius: 50%; background: var(--surface-fill); cursor: grab; touch-action: none; }
 .profile-crop-canvas:active { cursor: grabbing; }

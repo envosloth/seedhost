@@ -123,8 +123,9 @@ Only weights 400, 500, 600 (650 for display). **No uppercase eyebrows** except `
 - Spacing scale (4-pt): `--s-1 2px, --s-2 4px, --s-3 6px, --s-4 8px, --s-5 12px, --s-6 16px, --s-7 20px,
   --s-8 24px, --s-9 32px, --s-10 40px, --s-11 48px, --s-12 64px`. Density "compact" multiplies vertical paddings
   by 0.75 through `--density` (existing setting kept).
-- Layout: sidebar `--sidebar-w: 232px` (collapses to a 60 px icon rail below 1100 px window width, user can toggle
-  with `Ctrl+\`); content column `--content-max: 1120px`, centred with `--s-9` side padding (`--s-8` below 1200 px);
+- Layout: sidebar `--sidebar-w: 232px` (collapses to a 60 px icon rail when the user toggles it with `Ctrl+\` or the
+  footer button; **card 2 change:** no automatic collapse below 1100 px, because at the 1000 px design minimum the full
+  sidebar still leaves 768 px and world names in the rail matter more than the width); content column `--content-max: 1120px`, centred with `--s-9` side padding (`--s-8` below 1200 px);
   reading width for forms `--form-max: 720px`. **Every page uses the same column** (P-31). Page header: title row
   56 px high, then 24 px to content. Server header is part of the page header (no separate banner block).
 - Control heights: `--h-sm 28px`, `--h-md 32px` (default), `--h-lg 40px` (primary CTAs in empty states/dialogs).
@@ -374,7 +375,7 @@ input, except `Esc` and `Ctrl+K`.
 | `Ctrl+Shift+O` | Import a server folder |
 | `Alt+↑` / `Alt+↓` | previous / next world in the rail |
 | `Alt+1…7` | world tabs Overview…Settings (when a world is open; not `Ctrl+Alt`, which is AltGr on many keyboard layouts) |
-| `Ctrl+Enter` | Start the open world (Stop asks with the inline confirm when players are online) |
+| `Ctrl+Enter` | Start the open world (**card 2 change:** Stop is not on a shortcut; it stays a deliberate click or a palette command, so a stray key can never stop a world with players on it) |
 | `Ctrl+Shift+C` | Copy the open world's join address |
 | `Ctrl+F` | focus the page's filter (Console output, installed mods, friends) |
 | `/` | focus Modrinth search on Mods |

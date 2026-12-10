@@ -41,7 +41,7 @@ async function importWorld(instance,name){
  await instance.app.evaluate(({dialog},source)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[source]});},source);
  await click(instance.page,'#home-tab');await click(instance.page,'#import-server');
  await instance.page.waitForFunction(()=>document.querySelector('#server-list .is-current[data-action="open"]'));
- await click(instance.page,'#server-list .is-current[data-action="open"]');await click(instance.page,'#peers-tab');
+ await click(instance.page,'#server-list .is-current[data-action="open"]');await click(instance.page,'#sharing-tab');await click(instance.page,'#peers-tab');
  return {source,state:await call(instance.page,'getState')};
 }
 async function refresh(page){await click(page,'#hosting-requests-refresh');await page.waitForFunction(()=>!document.querySelector('#hosting-requests-refresh').disabled);}

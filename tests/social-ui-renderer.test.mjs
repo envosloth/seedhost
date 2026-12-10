@@ -133,7 +133,7 @@ test('Multi-host retains creation and outgoing hosting invitations while ordinar
   await signIn('me');
   await openAlpha();
   await page.evaluate(() => { window.dashboardFixture.set({ accountFriends: [{ username: 'sam', since: 1720000000000 }] }); window.dispatchEvent(new Event('seedhost-account-changed')); });
-  await click('#peers-tab');
+  await click('#sharing-tab'); await click('#peers-tab');
   assert.equal(await page.locator('#peers-panel #hosting-card').count(), 1, 'hosting card lives in Multi-host');
   assert.equal(await page.locator('#peers-panel #account-card').count(), 0);
   assert.equal(await page.locator('#friends-panel #hosting-card').count(), 0);

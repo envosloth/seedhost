@@ -61,7 +61,7 @@ test('profile save animates through account readback and rejection cleanup',asyn
 
 test('manual group-member refresh animates while automatic member reads remain quiet',async()=>{
  await reset();const f=await page.evaluate(()=>window.dashboardFixture.read());f.state.relay={name:'Fixture group',fingerprint:'c'.repeat(64),parkOnStop:false};
- await set({state:f.state});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');await page.waitForFunction(()=>!document.querySelector('#refresh-friends').disabled);
+ await set({state:f.state});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');await page.waitForFunction(()=>!document.querySelector('#refresh-friends').disabled);
  await page.evaluate(()=>window.dashboardFixture.set({holdCalls:['listFriends']}));
  try{await click('#refresh-friends');await pending('listFriends');assert.equal(await page.locator('#action-loading').isVisible(),true);}
  finally{await release('listFriends');}

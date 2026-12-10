@@ -32,7 +32,7 @@ try{
  await launch();console.log('STEP 1: register disposable loopback account');
  await page.waitForSelector('#account-dialog[open]');await page.locator('#account-username').fill('profile_fixture');await page.locator('#account-password').fill('fixture-current-123');await click('#account-submit');
  await page.waitForFunction(()=>!document.querySelector('#account-dialog').open);await dismissInitialSetup(page);
- assert.deepEqual(await page.locator('.nav-tabs > button').evaluateAll(ns=>ns.filter(n=>!n.hidden).map(n=>n.id)),['home-tab','friends-tab','settings-tab']);
+ assert.deepEqual(await page.locator('.nav-tabs > button').evaluateAll(ns=>ns.filter(n=>!n.hidden).map(n=>n.id)),['home-tab','friends-tab']);assert.equal(await page.locator('.sidebar-footer #settings-tab').isVisible(),true);
  await shot('home');await click('#friends-tab');assert.equal(await page.locator('#account-card').isVisible(),true);
  console.log('STEP 2: real Profile username/password update through sandbox preload and main');
  await click('#profile-open');await page.locator('#profile-username').fill('profile_changed');await page.locator('#profile-current-password').fill('fixture-current-123');await page.locator('#profile-new-password').fill('fixture-updated-456');await page.locator('#profile-confirm-password').fill('fixture-updated-456');await click('#profile-save');
@@ -61,8 +61,8 @@ try{
  console.log('STEP 4: import stopped disposable source and verify only Server settings in workspace');
  await click('#home-tab');await app.evaluate(({dialog},dir)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[dir]});dialog.showMessageBox=async()=>({response:1});},source);
  await click('#import-server');await page.waitForFunction(()=>document.querySelector('#server-list [data-action="open"]'));
- await click('#server-list [data-action="open"]');await click('#server-settings-tab');
- assert.equal(await page.locator('.sidebar #settings-tab').isVisible(),true);assert.equal(await page.locator('#server-tabs #server-settings-tab').isVisible(),true);assert.equal(await page.locator('#profile-open').isVisible(),true);await shot('server-settings');
+ await click('#server-list [data-action="open"]');await click('#world-settings-tab'); await click('#server-settings-tab');
+ assert.equal(await page.locator('.sidebar #settings-tab').isVisible(),true);assert.equal(await page.locator('#server-tabs #world-settings-tab').isVisible(),true);assert.equal(await page.locator('#profile-open').isVisible(),true);await shot('server-settings');
  await click('#home-tab');await click('#settings-tab');assert.equal(await page.locator('#settings-panel').isVisible(),true);await shot('app-settings');
  console.log('STEP 5: sign out, log in with the new credentials, then restart and verify persisted session');
  await click('#profile-open');await click('#account-signout');await page.waitForFunction(()=>!document.querySelector('#account-open').hidden);

@@ -7,7 +7,7 @@
 .mod-filters-button { gap: 7px; }
 .mod-filters-button .icon { width: 15px; height: 15px; }
 .mod-filters-button.has-filters { border-color: color-mix(in srgb, var(--a1) 55%, var(--line-strong)); }
-.mod-filters-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--a1); color: var(--a-ink); font-size: 10.5px; font-weight: 700; line-height: 1; }
+.mod-filters-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-full); background: var(--a1); color: var(--a-ink); font-size: var(--fs-micro); font-weight: 600; line-height: 1; }
 .mod-filters-count[hidden] { display: none; }
 .mod-target-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 4px; }
 .mod-target-line #mod-target-feedback { margin: 0; }
@@ -19,38 +19,37 @@
   box-shadow: 0 18px 48px rgba(0, 0, 0, .38), var(--sh-raise); }
 .mod-filters-panel:popover-open { animation: mod-filters-in .14s ease both; }
 @keyframes mod-filters-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .mod-filters-panel:popover-open { animation: none; } }
 :root[data-motion="off"] .mod-filters-panel:popover-open { animation: none; }
 .mod-filters-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px 10px; border-bottom: 1px solid var(--line); background: var(--raised); }
-.mod-filters-title { margin: 0; font-family: var(--font-display); font-size: 14px; font-weight: 700; color: var(--text); }
+.mod-filters-title { margin: 0; font-family: var(--font-display); font-size: var(--fs-body-lg); font-weight: 600; color: var(--text); }
 .mod-filters-section { padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .mod-filters-section[hidden] { display: none; }
-.mod-filters-section h3 { margin: 0 0 8px; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; color: var(--text); }
+.mod-filters-section h3 { margin: 0 0 8px; font-size: var(--fs-small); font-weight: 600; letter-spacing: .02em; color: var(--text); }
 .filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.filter-chip { position: relative; display: inline-flex; align-items: center; min-height: 28px; padding: 4px 11px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--well); color: var(--text); font-size: 11.5px; font-weight: 600; cursor: pointer; transition: border-color .12s ease, background .12s ease; }
+.filter-chip { position: relative; display: inline-flex; align-items: center; min-height: 28px; padding: 4px 11px; border: 1px solid var(--line-strong); border-radius: var(--r-full); background: var(--well); color: var(--text); font-size: var(--fs-small); font-weight: 600; cursor: pointer; transition: border-color var(--d-fast) ease, background var(--d-fast) ease; }
 .filter-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .filter-chip:hover { border-color: color-mix(in srgb, var(--a1) 45%, var(--line-strong)); }
 .filter-chip:has(input:checked) { border-color: var(--a1); background: var(--tint); color: var(--accent-text); }
 .filter-chip:has(input:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .filter-chip:has(input:disabled) { opacity: .5; cursor: not-allowed; }
 .mod-filters-section .mod-target-form { margin-top: 0; }
-.mod-filters-section .mod-target-form label { font-size: 11px; color: var(--muted); }
+.mod-filters-section .mod-target-form label { font-size: var(--fs-micro); color: var(--muted); }
 .mod-filters-section .mod-target-form .chip-options { display: flex; flex-wrap: wrap; gap: 6px; }
-.mod-filters-section .mod-target-form .chip-option { min-height: 30px; padding: 4px 10px; border-radius: 999px; }
+.mod-filters-section .mod-target-form .chip-option { min-height: 30px; padding: 4px 10px; border-radius: var(--r-full); }
 .mod-filters-section .mod-target-form .chip-option:has(input:checked)::after { display: none; }
 .mod-filters-section .mod-target-form input[type="text"] { width: 100%; }
 .mod-filters-foot { position: sticky; bottom: 0; display: flex; justify-content: flex-end; padding: 10px 16px 12px; background: var(--raised); }
 
 /* "Where should <mod> go?" inside a search result. */
 .mod-placement { color: var(--muted); font-weight: 600; }
-.mod-placement-chooser { flex-basis: 100%; margin-top: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--a1) 40%, var(--line-strong)); border-radius: 12px; background: var(--raised); }
+.mod-placement-chooser { flex-basis: 100%; margin-top: 12px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--a1) 40%, var(--line-strong)); border-radius: var(--r-lg); background: var(--raised); }
 .setup-mod .mod-placement-chooser { grid-column: 1 / -1; margin-top: 2px; }
 .setup-mod.is-choosing { border-color: color-mix(in srgb, var(--a1) 45%, var(--line)); }
-.mod-placement-title { margin: 0 0 8px; font-size: 12.5px; font-weight: 700; color: var(--text); }
+.mod-placement-title { margin: 0 0 8px; font-size: var(--fs-body); font-weight: 600; color: var(--text); }
 .mod-placement-chooser { container-type: inline-size; }
 .mod-placement-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 @container (max-width: 440px) { .mod-placement-options { grid-template-columns: minmax(0, 1fr); } }
-.mod-placement-option { position: relative; display: block; margin: 0; padding: 9px 11px; border: 1.5px solid var(--line-strong); border-radius: 10px; background: var(--well); cursor: pointer; transition: border-color .12s ease, background .12s ease; }
+.mod-placement-option { position: relative; display: block; margin: 0; padding: 9px 11px; border: 1.5px solid var(--line-strong); border-radius: var(--r-md); background: var(--well); cursor: pointer; transition: border-color var(--d-fast) ease, background var(--d-fast) ease; }
 .mod-placement-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .mod-placement-option:hover { border-color: color-mix(in srgb, var(--a1) 45%, var(--line-strong)); }
 .mod-placement-option:has(input:checked) { border-color: var(--a1); background: linear-gradient(var(--tint), var(--tint)), var(--well); }
@@ -60,13 +59,13 @@
 .mod-placement-copy { display: grid; gap: 2px; }
 .setup-mod .mod-placement-chooser span, .setup-mod .mod-placement-chooser strong, .setup-mod .mod-placement-chooser small { white-space: normal; overflow: visible; text-overflow: clip; }
 .setup-mod .mod-placement-chooser .mod-placement-copy { display: grid; }
-.mod-placement-option strong { display: block; font-size: 12.5px; color: var(--text); }
+.mod-placement-option strong { display: block; font-size: var(--fs-body); color: var(--text); }
 .mod-placement-option:has(input:checked) strong { color: var(--accent-text); }
-.mod-placement-detail { display: block; color: var(--muted); font-size: 11px; line-height: 1.35; }
-.mod-placement-reason { display: block; margin-top: 3px; color: var(--muted); font-size: 10.5px; font-style: italic; line-height: 1.35; }
-.mod-placement-note { margin: 8px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.mod-placement-detail { display: block; color: var(--muted); font-size: var(--fs-micro); line-height: 1.35; }
+.mod-placement-reason { display: block; margin-top: 3px; color: var(--muted); font-size: var(--fs-micro); font-style: italic; line-height: 1.35; }
+.mod-placement-note { margin: 8px 0 0; color: var(--muted); font-size: var(--fs-small); line-height: 1.4; }
 .mod-placement-actions { display: flex; gap: 8px; margin-top: 10px; }
-.setup-mod .setup-mod-place { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 999px; background: var(--tint); color: var(--accent-text); font-size: 10.5px; font-weight: 700; }
+.setup-mod .setup-mod-place { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: var(--r-full); background: var(--tint); color: var(--accent-text); font-size: var(--fs-micro); font-weight: 600; }
 
 /* Mods tab: what the mod check fixed by itself, why a change was refused, and the undo of the last mod change. */
 .mod-safety { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin: 14px 18px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--well); color: var(--text); }
@@ -74,11 +73,11 @@
 .mod-safety.is-fixed { border-color: color-mix(in srgb, var(--success) 40%, var(--line)); background: color-mix(in srgb, var(--success) 8%, var(--well)); }
 .mod-safety.is-problem { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); background: color-mix(in srgb, var(--danger) 8%, var(--well)); }
 .mod-safety-copy { min-width: 0; flex: 1 1 auto; }
-.mod-safety-copy h3 { margin: 0 0 4px; font-size: 13px; font-weight: 700; color: var(--text); }
+.mod-safety-copy h3 { margin: 0 0 4px; font-size: var(--fs-body); font-weight: 600; color: var(--text); }
 .mod-safety.is-problem .mod-safety-copy h3 { color: var(--danger); }
 .mod-safety-copy p { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 .mod-safety-copy p[hidden], .mod-safety-fixes[hidden], .mod-safety .button[hidden] { display: none; }
-.mod-safety-fixes { margin: 2px 0 0; padding-left: 18px; font-size: 12px; color: var(--text); }
+.mod-safety-fixes { margin: 2px 0 0; padding-left: 18px; font-size: var(--fs-small); color: var(--text); }
 .mod-safety-fixes li { margin: 2px 0; overflow-wrap: anywhere; }
 .mod-safety .button { flex: 0 0 auto; white-space: nowrap; }
 #error-banner #error-text { flex: 1 1 auto; min-width: 0; }

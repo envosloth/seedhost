@@ -1,0 +1,182 @@
+/* Seed Hosting design tokens (redesign 2/7). Loaded FIRST; every other stylesheet uses these names.
+   Reference: docs/redesign/design-system.md. Old names (--bg, --muted, --line…) are aliases defined in style.css
+   and point at these tokens, so there is one palette, not two. Status colours never follow the accent. */
+
+/* ---------- Colour: dark (default) ---------- */
+:root {
+  color-scheme: dark;
+  --c-canvas: #0B0D0C;
+  --c-sidebar: #0E1110;
+  --c-surface-1: #121615;
+  --c-surface-2: #181D1C;
+  --c-surface-3: #1F2524;
+  --c-inset: #080A0A;
+  --c-border-subtle: rgba(220, 255, 240, .06);
+  --c-border: rgba(220, 255, 240, .10);
+  --c-border-strong: rgba(220, 255, 240, .16);
+  --c-text: #ECF1EF;
+  --c-text-2: #A4AEAB;
+  --c-text-3: #808A87;
+  --c-text-disabled: #4F5755;
+  --c-overlay: rgba(3, 5, 4, .72);
+  --c-running: #3DD68C;
+  --c-running-soft: rgba(61, 214, 140, .14);
+  --c-attention: #F2B84B;
+  --c-attention-soft: rgba(242, 184, 75, .14);
+  --c-danger: #F0616A;
+  --c-danger-text: #FF8F95;
+  --c-danger-soft: rgba(240, 97, 106, .14);
+  --c-info: #62A8FF;
+  --c-info-soft: rgba(98, 168, 255, .14);
+  --c-console: #080A0A;
+  --c-console-text: #D7E4E0;
+  --c-led-off: #3A4441;
+
+  /* Accent roles, derived from the accent palette (--a1 fill/text on dark, --a2 fill + --a-light text on light). */
+  --accent: var(--a1);
+  --accent-hover: color-mix(in srgb, var(--a1) 88%, #fff);
+  --accent-press: color-mix(in srgb, var(--a1) 86%, #000);
+  --accent-fg: var(--a-ink);
+  --accent-text: var(--a1);
+  --accent-soft: color-mix(in srgb, var(--a1) 12%, transparent);
+  --accent-ring: color-mix(in srgb, var(--a1) 40%, transparent);
+
+  /* ---------- Typography ---------- */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Inter", "Cantarell", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", "Inter", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --fs-display: 28px; --lh-display: 34px;
+  --fs-title: 20px;   --lh-title: 26px;
+  --fs-heading: 15px; --lh-heading: 22px;
+  --fs-body-lg: 14px; --lh-body-lg: 21px;
+  --fs-body: 13px;    --lh-body: 20px;
+  --fs-label: 13px;   --lh-label: 18px;
+  --fs-small: 12px;   --lh-small: 17px;
+  --fs-micro: 11px;   --lh-micro: 14px;
+  --fs-mono: 12.5px;  --lh-mono: 19px;
+  --t-display: 650 var(--fs-display)/var(--lh-display) var(--font-display);
+  --t-title: 600 var(--fs-title)/var(--lh-title) var(--font-display);
+  --t-heading: 600 var(--fs-heading)/var(--lh-heading) var(--font-ui);
+  --t-body-lg: 400 var(--fs-body-lg)/var(--lh-body-lg) var(--font-ui);
+  --t-body: 400 var(--fs-body)/var(--lh-body) var(--font-ui);
+  --t-label: 500 var(--fs-label)/var(--lh-label) var(--font-ui);
+  --t-small: 400 var(--fs-small)/var(--lh-small) var(--font-ui);
+  --t-micro: 500 var(--fs-micro)/var(--lh-micro) var(--font-ui);
+  --t-mono: 400 var(--fs-mono)/var(--lh-mono) var(--font-mono);
+
+  /* ---------- Spacing (4-pt), layout, control heights ---------- */
+  --s-1: 2px; --s-2: 4px; --s-3: 6px; --s-4: 8px; --s-5: 12px; --s-6: 16px;
+  --s-7: 20px; --s-8: 24px; --s-9: 32px; --s-10: 40px; --s-11: 48px; --s-12: 64px;
+  --density: 1;
+  --sidebar-w: 232px;
+  --sidebar-rail-w: 60px;
+  --content-max: 1120px;
+  --content-pad: var(--s-9);
+  --form-max: 720px;
+  --topbar-h: 46px;
+  --h-sm: 28px; --h-md: 32px; --h-lg: 40px;
+
+  /* ---------- Radius ---------- */
+  --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px; --r-full: 999px;
+
+  /* ---------- Elevation ---------- */
+  --e-0: none;
+  --e-1: inset 0 1px 0 rgba(255, 255, 255, .03), 0 1px 2px rgba(0, 0, 0, .35);
+  --e-2: 0 8px 24px -8px rgba(0, 0, 0, .55), 0 0 0 1px var(--c-border);
+  --e-3: 0 24px 64px -16px rgba(0, 0, 0, .7), 0 0 0 1px var(--c-border);
+  --e-press: inset 0 1px 2px rgba(0, 0, 0, .45);
+  --e-inset: inset 0 1px 2px rgba(0, 0, 0, .35);
+
+  /* ---------- Motion ---------- */
+  --d-instant: 80ms;
+  --d-fast: 140ms;
+  --d-base: 200ms;
+  --d-slow: 280ms;
+  --d-ambient: 1600ms;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-standard: cubic-bezier(.2, 0, 0, 1);
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+
+  /* ---------- Focus ---------- */
+  --focus-ring: 0 0 0 2px var(--c-canvas), 0 0 0 4px var(--accent-ring);
+}
+
+/* ---------- Colour: light ---------- */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --c-canvas: #F6F7F6;
+  --c-sidebar: #EEF1EF;
+  --c-surface-1: #FFFFFF;
+  --c-surface-2: #F2F4F3;
+  --c-surface-3: #E8ECEA;
+  --c-inset: #F0F3F1;
+  --c-border-subtle: rgba(16, 32, 24, .07);
+  --c-border: rgba(16, 32, 24, .12);
+  --c-border-strong: rgba(16, 32, 24, .20);
+  --c-text: #111816;
+  --c-text-2: #4A5451;
+  --c-text-3: #636D6A;
+  --c-text-disabled: #A3ABA8;
+  --c-overlay: rgba(20, 28, 24, .36);
+  --c-running: #0E7F49;
+  --c-running-soft: rgba(14, 127, 73, .10);
+  --c-attention: #966000;
+  --c-attention-soft: rgba(150, 96, 0, .10);
+  --c-danger: #D13B45;
+  --c-danger-text: #B42833;
+  --c-danger-soft: rgba(209, 59, 69, .10);
+  --c-info: #2366C9;
+  --c-info-soft: rgba(35, 102, 201, .10);
+  --c-console: #0E1110;
+  --c-console-text: #ECF1EF;
+  --c-led-off: #B3BCB8;
+  --accent: var(--a2);
+  --accent-hover: color-mix(in srgb, var(--accent) 90%, #000);
+  --accent-press: color-mix(in srgb, var(--accent) 80%, #000);
+  --accent-fg: var(--a-ink);
+  --accent-text: var(--a-light);
+  --accent-soft: color-mix(in srgb, var(--a2) 12%, transparent);
+  --accent-ring: color-mix(in srgb, var(--a2) 45%, transparent);
+  --e-1: 0 1px 2px rgba(16, 32, 24, .08);
+  --e-2: 0 8px 24px -8px rgba(16, 32, 24, .19), 0 0 0 1px var(--c-border);
+  --e-3: 0 24px 64px -16px rgba(16, 32, 24, .25), 0 0 0 1px var(--c-border);
+  --e-press: inset 0 1px 2px rgba(16, 32, 24, .14);
+  --e-inset: inset 0 1px 2px rgba(16, 32, 24, .07);
+}
+
+/* ---------- Accent palettes (existing data-accent values; labels Sprout, Lagoon, Ocean, Ink, Ember, Coral) ---------- */
+:root, [data-accent="sprout"] { --a1: #4DE094; --a2: #19A861; --a-ink: #031E0E; --a-light: #0C7A43; }
+[data-accent="teal"] { --a1: #4FDFBE; --a2: #1AA98E; --a-ink: #03231C; --a-light: #0A7563; }
+[data-accent="ocean"] { --a1: #66B2FF; --a2: #2F7FE6; --a-ink: #041A33; --a-light: #1A5FBF; }
+[data-accent="violet"] { --a1: #B19BFF; --a2: #7F5CF0; --a-ink: #170B3D; --a-light: #5F3BD1; }
+[data-accent="amber"] { --a1: #FFC860; --a2: #EC9B17; --a-ink: #2B1B00; --a-light: #8F5300; }
+[data-accent="rose"] { --a1: #FF8AA5; --a2: #E8507A; --a-ink: #3A0615; --a-light: #B51F4C; }
+/* Light Ocean and Ink: the mid fill fails 4.5:1 with both ink and white, so the fill steps down to the darker
+   shade and carries white text. Every accent x theme pair is checked by the contrast probe (design-system.md). */
+:root[data-theme="light"][data-accent="ocean"], :root[data-theme="light"][data-accent="violet"] { --accent: var(--a-light); --accent-fg: #FFFFFF; }
+
+/* ---------- Density ---------- */
+[data-density="compact"] { --density: .75; --h-md: 30px; --h-sm: 26px; }
+
+/* ---------- Reduced motion: ONE rule set for the OS preference and the app's Motion setting ----------
+   Entry animations jump to their final frame (duration 0, one iteration, so `forwards` fills still land);
+   transitions become instant; looping animations (live dots, spinners, shimmer, page fades) are switched off by
+   name in their own rules below and in the component sheets. Progress bars still move: they change width. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --d-instant: 0ms; --d-fast: 0ms; --d-base: 0ms; --d-slow: 0ms; }
+  *, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
+  .page, .subtab-panel-enter, .splash-track span, .splash-orbit, .skeleton, .status-dot::after, .loading-spinner, .button.is-busy::after { animation: none !important; }
+}
+:root[data-motion="reduced"], :root[data-motion="none"] { --d-instant: 0ms; --d-fast: 0ms; --d-base: 0ms; --d-slow: 0ms; }
+:root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after,
+:root[data-motion="none"] *, :root[data-motion="none"] *::before, :root[data-motion="none"] *::after { animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
+:root:is([data-motion="reduced"], [data-motion="none"]) :is(.page, .splash-track span, .splash-orbit, .skeleton, .loading-spinner),
+:root:is([data-motion="reduced"], [data-motion="none"]) .status-dot::after, :root:is([data-motion="reduced"], [data-motion="none"]) .button.is-busy::after { animation: none !important; }
+
+/* ---------- Windows high contrast ---------- */
+@media (forced-colors: active) {
+  :root { --focus-ring: 0 0 0 2px Highlight; }
+  :focus-visible { outline: 2px solid Highlight !important; outline-offset: 2px; }
+  .button, .icon-button, .nav-tab, .server-tab, .subtab, input, select, textarea { border: 1px solid ButtonText !important; }
+}

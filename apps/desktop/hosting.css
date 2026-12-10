@@ -1,5 +1,5 @@
 /* "Someone else is hosting": the Home card indicator and the server-page banner (apps/desktop/hosting.js). */
-.hosting-indicator { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 70%; flex-shrink: 1; padding: 5px 11px 5px 9px; border-radius: 99px; background: var(--well); box-shadow: var(--sh-well); color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: .02em; }
+.hosting-indicator { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 70%; flex-shrink: 1; padding: 5px 11px 5px 9px; border-radius: var(--r-full); background: var(--well); box-shadow: var(--sh-well); color: var(--muted); font-size: var(--fs-micro); font-weight: 600; letter-spacing: .02em; }
 .hosting-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hosting-dot { position: relative; flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--led-off); color: var(--led-off); }
 .hosting-dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid currentColor; opacity: 0; pointer-events: none; animation: none; }
@@ -20,10 +20,10 @@
 .hosted-elsewhere .hosting-dot { width: 12px; height: 12px; margin: 0 4px; }
 .hosted-elsewhere .hosting-dot::after { inset: -6px; }
 .hosted-elsewhere-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
-.hosted-elsewhere-copy strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hosted-elsewhere-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+.hosted-elsewhere-copy strong { font-size: var(--fs-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hosted-elsewhere-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted); font-size: var(--fs-small); }
 .hosted-elsewhere-meta code { overflow-wrap: anywhere; color: var(--text); }
-.hosted-elsewhere-updated { flex-shrink: 0; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.hosted-elsewhere-updated { flex-shrink: 0; color: var(--muted); font-size: var(--fs-small); white-space: nowrap; }
 .hosted-elsewhere[data-stats-state="stale"] .hosted-elsewhere-updated { color: var(--warning); }
 .hosted-elsewhere[data-stats-state="unavailable"] .hosted-elsewhere-updated { color: var(--danger); }
 /* All five stats fit one row from the minimum 1000 × 700 window up (the banner stays short); cells still wrap onto a
@@ -31,8 +31,8 @@
 .hosted-elsewhere-stats { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; }
 .hosted-elsewhere-stats[hidden] { display: none; }
 .hosted-elsewhere-stats .metric { min-width: 0; padding: 8px 10px; border-radius: var(--radius-sm); }
-.hosted-elsewhere-stats dt { color: var(--muted); font-size: 11px; }
-.hosted-elsewhere-stats dd { margin: 2px 0 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.hosted-elsewhere-stats dt { color: var(--muted); font-size: var(--fs-micro); }
+.hosted-elsewhere-stats dd { margin: 2px 0 0; overflow-wrap: anywhere; font-size: var(--fs-body); font-weight: 600; font-variant-numeric: tabular-nums; }
 .hosted-elsewhere[data-stats-state="stale"] .hosted-elsewhere-stats dd { opacity: .6; }
 .hosted-elsewhere-message { margin: 0; }
 .hosted-elsewhere-message[hidden] { display: none; }

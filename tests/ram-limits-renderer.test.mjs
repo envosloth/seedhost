@@ -29,7 +29,7 @@ test('setup Memory slider stops at this PC\'s memory and labels too little, reco
 test('server Settings memory slider uses the same limit and zones', async t => {
   const page = await renderer(t, eightGB());
   await openSelectedServer(page);
-  await page.locator('#server-settings-tab').click();
+  await page.locator('#world-settings-tab').click(); await page.locator('#server-settings-tab').click();
   const slider = page.locator('#settings-memory-slider');
   assert.equal(await slider.getAttribute('max'), '8192');
   assert.equal(await page.locator('#settings-memory-presets [data-ram="12288"]').isDisabled(), true);

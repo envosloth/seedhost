@@ -5,10 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data: https://cdn.modrinth.com; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Seed Hosting</title>
+  <!-- Design tokens first; then base, feature and shell styles; shared components last. -->
+  <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="playit.css">
   <link rel="stylesheet" href="dashboard.css">
   <link rel="stylesheet" href="mod-picker.css">
+  <link rel="stylesheet" href="accounts.css">
+  <link rel="stylesheet" href="shell.css">
+  <link rel="stylesheet" href="hosting.css">
+  <link rel="stylesheet" href="profiles.css">
+  <link rel="stylesheet" href="friends.css">
+  <link rel="stylesheet" href="components.css">
   <script src="loading.js" defer></script>
   <script src="sounds.js" defer></script>
   <script src="hosting.js" defer></script>
@@ -20,15 +28,11 @@
   <script src="mod-safety.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="playit.js" defer></script>
-  <link rel="stylesheet" href="accounts.css">
-  <link rel="stylesheet" href="shell.css">
-  <link rel="stylesheet" href="hosting.css">
-  <link rel="stylesheet" href="profiles.css">
-  <link rel="stylesheet" href="friends.css">
   <script src="shell.js" defer></script>
   <script src="notifications.js" defer></script>
   <script src="profiles.js" defer></script>
   <script src="accounts.js" defer></script>
+  <script src="nav.js" defer></script>
 </head>
 <body class="is-splashing">
   <dialog id="profile-dialog" class="account-dialog profile-dialog" aria-labelledby="profile-title">
@@ -138,6 +142,7 @@
       <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3.5l7.5 4.2v8.6L12 20.5l-7.5-4.2V7.7z"/><path d="M4.8 7.9L12 12l7.2-4.1M12 12v8.3"/></symbol>
       <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M9 4.5h3a1.6 1.6 0 1 1 3 0h3.5v4a1.6 1.6 0 1 1 0 3v4H15a1.6 1.6 0 1 0-3 0H8.5v-3.5a1.6 1.6 0 1 1 0-3V4.5z"/></symbol>
       <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15"/><path d="M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.8 11.6c.1 1 .9 1.9 2 1.9h5.4c1.1 0 1.9-.9 2-1.9L17.5 7"/><path d="M10.2 11v5.5M13.8 11v5.5"/></symbol><symbol id="i-external" viewBox="0 0 24 24"><path d="M13.5 4.5h6v6"/><path d="M19.5 4.5l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol><symbol id="i-update" viewBox="0 0 24 24"><path d="M12 16.5v-9"/><path d="M8 11.5l4-4 4 4"/><circle cx="12" cy="12" r="8.5"/></symbol><symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.6-4.6"/></symbol><symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/><circle cx="15" cy="9" r="1.1" fill="currentColor"/><circle cx="9" cy="15" r="1.1" fill="currentColor"/></symbol>
+      <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6.5" cy="12" r="2.5"/><circle cx="17.5" cy="6" r="2.5"/><circle cx="17.5" cy="18" r="2.5"/><path d="M8.7 10.8l6.6-3.6M8.7 13.2l6.6 3.6"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M15.5 5.6a3 3 0 0 1 0 5.8M17.5 14.3c1.7.6 2.7 2.2 3 4.7"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol><symbol id="i-sliders" viewBox="0 0 24 24"><path d="M5 20v-6M5 10V4M12 20v-8M12 8V4M19 20v-4M19 12V4M3 14h4M10 8h4M17 16h4"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol><symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 15.5H3z"/><path d="M12 10v4M12 17h.01"/></symbol><symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></symbol><symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/></symbol><symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol><symbol id="i-command" viewBox="0 0 24 24"><path d="M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9zm0 0h6m-6 0v6m6-6V6.5A2.5 2.5 0 1 1 17.5 9H15zm0 0v6m0 0h2.5a2.5 2.5 0 1 1-2.5 2.5V15zm0 0H9m0 0v2.5A2.5 2.5 0 1 1 6.5 15H9z"/></symbol><symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="3.5"/><path d="M10.5 11.5L19 3M15.5 6.5l2.5 2.5M13.5 8.5l2 2"/></symbol><symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1"/><path d="M14 10a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1"/></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-8 5-13 14-14 0 9-5 14-13 14"/><path d="M5 19l7-7"/></symbol><symbol id="i-sprout" viewBox="0 0 24 24"><path d="M12 20v-8"/><path d="M12 12c0-3.5-2.5-6-6.5-6 0 3.6 2.6 6 6.5 6zM12 10c0-3 2.2-5 5.8-5 0 3.1-2.3 5-5.8 5z"/></symbol><symbol id="i-seed" viewBox="0 0 24 24"><ellipse cx="12" cy="13" rx="5" ry="6.5"/><path d="M12 8.5v7"/></symbol><symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></symbol>
     </defs>
   </svg>
 
@@ -158,26 +163,34 @@
   <div class="app-shell">
     <aside class="sidebar" aria-label="Application navigation">
       <div class="sidebar-brand"><svg class="logo brand-logo" aria-hidden="true"><use href="#logo"/></svg><span class="brand-name">Seed Hosting</span><span class="chip">ALPHA</span></div>
-      <p class="nav-heading" id="nav-heading">Navigate</p>
-      <div class="nav-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="nav-heading">
+      <button id="command-open" type="button" class="command-open" aria-haspopup="dialog" aria-controls="command-palette" title="Search worlds, pages and actions (Ctrl+K)"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="command-open-label">Search or jump…</span><kbd class="kbd-hint">Ctrl K</kbd></button>
+      <p class="nav-heading sr-only" id="nav-heading">Navigate</p>
+      <div class="nav-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="nav-heading" aria-owns="settings-tab">
         <button id="operate-tab" class="nav-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="operate-panel" tabindex="0"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg></span><span class="nav-copy"><span class="nav-text">My server</span><span class="nav-sub">Start, backups &amp; mods</span></span><span id="nav-server-led" class="led" aria-hidden="true"></span></button>
         <button id="console-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="console-panel" tabindex="-1" hidden><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-console"/></svg></span><span class="nav-copy"><span class="nav-text">Console</span><span class="nav-sub">Live server output</span></span></button>
         <button id="friends-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="friends-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">People &amp; requests</span></span><span id="nav-requests-count" class="nav-count nav-alert-count" aria-hidden="true" hidden></span></button>
         <button id="peers-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="peers-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">Share hosting</span></span><span id="nav-friend-count" class="nav-count" hidden></span></button>
-        <button id="settings-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><span class="nav-copy"><span class="nav-text">Settings</span><span class="nav-sub">Look, network &amp; app</span></span><span id="nav-update-badge" class="nav-count nav-update-badge" hidden>NEW</span></button>
       </div>
       <section class="rail-section" aria-labelledby="rail-heading">
-        <div class="rail-heading"><h2 id="rail-heading">Servers</h2><button id="rail-add-server" type="button" class="icon-button icon-button-small" aria-label="New server" title="New server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
-        <ul id="rail-servers" class="rail-servers" aria-label="Your servers"></ul>
+        <div class="rail-heading"><h2 id="rail-heading">Worlds</h2><button id="rail-add-server" type="button" class="icon-button icon-button-small" aria-label="New server" title="New server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
+        <ul id="rail-servers" class="rail-servers" aria-label="Your worlds"></ul>
         <p id="rail-empty" class="rail-empty">No servers yet. Create one to get started.</p>
       </section>
-      <button class="guide-button" id="nav-setup" type="button"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-guide"/></svg></span><span class="nav-copy"><span class="nav-text">Setup guide</span><span class="nav-sub">Step by step</span></span></button>
       <div class="sidebar-footer">
-        <button id="profile-open" type="button" class="profile-button" aria-haspopup="dialog"><span id="profile-avatar" class="avatar" aria-hidden="true"></span><span class="profile-copy"><span class="profile-label">Profile</span><span id="profile-name" class="section-caption"></span></span><span id="device-led" class="led" aria-hidden="true" title="App connection"></span></button>
-        <button id="notifications-open" type="button" class="icon-button" aria-haspopup="dialog" aria-controls="notifications-dialog" aria-label="Notifications" title="Notifications"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span id="notifications-count" class="icon-badge" aria-live="polite">0</span></button>
-        <button id="quit-app" type="button" class="icon-button quit-button" aria-label="Quit safely" title="Quit safely — stops nothing silently; refuses while a server is busy"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg></button>
-        <button id="sidebar-update-pill" type="button" class="sidebar-update-pill" hidden></button>
-        <span id="app-version" class="version">Connecting to app…</span>
+        <div class="footer-nav">
+          <button class="guide-button" id="nav-setup" type="button"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-guide"/></svg></span><span class="nav-copy"><span class="nav-text">Setup guide</span><span class="nav-sub">Step by step</span></span></button>
+          <button id="settings-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><span class="nav-copy"><span class="nav-text">App settings</span><span class="nav-sub">Look, network &amp; updates</span></span><span id="nav-update-badge" class="nav-count nav-update-badge" hidden>NEW</span></button>
+        </div>
+        <div class="footer-row">
+          <button id="profile-open" type="button" class="profile-button" aria-haspopup="dialog"><span id="profile-avatar" class="avatar" aria-hidden="true"></span><span class="profile-copy"><span class="profile-label">Profile</span><span id="profile-name" class="section-caption"></span></span><span id="device-led" class="led" aria-hidden="true" title="App connection"></span></button>
+          <button id="notifications-open" type="button" class="icon-button" aria-haspopup="dialog" aria-controls="notifications-dialog" aria-label="Notifications" title="Notifications"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span id="notifications-count" class="icon-badge" aria-live="polite">0</span></button>
+          <button id="quit-app" type="button" class="icon-button quit-button" aria-label="Quit safely" title="Quit safely — stops nothing silently; refuses while a server is busy"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg></button>
+        </div>
+        <div class="footer-meta">
+          <button id="sidebar-update-pill" type="button" class="sidebar-update-pill" hidden></button>
+          <span id="app-version" class="version">Connecting to app…</span>
+          <button id="sidebar-collapse" type="button" class="icon-button icon-button-small sidebar-collapse" aria-label="Collapse sidebar" aria-pressed="false" title="Collapse sidebar (Ctrl+\)"><svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
+        </div>
       </div>
     </aside>
 
@@ -522,7 +535,7 @@
       <section id="settings-panel" class="page" role="tabpanel" aria-labelledby="settings-tab" hidden>
         <div class="page-inner page-inner-narrow">
           <header class="page-header">
-            <div><p class="eyebrow">OPTIONAL</p><h1>Settings</h1><p class="page-lead">Everything here is optional — your server works without changing anything. Appearance applies instantly; Network and App changes are kept with <b>Save settings</b>.</p></div>
+            <div><p class="eyebrow">OPTIONAL</p><h1>App settings</h1><p class="page-lead">Everything here is optional — your server works without changing anything. Appearance applies instantly; Network and App changes are kept with <b>Save settings</b>.</p></div>
           </header>
           <div class="category-tabs" role="tablist" aria-label="Settings categories">
             <button id="settings-cat-appearance" type="button" role="tab" aria-selected="true" aria-controls="settings-appearance" tabindex="0" class="is-active"><svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg>Appearance</button>
@@ -814,6 +827,17 @@
     <div class="account-input-row"><button id="notifications-mark-read" type="button" class="button button-small">Mark all read</button><button id="notifications-clear" type="button" class="text-button">Clear history</button></div>
     <ul id="notifications-list" class="friend-list" aria-label="Notification history"></ul>
     <p id="notifications-feedback" class="field-help" role="status" aria-live="polite"></p>
+  </dialog>
+  <dialog id="command-palette" class="palette" aria-label="Search and jump">
+    <div class="palette-field"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="command-input" type="text" role="combobox" aria-expanded="true" aria-controls="command-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search worlds, pages and actions…" aria-label="Search worlds, pages and actions"><kbd>Esc</kbd></div>
+    <div id="command-list" class="palette-list" role="listbox" aria-label="Results"></div>
+    <p id="command-empty" class="palette-empty" role="status" hidden></p>
+    <p class="palette-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></p>
+  </dialog>
+  <dialog id="shortcuts-dialog" class="account-dialog shortcuts-dialog" aria-labelledby="shortcuts-title">
+    <div class="compact-heading"><h1 id="shortcuts-title">Keyboard shortcuts</h1><button id="shortcuts-close" type="button" class="text-button" aria-label="Close keyboard shortcuts">Close</button></div>
+    <p class="field-help">Shortcuts never fire while you type in a field, except Esc and Ctrl K.</p>
+    <dl class="shortcut-list"><div class="shortcut-row"><dt>Search worlds, pages and actions</dt><dd><kbd>Ctrl K</kbd></dd></div><div class="shortcut-row"><dt>Home · Friends</dt><dd><kbd>Ctrl 1</kbd><kbd>Ctrl 2</kbd></dd></div><div class="shortcut-row"><dt>App settings</dt><dd><kbd>Ctrl ,</kbd></dd></div><div class="shortcut-row"><dt>New server</dt><dd><kbd>Ctrl N</kbd></dd></div><div class="shortcut-row"><dt>Import a server folder</dt><dd><kbd>Ctrl Shift O</kbd></dd></div><div class="shortcut-row"><dt>Previous · next world</dt><dd><kbd>Alt ↑</kbd><kbd>Alt ↓</kbd></dd></div><div class="shortcut-row"><dt>World tabs: Overview … Settings</dt><dd><kbd>Alt 1 … Alt 7</kbd></dd></div><div class="shortcut-row"><dt>Start the open world</dt><dd><kbd>Ctrl Enter</kbd></dd></div><div class="shortcut-row"><dt>Copy the open world’s join address</dt><dd><kbd>Ctrl Shift C</kbd></dd></div><div class="shortcut-row"><dt>Filter the page (console, mods, friends)</dt><dd><kbd>Ctrl F</kbd></dd></div><div class="shortcut-row"><dt>Search Modrinth on the Mods tab</dt><dd><kbd>/</kbd></dd></div><div class="shortcut-row"><dt>Back · forward</dt><dd><kbd>Alt ←</kbd><kbd>Alt →</kbd></dd></div><div class="shortcut-row"><dt>Collapse or expand the sidebar</dt><dd><kbd>Ctrl \</kbd></dd></div><div class="shortcut-row"><dt>This list</dt><dd><kbd>?</kbd></dd></div><div class="shortcut-row"><dt>Close a menu, dialog or fullscreen</dt><dd><kbd>Esc</kbd></dd></div><div class="shortcut-row"><dt>Fullscreen</dt><dd><kbd>F11</kbd></dd></div></dl>
   </dialog>
   <dialog id="server-location-dialog" class="account-dialog location-dialog" aria-labelledby="location-dialog-title">
     <div class="compact-heading">

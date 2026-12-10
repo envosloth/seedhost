@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### New look and easier navigation (redesign, part 1)
+
+- **A calmer, consistent look.** One set of colours, text sizes, spacing, corners and animation speeds now drives the
+  whole app in both dark and light themes. Buttons, fields, switches, menus, dialogs and notifications share one style
+  with clear hover, pressed, focus and disabled states. Running is always green, problems always red and "starting"
+  always amber, whatever accent colour you pick; every accent now meets text-contrast guidelines in the light theme.
+- **Simpler sidebar.** Home and Friends at the top, your worlds below, and Setup guide, **App settings** (the old
+  "Settings"), Profile, notifications and Quit safely at the bottom. A new **Search or jump…** box (Ctrl+K) finds any
+  world, page, setting or action. The sidebar can shrink to icons (button at the bottom, or Ctrl+\\).
+- **Seven tabs per world instead of ten.** Overview, Console, Players, Mods, Backups, **Sharing** and **Settings**.
+  Sharing holds *Group* (was Multi-host) and *Addresses* (was Tunnels); Settings holds *Server* (properties, memory,
+  Bedrock, upgrades), *Automation* (was Scheduler) and *Storage* (was Files). Everything that was there is still there.
+- **Keyboard shortcuts.** Ctrl+1 / Ctrl+2 / Ctrl+, for Home, Friends and App settings; Alt+1…7 for a world's tabs;
+  Alt+↑/↓ to switch worlds; Alt+←/→ to go back and forward; Ctrl+N new server; Ctrl+Enter start; Ctrl+Shift+C copy the
+  join address; press **?** for the full list. Every control shows a clear focus ring when you use the keyboard.
+- **Smooth but quick transitions** between pages and tabs (a short fade, a sliding tab underline). Reduce motion in
+  Windows or in App settings → Appearance → Motion turns them off everywhere.
+
 ## 0.8.2-alpha
 
 Unsigned portable Windows alpha. Mods that can't break your server, a redesigned Friends tab, profiles with photos,

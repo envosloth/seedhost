@@ -78,7 +78,7 @@ test('the owner is told when the invited friend’s Seed Hosting is too old', as
     window.dispatchEvent(new Event('seedhost-account-changed'));
   }, { w: warning, pin });
   await page.locator('#server-list [data-action="open"]').first().click();
-  await page.locator('#peers-tab').click();
+  await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
   await page.waitForFunction(() => document.querySelector('#hosting-friend-list [data-host-invite="friend"]'));
   await page.locator('#hosting-friend-list [data-host-invite="friend"]').click();
   await page.waitForFunction(() => /sent to @friend/.test(document.querySelector('#hosting-friend-feedback').textContent));

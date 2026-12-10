@@ -77,7 +77,7 @@ test('Files tab shows current server and backup folders, opens Change location d
   }, { TOKEN_PICKED });
 
   await page.locator('.server-row-name').click();
-  await page.locator('#server-files-tab').click();
+  await page.locator('#world-settings-tab').click(); await page.locator('#server-files-tab').click();
   assert.match(await page.locator('#file-current-path').textContent(), /managed\\servers\\aaaa/);
   assert.match(await page.locator('#file-store-path').textContent(), /managed\\store/);
   assert.equal(await page.locator('#file-location-badge').textContent(), 'Default folder');
@@ -121,7 +121,7 @@ test('Files tab disables moving while running with a plain reason, and allows mo
   };
   const page = await renderer(t, appState(running));
   await page.locator('.server-row-name').click();
-  await page.locator('#server-files-tab').click();
+  await page.locator('#world-settings-tab').click(); await page.locator('#server-files-tab').click();
   assert.equal(await page.locator('#file-change-location').isDisabled(), true);
   assert.match(await page.locator('#file-move-hint').textContent(), /Stop the server/i);
 
@@ -156,7 +156,7 @@ test('Move back to default asks first in the app’s own dialog, with Seed Hosti
     };
   });
   await page.locator('.server-row-name').click();
-  await page.locator('#server-files-tab').click();
+  await page.locator('#world-settings-tab').click(); await page.locator('#server-files-tab').click();
   await page.locator('#file-move-default').click();
   await page.locator('#server-location-dialog[open]').waitFor({ state: 'visible' });
   assert.match(await page.locator('#location-choice-path').textContent(), /managed\\servers/);
@@ -178,7 +178,7 @@ test('Move back to default asks first in the app’s own dialog, with Seed Hosti
 test('Files tab and location dialog words are plain English for players', async t => {
   const page = await renderer(t, appState(server()));
   await page.locator('.server-row-name').click();
-  await page.locator('#server-files-tab').click();
+  await page.locator('#world-settings-tab').click(); await page.locator('#server-files-tab').click();
   const text = await page.locator('#server-files-panel').textContent();
   for (const jargon of [/AOT/, /atomic/i, /per-server/i, /managed/i]) assert.doesNotMatch(text, jargon, String(jargon));
 });
@@ -301,7 +301,7 @@ test('while a move is in progress, an older “Opened this server’s folder” 
     window.seedhost.call = async (method, payload) => method === 'openServerFolder' ? undefined : old(method, payload);
   });
   await page.locator('.server-row-name').click();
-  await page.locator('#server-files-tab').click();
+  await page.locator('#world-settings-tab').click(); await page.locator('#server-files-tab').click();
   await page.locator('#file-open-folder').click();
   await page.waitForFunction(() => /Opened this server/.test(document.querySelector('#file-feedback').textContent));
   await page.evaluate(() => {

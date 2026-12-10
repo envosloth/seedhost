@@ -19,6 +19,14 @@ export const SIZES = [[1000, 700], [1440, 900]];
 export const THEMES = ['dark', 'light'];
 const PIN = 'c'.repeat(64), BOB = 'e'.repeat(64), OWNER = 'd'.repeat(64);
 const HOUR = 3600_000;
+// Redesign 2/7: Group/Addresses sit under the Sharing tab and Server/Automation/Storage under the world Settings tab.
+// A sub-tab is only on screen while its group is open, so navigation opens the group first (as a person would).
+export const SUBTAB_GROUP = { 'peers-tab': 'sharing-tab', 'tunnels-tab': 'sharing-tab', 'server-settings-tab': 'world-settings-tab', 'scheduler-tab': 'world-settings-tab', 'server-files-tab': 'world-settings-tab' };
+export async function openTab(page, id) {
+  const sub = page.locator('#' + id);
+  if (SUBTAB_GROUP[id] && !(await sub.isVisible())) await page.locator('#' + SUBTAB_GROUP[id]).click();
+  await sub.click();
+}
 
 export async function launch(root) {
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
@@ -49,8 +57,8 @@ export function context({ app, page, root, size, theme, log = () => {} }) {
       await page.waitForTimeout(350);
     },
     async open(id = 'alpha') { await page.locator(`#server-list [data-action="open"][data-id="${id}"]`).first().click(); await page.waitForFunction(() => document.body.classList.contains('in-workspace')); await page.waitForTimeout(250); },
-    async tab(id) { await page.locator('#' + id).click(); await page.waitForTimeout(350); },
-    async page_(id) { await page.locator('#' + id).click(); await page.waitForTimeout(350); },
+    async tab(id) { await openTab(page, id); await page.waitForTimeout(350); },
+    async page_(id) { await openTab(page, id); await page.waitForTimeout(350); },
     async show(selector) { await page.locator(selector).first().evaluate(el => el.scrollIntoView({ block: 'center' })); await page.waitForTimeout(150); },
     async shot(name) {
       if (!root) return null;

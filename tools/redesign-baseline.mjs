@@ -3,12 +3,13 @@
 // window, driven through the TEST-ONLY bridge tools/dashboard-fixture-preload.cjs: no backend, network, playit or
 // Minecraft. Nothing is asserted except that each state could be reached; a person looks at the pictures.
 // Usage: node tools/redesign-baseline.mjs --profile-root=<absolute disposable dir> --out=<absolute dir>
-//        [--only=<substring>] [--sizes=1000x700,1440x900] [--themes=dark,light] [--inventory]
+//        [--only=<substring>[,<substring>…]] [--sizes=1000x700,1440x900] [--themes=dark,light] [--inventory]
+//        [--reduced-motion]  (emulates the OS preference; file names get a "-reduced" suffix)
 // --inventory also writes <out>/inventory.json: every element id in the live DOM with its screen and label.
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch, context } from './desktop-feature-qa-check.mjs';
+import { launch, context, openTab } from './desktop-feature-qa-check.mjs';
 
 const PIN = 'c'.repeat(64), BOB = 'e'.repeat(64), OWNER = 'd'.repeat(64), HOUR = 3600_000;
 
@@ -94,7 +95,7 @@ const mods = f => {
 
 // ------------------------------------------------------------------ navigation helpers
 const settle = (qa, ms = 300) => qa.page.waitForTimeout(ms);
-const tab = async (qa, id) => { await qa.page.locator('#' + id).click(); await settle(qa, 400); };
+const tab = async (qa, id) => { await openTab(qa.page, id); await settle(qa, 400); };
 const openServer = async qa => { await qa.open('alpha'); };
 const setup = async (qa, step) => {
   await qa.page.locator('#nav-setup').click(); await settle(qa, 400);
@@ -165,6 +166,12 @@ export const STATES = [
   // Not reachable in 0.8.2 (kept hidden in Multi-host); forced visible so the old always-on screen is on record.
   { name: 'legacy-multi-host-always-on-forced', mutate: solo, go: async q => { await openServer(q); await tab(q, 'peers-tab'); await q.page.evaluate(() => { const g = document.getElementById('setup-gateway'); g.hidden = false; document.getElementById('setup-gateway-advanced').open = true; g.scrollIntoView({ block: 'start' }); }); await settle(q, 400); }, scroll: true },
   { name: 'server-overview-rename', mutate: solo, go: async q => { await openServer(q); await q.page.locator('#rename-server').click(); await settle(q); } },
+  // ---- redesign 2/7 shell: palette, shortcuts sheet, collapsed sidebar, keyboard focus
+  { name: 'shell-command-palette', mutate: f => running(f), go: async q => { await openServer(q); await q.page.keyboard.press('Control+k'); await settle(q, 350); } },
+  { name: 'shell-command-palette-search', mutate: solo, go: async q => { await openServer(q); await q.page.keyboard.press('Control+k'); await q.page.keyboard.type('sett'); await settle(q, 350); } },
+  { name: 'shell-shortcuts', mutate: solo, go: async q => { await q.page.locator('#home-tab').focus(); await q.page.keyboard.press('?'); await settle(q, 400); } },
+  { name: 'shell-sidebar-collapsed', mutate: f => running(f), go: async q => { await openServer(q); await q.page.keyboard.press('Control+\\'); await settle(q, 400); } },
+  { name: 'shell-focus-ring', mutate: solo, go: async q => { await openServer(q); await q.page.locator('#players-tab').focus(); await q.page.keyboard.press('Tab'); await q.page.keyboard.press('Shift+Tab'); await settle(q, 200); } },
 ];
 
 /** The scroll box that holds the current page (the largest element that scrolls vertically). */
@@ -180,7 +187,7 @@ const scrollInfo = page => page.evaluate(() => {
 });
 
 async function capture(qa, out, state, log) {
-  const [w, h] = qa.size, base = `${state.name}--${qa.theme}-${w}x${h}`;
+  const [w, h] = qa.size, base = `${state.name}--${qa.theme}-${w}x${h}${qa.reduced ? '-reduced' : ''}`;
   const files = [];
   const seen = new Set();
   const shot = async suffix => {
@@ -225,7 +232,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const option = name => process.argv.find(a => a.startsWith('--' + name + '='))?.slice(name.length + 3);
   const root = option('profile-root'), out = option('out');
   if (!root || !path.isAbsolute(root) || !out || !path.isAbsolute(out)) throw new Error('Explicit absolute --profile-root and --out are required');
-  const only = option('only');
+  const only = option('only')?.split(',').filter(Boolean);
+  const reduced = process.argv.includes('--reduced-motion');
   const sizes = (option('sizes') ?? '1000x700,1440x900').split(',').map(s => s.split('x').map(Number));
   const themes = (option('themes') ?? 'dark,light').split(',');
   await mkdir(root, { recursive: true }); await mkdir(out, { recursive: true });
@@ -241,10 +249,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.log('INVENTORY ' + path.join(out, 'inventory.json'));
     }
     for (const size of sizes) for (const theme of themes) {
-      const qa = context({ app, page, root, size, theme });
+      const qa = context({ app, page, root, size, theme }); qa.reduced = reduced;
       for (const state of STATES) {
-        if (only && !state.name.includes(only)) continue;
+        if (only && !only.some(o => state.name.includes(o))) continue;
         try {
+          await page.evaluate(() => { localStorage.removeItem('seedhost.sidebar'); document.body.classList.remove('sidebar-collapsed'); });
+          await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
           await qa.reset(state.mutate);
           if (state.go) await state.go(qa);
           const { files, seen } = await capture(qa, out, state, console.log);

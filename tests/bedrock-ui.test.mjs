@@ -37,7 +37,7 @@ const calls = async (method) => (await page.evaluate(() => window.dashboardFixtu
 
 test('Server settings: one "Let Bedrock players join" switch, off by default; turning it on and off calls the backend', async () => {
   await withBedrock(OFF);
-  await click('#server-settings-tab');
+  await click('#world-settings-tab'); await click('#server-settings-tab');
   await page.waitForFunction(() => !document.querySelector('#settings-bedrock-switch').disabled);
   assert.match(await page.locator('label[for="settings-bedrock-switch"]').textContent(), /Let Bedrock players join/);
   assert.equal(await page.locator('#settings-bedrock-switch').isChecked(), false, 'off by default');
@@ -53,7 +53,7 @@ test('Server settings: one "Let Bedrock players join" switch, off by default; tu
 
 test('server types Geyser cannot run on: the switch is disabled with the plain reason', async () => {
   await withBedrock({ ...OFF, supported: false, reason: UNSUPPORTED }, { modTarget: { loader: 'forge', gameVersion: '1.21.1' } });
-  await click('#server-settings-tab');
+  await click('#world-settings-tab'); await click('#server-settings-tab');
   await page.waitForFunction((reason) => document.querySelector('#settings-bedrock-help').textContent.includes(reason), UNSUPPORTED);
   assert.equal(await page.locator('#settings-bedrock-switch').isDisabled(), true);
   assert.equal(await page.locator('#settings-bedrock-switch').isChecked(), false);
@@ -64,7 +64,7 @@ test('a running server keeps the switch locked and the server page shows the Bed
   await page.evaluate(() => { const f = window.dashboardFixture.read(); f.state.servers[0].state = 'running'; window.dashboardFixture.set({ state: f.state }); document.dispatchEvent(new Event('visibilitychange')); });
   await page.waitForFunction(() => document.querySelector('[data-bedrock-for="alpha"] .bedrock-address')?.textContent === 'bedrock-world.gl.at.ply.gg');
   assert.equal(await page.locator('[data-bedrock-for="alpha"] .bedrock-port').textContent(), '41234');
-  await click('#server-settings-tab');
+  await click('#world-settings-tab'); await click('#server-settings-tab');
   await page.waitForFunction(() => document.querySelector('#settings-bedrock-switch').disabled);
   assert.equal(await page.locator('#settings-bedrock-switch').isChecked(), true);
   assert.match(await page.locator('#settings-bedrock-help').textContent(), /Stop the server to change this/);

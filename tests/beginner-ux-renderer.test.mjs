@@ -65,13 +65,21 @@ const settled = page => page.waitForFunction(() => document.querySelector('#acti
 
 test('Home hides all server sections, including a remembered selection, until its library card is opened', async t => {
   const page = await renderer(t, appState(server(), { onboarding: { ...progress('ready'), dismissed: true } }));
-  const names = ['operate', 'console', 'players', 'backups', 'scheduler', 'peers', 'mods', 'tunnels', 'server-settings', 'server-files'];
+  const names = ['operate', 'console', 'players', 'backups', 'scheduler', 'peers', 'mods', 'tunnels', 'server-settings', 'server-files', 'sharing', 'world-settings'];
+  // Redesign 2/7: a world shows seven tabs; Group/Addresses and Server/Automation/Storage are sub-tabs of Sharing and
+  // Settings, on screen while their group is open.
+  const worldTabs = ['operate', 'console', 'players', 'mods', 'backups', 'sharing', 'world-settings'];
+  const subTabs = { sharing: ['peers', 'tunnels'], 'world-settings': ['server-settings', 'scheduler', 'server-files'] };
   for (const reload of [false, true]) {
     if (reload) { await page.reload(); await settled(page); }
     assert.equal(await page.locator('#home-panel').isVisible(), true);
     for (const name of names) assert.equal(await page.locator('#' + name + '-tab').isHidden(), true, name + ' hidden on Home');
     await openSelectedServer(page);
-    for (const name of names) assert.equal(await page.locator('#' + name + '-tab').isVisible(), true, name + ' exposed only after Open');
+    for (const name of worldTabs) assert.equal(await page.locator('#' + name + '-tab').isVisible(), true, name + ' exposed only after Open');
+    for (const [group, subs] of Object.entries(subTabs)) {
+      await page.locator('#' + group + '-tab').click();
+      for (const name of subs) assert.equal(await page.locator('#' + name + '-tab').isVisible(), true, name + ' exposed inside ' + group);
+    }
     await page.locator('#home-tab').click();
     for (const name of names) assert.equal(await page.locator('#' + name + '-tab').isHidden(), true, name + ' hidden again on Home');
   }
@@ -193,7 +201,7 @@ test('stepper shows completed stages and Ready summarises what was set up', asyn
 
 test('optional always-on role belongs to Multi-host, not the beginner guide', async t => {
   const page = await renderer(t, appState(server(), { onboarding: { ...progress('ready'), dismissed: true } }));
-  await openSelectedServer(page); await page.locator('#peers-tab').click();
+  await openSelectedServer(page); await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
   assert.equal(await page.locator('#multi-always-on-enable').isVisible(), true);
   assert.equal(await page.locator('#setup-dialog #setup-gateway').count(), 0);
   assert.doesNotMatch(await page.locator('#multi-always-on-help').textContent(), /terminal|Node\.js|seedhost-relay|--host/i);
@@ -256,7 +264,7 @@ for (const scenario of ['other group result','round trip result','same pin new e
     const relay={fingerprint:'c'.repeat(64),name:'Group A',parkOnStop:true};
     const peer={...relay,host:'127.0.0.1',port:8443};
     const page=await renderer(t,appState(server(),{relay,peers:[peer],onboarding:{...progress('ready'),dismissed:true}}));
-    await openSelectedServer(page);await page.locator('#peers-tab').click();
+    await openSelectedServer(page);await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
     await page.evaluate(()=>{
       const call=window.seedhost.call;window.fixture.relayRequests=[];
       window.seedhost.call=async(method,payload)=>{
@@ -308,7 +316,7 @@ test('Friends held custody never claims a stopped foreign holder is hosting', as
     const call=window.seedhost.call;
     window.seedhost.call=async(method,payload)=>method==='listFriends'?{members:[],custody:'held',holder:'Stopped friend',owner:'d'.repeat(64)}:call(method,payload);
   });
-  await openSelectedServer(page);await page.locator('#peers-tab').click();
+  await openSelectedServer(page);await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
   await page.locator('#refresh-friends').click();
   await page.waitForFunction(()=>document.querySelector('#group-status').textContent==='Members confirmed');
   assert.equal(await page.locator('#friend-holder').textContent(),'World held by Stopped friend · hosting not observed');

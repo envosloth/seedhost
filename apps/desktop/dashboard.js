@@ -663,7 +663,7 @@
   // Legacy internal connection controls remain inert and hidden outside the guide.
   // The supported optional role actions below are Multi-host-only, not setup stages.
   multiBody.append($('setup-gateway'));
-  $('peers-tab').querySelector('.nav-text').textContent = 'Multi-host'; $('peers-tab').querySelector('.nav-sub').textContent = 'Group & world handoff';
+  $('peers-tab').querySelector('.nav-text').textContent = 'Group'; $('peers-tab').querySelector('.nav-sub').textContent = 'Hosting group & world hand-off';
   multiBody.querySelector('h1').textContent = 'Multi-host';
   const multiScope = el('p', 'field-help multi-host-scope', 'Shows the selected server’s hosting group. Friendships and the always-on PC role are app-wide; every group belongs to one server.'); multiScope.id = 'multi-host-scope';
   multiBody.querySelector('.page-header').after(multiScope, $('relay-card'));
@@ -1221,6 +1221,7 @@
     $('rail-empty').hidden = servers.length > 0;
     railList.replaceChildren(...servers.map(entry => {
       const item = el('li'); const open = button('', 'rail-server'); open.dataset.serverId = entry.id;
+      open.dataset.initial = Array.from((entry.name || 'Untitled server').trim())[0]?.toUpperCase() || '?'; // collapsed sidebar shows this
       const led = el('span', 'led' + (entry.state === 'running' ? ' is-on' : ['starting', 'stopping'].includes(entry.state) ? ' is-busy' : entry.state === 'failed' ? ' is-failed' : '')); led.setAttribute('aria-hidden', 'true');
       open.append(led, el('span', 'rail-server-name', entry.name || 'Untitled server'));
       if (entry.state && entry.state !== 'offline') open.append(el('span', 'rail-server-state', processLabels[entry.state] || ''));
@@ -1242,6 +1243,7 @@
     // its stop-first control remains available if a server is running.
     const workspaceOpen = serverPage && Boolean(state?.server);
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'peers', 'mods', 'tunnels', 'server-settings', 'server-files']) $(name + '-tab').hidden = !workspaceOpen;
+    for (const group of Object.keys(TAB_GROUPS)) { $(group + '-tab').hidden = !workspaceOpen; $(group + '-subtabs').hidden = !workspaceOpen || !TAB_GROUPS[group].includes(currentPage); }
     serverHeader.hidden = !workspaceOpen;
     document.body?.classList.toggle('in-workspace', workspaceOpen);
     renderRail();
@@ -1252,6 +1254,7 @@
   }
 
   function selectPage(name, focus = false) {
+    if (TAB_GROUPS[name]) { const group = name; name = groupMemory[group] || TAB_GROUPS[group][0]; if (focus) { selectPage(name); $(group + '-tab').focus(); return; } }
     if (!pages.includes(name)) return;
     if (!['home', 'friends', 'settings'].includes(name) && !state?.server) return;
     const pageChanged = currentPage !== name;
@@ -1260,34 +1263,82 @@
       $(p + '-panel').hidden = p !== name;
       const tab = $(p + '-tab'); tab.setAttribute('aria-selected', String(p === name)); tab.tabIndex = p === name ? 0 : -1; tab.classList.toggle('is-active', p === name);
     }
+    // Roving focus: inside a world no app place is selected, so Home stays the Tab stop for the sidebar row.
+    if (!GLOBAL_PAGES.includes(name)) $('home-tab').tabIndex = 0;
+    const activeGroup = groupOf(name); if (activeGroup) groupMemory[activeGroup] = name;
+    for (const group of Object.keys(TAB_GROUPS)) {
+      const tab = $(group + '-tab'), on = group === activeGroup;
+      tab.setAttribute('aria-selected', String(on)); tab.tabIndex = on ? 0 : -1; tab.classList.toggle('is-active', on);
+      if (on) tab.setAttribute('aria-controls', name + '-panel');
+    }
     if (name === 'console' && $('follow-logs').checked) $('console-output').scrollTop = $('console-output').scrollHeight;
     syncRoute();
     if (focus) $(name + '-tab').focus();
     // Ordinary page changes are observable so the guide closes instead of floating over another workspace.
     if (pageChanged) window.dispatchEvent(new Event('seedhost-page-changed'));
   }
-  // One fixed information architecture: the library first, then the selected server's sections.
+  const groupOf = name => Object.keys(TAB_GROUPS).find(group => TAB_GROUPS[group].includes(name)) || null;
+  // One fixed information architecture (redesign 2/7): app places in the sidebar (Home, Friends, App settings in the
+  // footer), then the open world's seven tabs. Sharing and Settings group the tools that used to be separate tabs;
+  // those keep their old tab ids as sub-tabs, so every existing click target and panel id is unchanged.
   const TAB_ORDER = ['home', 'friends', 'settings', 'operate', 'console', 'players', 'mods', 'backups', 'peers', 'tunnels', 'scheduler', 'server-settings', 'server-files'];
   const GLOBAL_PAGES = ['home', 'friends', 'settings'];
-  // Two navigation levels: where you are in the app (sidebar) and which part of THIS server (header tabs).
-  const serverTabs = el('div', 'server-tabs'); serverTabs.id = 'server-tabs'; serverTabs.setAttribute('role', 'tablist'); serverTabs.setAttribute('aria-label', 'Server sections');
+  const TAB_GROUPS = { sharing: ['peers', 'tunnels'], 'world-settings': ['server-settings', 'scheduler', 'server-files'] };
+  const WORLD_TABS = ['operate', 'console', 'players', 'mods', 'backups', 'sharing', 'world-settings'];
+  const groupMemory = {}, groupTabs = {};
+  // Two navigation levels: where you are in the app (sidebar) and which part of THIS world (header tabs).
+  const serverTabs = el('div', 'server-tabs'); serverTabs.id = 'server-tabs'; serverTabs.setAttribute('role', 'tablist'); serverTabs.setAttribute('aria-label', 'World sections');
   const tabsRow = el('div', 'server-tabs-row'); tabsRow.append(serverTabs, dashboardBar); serverHeader.append(tabsRow);
-  document.querySelector('.nav-tabs').append(...GLOBAL_PAGES.map(name => $(name + '-tab')));
-  serverTabs.append(...TAB_ORDER.filter(name => !GLOBAL_PAGES.includes(name)).map(name => $(name + '-tab')));
+  document.querySelector('.nav-tabs').append(...GLOBAL_PAGES.filter(name => name !== 'settings').map(name => $(name + '-tab')));
+  for (const [group, title, subtitle, icon] of [['sharing', 'Sharing', 'Group & how friends join', 'i-share'], ['world-settings', 'Settings', 'Server, automation & storage', 'i-sliders']]) {
+    const tab = button('', 'nav-tab'); tab.id = group + '-tab'; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', 'false'); tab.tabIndex = -1; tab.title = subtitle;
+    const art = el('span', 'nav-icon'); art.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>`;
+    const copy = el('span', 'nav-copy'); copy.append(el('span', 'nav-text', title), el('span', 'nav-sub', subtitle)); tab.append(art, copy);
+    const row = el('div', 'subtabs'); row.id = group + '-subtabs'; row.setAttribute('role', 'tablist'); row.setAttribute('aria-label', title + ' sections'); row.hidden = true;
+    tabsRow.after(row); tab.setAttribute('aria-controls', TAB_GROUPS[group][0] + '-panel'); groupTabs[group] = tab;
+    for (const [name, label] of { sharing: [['peers', 'Group'], ['tunnels', 'Addresses']], 'world-settings': [['server-settings', 'Server'], ['scheduler', 'Automation'], ['server-files', 'Storage']] }[group]) {
+      const sub = $(name + '-tab'); const description = sub.querySelector('.nav-sub')?.textContent || sub.title;
+      const counts = [...sub.querySelectorAll('.nav-count')];
+      sub.className = 'subtab'; sub.replaceChildren(el('span', 'nav-text', label), ...counts); sub.title = description; row.append(sub);
+    }
+  }
+  // Sub-pages say where you are: "Group", "Addresses", "Server settings"… (the world name is in the header).
+  for (const [name, heading] of [['peers', 'Group'], ['tunnels', 'Addresses'], ['server-settings', 'Server settings'], ['scheduler', 'Automation'], ['server-files', 'Storage']]) { const h1 = $(name + '-panel').querySelector('.page-header h1'); if (h1) h1.textContent = heading; }
+  serverTabs.append(...WORLD_TABS.map(name => groupTabs[name] || $(name + '-tab')));
   for (const name of TAB_ORDER) { const tab = $(name + '-tab'); const sub = tab.querySelector('.nav-sub'); if (sub && !tab.title) tab.title = sub.textContent; }
   document.querySelector('main').append(...TAB_ORDER.map(name => $(name + '-panel')));
+  // Keyboard: arrows move within ONE row (app places, world tabs, or one group's sub-tabs).
+  function tabRow(name) {
+    if (GLOBAL_PAGES.includes(name)) return GLOBAL_PAGES;
+    if (WORLD_TABS.includes(name)) return WORLD_TABS;
+    return TAB_GROUPS[groupOf(name)] || [name];
+  }
+  function tabKeydown(name, event) {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    if (!step && !['Home', 'End'].includes(event.key)) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault(); const names = tabRow(name).filter(n => !$(n + '-tab').hidden && !$(n + '-tab').disabled);
+    const index = event.key === 'Home' ? 0 : event.key === 'End' ? names.length - 1 : (names.indexOf(name) + step + names.length) % names.length;
+    selectPage(names[index], true);
+  }
+  window.seedNav = Object.freeze({
+    select: name => selectPage(name),
+    current: () => currentPage,
+    group: name => groupOf(name),
+    worldOpen: () => !GLOBAL_PAGES.includes(currentPage) && Boolean(state?.server),
+    worldTabs: () => WORLD_TABS.slice(),
+    groups: () => JSON.parse(JSON.stringify(TAB_GROUPS)),
+  });
 
   function bind(callbacks) {
     hooks = callbacks;
     for (const p of pages) {
       $(p + '-tab').addEventListener('click', () => { selectPage(p); if (p === 'server-files') void openServerFolder(); });
-      $(p + '-tab').addEventListener('keydown', event => {
-        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
-        if (!step && !['Home', 'End'].includes(event.key)) return;
-        event.preventDefault(); const list = $(p + '-tab').parentElement; const names = TAB_ORDER.filter(n => $(n + '-tab').parentElement === list && !$(n + '-tab').hidden && !$(n + '-tab').disabled);
-        const index = event.key === 'Home' ? 0 : event.key === 'End' ? names.length - 1 : (names.indexOf(p) + step + names.length) % names.length;
-        selectPage(names[index], true);
-      });
+      $(p + '-tab').addEventListener('keydown', event => tabKeydown(p, event));
+    }
+    for (const group of Object.keys(TAB_GROUPS)) {
+      $(group + '-tab').addEventListener('click', () => selectPage(group));
+      $(group + '-tab').addEventListener('keydown', event => tabKeydown(group, event));
     }
     $('server-list').addEventListener('click', async event => {
       if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea')) return;
