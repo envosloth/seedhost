@@ -18,8 +18,10 @@ test('a second device gets an explicit used-invitation refusal without membershi
   const invitation = await relay.createInvite();
   await joinRelayInvite(first, invitation.code, 'First');
   let admissions = 0;
-  const reload = relay.reload.bind(relay);
-  relay.reload = async () => { admissions++; await reload(); };
+  // Count invitation redemptions, not config reloads: every request now also reloads once to see whether the group
+  // is moving to another PC, so reloads no longer equal admission attempts.
+  const redeem = relay.redeemInvite.bind(relay);
+  relay.redeemInvite = async (...args) => { admissions++; return redeem(...args); };
   await assert.rejects(joinRelayInvite(second, invitation.code, 'Second'), error => {
     assert.match(error.message, /already used/i);
     assert.doesNotMatch(error.message, /Retry the same invitation|must be reachable/i);

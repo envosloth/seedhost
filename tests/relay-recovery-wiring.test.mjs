@@ -42,7 +42,8 @@ test('the renderer offers both actions with in-app confirmation and no native di
   assert.match(renderer, /stuck\.recoverable/);
   assert.match(renderer, /runAction\('recoverStuckHosting', \{ confirmed: true \}\)/);
   assert.match(renderer, /runAction\('withdrawDirectHandoff', \{ confirmed: true \}\)/);
-  assert.match(html, /This gives the world back to the always-on PC from its last save/);
+  // The always-on PC is optional now, so the help names the group rather than a PC that may not exist.
+  assert.match(html, /This gives the world back to the group from its last save/);
   assert.match(renderer, /Taking the world back releases this PC’s pending offer/);
   assert.doesNotMatch(renderer, /window\.confirm\(|confirm\(`/, 'recovery consent is in-app, never a native popup');
 });

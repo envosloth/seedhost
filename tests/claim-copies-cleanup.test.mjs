@@ -40,9 +40,14 @@ async function fixture(t, prefix, { worldBytes = 2048 } = {}) {
   return { root, source, relay, app, serversDir, copies };
 }
 
+// A claim of the very revision this PC's folder already holds reuses that folder (no copy at all), so each cycle
+// changes the local folder after parking: the claim then installs the group's revision into a NEW folder, the case
+// that has to retire superseded copies.
 const cycle = async (app, relay) => {
   await app.parkAtRelay();
   await relay.settled();
+  const { serverDir } = (await app.getState()).server;
+  await writeFile(path.join(serverDir, 'local-drift.txt'), `changed here after parking ${Date.now()}`);
   await app.claimFromRelay();
   await relay.settled();
 };
