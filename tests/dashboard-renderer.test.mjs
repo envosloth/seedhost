@@ -31,7 +31,7 @@ test('slow actions display an animated loading status until verified completion'
   await reset(); const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};
   await set({state:f.state,holdGroupOp:true}); await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   try {
-    await click('#disband-group');await page.waitForFunction(()=>window.dashboardFixture.read().groupHeld);
+    await click('#disband-group');await click('#disband-confirm-yes');await page.waitForFunction(()=>window.dashboardFixture.read().groupHeld);
     assert.equal(await page.locator('#action-loading').isVisible(),true,'a held real renderer action has visible progress');
     assert.match(await page.locator('#action-loading').textContent(), /disband|working/i);
     assert.equal(await page.locator('#action-loading').getAttribute('role'),'status');
@@ -109,13 +109,13 @@ test('manual friend-inbox refresh has progress without animating routine account
 });
 
 test('disband refuses a forged success with unchanged group readback', async () => {
-  await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,disbandReadbackMismatch:true});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');await click('#disband-group');
+  await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,disbandReadbackMismatch:true});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');await click('#disband-group');await click('#disband-confirm-yes');
   await page.waitForFunction(()=>document.querySelector('#disband-feedback').textContent.includes('could not be confirmed'));
   assert.doesNotMatch(await page.locator('#disband-feedback').textContent(),/Verified disband/);assert.ok((await fixture()).state.relay);
 });
 
 test('disband stale A-B-A completion cannot overwrite the newer group feedback', async () => {
-  await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,holdGroupOp:true});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');await click('#disband-group');
+  await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,holdGroupOp:true});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');await click('#disband-group');await click('#disband-confirm-yes');
   await page.waitForFunction(()=>window.dashboardFixture.read().groupHeld);
   await page.evaluate(()=>{const f=window.dashboardFixture.read(),a=f.state,b=structuredClone(a);b.server=f.serverMap.bravo;b.servers.forEach(s=>s.active=s.id==='bravo');window.seedDashboard.update(b,false);window.seedDashboard.update(a,false);document.querySelector('#disband-feedback').textContent='Newer group feedback';window.dashboardFixture.release();});await settle();
   assert.equal(await page.locator('#disband-feedback').textContent(),'Newer group feedback');
@@ -130,9 +130,9 @@ test('clearing a numeric property never silently saves zero', async () => {
 test('Multi-host disband captures selected group, cancellation retains it, and verifies local readback', async () => {
   await reset();const f=await fixture();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:false};await set({state:f.state,cancelMethod:'disbandGroup'});
   await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
-  assert.equal(await page.locator('#disband-group').isEnabled(),true);await click('#disband-group');await settle();
+  assert.equal(await page.locator('#disband-group').isEnabled(),true);await click('#disband-group');await click('#disband-confirm-yes');await settle();
   assert.equal((await fixture()).state.relay.fingerprint,'c'.repeat(64));assert.doesNotMatch(await page.locator('#disband-feedback').textContent(),/Verified disband/);
-  await page.evaluate(()=>window.dashboardFixture.set({cancelMethod:null}));await click('#disband-group');
+  await page.evaluate(()=>window.dashboardFixture.set({cancelMethod:null}));await click('#disband-group');await click('#disband-confirm-yes');
   await page.waitForFunction(()=>document.querySelector('#disband-feedback').textContent.includes('Verified disband'));
   assert.equal((await fixture()).state.relay,null);const call=(await fixture()).calls.find(c=>c.method==='disbandGroup');assert.deepEqual(call.payload,{id:'alpha',fingerprint:'c'.repeat(64)});
 });

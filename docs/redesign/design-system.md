@@ -13,6 +13,7 @@ Every rule here is implemented; file names say where.
 | `apps/desktop/components.css` | **shared components** and the **app shell** (sidebar, world header tabs, sub-tabs, palette, sheet, toasts). Loaded last, so it is the source of truth for these patterns. |
 | `apps/desktop/worlds.css` | (card 3) **screen layer** for Home and the world pages: world cards, first-run welcome, in-card delete confirmation, world header status pill, hosted-elsewhere strip, Overview facts, copy field, crash card. Loaded after `components.css`; holds no shared component definitions. |
 | `apps/desktop/tools.css` | (card 4) **screen layer** for a world's tools: Console (jump to latest, copy tick), Mods list density, Performance "Measuring…", grouped server properties rows, Storage copy fields, Backups mirror row. Loaded after `worlds.css`. |
+| `apps/desktop/social.css` | (card 5) **screen layer** for Friends (account line, requests & invites panel, hosting groups and friends lists, New group menu, how-groups-work steps), Sharing → Group (create-a-group explainer, members, invite list, danger zone with in-place Disband/Leave confirmation), the Group settings and Profile **sheets** (`.sheet-head`, `.sheet-section`), the notifications popover and feedback tones (`.field-help[data-tone=warning|error]`). Loaded last. |
 | `apps/desktop/nav.js` | command palette, keyboard shortcuts, back/forward history, sidebar collapse, sliding tab indicator. |
 
 All stylesheets now load in one batch in `<head>` (before, two batches were split by scripts). New screen CSS must use
@@ -118,7 +119,7 @@ switched off by name. Progress bars still move (width, not animation). The 9 sca
 | Menu | `.menu`, `.card-menu > summary + .card-menu-list` | surface-3, `--e-2`, pop-in from the trigger corner |
 | Tooltip | `[data-tooltip="…"]` | 500 ms delay, CSS only; icon buttons also keep `title` |
 | Dialog | `<dialog class="account-dialog">` | `--r-xl`, `--e-3`, scale .97→1 |
-| Sheet | `<dialog class="sheet">` | right side, slides 24 px; for Group settings and Profile (card 5) |
+| Sheet | `<dialog class="sheet">` + `.sheet-head` (sticky title + close) + `.sheet-section` | right side, slides 24 px; Group settings (`#hosting-route-dialog`) and Profile (`#profile-dialog`) since card 5 |
 | Toast | `window.seedToast(text, 'success'|'error'|'warn'|'info', ms, sound, action)` | bottom-right stack, slide-up; optional `action = { label, title, run }` (e.g. Undo) adds a `.toast-action` button, stays ≥ 6 s and pauses on hover/focus |
 | App banner slot | `#error-banner`, `#incoming-handoff`, `#update-banner` | one at a time: an error or an incoming hand-off hides the update banner |
 | Badge / status pill | `.badge` (+`.is-running` `.is-working` `.is-failed`), `.pill` | soft status background, dot |
@@ -201,3 +202,11 @@ unchanged.
 4. New animation: transform/opacity, ≤ 280 ms, and covered by the reduced-motion rule (add looping ones to the
    name list in `tokens.css`).
 5. Keep ids; when a control moves between tabs, open its group first in tests.
+
+## 7. Social screens (card 5)
+
+- Lists of people and groups are ONE panel (`--c-surface-1`, `--c-border`, `--r-lg`) with hairline rows; sections are a heading row (`.social-section-head`) plus that panel, never a box around a box.
+- Profile is a sheet with a **Profile · Account jump switch** (`#profile-nav [data-profile-jump]`) instead of two hidden tabs: both sections stay in the DOM and visible, so every account control is reachable directly (deviation from plan §4.1, which said two tabs; hidden tabs would hide the account fields that tests, tools and keyboard users reach straight after opening Profile).
+- Notifications stay a modal `<dialog>` (same ids) styled as a popover anchored beside the sidebar footer, with a transparent backdrop.
+- Feedback lines that report a warning or failure get `data-tone="warning"` / `"error"` (amber / red soft callout); success stays plain text, never green.
+- Destructive group actions confirm in place (`#disband-confirm`, `#leave-confirm`, Friends `.group-confirm`), Cancel first and focused.

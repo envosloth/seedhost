@@ -691,10 +691,10 @@
 
   const multiBody = $('peers-panel').querySelector('.page-inner');
   $('peers-tab').querySelector('.nav-text').textContent = 'Group'; $('peers-tab').querySelector('.nav-sub').textContent = 'Hosting group & world hand-off';
-  multiBody.querySelector('h1').textContent = 'Multi-host';
-  const multiScope = el('p', 'field-help multi-host-scope', 'Shows the selected server’s hosting group. Friendships are app-wide; every group belongs to one server.'); multiScope.id = 'multi-host-scope';
+  multiBody.querySelector('h1').textContent = 'Group';
+  const multiScope = el('p', 'field-help multi-host-scope', 'Each world has its own group; this is the selected server’s group page. Friends are app-wide, on the Friends page, and you invite them to a group here.'); multiScope.id = 'multi-host-scope';
   multiBody.querySelector('.page-header').after(multiScope, $('relay-card'));
-  const groupDanger = el('section', 'card dashboard-card'); groupDanger.innerHTML = '<h2>Disband hosting group</h2><p class="field-help">Only the group owner can disband, with the server stopped and the group reachable. If the group is keeping the world, it comes back to this PC first. Older versions of Seed Hosting can’t confirm disbanding, so this never just disconnects this PC on its own. Every member and outstanding invitation loses group access. Worlds, backups, accounts, friendships and Playit routes are kept; copies already held elsewhere cannot be erased. This group identity cannot be reused.</p><button id="disband-group" type="button" class="button button-danger">Disband group…</button><p id="disband-feedback" class="field-help" role="status"></p>'; multiBody.append(groupDanger);
+  const groupDanger = el('section', 'card dashboard-card group-danger'); groupDanger.id = 'group-danger'; groupDanger.innerHTML = '<h2>Disband hosting group</h2><p class="field-help">Only you, the owner, can disband, with the world stopped and the group reachable. If the group is keeping the world, it comes back to this PC first. Older versions of Seed Hosting can’t confirm disbanding, so this never just disconnects this PC on its own. Everyone else loses access; worlds, backups, accounts, friendships and playit addresses are kept. Copies friends already have can’t be erased, and a disbanded group can’t be brought back.</p><button id="disband-group" type="button" class="button button-danger">Disband group…</button><p id="disband-feedback" class="field-help" role="status"></p>'; multiBody.append(groupDanger);
   let groupMembership = null;
   function updateGroupMembership(value) { groupMembership = value; renderGroupActions(); }
   const leave = button('Leave group…', 'button'); leave.id = 'leave-group'; leave.hidden = true; $('disband-group').before(leave);
@@ -703,6 +703,13 @@
   leaveConfirm.setAttribute('role', 'alertdialog'); leaveConfirm.setAttribute('aria-labelledby', 'leave-confirm-title'); leaveConfirm.setAttribute('aria-describedby', 'leave-confirm-text');
   leaveConfirm.innerHTML = '<strong id="leave-confirm-title" class="inline-confirm-title"></strong><p id="leave-confirm-text" class="field-help"></p><div class="inline-confirm-actions"><button id="leave-confirm-yes" type="button" class="button button-danger">Leave and delete from this PC</button><button id="leave-confirm-no" type="button" class="button button-small">Cancel</button></div>';
   $('disband-feedback').before(leaveConfirm);
+  // Disband ends the group for everyone, so it takes a deliberate second click in the app too (Cancel first).
+  const disbandConfirm = el('div', 'inline-confirm'); disbandConfirm.id = 'disband-confirm'; disbandConfirm.hidden = true;
+  disbandConfirm.setAttribute('role', 'alertdialog'); disbandConfirm.setAttribute('aria-labelledby', 'disband-confirm-title'); disbandConfirm.setAttribute('aria-describedby', 'disband-confirm-text');
+  disbandConfirm.innerHTML = '<strong id="disband-confirm-title" class="inline-confirm-title"></strong><p id="disband-confirm-text" class="field-help">Every member and every open invitation loses access to the group. Your world, its backups and your friendships stay. This can’t be undone.</p><div class="inline-confirm-actions"><button id="disband-confirm-no" type="button" class="button button-small">Cancel</button><button id="disband-confirm-yes" type="button" class="button button-danger">Disband group</button></div>';
+  $('disband-feedback').before(disbandConfirm);
+  let pendingDisband = null;
+  function clearDisbandConfirm() { pendingDisband = null; disbandConfirm.hidden = true; }
   let pendingLeave = null;
   function clearLeaveConfirm() { pendingLeave = null; leaveConfirm.hidden = true; }
   const ownerGroupHelp = groupDanger.querySelector('.field-help').textContent;
@@ -714,9 +721,14 @@
     const member = matched && (groupMembership.member === true || closed);
     groupDanger.querySelector('h2').textContent = owner ? 'Disband hosting group' : member ? 'Leave hosting group' : 'Hosting group membership';
     groupDanger.querySelector('.field-help').textContent = owner ? ownerGroupHelp : closed ? 'This group was closed by its owner, or you were removed from it, so this PC can no longer host it. Leave to remove your outdated copy of this world from this PC.' : member ? 'Leaving removes your copy of this world from this PC. The group keeps the world with every change you handed back, and other members and your account friendships stay. Stop the world so it is handed back to the group before leaving; the relay must be online to verify removal.' : 'Refresh group members to verify which actions are available to you.';
+    // No group on this world: nothing to leave or disband, so the danger zone is not shown at all.
+    groupDanger.hidden = !state?.relay?.fingerprint && !$('disband-feedback').textContent;
     $('disband-group').hidden = !owner;
     $('disband-group').disabled = !owner || !(stoppedOwned() || stoppedParkedInGroup()) || !state?.relay?.fingerprint;
     $('disband-group').title = !owner || !$('disband-group').disabled ? '' : 'Stop the server first. If someone else is hosting, they need to stop.';
+    if (pendingDisband && ($('disband-group').hidden || $('disband-group').disabled || pendingDisband.id !== selectedId() || pendingDisband.fingerprint !== state?.relay?.fingerprint)) clearDisbandConfirm();
+    // The group's owner reaches Group settings from the world's page too (the same sheet as Friends → group menu).
+    $('group-settings-open').hidden = !owner;
     leave.hidden = !member;
     leave.disabled = !member || blocked || !['offline','failed'].includes(state?.server?.state) || state?.server?.ownership?.state !== 'transferred';
     leave.title = leave.disabled ? 'Stop and publish or hand off the world before leaving.' : 'Leave this group and remove your copy of this world from this PC.';
@@ -724,6 +736,7 @@
   }
   leave.addEventListener('click', () => {
     if (leave.disabled || !state?.relay?.fingerprint) return;
+    clearDisbandConfirm();
     pendingLeave = { id: selectedId(), fingerprint: state.relay.fingerprint, name: state.server?.name || 'This world', generation: selectionGeneration };
     $('leave-confirm-title').textContent = `Leave “${state.relay.name || 'this hosting group'}” and delete this world from this PC?`;
     $('leave-confirm-text').textContent = `“${pendingLeave.name}” and its SeedHost backups will be deleted from this PC. The group keeps the world with every change you handed back, so other members can keep playing and you can be invited again later.`;
@@ -758,9 +771,21 @@
     const removed = saved?.server?.id === id && saved.server.group === null && saved.relay === null && Array.isArray(saved.pendingGroups) && !saved.pendingGroups.some(group=>group.fingerprint===fingerprint);
     $('disband-feedback').textContent = answered && removed ? 'Verified leave. Your local world is kept because this PC still records it as its own, and so are your account friendships.' : 'Group removal could not be confirmed. Refresh before retrying.';
   });
-  $('disband-group').addEventListener('click', async () => {
-    if ($('disband-group').disabled) return;
-    const id = selectedId(), fingerprint = state.relay.fingerprint, generation = selectionGeneration;
+  $('group-settings-open').addEventListener('click', () => { if (!$('group-settings-open').hidden && state?.relay?.fingerprint) window.seedAccounts?.openGroupSettings(state.relay.fingerprint); });
+  $('disband-group').addEventListener('click', () => {
+    if ($('disband-group').disabled || !state?.relay?.fingerprint) return;
+    clearLeaveConfirm();
+    pendingDisband = { id: selectedId(), fingerprint: state.relay.fingerprint, generation: selectionGeneration };
+    $('disband-confirm-title').textContent = `Disband “${state.relay.name || 'this hosting group'}”?`;
+    disbandConfirm.hidden = false; $('disband-feedback').textContent = '';
+    $('disband-confirm-no').focus();
+  });
+  $('disband-confirm-no').addEventListener('click', () => { clearDisbandConfirm(); $('disband-feedback').textContent = 'Disband cancelled. Nothing changed.'; $('disband-group').focus(); });
+  disbandConfirm.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); $('disband-confirm-no').click(); } });
+  $('disband-confirm-yes').addEventListener('click', async () => {
+    const pending = pendingDisband; clearDisbandConfirm();
+    if (!pending || $('disband-group').disabled || pending.id !== selectedId() || pending.generation !== selectionGeneration || pending.fingerprint !== state?.relay?.fingerprint) return;
+    const { id, fingerprint, generation } = pending;
     const current = () => selectedId() === id && generation === selectionGeneration;
     $('disband-feedback').textContent = 'Checking group-wide revocation…';
     let result;
@@ -1715,7 +1740,7 @@
       selectionGeneration++;
       memoryDirty = false; renderedConsoleKey = null; renderedLines = [];
       dismissedCrashAt = null; liveCrashOverride = null;
-      dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); clearLeaveConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; renderDashboard();
+      dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); clearLeaveConfirm(); clearDisbandConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; renderDashboard();
     }
     syncRoute();
     renderFacts();

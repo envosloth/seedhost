@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="worlds.css">
   <link rel="stylesheet" href="tools.css">
   <link rel="stylesheet" href="keep-online.css">
+  <link rel="stylesheet" href="social.css">
   <script src="loading.js" defer></script>
   <script src="sounds.js" defer></script>
   <script src="hosting.js" defer></script>
@@ -38,8 +39,9 @@
   <script src="nav.js" defer></script>
 </head>
 <body class="is-splashing">
-  <dialog id="profile-dialog" class="account-dialog profile-dialog" aria-labelledby="profile-title">
-    <div class="compact-heading"><h1 id="profile-title">Profile</h1><button id="profile-close" type="button" class="text-button" aria-label="Close profile">Close</button></div>
+  <dialog id="profile-dialog" class="sheet account-dialog profile-dialog" aria-labelledby="profile-title">
+    <div class="sheet-head profile-head"><div class="sheet-head-row"><h1 id="profile-title">Profile</h1><button id="profile-close" type="button" class="icon-button" aria-label="Close profile" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <nav id="profile-nav" class="segmented profile-nav" aria-label="Profile sections"><button type="button" class="segment" data-profile-jump="look" aria-current="true">Profile</button><button type="button" class="segment" data-profile-jump="account">Account</button></nav></div>
     <section id="profile-look" class="profile-look" aria-labelledby="profile-look-heading" hidden>
       <figure class="profile-preview">
         <div id="profile-card" class="profile-card">
@@ -77,9 +79,9 @@
       </div>
     </section>
     <section id="profile-account" class="profile-account" aria-labelledby="profile-account-heading">
-      <div class="compact-heading"><h2 id="profile-account-heading">Account settings</h2><button id="account-signout" type="button" class="text-button" hidden>Sign out</button></div>
+      <div class="compact-heading"><h2 id="profile-account-heading">Account settings</h2><button id="account-signout" type="button" class="button button-small" hidden>Sign out</button></div>
       <p id="profile-status" class="field-help" role="status"></p>
-      <button id="profile-signin" type="button" class="button button-primary">Sign in or create an account</button>
+      <p class="profile-signin-row"><span id="profile-signin-lead" class="field-help" hidden>Something not working?</span><button id="profile-signin" type="button" class="button button-primary">Sign in or create an account</button></p>
       <form id="account-profile-form" hidden>
         <label for="profile-username">Username</label><input id="profile-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" spellcheck="false" required>
         <p class="field-help">3–24 letters, numbers or underscores. Changes affect this shared account directory; your PC identity and worlds do not change.</p>
@@ -442,30 +444,37 @@
       <section id="friends-panel" class="page friends-page" role="tabpanel" aria-labelledby="friends-tab" hidden>
         <div class="page-inner">
           <header class="page-header">
-            <div><h1>Friends</h1><p class="page-lead">Answer requests, play with your hosting groups and keep up with your friends.</p></div>
-            <div class="page-actions"><button id="friend-requests-refresh" type="button" class="button button-small" hidden>Refresh</button></div>
+            <div><h1>Friends</h1><p class="page-lead">Answer requests, host worlds together with your groups and see who’s online.</p></div>
+            <div class="page-actions"><button id="friend-requests-refresh" type="button" class="button button-small button-quiet" hidden>Refresh</button></div>
           </header>
-          <section id="account-card" class="card account-card account-strip" aria-labelledby="account-heading">
-            <div class="account-strip-row"><div class="account-strip-copy"><h2 id="account-heading">Your Seed Hosting account</h2><p id="account-status" class="field-help" role="status">Checking account…</p></div><button id="account-open" type="button" class="button button-primary">Create account / sign in</button></div>
+          <section id="account-card" class="account-card account-strip" aria-labelledby="account-heading">
+            <div class="account-strip-row"><span id="account-avatar" class="profile-avatar account-strip-avatar" aria-hidden="true" hidden></span><div class="account-strip-copy"><h2 id="account-heading">Your Seed Hosting account</h2><p id="account-status" class="field-help" role="status">Checking account…</p></div><button id="account-open" type="button" class="button button-primary">Create account / sign in</button></div>
             <p id="account-directory-note" class="field-help">Usernames work with people using the same account directory. Worlds stay on your PCs.</p>
           </section>
-          <section id="friends-inbox" class="card friends-inbox" aria-labelledby="hosting-inbox-heading" hidden>
-            <div class="compact-heading"><h2 id="hosting-inbox-heading">Requests &amp; invites</h2><span id="friend-requests-count" class="inbox-count" aria-label="waiting"></span></div>
-            <ul id="friend-request-list" class="friend-list inbox-list" aria-label="Friend requests"></ul>
-            <ul id="hosting-request-list" class="friend-list inbox-list" aria-label="Hosting group invitations"></ul>
+          <section id="friends-inbox" class="social-section friends-inbox" aria-labelledby="hosting-inbox-heading" hidden>
+            <div class="social-section-head"><h2 id="hosting-inbox-heading">Requests &amp; invites</h2><span id="friend-requests-count" class="inbox-count" aria-label="waiting"></span></div>
+            <div class="inbox-panel"><ul id="friend-request-list" class="friend-list inbox-list" aria-label="Friend requests"></ul>
+            <ul id="hosting-request-list" class="friend-list inbox-list" aria-label="Hosting group invitations"></ul></div>
           </section>
-          <p id="hosting-request-feedback" class="field-help inbox-feedback" role="status" aria-live="polite"></p>
-          <section id="hosting-groups-card" class="card groups-card" aria-labelledby="hosting-groups-heading">
-            <div class="compact-heading"><h2 id="hosting-groups-heading">Your hosting groups</h2><button id="hosting-requests-refresh" type="button" class="text-button" hidden>Check groups</button></div>
-            <p class="field-help">Take turns hosting a shared world with your group. Only one person hosts at a time.</p>
+          <p id="hosting-request-feedback" class="field-help inbox-feedback social-feedback" role="status" aria-live="polite"></p>
+          <section id="hosting-groups-card" class="social-section groups-card" aria-labelledby="hosting-groups-heading">
+            <div class="social-section-head"><h2 id="hosting-groups-heading">Your hosting groups</h2>
+              <div class="social-section-actions"><button id="hosting-requests-refresh" type="button" class="text-button" hidden>Check groups</button>
+                <div class="new-group"><button id="friends-new-group" type="button" class="button button-small" aria-haspopup="menu" aria-expanded="false" aria-controls="friends-new-group-menu"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New group</button>
+                  <div id="friends-new-group-menu" class="menu new-group-menu" role="menu" aria-label="Choose the world for the new group" hidden></div></div></div></div>
+            <ol id="groups-howto" class="groups-howto" aria-label="How hosting groups work">
+              <li><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg><span><strong>Make a group from a world</strong>Press New group, or open a world and choose Sharing → Group.</span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span><strong>Invite friends</strong>Only friends you invite can join. Being friends alone shares nothing.</span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span><strong>Take turns hosting</strong>Anyone in the group can start the world, one at a time. It moves to their PC with every change.</span></li>
+            </ol>
             <ul id="hosting-group-list" class="friend-list group-list" aria-label="Your hosting groups"></ul>
-            <p id="hosting-group-feedback" class="field-help" role="status" aria-live="polite"></p>
+            <p id="hosting-group-feedback" class="field-help social-feedback" role="status" aria-live="polite"></p>
           </section>
-          <section id="friends-list-card" class="card friends-card" aria-labelledby="friends-list-heading">
-            <div class="compact-heading"><h2 id="friends-list-heading">Friends <span id="friends-count" class="section-caption"></span></h2></div>
+          <section id="friends-list-card" class="social-section friends-card" aria-labelledby="friends-list-heading">
+            <div class="social-section-head"><h2 id="friends-list-heading">Friends <span id="friends-count" class="section-caption"></span></h2></div>
             <form id="friend-add-form" class="account-invite-form friend-add-form" hidden>
               <label for="friend-add-username">Add a friend</label>
-              <div class="account-input-row"><input id="friend-add-username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Their Seed Hosting username" required><button id="friend-add-submit" type="submit" class="button button-primary">Send friend request</button></div>
+              <div class="account-input-row"><input id="friend-add-username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Their Seed Hosting username" required><button id="friend-add-submit" type="submit" class="button">Send friend request</button></div>
               <p class="field-help">Being friends gives no hosting or world-file access. You choose who joins your hosting groups.</p>
             </form>
             <ul id="account-friends-list" class="friend-list" aria-label="Your friends"></ul>
@@ -479,13 +488,15 @@
       <section id="peers-panel" class="page" role="tabpanel" aria-labelledby="peers-tab" hidden>
         <div class="page-inner">
           <header class="page-header">
-            <div><p class="eyebrow">OPTIONAL</p><h1>Multi-host</h1><p class="page-lead">Hosting invitations, group membership and world handoff for the selected server.</p></div>
+            <div><h1>Group</h1><p class="page-lead">Play this world with friends. Everyone in its group can host it, one at a time.</p></div>
           </header>
-          <section id="hosting-card" class="card account-card" aria-labelledby="hosting-heading">
-            <div class="compact-heading"><h2 id="hosting-heading">Hosting with friends</h2><button id="hosting-open-account" type="button" class="button button-small">Sign in</button></div>
+          <section id="hosting-card" class="social-section account-card hosting-card" aria-labelledby="hosting-heading">
+            <div class="social-section-head"><h2 id="hosting-heading">Hosting with friends</h2><div class="social-section-actions"><button id="group-settings-open" type="button" class="button button-small" hidden><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>Group settings…</button><button id="hosting-open-account" type="button" class="button button-small">Sign in</button></div></div>
             <p id="hosting-status" class="field-help" role="status">Checking account…</p>
-            <p class="field-help">Invite friends to take turns hosting this world. Only people you invite here get access.</p>
-            <div id="hosting-create-group" hidden><p class="field-help">No hosting group yet. Create one on this PC, or open Friends to view a friend’s hosting invitation. Keep this PC on with Seed Hosting open to store the shared world.</p><button id="hosting-start-group" type="button" class="button button-primary">Create my group on this PC</button></div>
+            <p id="hosting-intro" class="field-help">Invite friends to take turns hosting this world. Only people you invite here get access.</p>
+            <div id="hosting-create-group" class="hosting-create-group" hidden><p class="field-help">Make a hosting group for this world, then invite friends. Everyone in the group can:</p>
+              <ul class="group-perks"><li><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>Start and host this world on their own PC</li><li><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg>Play with every change: the world moves to whoever hosts</li><li><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Only people you invite can join; you can remove them or disband the group</li></ul>
+              <button id="hosting-start-group" type="button" class="button button-primary">Create a group for this world</button></div>
             <section id="friends-controls" class="friends-section" aria-label="Group membership">
 
             <div class="card card-tight members-card">
@@ -793,27 +804,30 @@
     </div>
   </dialog>
 
-  <dialog id="hosting-route-dialog" class="account-dialog" aria-labelledby="hosting-route-title">
-    <div class="compact-heading"><h2 id="hosting-route-title">Group settings</h2><button id="hosting-route-close" type="button" class="text-button">Close</button></div>
-    <p id="hosting-route-listener" class="field-help"></p>
-    <p class="warning-copy">Saving an address does not create a tunnel, VPN or router forwarding. Use an existing raw TCP/TLS route that forwards to this group's listener. A Minecraft player address and the account directory do not provide that connection. For different internet connections without a shared VPN, a reachable public control route is required.</p>
-    <section class="group-setting" aria-labelledby="hosting-members-invite-label">
-      <label class="switch-row" for="hosting-members-invite"><span><strong id="hosting-members-invite-label">Members can invite people</strong><span class="field-help">Off: only you invite. On: any member can bring someone in, and that person can host the world.</span></span><input id="hosting-members-invite" type="checkbox" role="switch" disabled></label>
+  <dialog id="hosting-route-dialog" class="sheet account-dialog group-settings-sheet" aria-labelledby="hosting-route-title">
+    <div class="sheet-head"><div><h2 id="hosting-route-title">Group settings</h2><p class="field-help">Who can invite people, and how invitations reach this PC.</p></div><button id="hosting-route-close" type="button" class="icon-button" aria-label="Close Group settings" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <section class="sheet-section group-setting" aria-labelledby="hosting-members-invite-label">
+      <h3 class="sheet-section-title">Members</h3>
+      <label class="switch-row" for="hosting-members-invite"><span><strong id="hosting-members-invite-label">Members can invite people</strong><span class="field-help">Off: only you invite. On: any member can bring someone in, and that person can host the world.</span></span><input id="hosting-members-invite" class="switch" type="checkbox" role="switch" disabled></label>
       <p id="hosting-members-invite-feedback" class="field-help" role="status" aria-live="polite"></p>
     </section>
-    <h3 class="group-setting-title">Invitation address</h3>
-    <div id="hosting-route-suggestions" class="route-chips" aria-label="Addresses on this PC"></div>
-    <form id="hosting-route-form">
-      <label for="hosting-route-host">Reachable hosting control host</label><input id="hosting-route-host" type="text" required maxlength="253" placeholder="Your existing control-route hostname" autocomplete="off">
-      <label for="hosting-route-port">Control port</label><input id="hosting-route-port" type="number" required min="1" max="65535" step="1">
-      <button id="hosting-route-save" type="submit" class="button button-primary">Save future invitation route</button>
-    </form>
-    <p id="hosting-route-feedback" class="field-help" role="status" aria-live="polite"></p>
+    <section class="sheet-section" aria-labelledby="hosting-route-heading">
+      <h3 id="hosting-route-heading" class="sheet-section-title group-setting-title">Invitation address <span class="pill">Advanced</span></h3>
+      <p id="hosting-route-listener" class="field-help"></p>
+      <p class="field-help route-note">Friends on other networks usually reach your group through the Seed Hosting directory, so most groups never change this. Set your own address only if you already have a connection that forwards to this PC, such as a shared VPN. Saving an address does not create a tunnel, VPN or router forwarding.</p>
+      <div id="hosting-route-suggestions" class="route-chips" aria-label="Addresses on this PC"></div>
+      <form id="hosting-route-form" class="route-form">
+        <div class="route-fields"><div><label for="hosting-route-host">Address</label><input id="hosting-route-host" type="text" required maxlength="253" placeholder="A host name or IP friends can reach" autocomplete="off"></div>
+        <div><label for="hosting-route-port">Port</label><input id="hosting-route-port" type="number" required min="1" max="65535" step="1"></div></div>
+        <button id="hosting-route-save" type="submit" class="button">Save invitation address</button>
+      </form>
+      <p id="hosting-route-feedback" class="field-help" role="status" aria-live="polite"></p>
+    </section>
   </dialog>
-  <dialog id="notifications-dialog" class="account-dialog" aria-labelledby="notifications-heading">
-    <div class="compact-heading"><h2 id="notifications-heading">Notifications</h2><button id="notifications-close" type="button" class="text-button">Close</button></div>
-    <p class="field-help">Updates for your signed-in account on this PC. Opening this center does not mark them read.</p>
-    <div class="account-input-row"><button id="notifications-mark-read" type="button" class="button button-small">Mark all read</button><button id="notifications-clear" type="button" class="text-button">Clear history</button></div>
+  <dialog id="notifications-dialog" class="account-dialog notifications-popover" aria-labelledby="notifications-heading">
+    <div class="notifications-head"><h2 id="notifications-heading">Notifications</h2><button id="notifications-close" type="button" class="icon-button icon-button-small" aria-label="Close notifications" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <p class="field-help">For your signed-in account on this PC. Opening this list does not mark anything read.</p>
+    <div class="notifications-actions"><button id="notifications-mark-read" type="button" class="button button-small">Mark all read</button><button id="notifications-clear" type="button" class="text-button">Clear history</button></div>
     <ul id="notifications-list" class="friend-list" aria-label="Notification history"></ul>
     <p id="notifications-feedback" class="field-help" role="status" aria-live="polite"></p>
   </dialog>

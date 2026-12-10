@@ -60,6 +60,29 @@
 - **Players** and **Automation** lists are flat rows instead of boxes, and the Players help text is plainer.
 - **Backups:** "Copy to another drive" replaces the shouty "OFF-PC MIRROR" label, and an empty folder reads "Not set".
 
+### Friends, groups and your profile (redesign, part 4)
+
+- **Friends page:** your account is one line with your avatar at the top; requests and invitations sit together in one
+  list (only when something is waiting); hosting groups and friends are calm lists instead of boxes in boxes. Online
+  friends show a green dot. Signed out, the page shows one sign-in card and what groups are for, not three empty boxes.
+- **Making a group is easy to find:** **New group** on the Friends page lists your worlds that aren't in a group yet
+  and opens the chosen world's Sharing → Group page. With no groups yet, three short steps explain how groups work
+  (make one from a world, invite friends, take turns hosting one at a time).
+- **Sharing → Group** explains what friends in a group can do before you create one (host the world on their own PC,
+  play with every change, only people you invite), and its button now reads **Create a group for this world**. Signed
+  out, it says so once instead of four times. Invite buttons simply read **Invite**.
+- **Disband now asks first**, right on the page ("Disband “Friends SMP”?", with Cancel first). Before, Sharing → Group
+  disbanded on the first click. Leave already asked.
+- **Group settings** opens as a panel from the right, and the group's owner can open it from Sharing → Group too
+  (**Group settings…**), not only from the Friends page. Its wording is plainer: "Invitation address", "Address",
+  "Port", with a note that most groups never need to change it.
+- **Profile** opens as a panel from the right with a **Profile · Account** switch at the top. Signed in, "Sign in
+  again" is a small link ("Something not working?") instead of a big button.
+- **New friend requests and invitations** pop up with a **View** button that takes you straight to them.
+- **Notifications** open as a small panel next to the bell; unread ones have a dot instead of a thick green bar.
+- **Warnings and errors read as warnings and errors:** an invitation to a friend whose Seed Hosting is too old is shown
+  in amber, and a failed acceptance (with its **Copy details** button) in red.
+
 ### Keep a hosting group online
 
 - **The switch, in the new design (Sharing → Group).** "Keep this group online" is one switch with the two modes side by

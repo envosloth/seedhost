@@ -241,7 +241,8 @@ World workspace (a world selected in the rail or on Home)
 - **App settings** categories: Appearance (theme, accent, surface, density, motion, sound), App (window & startup,
   updates), Network (legacy displayed address + relay select — left as is until Always-on 2/2 removes it), Advanced
   (direct PC-to-PC transfers moved out of the page bottom into its own category, P-06).
-- **Profile** becomes a sheet with two tabs: *Profile* (look) and *Account* (sign in/out, username, password) (P-19).
+- **Profile** becomes a sheet with two tabs: *Profile* (look) and *Account* (sign in/out, username, password) (P-19). **Card 5 change:** one sheet with a *Profile · Account* jump switch at the top instead of hidden tabs, so
+  the account fields stay directly reachable (design-system.md §7).
 - **Setup guide** keeps its 5-step dialog; launched from Home empty state, the sidebar footer, and the palette.
 
 ### 4.2 Mapping: every inventory item → new location

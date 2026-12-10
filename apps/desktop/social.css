@@ -1,0 +1,326 @@
+/* Social screens (redesign 5/7): Friends (account line, requests & invites, hosting groups, friends), the world's
+   Sharing → Group page, the Group settings and Profile sheets, the notifications popover. Screen layer: loaded after
+   components.css / worlds.css / tools.css / keep-online.css, so it restyles the older rules in friends.css,
+   accounts.css, profiles.css and shell.css for these screens. Token names only (tokens.css). */
+
+/* ======================================================================== shared pieces */
+/* A section is spacing + a heading row, not a box. Its list is one quiet panel with hairline rows. */
+.social-section { display: grid; gap: var(--s-5); min-width: 0; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.social-section[hidden] { display: none; }
+.social-section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); min-height: var(--h-md); }
+.social-section-head h2 { display: flex; align-items: baseline; gap: var(--s-4); margin: 0; color: var(--c-text); font: var(--t-heading); }
+.social-section-head .section-caption { color: var(--c-text-3); font: var(--t-small); font-variant-numeric: tabular-nums; }
+.social-section-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-4); }
+.social-section-actions .button .icon { width: 14px; height: 14px; }
+
+/* Feedback lines say what just happened. A warning or an error is a soft callout, never green. */
+.field-help[data-tone] { display: block; margin: 0; padding: var(--s-4) var(--s-5); border: 1px solid var(--c-border-subtle); border-radius: var(--r-md); color: var(--c-text); font: var(--t-body); }
+.field-help[data-tone="warning"] { border-color: color-mix(in srgb, var(--c-attention) 40%, transparent); background: var(--c-attention-soft); }
+.field-help[data-tone="error"] { border-color: color-mix(in srgb, var(--c-danger) 40%, transparent); background: var(--c-danger-soft); }
+.field-help[data-tone]:empty { display: none; }
+/* Older rules give these feedback lines their own plain box; the tone wins. */
+#friends-panel #hosting-request-feedback[data-tone="error"], #friends-panel #account-friends-feedback[data-tone="error"], #friends-panel #hosting-group-feedback[data-tone="error"] { border-color: color-mix(in srgb, var(--c-danger) 40%, transparent); background: var(--c-danger-soft); }
+#friends-panel #account-friends-feedback[data-tone="warning"] { border-color: color-mix(in srgb, var(--c-attention) 40%, transparent); background: var(--c-attention-soft); }
+#hosting-request-feedback[data-tone] { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
+#hosting-request-feedback .accept-failure-copy { margin-left: auto; }
+
+/* The "…" menu trigger: an icon button. */
+.card-menu > summary { width: var(--h-md); height: var(--h-md); border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--c-text-2); box-shadow: none;
+  transition: background-color var(--d-fast) var(--ease-standard), color var(--d-fast) var(--ease-standard); }
+.card-menu > summary .icon { width: 16px; height: 16px; }
+.card-menu > summary:hover, .card-menu[open] > summary { background: var(--c-surface-3); color: var(--c-text); }
+.card-menu > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card-menu-list { min-width: 220px; padding: var(--s-3); }
+.card-menu-list > button.is-danger { color: var(--c-danger-text); }
+.card-menu-list > p { color: var(--c-text-3); font: var(--t-small); }
+
+/* People: avatars drawn by CSS from data-initial (profiles.js paints colour/photo). */
+.friend-list li[data-initial]::before { width: 32px; height: 32px; font: var(--t-label); }
+/* No colour or photo chosen: a quiet grey disc (a chosen colour or photo from profiles.css always wins). */
+.friend-list li[data-initial]:not([data-profile-color]):not([data-profile-photo])::before { background: var(--c-surface-3); color: var(--c-text-2); }
+
+/* ======================================================================== Friends page */
+#friends-panel .page-inner { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-9); max-width: var(--content-max); }
+#friends-panel .page-inner > .page-header { margin-bottom: calc(var(--s-5) * -1); }
+#friends-panel .page-header .page-actions { align-self: center; }
+
+/* Account: signed in, one quiet line with your avatar; signed out, the one thing to do here. */
+#friends-panel .account-strip { padding: 0; border: 0; background: none; box-shadow: none; }
+#friends-panel .account-strip-row { display: flex; align-items: center; gap: var(--s-5); }
+.account-strip-avatar { width: 36px; height: 36px; font: var(--t-label); }
+.account-strip-avatar[hidden] { display: none; }
+#friends-panel .account-strip-copy { flex: 1; min-width: 0; }
+#friends-panel .account-strip-copy h2 { margin: 0; color: var(--c-text); font: var(--t-label); font-weight: 600; overflow-wrap: anywhere; }
+#friends-panel #account-status { margin: var(--s-1) 0 0; color: var(--c-text-3); font: var(--t-small); }
+#friends-panel[data-signed-in="false"] .account-strip { padding: var(--s-8); border: 1px dashed var(--c-border); border-radius: var(--r-lg); }
+#friends-panel[data-signed-in="false"] .account-strip-copy h2 { font: var(--t-heading); }
+#friends-panel[data-signed-in="false"] #account-status { color: var(--c-text-2); }
+#friends-panel #account-directory-note { margin: var(--s-4) 0 0; color: var(--c-text-2); font: var(--t-small); max-width: 68ch; }
+/* Signed out there is nothing to list: hide the empty lists and keep the explanation of what groups do. */
+#friends-panel[data-signed-in="false"] #friends-list-card,
+#friends-panel[data-signed-in="false"] #hosting-group-list,
+#friends-panel[data-signed-in="false"] #hosting-groups-card .social-section-actions { display: none; }
+
+/* Requests & invites: only there when something waits. The list is the panel; no tinted gradient box. */
+#friends-panel .friends-inbox { border: 0; background: none; }
+.inbox-count { min-width: 20px; height: 20px; padding: 0 var(--s-3); font: var(--t-micro); }
+.inbox-panel { overflow: hidden; border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface-1); }
+#friends-panel .inbox-list { display: grid; gap: 0; margin: 0; }
+#friends-panel .inbox-list:not(.is-empty) + .inbox-list:not(.is-empty) { border-top: 1px solid var(--c-border-subtle); }
+#friends-panel .friend-list li.inbox-card[data-initial] { grid-template-columns: 36px minmax(0, 1fr) auto; column-gap: var(--s-5); align-items: start; margin: 0; padding: var(--s-6); border: 0; border-radius: 0; background: none; box-shadow: none; }
+#friends-panel .friend-list li.inbox-card + li.inbox-card { border-top: 1px solid var(--c-border-subtle); }
+#friends-panel .friend-list li.inbox-card[data-initial]::before { width: 36px; height: 36px; grid-row: 1 / span 6; }
+#friends-panel .friend-list li.inbox-card[data-initial] > * { grid-column: 2; }
+#friends-panel .inbox-card .inbox-title { margin: 0; color: var(--c-text); font: var(--t-label); font-size: var(--fs-body-lg); font-weight: 500; }
+#friends-panel .inbox-card .inbox-title strong { font-weight: 600; }
+#friends-panel .inbox-card .field-help { margin: var(--s-2) 0 0; color: var(--c-text-2); font: var(--t-small); max-width: 68ch; }
+#friends-panel .inbox-card .invitation-sent { color: var(--c-text-3); }
+#friends-panel .friend-list li.inbox-card[data-initial] > .inbox-actions { grid-column: 3; grid-row: 1 / span 3; align-self: start; display: flex; gap: var(--s-4); margin: 0; }
+#friends-panel .inbox-actions .button { min-width: 96px; min-height: var(--h-lg); font: var(--t-label); }
+#friends-panel .friend-list li.inbox-card[data-initial] > .invite-details { grid-column: 2 / -1; margin-top: var(--s-4); }
+.invite-details > summary { color: var(--c-text-2); font: var(--t-small); font-weight: 500; }
+.invite-details > summary:hover { color: var(--c-text); }
+.invite-details > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform var(--d-fast) var(--ease-standard); }
+.invite-details[open] > summary::before { transform: rotate(45deg); }
+.invite-details > p { color: var(--c-text-2); font: var(--t-small); max-width: 72ch; }
+.invite-details[open] > p { animation: seed-rise var(--d-base) var(--ease-out); }
+#friends-panel .inbox-card .warning-copy { margin: var(--s-3) 0 0; padding: var(--s-4) var(--s-5); border-radius: var(--r-md); background: var(--c-attention-soft); color: var(--c-text); font: var(--t-small); }
+/* New requests rise in once (existing cards are kept, so re-renders never replay it). */
+#friends-panel .inbox-card { animation: seed-rise var(--d-base) var(--ease-out); }
+
+/* Hosting groups */
+#hosting-requests-refresh { color: var(--c-text-2); font: var(--t-small); }
+#hosting-requests-refresh:hover:not(:disabled) { color: var(--c-text); }
+.groups-howto { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 0; overflow: hidden; list-style: none; border: 1px solid var(--c-border-subtle); border-radius: var(--r-lg); background: var(--c-surface-1); }
+.groups-howto li { display: flex; gap: var(--s-5); min-width: 0; padding: var(--s-6); color: var(--c-text-2); font: var(--t-small); }
+.groups-howto li + li { border-left: 1px solid var(--c-border-subtle); }
+.groups-howto .icon { flex: none; width: 18px; height: 18px; margin-top: var(--s-1); color: var(--c-text-3); }
+.groups-howto strong { display: block; margin-bottom: var(--s-2); color: var(--c-text); font: var(--t-label); }
+/* No groups yet: the how-to above already says what to do, so the empty line drops its panel. */
+#friends-panel #hosting-group-list:has(> li.field-help:only-child) { border: 0; background: none; }
+#friends-panel #hosting-group-list > li.field-help:only-child { padding: 0; color: var(--c-text-3); font: var(--t-small); }
+#hosting-groups-card[data-has-groups="true"] .groups-howto { display: none; }
+#friends-panel[data-signed-in="false"] #hosting-groups-card .groups-howto { display: grid; }
+
+.new-group { position: relative; }
+.new-group-menu { position: absolute; right: 0; top: calc(100% + var(--s-3)); z-index: 40; display: grid; gap: var(--s-1); min-width: 240px; max-width: 320px; padding: var(--s-3);
+  animation: seed-pop var(--d-fast) var(--ease-out); transform-origin: top right; }
+.new-group-menu[hidden] { display: none; }
+.new-group-menu > p { margin: var(--s-2) var(--s-4) var(--s-3); color: var(--c-text-3); font: var(--t-small); }
+.new-group-menu > button { display: block; width: 100%; padding: var(--s-4) var(--s-5); border: 0; border-radius: var(--r-sm); background: none; color: var(--c-text); font: var(--t-body); text-align: left; cursor: pointer;
+  transition: background-color var(--d-instant) var(--ease-standard); }
+.new-group-menu > button:hover, .new-group-menu > button:focus-visible { background: var(--accent-soft); outline: none; }
+
+#friends-panel .group-list { display: grid; gap: 0; margin: 0; overflow: visible; border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface-1); }
+#friends-panel .group-list > li.field-help { margin: 0; padding: var(--s-6); color: var(--c-text-2); }
+#friends-panel .group-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-6); row-gap: var(--s-3); align-items: center; margin: 0; padding: var(--s-6); border: 0; border-radius: 0; background: none; box-shadow: none; }
+#friends-panel .group-card + .group-card { border-top: 1px solid var(--c-border-subtle); }
+#friends-panel .group-card > * { grid-column: 1; }
+#friends-panel .group-card > .group-actions { grid-column: 2; grid-row: 1 / span 4; align-self: center; flex-wrap: nowrap; }
+#friends-panel .group-card > .group-confirm { grid-column: 1 / -1; }
+.group-card-head { gap: var(--s-4); }
+.group-tile { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--r-md); background: var(--c-surface-3); color: var(--c-text-2); }
+.group-tile .icon { width: 16px; height: 16px; }
+#friends-panel .group-card .group-name { color: var(--c-text); font: var(--t-heading); }
+.group-pill { padding: var(--s-1) var(--s-4); background: var(--c-surface-3); color: var(--c-text-2); font: var(--t-micro); }
+.group-card[data-group-state="ready"] .group-pill { background: var(--accent-soft); color: var(--c-text); }
+.group-card[data-group-state="closed"] { opacity: 1; border-style: solid; }
+.group-card[data-group-state="closed"] .group-name, .group-card[data-group-state="closed"] .group-summary { color: var(--c-text-3); }
+.group-card[data-group-state="closed"] .group-tile { background: transparent; box-shadow: inset 0 0 0 1px var(--c-border); color: var(--c-text-3); }
+#friends-panel .group-card .group-summary { padding-left: calc(28px + var(--s-4)); color: var(--c-text-2); font: var(--t-small); }
+.group-card .group-note { padding-left: calc(28px + var(--s-4)); color: var(--c-attention); font: var(--t-small); }
+.group-members { gap: var(--s-2) var(--s-6); padding-left: calc(28px + var(--s-4)); }
+.group-member { gap: var(--s-3); color: var(--c-text-2); font: var(--t-small); }
+.group-member .profile-avatar { width: 20px; height: 20px; font: var(--t-micro); font-size: var(--fs-micro); }
+.group-member-name { color: var(--c-text); }
+.group-member-role { color: var(--c-text-3); font: var(--t-small); }
+.group-actions { gap: var(--s-4); }
+.group-actions .button-primary { min-width: 0; }
+.group-confirm { gap: var(--s-4); padding: var(--s-5) var(--s-6); border: 1px solid color-mix(in srgb, var(--c-danger) 35%, var(--c-border)); border-radius: var(--r-md); background: var(--c-danger-soft); animation: seed-rise var(--d-base) var(--ease-out); }
+.group-confirm p { color: var(--c-text); font: var(--t-body); font-weight: 500; }
+
+/* Friends list */
+#friends-panel .friend-add-form { margin: 0; }
+#friends-panel .friend-add-form > label { color: var(--c-text-2); font: var(--t-label); }
+#friends-panel .friend-add-form .field-help { margin: var(--s-3) 0 0; color: var(--c-text-3); font: var(--t-small); }
+#friends-panel #account-friends-list { display: grid; gap: 0; margin: 0; overflow: visible; border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface-1); }
+#friends-panel #account-friends-list > li.field-help { margin: 0; padding: var(--s-6); color: var(--c-text-2); }
+#friends-panel .friend-list li.friend-item[data-initial] { grid-template-columns: 32px minmax(0, 1fr) auto auto; column-gap: var(--s-5); margin: 0; padding: var(--s-4) var(--s-5) var(--s-4) var(--s-6); border: 0; border-radius: 0; background: none; box-shadow: none;
+  transition: background-color var(--d-fast) var(--ease-standard); }
+#friends-panel .friend-list li.friend-item + li.friend-item { border-top: 1px solid var(--c-border-subtle); }
+#friends-panel .friend-list li.friend-item:hover { background: var(--c-surface-2); }
+#friends-panel .friend-list li.friend-item:first-child { border-radius: var(--r-lg) var(--r-lg) 0 0; }
+#friends-panel .friend-list li.friend-item:last-child { border-radius: 0 0 var(--r-lg) var(--r-lg); }
+#friends-panel .friend-list li.friend-item:only-child { border-radius: var(--r-lg); }
+.friend-item .friend-copy .friend-name { color: var(--c-text); font: var(--t-label); }
+.friend-item .friend-copy .subtle-label { color: var(--c-text-3); font: var(--t-small); letter-spacing: 0; text-transform: none; }
+
+/* Online dots: a green dot and plain words; offline is a muted ring. The word stays neutral (green is the dot). */
+.presence { gap: var(--s-3); color: var(--c-text-3); font: var(--t-small); }
+.presence[data-online="true"] { color: var(--c-text-2); }
+.presence-dot { box-shadow: inset 0 0 0 1.5px var(--c-text-3); }
+.presence[data-online="true"] .presence-dot { background: var(--c-running); box-shadow: 0 0 0 3px var(--c-running-soft); }
+#friends-panel .alpha-note { color: var(--c-text-3); font: var(--t-small); }
+
+@media (max-width: 899px) {
+  .groups-howto { grid-template-columns: minmax(0, 1fr); }
+  .groups-howto li + li { border-left: 0; border-top: 1px solid var(--c-border-subtle); }
+}
+@media (max-width: 1100px) {
+  #friends-panel .friend-list li.inbox-card[data-initial] { grid-template-columns: 36px minmax(0, 1fr); }
+  #friends-panel .friend-list li.inbox-card[data-initial] > .inbox-actions { grid-column: 2; grid-row: auto; margin-top: var(--s-5); }
+}
+
+/* ======================================================================== Sharing → Group */
+#peers-panel .page-inner { display: flex; flex-direction: column; gap: var(--s-8); }
+#peers-panel .page-inner > .page-header { margin-bottom: calc(var(--s-5) * -1); }
+#multi-host-scope { margin: 0; color: var(--c-text-3); font: var(--t-small); }
+#peers-panel .hosting-card { gap: var(--s-6); }
+#peers-panel .hosting-card > .field-help { margin: 0; color: var(--c-text-2); font: var(--t-body); }
+#hosting-intro[hidden], #hosting-status[hidden] { display: none; }
+#hosting-card[data-state="signed-out"] #hosting-invite-section, #hosting-card[data-state="signed-out"] #friend-feedback, #hosting-card[data-state="signed-out"] #refresh-friends { display: none; }
+#group-settings-open[hidden], #hosting-open-account[hidden] { display: none; }
+#group-settings-open .icon { width: 14px; height: 14px; }
+
+/* No group yet: what a group lets friends do, then one clear button. */
+#hosting-create-group:not([hidden]) { display: grid; justify-items: start; gap: var(--s-5); padding: var(--s-8); border: 1px dashed var(--c-border); border-radius: var(--r-lg); background: none; }
+#hosting-create-group .field-help { margin: 0; color: var(--c-text); font: var(--t-body-lg); }
+.group-perks { display: grid; gap: var(--s-4); margin: 0; padding: 0; list-style: none; color: var(--c-text-2); font: var(--t-body); }
+.group-perks li { display: flex; align-items: center; gap: var(--s-4); }
+.group-perks .icon { flex: none; width: 16px; height: 16px; color: var(--c-text-3); }
+#hosting-create-group .button { height: var(--h-lg); }
+
+/* Members: one panel with hairline rows; who hosts is a plain status line above it. */
+#peers-panel .friends-section { gap: var(--s-6); }
+#peers-panel .members-card { display: grid; gap: var(--s-3); padding: 0; }
+#peers-panel .members-card .friend-list-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); margin: 0; }
+#peers-panel .members-card h3 { display: flex; align-items: baseline; gap: var(--s-4); margin: 0; color: var(--c-text); font: var(--t-heading); }
+#peers-panel #group-status { color: var(--c-text-3); font: var(--t-small); }
+#peers-panel #refresh-friends { color: var(--c-text-2); font: var(--t-small); }
+#peers-panel #friend-feedback, #peers-panel #friend-last-checked { margin: 0; color: var(--c-text-3); font: var(--t-small); }
+#peers-panel #friend-last-checked:empty { display: none; }
+#peers-panel .holder-line { margin: var(--s-2) 0 0; color: var(--c-text); font: var(--t-label); }
+#peers-panel #friend-list, #peers-panel #hosting-friend-list { display: grid; gap: 0; margin: var(--s-3) 0 0; overflow: hidden; border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface-1); }
+#peers-panel #friend-list:empty, #peers-panel #hosting-friend-list:empty { display: none; }
+#peers-panel #friend-list > li, #peers-panel #hosting-friend-list > li { margin: 0; padding: var(--s-4) var(--s-5) var(--s-4) var(--s-6); border: 0; border-radius: 0; background: none; box-shadow: none; }
+#peers-panel #friend-list > li + li, #peers-panel #hosting-friend-list > li + li { border-top: 1px solid var(--c-border-subtle); }
+#peers-panel #hosting-friend-list > li.field-help { padding: var(--s-6); color: var(--c-text-2); }
+#peers-panel #friend-list .friend-name, #peers-panel #hosting-friend-list .friend-name { color: var(--c-text); font: var(--t-label); }
+#peers-panel #friend-list .subtle-label { color: var(--c-text-3); font: var(--t-small); letter-spacing: 0; text-transform: none; }
+#peers-panel .friend-remove { padding: var(--s-2) var(--s-4); border-radius: var(--r-sm); color: var(--c-danger-text); font: var(--t-small); font-weight: 500; text-decoration: none; }
+#peers-panel .friend-remove:hover:not(:disabled) { background: var(--c-danger-soft); text-decoration: none; }
+
+#peers-panel .hosting-invite-section { gap: var(--s-3); margin-top: 0; }
+#peers-panel .hosting-invite-section h3 { margin: 0; color: var(--c-text); font: var(--t-heading); }
+#peers-panel .hosting-invite-section > .field-help { margin: 0; color: var(--c-text-2); font: var(--t-small); }
+#peers-panel .hosting-invite-section strong { color: var(--c-text); font-weight: 600; }
+#peers-panel #hosting-add-form { margin: var(--s-5) 0 0; }
+#peers-panel #hosting-add-form > label { color: var(--c-text-2); font: var(--t-label); }
+#peers-panel #hosting-add-form .field-help { margin: var(--s-3) 0 0; color: var(--c-text-3); font: var(--t-small); }
+
+/* The group's world (recovery card): its holder label reads as a quiet pill, not tracked capitals. */
+#peers-panel #relay-card { padding: var(--s-6); border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface-1); box-shadow: none; }
+#peers-panel #relay-card h3 { color: var(--c-text); font: var(--t-heading); }
+#peers-panel #relay-holder { padding: var(--s-1) var(--s-4); border-radius: var(--r-full); display: inline-block; background: var(--c-surface-3); color: var(--c-text-2); font: var(--t-micro); letter-spacing: 0; text-transform: lowercase; }
+#peers-panel #relay-holder::first-letter { text-transform: uppercase; }
+#peers-panel #relay-card .text-button { color: var(--c-text-2); }
+#peers-panel #relay-card .text-button:hover:not(:disabled) { color: var(--c-text); }
+
+/* Leave / Disband: a danger zone at the end of the page, with the confirmation in place. */
+#peers-panel .group-danger { display: grid; gap: var(--s-4); justify-items: start; padding: var(--s-7); border: 1px solid color-mix(in srgb, var(--c-danger) 28%, var(--c-border)); border-radius: var(--r-lg); background: none; box-shadow: none; }
+#peers-panel .group-danger h2 { margin: 0; color: var(--c-text); font: var(--t-heading); }
+#peers-panel .group-danger > .field-help { margin: 0; color: var(--c-text-2); font: var(--t-small); max-width: 80ch; }
+#peers-panel .group-danger .inline-confirm { justify-self: stretch; margin: 0; padding: var(--s-6); border-color: color-mix(in srgb, var(--c-danger) 40%, var(--c-border)); background: var(--c-danger-soft); }
+#peers-panel .group-danger .inline-confirm-title { color: var(--c-text); font: var(--t-label); font-weight: 600; }
+#peers-panel .group-danger .inline-confirm > .field-help { color: var(--c-text); font: var(--t-small); }
+#peers-panel .group-danger #disband-feedback:empty { display: none; }
+#peers-panel .group-danger #disband-feedback { margin: 0; color: var(--c-text-2); font: var(--t-small); }
+
+/* ======================================================================== sheets: Group settings, Profile */
+dialog.sheet.account-dialog { padding: 0 var(--s-8) var(--s-8); color: var(--c-text); }
+/* The head stays put while the sheet scrolls (title, close, and for Profile its section switch). */
+.sheet-head { position: sticky; top: 0; z-index: 2; display: grid; gap: var(--s-5); margin: 0 calc(var(--s-8) * -1); padding: var(--s-8) var(--s-8) var(--s-6);
+  background: var(--c-surface-1); border-bottom: 1px solid transparent; }
+.sheet-head, .sheet-head-row { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.sheet-head-row { display: grid; gap: var(--s-5); }
+.profile-head { grid-template-columns: minmax(0, 1fr); }
+.sheet-head h1, .sheet-head h2 { margin: 0; color: var(--c-text); font: var(--t-title); font-family: var(--font-display); letter-spacing: -.01em; }
+.sheet-head .field-help { margin: var(--s-2) 0 0; color: var(--c-text-2); font: var(--t-small); }
+.sheet-head .icon-button { width: var(--h-md); height: var(--h-md); border-radius: var(--r-sm); border-color: transparent; background: transparent; box-shadow: none; color: var(--c-text-2); }
+.sheet-head .icon-button:hover:not(:disabled) { background: var(--c-surface-3); color: var(--c-text); }
+.sheet-section { display: grid; gap: var(--s-4); margin: 0; padding: var(--s-7) 0; border-top: 1px solid var(--c-border-subtle); }
+.sheet-head + .sheet-section { border-top: 0; padding-top: var(--s-3); }
+.sheet-section-title { display: flex; align-items: center; gap: var(--s-4); margin: 0; color: var(--c-text); font: var(--t-label); font-weight: 600; }
+.sheet-section .field-help { margin: 0; color: var(--c-text-2); font: var(--t-small); }
+
+/* Group settings */
+.group-settings-sheet .switch-row { display: flex; margin: 0; padding: var(--s-5) var(--s-6); border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-surface-2); }
+.group-settings-sheet .switch-row strong { color: var(--c-text); font: var(--t-label); }
+.group-settings-sheet .switch-row input.switch { appearance: none; }
+.group-settings-sheet #hosting-route-listener:empty { display: none; }
+.group-settings-sheet .route-note { color: var(--c-text-3); }
+.group-settings-sheet .route-chips { margin: 0; }
+.group-settings-sheet .route-chip { height: var(--h-sm); border-color: var(--c-border); background: var(--c-surface-2); font: var(--t-small); }
+.group-settings-sheet .route-chip-kind { color: var(--c-text-3); }
+.route-form { display: grid; gap: var(--s-5); justify-items: start; }
+.route-fields { display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: var(--s-5); width: 100%; }
+.route-fields label { margin: 0 0 var(--s-3); color: var(--c-text-2); font: var(--t-label); }
+.group-settings-sheet .route-form input { width: 100%; }
+
+/* Profile */
+dialog.sheet.profile-dialog { width: min(520px, 100vw - 48px); }
+.profile-nav { margin: 0; background: var(--c-surface-2); box-shadow: none; }
+/* Signed out there is no look to edit, so there is nothing to switch between. */
+.profile-dialog:has(#profile-look[hidden]) .profile-nav { display: none; }
+.profile-nav .segment { min-height: var(--h-sm); border: 1px solid transparent; background: none; font: var(--t-label); font-family: inherit; }
+.profile-nav .segment[aria-current="true"] { background: var(--c-surface-3); border-color: var(--c-border); box-shadow: var(--e-1); color: var(--c-text); }
+.profile-nav .segment:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.profile-dialog .profile-look { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); margin: 0; }
+.profile-dialog .profile-preview { max-width: none; margin: 0; }
+.profile-dialog .profile-card { border-color: var(--c-border); background: var(--c-surface-2); }
+.profile-dialog .profile-card .profile-avatar-large { border-color: var(--c-surface-2); }
+.profile-dialog .profile-preview figcaption { color: var(--c-text-3); font: var(--t-small); }
+.profile-dialog .profile-look-controls h2 { margin: 0; color: var(--c-text); font: var(--t-heading); }
+.profile-dialog .profile-field-label { color: var(--c-text-2); font: var(--t-label); }
+.profile-dialog .profile-swatch[aria-checked="true"] { border-color: var(--c-text); }
+.profile-dialog .profile-swatch { transition: transform var(--d-fast) var(--ease-spring); }
+.profile-dialog .profile-swatch:not(:disabled):hover { transform: scale(1.08); }
+.profile-dialog .profile-swatch:focus-visible { outline-color: var(--accent); }
+.profile-dialog .profile-card-banner, .profile-dialog .profile-card .profile-avatar-large { transition: background-color var(--d-slow) var(--ease-standard); }
+.profile-dialog .profile-account { min-height: calc(100vh - 168px); margin: var(--s-8) 0 0; padding-top: var(--s-7); border-top: 1px solid var(--c-border-subtle); }
+.profile-dialog .profile-look[hidden] + .profile-account { margin-top: 0; padding-top: 0; border-top: 0; }
+.profile-dialog .profile-account .compact-heading { align-items: center; margin: 0 0 var(--s-2); }
+.profile-dialog .profile-account h2 { margin: 0; color: var(--c-text); font: var(--t-heading); }
+.profile-dialog #profile-status { margin: 0; color: var(--c-text-3); font: var(--t-small); }
+.profile-signin-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-3); margin: var(--s-4) 0 0; }
+.profile-signin-row .field-help { margin: 0; color: var(--c-text-3); font: var(--t-small); }
+.profile-signin-row .field-help[hidden] { display: none; }
+.profile-account #profile-signin { margin-top: 0; }
+.profile-account #profile-signin.text-button { font: var(--t-small); }
+.profile-dialog #account-profile-form { margin-top: var(--s-6); }
+.profile-dialog #account-profile-form label { color: var(--c-text-2); font: var(--t-label); }
+.profile-dialog #account-profile-form .field-help { color: var(--c-text-3); font: var(--t-small); }
+
+/* ======================================================================== notifications popover */
+/* Anchored above the bell in the sidebar footer; a light backdrop keeps the app visible behind it. */
+#notifications-dialog.notifications-popover { inset: auto auto var(--s-6) calc(var(--sidebar-w) + var(--s-4)); width: min(380px, 100vw - 48px); max-height: min(560px, 100vh - 96px); overflow-y: auto; margin: 0; padding: var(--s-6);
+  border: 0; border-radius: var(--r-lg); background: var(--c-surface-3); box-shadow: var(--e-3); transform-origin: bottom left; }
+#notifications-dialog.notifications-popover[open] { animation: seed-pop var(--d-fast) var(--ease-out); }
+dialog.notifications-popover::backdrop { background: transparent; }
+body.sidebar-collapsed dialog.notifications-popover { left: calc(var(--sidebar-rail-w) + var(--s-4)); }
+.notifications-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); }
+.notifications-head h2 { margin: 0; color: var(--c-text); font: var(--t-heading); }
+.notifications-popover > .field-help { margin: var(--s-2) 0 0; color: var(--c-text-3); font: var(--t-small); }
+.notifications-actions { display: flex; align-items: center; gap: var(--s-5); margin: var(--s-5) 0 0; }
+.notifications-actions #notifications-clear { color: var(--c-text-2); font: var(--t-small); }
+#notifications-list { display: grid; gap: 0; margin: var(--s-5) calc(var(--s-6) * -1) 0; }
+#notifications-list > li { position: relative; margin: 0; padding: var(--s-4) var(--s-6) var(--s-4) calc(var(--s-6) + var(--s-5)); border: 0; border-radius: 0; background: none; box-shadow: none; animation: none; }
+#notifications-list > li + li { border-top: 1px solid var(--c-border-subtle); }
+#notifications-list > li:hover { background: var(--c-surface-2); }
+#notifications-list > li.notification-unread { border-left: 0; padding-left: calc(var(--s-6) + var(--s-5)); }
+#notifications-list > li.notification-unread::before { content: ""; position: absolute; left: var(--s-6); top: calc(var(--s-4) + 7px); width: 6px; height: 6px; border-radius: var(--r-full); background: var(--accent); }
+#notifications-list > li .text-button { display: block; padding: 0; color: var(--c-text); font: var(--t-body); font-weight: 400; text-align: left; text-decoration: none; }
+#notifications-list > li.notification-unread .text-button { font-weight: 600; }
+#notifications-list > li .text-button:hover { text-decoration: underline; }
+#notifications-list > li .field-help { margin: var(--s-1) 0 0; color: var(--c-text-3); font: var(--t-small); }
+#notifications-list > li.field-help { padding: var(--s-5) var(--s-6); color: var(--c-text-2); }

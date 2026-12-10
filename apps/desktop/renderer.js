@@ -2154,7 +2154,7 @@
     $('refresh-friends').textContent = friendsLoading ? 'Refreshing…' : 'Refresh members';
     $('friend-list').setAttribute('aria-busy', String(friendsLoading));
     $('group-status').textContent = !context ? 'No group' : !bridgeReady ? 'Not checked · app unavailable' : friendsLoading ? 'Checking members…' : groupClosed ? 'Group closed' : friendError ? 'Unreachable · retry' : friends ? 'Members confirmed' : 'Not checked';
-    $('friend-last-checked').textContent = friendCheckedAt ? `Last checked ${new Date(friendCheckedAt).toLocaleTimeString()}${friendError ? ' · unsuccessful' : ''}. Membership is not online presence.` : '';
+    $('friend-last-checked').textContent = friendCheckedAt ? `Members checked ${new Date(friendCheckedAt).toLocaleTimeString()}${friendError ? ' · it didn’t work' : ''}.` : '';
     const custodyLabels = {
       unknown: 'Hosting: unknown · the group hasn’t stored this world yet.',
       parked: 'Hosting: nobody · the world is waiting with the group.',
@@ -2257,6 +2257,13 @@
       if (!await runAction('selectServer', { id: group.serverId })) return;
       window.seedDashboard.selectPage(group.openPage === 'operate' ? 'operate' : 'peers', true);
     }
+  });
+  // Friends → New group: open the chosen world's Sharing → Group page, where its hosting group is created.
+  window.addEventListener('seedhost-open-world', async event => {
+    const id = event.detail?.serverId;
+    if (typeof id !== 'string' || !state?.servers?.some(s => s.id === id) || isBusy()) return;
+    if (state?.server?.id !== id && !await runAction('selectServer', { id })) return;
+    window.seedDashboard.selectPage('peers', true);
   });
   // A failed group Start has very different causes; send the user to the right fix instead of always blaming Java.
   function startGroupFeedback(reason) {

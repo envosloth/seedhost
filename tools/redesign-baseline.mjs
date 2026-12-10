@@ -142,6 +142,32 @@ export const KEEP_ONLINE_STATES = [
 const settle = (qa, ms = 300) => qa.page.waitForTimeout(ms);
 const tab = async (qa, id) => { await openTab(qa.page, id); await settle(qa, 400); };
 const openServer = async qa => { await qa.open('alpha'); };
+
+// ------------------------------------------------------------------ redesign 5/7 (social)
+const friendsPage = async q => { await tab(q, 'friends-tab'); await settle(q, 900); };
+const groupPage = async q => { await openServer(q); await tab(q, 'peers-tab'); await settle(q, 700); };
+/** Signed in, nobody waiting and no groups: the empty Friends page with its explanation of hosting groups. */
+const quietAccount = f => { account(f); f.accountFriendRequests = []; f.accountRequests = []; return f; };
+const acceptFailure = f => { ownerGroups(f); f.responses.accountAccept = { value: { joined: false, failure: { message: 'The owner’s PC did not answer. Ask envo_sloth to open Seed Hosting, then press Accept again.', details: 'Group: envo_sloth’s group\nFrom: envo_sloth\nStep: connecting to the owner’s PC' } } }; return f; };
+const versionWarning = f => { ownerGroups(f); f.responses.accountSend = { value: { sent: true, username: 'bob_builder', group: PIN, versionWarning: '@bob_builder has Seed Hosting 0.7.3, which can’t host this group yet. Ask them to update.' } }; return f; };
+export const SOCIAL_STATES = [
+  { name: 'social-friends-empty', mutate: quietAccount, go: friendsPage, scroll: true },
+  { name: 'social-friends-new-group-menu', mutate: quietAccount, go: async q => { await friendsPage(q); await q.page.locator('#friends-new-group').click(); await settle(q, 300); } },
+  { name: 'social-friends-accept-failed', mutate: acceptFailure, go: async q => { await friendsPage(q); await q.page.locator('#hosting-request-list [data-account-accept]').click(); await settle(q, 900); } },
+  { name: 'social-friends-row-menu', mutate: ownerGroups, go: async q => { await friendsPage(q); await q.page.locator('#account-friends-list [data-friend-username="bob_builder"] .card-menu > summary').click(); await settle(q, 300); await q.page.locator('#account-friends-list [data-friend-username="bob_builder"]').scrollIntoViewIfNeeded(); } },
+  { name: 'social-friends-leave-confirm', mutate: f => { ownerGroups(f); f.groups[1] = { ...f.groups[1], pending: false, serverId: 'bravo', serverName: 'Sky Islands' }; }, go: async q => { await friendsPage(q); await q.page.locator(`[data-hosting-group="${OWNER}"] .card-menu > summary`).click(); await settle(q, 200); await q.page.locator(`[data-hosting-group="${OWNER}"] [data-group-leave]`).click(); await settle(q, 400); } },
+  { name: 'social-toast-request', mutate: quietAccount, go: async q => { await settle(q, 1200); await q.page.evaluate(() => { window.dashboardFixture.set({ accountFriendRequests: [{ id: '11111111-2222-4333-8444-555555555555', from: 'dave_digs', expiresAt: Date.now() + 3600000 }] }); window.dispatchEvent(new Event('seedhost-account-changed')); }); await settle(q, 900); } },
+  { name: 'social-group-create', mutate: quietAccount, go: groupPage, scroll: true },
+  { name: 'social-group-signed-out', go: groupPage },
+  { name: 'social-group-owner', mutate: ownerGroups, go: groupPage, scroll: true },
+  { name: 'social-group-invite-warning', mutate: versionWarning, go: async q => { await groupPage(q); await q.page.locator('#hosting-friend-list [data-host-invite="bob_builder"]').click(); await settle(q, 700); await q.page.locator('#hosting-friend-feedback').scrollIntoViewIfNeeded(); } },
+  { name: 'social-group-disband-confirm', mutate: ownerGroups, go: async q => { await groupPage(q); await q.page.locator('#disband-group').scrollIntoViewIfNeeded(); await q.page.locator('#disband-group').click(); await settle(q, 400); } },
+  { name: 'social-group-settings-sheet', mutate: ownerGroups, go: async q => { await groupPage(q); await q.page.locator('#group-settings-open').click(); await settle(q, 700); }, scroll: true },
+  { name: 'social-profile-sheet', mutate: account, go: async q => { await settle(q, 600); await q.page.locator('#profile-open').click(); await settle(q, 700); } },
+  { name: 'social-profile-account', mutate: account, go: async q => { await settle(q, 600); await q.page.locator('#profile-open').click(); await settle(q, 500); await q.page.locator('#profile-nav [data-profile-jump="account"]').click(); await settle(q, 700); } },
+  { name: 'social-profile-signed-out', mutate: f => { f.accountStatus = { configured: true, signedIn: false, online: true, username: null, detail: 'Not signed in' }; }, go: async q => { await settle(q, 900); await q.page.evaluate(() => document.getElementById('account-dialog').close()); await q.page.locator('#profile-open').click(); await settle(q, 600); } },
+  { name: 'social-notifications', mutate: account, go: async q => { await settle(q, 900); await q.page.locator('#notifications-open').click(); await settle(q, 500); } },
+];
 const setup = async (qa, step) => {
   await qa.page.locator('#nav-setup').click(); await settle(qa, 400);
   if (step) { await qa.page.locator(`[data-setup-step="${step}"]`).click(); await settle(qa, 400); }
@@ -219,6 +245,8 @@ export const STATES = [
   // ---- Always-on 2/2: "Keep this group online" (Sharing → Group), every state of the switch for the owner, the PC
   // that keeps the group online and a friend, plus where the old always-on screens used to be.
   ...KEEP_ONLINE_STATES,
+  // ---- redesign 5/7: Friends, hosting groups, invitations, Profile
+  ...SOCIAL_STATES,
   // ---- redesign 2/7 shell: palette, shortcuts sheet, collapsed sidebar, keyboard focus
   { name: 'shell-command-palette', mutate: f => running(f), go: async q => { await openServer(q); await q.page.keyboard.press('Control+k'); await settle(q, 350); } },
   { name: 'shell-command-palette-search', mutate: solo, go: async q => { await openServer(q); await q.page.keyboard.press('Control+k'); await q.page.keyboard.type('sett'); await settle(q, 350); } },
