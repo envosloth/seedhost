@@ -1,12 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.9.0-beta
 
-### 0.9.0-test.4
+Unsigned portable Windows beta. A redesigned app that is easier to find your way around, one switch to keep a hosting
+group online (with a group address that stays the same and needs no extra playit agent), and fixes to hand-offs and
+playit errors. **Update every PC in a group** (the owner, every friend and the PC that keeps the group online) to
+0.9.0-beta before hosting together: hosting groups now refuse older versions and say so. Keep independent world backups.
 
-- Test build of the redesign plus the "Keep this group online" switch and the playit agent-limit help, merged together.
-
-### New look and easier navigation (redesign, part 1)
+### New look and easier navigation
 
 - **A calmer, consistent look.** One set of colours, text sizes, spacing, corners and animation speeds now drives the
   whole app in both dark and light themes. Buttons, fields, switches, menus, dialogs and notifications share one style
@@ -24,7 +25,7 @@
 - **Smooth but quick transitions** between pages and tabs (a short fade, a sliding tab underline). Reduce motion in
   Windows or in App settings → Appearance → Motion turns them off everywhere.
 
-### Home and world pages (redesign, part 2)
+### Home and world pages
 
 - **Home** greets a first-time user with one welcome, a **Create a server** button and four short steps (the old "Add
   an always-on PC" step is gone; step 4 is now sharing a public address). With worlds, it shows "Your worlds" as
@@ -47,7 +48,7 @@
   saved" (and "… is running" once a slow start finishes).
 - **Error banners** keep their plain message and gain **Copy details**.
 
-### A world's tools (redesign, part 3)
+### A world's tools
 
 - **Console** pauses following by itself when you scroll up to read, and a **Jump to latest** button brings you back.
   New lines are added without redrawing the whole log, so a busy server's console stays smooth. Copy shows a tick.
@@ -64,7 +65,7 @@
 - **Players** and **Automation** lists are flat rows instead of boxes, and the Players help text is plainer.
 - **Backups:** "Copy to another drive" replaces the shouty "OFF-PC MIRROR" label, and an empty folder reads "Not set".
 
-### Friends, groups and your profile (redesign, part 4)
+### Friends, groups and your profile
 
 - **Friends page:** your account is one line with your avatar at the top; requests and invitations sit together in one
   list (only when something is waiting); hosting groups and friends are calm lists instead of boxes in boxes. Online
@@ -89,7 +90,7 @@
 - **Warnings and errors read as warnings and errors:** an invitation to a friend whose Seed Hosting is too old is shown
   in amber, and a failed acceptance (with its **Copy details** button) in red.
 
-### Setup, addresses, App settings and updates (redesign, part 5)
+### Setup, addresses, App settings and updates
 
 - **"Your playit.gg account has too many agents"**: when playit switches this PC's address off because the account
   has more agents than its plan allows, the address card and setup step 2 now say exactly that, with a **Manage agents
@@ -108,13 +109,8 @@
 - **Notifications have an icon** for their kind (done, problem, information) so they don't rely on colour alone.
 - Labels next to addresses ("Bedrock address", "Your world's address") are written normally instead of in capitals.
 
-### Final polish (redesign, part 6)
+### Final polish
 
-- **No more dead ends to a removed setting.** A world stored with another group (and the matching Start and New
-  group errors) used to say "Choose that group in Settings → Relay", a control that no longer exists. They now say what
-  really fixes it: make sure the PC that keeps that group online is on, then quit and reopen Seed Hosting, which moves
-  the world back to that group by itself.
-- **Setup step 2:** the "Manage agents on playit.gg" button now waits like the other buttons while the app is busy.
 - **App settings → Advanced:** the direct PC-to-PC transfers section is labelled "This PC only" instead of
   "Fingerprints".
 - **No more "Multi-host" instructions.** The setup guide's Friends step and several messages (moving files, deleting a
@@ -142,25 +138,8 @@
 
 ### Keep a hosting group online
 
-- **The switch, in the new design (Sharing → Group).** "Keep this group online" is one switch with the two modes side by
-  side, each explained in one line. Choose a mode, flip the switch, and it says "Turning on…" until it's done; while
-  it's on, picking the other mode changes it at once. Underneath, everyone in the group sees the same facts in plain
-  words: which PC keeps it online, the mode, Online / Offline / Setting up the address, the group's address (in full,
-  with a copy button, on the PC that has it) and who is hosting right now. Friends are told what Start does in each
-  mode. If the group's PC can't be reached, the card says so and keeps showing the last known setting.
-- **Upgraded groups show the switch already on** in Address + hand-offs, with a note that it was turned on during the
-  update and nothing was moved.
-- **The old always-on screens are gone:** the setup guide's always-on step and pairing code, the "Always-on PC"
-  Enable/Disable card, "Hand off to always-on PC" and "Hand off (Park)", the "Always-on PC address" card, and App
-  settings → Network (Displayed player address and Relay). Stopping a group world already gives it back to the group;
-  when that didn't finish, **Give the world back to the group** appears to try again, and **Recover stuck host…** is
-  still there when a host's PC vanished. A PC that still has the old always-on setting on can turn it off from the new
-  card. Saving App settings keeps any address you saved before.
-- **Sharing → Addresses** points to the group's one address while a PC keeps the group online, instead of offering the
-  older per-group address that needed an extra playit agent.
-
 - **One switch: "Keep this group online".** On the PC that stays on (for example a mini PC), open the world's
-  Multi-host tab and choose how it keeps the group online. No pairing codes, network settings or commands: it uses
+  Sharing → Group page and choose how it keeps the group online. No pairing codes, network settings or commands: it uses
   the group and account you already have, and works across different home networks. Off is the default and works as
   before.
   - **Address + hand-offs:** that PC keeps the group's address working and stores the world between hosts, so anyone
@@ -184,6 +163,22 @@
   hand-offs" on that PC automatically. No world is moved, rebuilt or deleted.
 - **Every PC in a group needs Seed Hosting 0.9.0 or newer.** An older PC that tries to host a group kept online is told
   to update Seed Hosting first, instead of hosting where friends can't reach it.
+- **What everyone sees (Sharing → Group).** "Keep this group online" is one switch with the two modes side by
+  side, each explained in one line. Choose a mode, flip the switch, and it says "Turning on…" until it's done; while
+  it's on, picking the other mode changes it at once. Underneath, everyone in the group sees the same facts in plain
+  words: which PC keeps it online, the mode, Online / Offline / Setting up the address, the group's address (in full,
+  with a copy button, on the PC that has it) and who is hosting right now. Friends are told what Start does in each
+  mode. If the group's PC can't be reached, the card says so and keeps showing the last known setting.
+- **Upgraded groups show the switch already on** in Address + hand-offs, with a note that it was turned on during the
+  update and nothing was moved.
+- **The old always-on screens are gone:** the setup guide's always-on step and pairing code, the "Always-on PC"
+  Enable/Disable card, "Hand off to always-on PC" and "Hand off (Park)", the "Always-on PC address" card, and App
+  settings → Network (Displayed player address and Relay). Stopping a group world already gives it back to the group;
+  when that didn't finish, **Give the world back to the group** appears to try again, and **Recover stuck host…** is
+  still there when a host's PC vanished. A PC that still has the old always-on setting on can turn it off from the new
+  card. Saving App settings keeps any address you saved before.
+- **Sharing → Addresses** points to the group's one address while a PC keeps the group online, instead of offering the
+  older per-group address that needed an extra playit agent.
 
 ### Hand-offs
 
