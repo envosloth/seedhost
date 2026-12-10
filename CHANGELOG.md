@@ -107,11 +107,11 @@
 - **A failed Accept now says why, in plain words.** Instead of a long message full of addresses, a friend sees one
   reason, for example "The group's always-on PC isn't reachable from the internet right now. Ask @owner to open Seed
   Hosting on the PC that runs the group…", "This invitation was replaced by a newer one…", "This invitation expired…"
-  or "@owner's Seed Hosting is older than yours — both need 0.9 or newer". A **Copy details** button next to it copies
+  or "@owner's Seed Hosting is older than yours — both need 0.8.2 or newer". A **Copy details** button next to it copies
   what the owner needs to see (versions, the group, the time and the technical cause) so the friend can send it on.
   The invitation stays in the list so Accept can be pressed again.
 - **The owner is told when a friend's Seed Hosting is too old.** Seed Hosting now tells the account directory which
-  version each signed-in PC runs. When you invite a friend whose app is older than 0.9, the confirmation says so and
+  version each signed-in PC runs. When you invite a friend whose app is older than 0.8.2, the confirmation says so and
   asks them to update (Settings → App → Updates). Friends on 0.7.1 and older cannot accept from another network at all:
   their app has no way to reach the group except directly. This needs the updated account directory; with the old one,
   versions are simply not shown.

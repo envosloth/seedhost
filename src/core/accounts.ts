@@ -64,7 +64,7 @@ export class AccountService {
       CREATE TABLE IF NOT EXISTS profiles(username TEXT PRIMARY KEY, color TEXT, bio TEXT NOT NULL DEFAULT '', photo TEXT, photo_data BLOB, updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS group_links(relay TEXT NOT NULL, username TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','member')), PRIMARY KEY(relay,username));
       CREATE INDEX IF NOT EXISTS group_links_user ON group_links(username);`);
-    // The Seed Hosting version each signed-in PC reports (NULL: an app that never reports, so older than 0.9), and the
+    // The Seed Hosting version each signed-in PC reports (NULL: an app that never reports, so older than 0.8.2), and the
     // sender's version on each hosting invitation. Added in place to databases from earlier directories.
     for (const table of ['sessions','requests']) {
       const columns=this.db.prepare(`PRAGMA table_info(${table})`).all().map(c=>c.name);

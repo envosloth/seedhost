@@ -68,7 +68,7 @@ test('joining through the invitation’s second address is confirmed, not report
 test('the owner is told when the invited friend’s Seed Hosting is too old', async () => {
   await reset();
   await signIn('owner');
-  const warning = '@friend’s Seed Hosting is older than 0.9. Older versions may not be able to accept your invitation or host with your group. Ask them to update Seed Hosting (Settings → App → Updates), then accept.';
+  const warning = '@friend’s Seed Hosting is older than 0.8.2. Older versions may not be able to accept your invitation or host with your group. Ask them to update Seed Hosting (Settings → App → Updates), then accept.';
   const pin = 'd'.repeat(64);
   await page.evaluate(({ w, pin }) => {
     const state = window.dashboardFixture.read().state;

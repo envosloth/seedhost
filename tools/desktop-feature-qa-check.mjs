@@ -550,12 +550,12 @@ export const SCENARIOS = [
     await qa.audit({ clip: ['#hosting-request-feedback', '#hosting-request-feedback button', '#hosting-request-list button'], contrast: { '#hosting-request-feedback span': 4.5, '#hosting-request-feedback button': 4.5 } });
     await qa.shot('invite-accept-failure');
     // The owner inviting a friend whose app is too old to report its version is told so with the confirmation.
-    const warning = '@pugsy’s Seed Hosting is older than 0.9. Older versions may not be able to accept your invitation or host with your group. Ask them to update Seed Hosting (Settings → App → Updates), then accept.';
+    const warning = '@pugsy’s Seed Hosting is older than 0.8.2. Older versions may not be able to accept your invitation or host with your group. Ask them to update Seed Hosting (Settings → App → Updates), then accept.';
     await qa.reset(f => { groupWorld(f, { role: 'owner' }); f.accountStatus = { configured: true, signedIn: true, online: true, username: 'envo_sloth', detail: 'Signed in' }; f.accountFriends = [{ username: 'pugsy', since: 1720000000000 }];
       f.responses.accountSend = { value: { username: 'pugsy', group: PIN, friendVersion: null, versionWarning: warning } }; });
     await qa.open('alpha'); await qa.tab('peers-tab');
     await page.locator('#hosting-friend-list [data-host-invite="pugsy"]').click();
-    await page.locator('#hosting-friend-feedback').filter({ hasText: /older than 0\.9/ }).waitFor();
+    await page.locator('#hosting-friend-feedback').filter({ hasText: /older than 0\.8\.2/ }).waitFor();
     assert.ok((await qa.text('#hosting-friend-feedback')).endsWith(warning));
     await qa.show('#hosting-friend-feedback');
     await qa.audit({ clip: ['#hosting-friend-feedback'], contrast: { '#hosting-friend-feedback': 4.5 } });
