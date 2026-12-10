@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { open } from 'node:fs/promises';
-import { readWindowsProcess, windowsPowerShellPath } from './windows-probe.js';
+import { open, readdir } from 'node:fs/promises';
+import { readWindowsProcess, readWindowsProcessTree, windowsPowerShellPath } from './windows-probe.js';
 
 export interface ServerResourceSample {
   pid: number | null;
@@ -13,9 +13,16 @@ export interface ServerResourceSample {
   /** Unix epoch milliseconds. */
   sampledAt: number;
   error: string | null;
+  /** How many processes were measured: the server and any child processes it started. */
+  processCount?: number;
 }
 
-interface ProcessReading {
+/** A fresh OS reading is reused for at most this long (several viewers in the same instant share one read). */
+export const SERVER_METRICS_REUSE_MS = 500;
+/** At most this many processes in one server's tree are read. */
+const MAX_TREE = 64;
+
+export interface ProcessReading {
   pid: number;
   cpuSeconds: number;
   memoryBytes: number;
@@ -113,6 +120,56 @@ async function readProcess(pid: number, dependencies: NonNullable<ServerMetricsO
   return value;
 }
 
+/**
+ * CPU of a process tree over one window, as a percent of ONE core (may exceed 100). Each member present in both readings
+ * (same PID and same identity) contributes its delta; a member born inside the window contributes all of its CPU time;
+ * a member first seen but older than the window has no baseline and is left out. A changed root is a new server.
+ */
+export function treeCpuPercent(previous: readonly ProcessReading[], current: readonly ProcessReading[], elapsedMs: number): number | null {
+  if (!(elapsedMs > 0) || !previous.length || !current.length) return null;
+  if (previous[0]!.pid !== current[0]!.pid || previous[0]!.identity !== current[0]!.identity) return null;
+  let cpuSeconds = 0;
+  for (const member of current) {
+    const before = previous.find((entry) => entry.pid === member.pid && entry.identity === member.identity);
+    if (before) cpuSeconds += Math.max(0, member.cpuSeconds - before.cpuSeconds);
+    else if (member.uptimeSeconds * 1000 <= elapsedMs) cpuSeconds += member.cpuSeconds;
+  }
+  return cpuSeconds / (elapsedMs / 1000) * 100;
+}
+
+/** Child PIDs of a Linux process: every thread's children list (Java starts processes from worker threads). */
+async function linuxChildren(pid: number): Promise<number[]> {
+  const children: number[] = [];
+  for (const task of await readdir(`/proc/${pid}/task`)) {
+    if (!/^\d+$/.test(task)) continue;
+    const text = await readText(`/proc/${pid}/task/${task}/children`).catch(() => '');
+    for (const value of text.trim().split(/\s+/)) if (/^\d+$/.test(value)) children.push(Number(value));
+  }
+  return children;
+}
+
+/** The server process and its descendants (root first). Children are best effort; the root must be readable. */
+async function readProcessTree(pid: number, dependencies: NonNullable<ServerMetricsOptions['testOnly']> = {}): Promise<ProcessReading[]> {
+  const platform = dependencies.platform ?? process.platform;
+  if (platform === 'win32' && !dependencies.runFile) return readWindowsProcessTree(pid, dependencies.systemRoot ?? process.env.SystemRoot, commandOptions.timeout);
+  const root = await readProcess(pid, dependencies);
+  if (platform !== 'linux' || dependencies.readText) return [root];
+  const tree = [root], queue = [{ pid, uptime: root.uptimeSeconds }], seen = new Set([pid]);
+  while (queue.length && tree.length < MAX_TREE) {
+    const parent = queue.shift()!;
+    const children = await linuxChildren(parent.pid).catch(() => [] as number[]);
+    for (const child of children) {
+      if (seen.has(child) || tree.length >= MAX_TREE) continue;
+      seen.add(child);
+      const reading = await readProcess(child, dependencies).catch(() => null);
+      // A child can never be older than its parent; an older one is a reused PID, not ours.
+      if (!reading || reading.uptimeSeconds > parent.uptime + 1) continue;
+      tree.push(reading); queue.push({ pid: child, uptime: reading.uptimeSeconds });
+    }
+  }
+  return tree;
+}
+
 function validateReading(value: unknown, pid: number): asserts value is ProcessReading {
   if (!value || typeof value !== 'object') throw new Error('Invalid process metrics reading');
   const reading = value as ProcessReading;
@@ -126,6 +183,8 @@ export interface ServerMetricsOptions {
   /** Isolated fixtures only. Omit in application code to use the actual OS process reader. */
   testOnly?: {
     readProcess?: (pid: number) => Promise<ProcessReading>;
+    /** The server and its child processes, root first. */
+    readProcessTree?: (pid: number) => Promise<ProcessReading[]>;
     monotonicNow?: () => number;
     platform?: NodeJS.Platform;
     readText?: (file: string) => Promise<string>;
@@ -135,14 +194,15 @@ export interface ServerMetricsOptions {
 }
 
 export class ServerMetrics {
-  private previous = new Map<number, { reading: ProcessReading; monotonicAt: number; sample: ServerResourceSample }>();
+  private previous = new Map<number, { readings: ProcessReading[]; monotonicAt: number; sample: ServerResourceSample }>();
   private inFlight = new Map<number, Promise<ServerResourceSample>>();
   private generation = 0;
-  private readonly read: (pid: number) => Promise<ProcessReading>;
+  private readonly read: (pid: number) => Promise<ProcessReading[]>;
   private readonly monotonicNow: () => number;
 
   constructor(options: ServerMetricsOptions = {}) {
-    this.read = options.testOnly?.readProcess ?? (pid => readProcess(pid, options.testOnly));
+    const single = options.testOnly?.readProcess;
+    this.read = options.testOnly?.readProcessTree ?? (single ? async pid => [await single(pid)] : pid => readProcessTree(pid, options.testOnly));
     this.monotonicNow = options.testOnly?.monotonicNow ?? (() => performance.now());
   }
 
@@ -160,7 +220,7 @@ export class ServerMetrics {
     if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) return { ...result, error: 'Invalid server PID' };
     const cached = this.previous.get(pid);
     const age = cached ? this.monotonicNow() - cached.monotonicAt : Infinity;
-    if (cached && age >= 0 && age < 2_000) return { ...cached.sample };
+    if (cached && age >= 0 && age < SERVER_METRICS_REUSE_MS) return { ...cached.sample };
     const active = this.inFlight.get(pid);
     if (active) return { ...await active };
     result.pid = pid;
@@ -173,17 +233,23 @@ export class ServerMetrics {
   private async collect(pid: number, result: ServerResourceSample): Promise<ServerResourceSample> {
     const generation = this.generation;
     try {
-      const reading = await this.read(pid);
+      const raw = await this.read(pid);
       if (generation !== this.generation) return { ...result, error: 'Server process metrics reset during read' };
-      validateReading(reading, pid);
+      if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_TREE) throw new Error('Invalid process metrics reading');
+      validateReading(raw[0], pid);
+      // Children are best effort: an invalid or duplicate one is dropped, never trusted.
+      const readings: ProcessReading[] = [raw[0]!];
+      for (const member of raw.slice(1)) {
+        try { validateReading(member, (member as ProcessReading)?.pid); if (!readings.some((entry) => entry.pid === member.pid)) readings.push(member); } catch { /* skip */ }
+      }
+      const reading = readings[0]!;
       const monotonicAt = this.monotonicNow();
       const previous = this.previous.get(pid);
       const elapsedMs = previous ? monotonicAt - previous.monotonicAt : 0;
-      const cpuDelta = previous ? reading.cpuSeconds - previous.reading.cpuSeconds : -1;
-      const cpuPercent = previous?.reading.identity === reading.identity && elapsedMs > 0 && cpuDelta >= 0
-        ? cpuDelta / (elapsedMs / 1_000) * 100 : null;
-      const sample = { ...result, sampledAt: Date.now(), cpuPercent, memoryMiB: reading.memoryBytes / (1024 * 1024), uptimeSeconds: reading.uptimeSeconds };
-      this.previous.set(pid, { reading, monotonicAt, sample });
+      const cpuPercent = previous ? treeCpuPercent(previous.readings, readings, elapsedMs) : null;
+      const memoryBytes = readings.reduce((sum, entry) => sum + entry.memoryBytes, 0);
+      const sample = { ...result, sampledAt: Date.now(), cpuPercent, memoryMiB: memoryBytes / (1024 * 1024), uptimeSeconds: reading.uptimeSeconds, processCount: readings.length };
+      this.previous.set(pid, { readings, monotonicAt, sample });
       return { ...sample };
     } catch (error) {
       if (generation === this.generation) this.previous.delete(pid);

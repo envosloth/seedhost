@@ -83,7 +83,7 @@ const reading = (pid, cpuSeconds = 1, identity = 'start-A') => ({
   pid, cpuSeconds, identity, memoryBytes: 64 * 1024 * 1024, uptimeSeconds: 10,
 });
 
-test('completed process samples are reused for two seconds, then refreshed', async () => {
+test('completed process samples are reused for half a second, then refreshed', async () => {
   let now = 100;
   let calls = 0;
   const metrics = new ServerMetrics({ testOnly: {
@@ -92,7 +92,7 @@ test('completed process samples are reused for two seconds, then refreshed', asy
   } });
   const first = await metrics.sample(777);
   assert.equal(calls, 1, 'the process reader is used');
-  now = 2_099;
+  now = 599;
   assert.deepEqual(await metrics.sample(777), first);
   assert.equal(calls, 1, 'no second OS process read inside the cache interval');
   now = 2_100;
