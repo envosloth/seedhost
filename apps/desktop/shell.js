@@ -16,14 +16,6 @@
     $('profile-open')?.classList.toggle('is-signed-in', Boolean(name));
   });
 
-  // Pending friend requests surface on the Friends destination itself.
-  const friendsTab = $('friends-tab');
-  if (friendsTab && !$('nav-friends-count')) {
-    const badge = document.createElement('span'); badge.id = 'nav-friends-count'; badge.className = 'nav-count'; badge.hidden = true; badge.setAttribute('aria-label', 'pending friend requests');
-    friendsTab.append(badge);
-    watch($('friend-requests-count'), () => { const n = Number($('friend-requests-count')?.textContent || 0); badge.hidden = !(n > 0); badge.textContent = n > 0 ? String(n) : ''; });
-  }
-
   // Unread notifications show as a dot-count only when there is something to read.
   const count = $('notifications-count');
   watch(count, () => { const n = Number(count?.textContent || 0); count?.classList.toggle('is-empty', !(n > 0)); });

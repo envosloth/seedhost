@@ -10,7 +10,7 @@ export const MIN_PROFILE_PHOTO_SIDE = 16;
 /** Usernames one profile read may name (a friends list page, a group's members, an inbox). */
 export const MAX_PROFILE_BATCH = 100;
 /** Protocol 2 = protocol 1 (every 0.8.x operation unchanged) plus the profile operations. */
-export const ACCOUNT_CAPABILITIES = Object.freeze({ protocol: 2, features: Object.freeze(['profiles']) });
+export const ACCOUNT_CAPABILITIES = Object.freeze({ protocol: 2, features: Object.freeze(['profiles', 'presence']) });
 
 export interface PublicProfile { username: string; color: ProfileColor | null; bio: string; photo: string | null }
 

@@ -50,7 +50,7 @@ export class AccountIntegration {
     catch(e){if(e instanceof AccountOperationError&&e.message==='Unsupported account operation')this.versionReported=s.token;}
   }
   /** Whether the directory speaks protocol 2 (profiles); an older answer is re-checked after ten minutes. */
-  private support?:{supported:boolean;at:number};
+  private support?:{supported:boolean;features:string[];at:number};
   private profileOwner='';
   private readonly profileCache=new Map<string,{at:number;profile:PublicProfile|null}>();
   private readonly photoCache=new Map<string,string|null>();
@@ -195,19 +195,30 @@ export class AccountIntegration {
   });}
   /** Asks the directory what it supports instead of guessing from errors: a 0.8.x directory has no `capabilities`
    *  and answers "Sign in again" (or refuses the request), which means protocol 1 without profiles. */
-  async profileSupport():Promise<boolean>{
-    if(!this.client)return false;
-    if(this.support&&(this.support.supported||Date.now()-this.support.at<10*60000))return this.support.supported;
-    let supported:boolean;
+  async profileSupport():Promise<boolean>{return (await this.directoryFeatures()).includes('profiles');}
+  private async directoryFeatures():Promise<string[]>{
+    if(!this.client)return [];
+    if(this.support&&(this.support.features.includes('presence')||Date.now()-this.support.at<10*60000))return this.support.features;
+    let features:string[];
     try{
       const reply=await this.client.call('capabilities',{});
-      supported=Boolean(reply)&&Object.keys(reply).sort().join(',')==='features,protocol'&&Number.isSafeInteger(reply.protocol)&&reply.protocol>=2&&Array.isArray(reply.features)&&reply.features.includes('profiles');
+      const valid=Boolean(reply)&&Object.keys(reply).sort().join(',')==='features,protocol'&&Number.isSafeInteger(reply.protocol)&&reply.protocol>=2&&Array.isArray(reply.features);
+      features=valid?reply.features.filter((f:unknown)=>typeof f==='string'&&f.length<=40).slice(0,32):[];
     }catch(e){
       if(!(e instanceof AccountOperationError)||!['Sign in again','Invalid account request','Unsupported account operation'].includes(e.message))throw e;
-      supported=false;
+      features=[];
     }
-    this.support={supported,at:Date.now()};
-    return supported;
+    this.support={supported:features.includes('profiles'),features,at:Date.now()};
+    return features;
+  }
+  /** Which friends have Seed Hosting open right now. A directory without online status is asked nothing. */
+  async socialPresence():Promise<{supported:boolean;online:string[]}>{
+    if(!(await this.directoryFeatures()).includes('presence'))return {supported:false,online:[]};
+    const reply=await this.call('friend-presence');this.socialObject(reply,'online');
+    if(!Array.isArray(reply.online)||reply.online.length>1000)throw new Error('Invalid online list');
+    const names=new Set<string>();
+    for(const name of reply.online){if(accountUsername(name)!==name||names.has(name))throw new Error('Invalid online list');names.add(name);}
+    return {supported:true,online:[...names]};
   }
   private profileReply(value:any,allowed?:Set<string>):PublicProfile{
     this.socialObject(value,'bio,color,photo,username');

@@ -47,9 +47,9 @@ test('UX groups label bound local server and remote pending label without invent
  {fingerprint:'c'.repeat(64),name:'Shared group',serverId:'a'.repeat(32),serverName:'Existing world',pending:false,localAuthority:true},
  {fingerprint:'d'.repeat(64),name:'Remote world',serverId:null,serverName:null,pending:true,localAuthority:false}]:original(m,p);window.dispatchEvent(new Event('seedhost-account-changed'));});
  await page.locator('#friends-tab').click();await page.locator('[data-hosting-group]').first().waitFor();
- assert.match(await page.locator('[data-hosting-group="'+ 'c'.repeat(64)+'"]').textContent(),/Server: Existing world/);
+ assert.match(await page.locator('[data-hosting-group="'+ 'c'.repeat(64)+'"]').textContent(),/World: Existing world/);
  const pending=await page.locator('[data-hosting-group="'+ 'd'.repeat(64)+'"]').textContent();
- assert.match(pending,/Remote group: Remote world/);assert.match(pending,/No local server bound/);assert.doesNotMatch(pending,/Existing world/);
+ assert.match(pending,/Remote world/);assert.match(pending,/World not on this PC yet/);assert.doesNotMatch(pending,/Existing world/);
 });
 test('UX inline Home notices require explicit incoming handoff response and explain download working copy',async t=>{
  const state={...appState(server()),appNotice:'Quit refused while an operation is busy',incomingHandoff:{id:'offer-1',source:'Sam PC',snapshotId:'revision-1'}};

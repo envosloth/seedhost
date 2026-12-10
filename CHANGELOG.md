@@ -24,6 +24,8 @@
   "Incompatible mods found!" errors in plain English, and never keep or reuse an AOT cache from a failed start or an
   older Fabric Loader.
 
+### Performance
+
 - **Accurate, faster Performance monitor — on your PC and when a friend is hosting.** The Performance card on Overview
   now shows the same live numbers whether this PC or a group member is hosting, clearly labelled with whose PC it is
   (`On this PC` or `On <name>’s PC`). Server CPU is measured as the Minecraft process tree’s share of the whole PC with
@@ -32,6 +34,8 @@
   away or minimise the app, and stopping on remote hosts soon after nobody is watching). Readings older than five
   seconds dim and show `Waiting for <name>’s PC…`, values clear as soon as the server stops, quiet TPS checks stay out
   of the Console, and the rolling 3-minute charts keep their history across refreshes and tab switches.
+
+### Where server files are kept
 
 - **Choose where a shared world is saved.** When you start a group world that isn't on this PC yet, Seed Hosting now
   asks where to save its files and backups. It starts on the folder you used last (or Seed Hosting's own folder), and
@@ -47,6 +51,26 @@
   the move the next time it opens, so the world is never lost. A group world stored on your always-on PC can be moved
   too: only where this PC keeps its copy changes. A folder that another copy of Seed Hosting already uses is refused,
   so the two can't delete each other's worlds.
+
+### Friends
+
+- **Simpler Friends tab.** The Friends page is now laid out cleanly from top to bottom in three areas: **Requests &
+  invites** (shown only when something is waiting, with plain-English cards and clear **Accept** / **Decline** buttons),
+  **Your hosting groups** (one card per group showing members, online status dots, and one main **Start server** or
+  **Open** button with secondary actions tucked into a **…** menu), and **Friends** (Add a friend at the top, online
+  status dots, and **Invite to group** / **Remove friend** in each friend's **…** menu).
+- **No more duplicate or closed "Start server" groups.** Each real group appears once. The app now asks each group
+  whether it is still open: a group its owner closed (or replaced with a newer group), or that removed this PC, is
+  labelled **Closed** with **Remove from list** only — never a misleading **Start server** button. A group that can't
+  be reached right now says so and offers **Check again** instead of a Start that would fail. Friends who have Seed
+  Hosting open show a green **Online** dot (once the account service is updated).
+- **Hard-to-miss friend requests and group invitations.** A red numbered badge on **Friends** in the sidebar counts
+  waiting requests and invitations and stays visible until you answer them. New requests play a chime and show an in-app
+  toast while the window is open, or pop a Windows notification (clicking it jumps straight to the request) and badge
+  the tray icon and tooltip while the window is hidden or minimised.
+
+### Other changes
+
 - **New worlds start with the whitelist off**, so friends can join as soon as the server is up. This applies to worlds
   made in the setup guide or with New server…, modpacks, and imported folders that have no server settings of their
   own. Worlds you already have keep their settings. The Players page now says whether the whitelist is on or off, and

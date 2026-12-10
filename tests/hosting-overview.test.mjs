@@ -16,9 +16,9 @@ test('global hosting overview deduplicates saved groups without changing selecti
  app.saved.pendingGroups=[{fingerprint:one,relayName:'Duplicate',since:1},{fingerprint:two,relayName:'Joined',since:1},{fingerprint:three,relayName:'Created',since:1}];
  app.saved.peers=[{fingerprint:one,name:'Bound group'},{fingerprint:two,name:'Joined'}];
  assert.deepEqual(await app.listHostingGroups([three]),[
-  {fingerprint:one,name:'Bound group',serverId:'world-a',serverName:'World A',pending:false,localAuthority:false},
-  {fingerprint:two,name:'Joined',serverId:null,serverName:null,pending:true,localAuthority:false},
-  {fingerprint:three,name:'Created',serverId:null,serverName:null,pending:true,localAuthority:true}
+  {fingerprint:one,name:'Bound group',serverId:'world-a',serverName:'World A',pending:false,localAuthority:false,closed:false},
+  {fingerprint:two,name:'Joined',serverId:null,serverName:null,pending:true,localAuthority:false,closed:false},
+  {fingerprint:three,name:'Created',serverId:null,serverName:null,pending:true,localAuthority:true,closed:false}
  ]);
  assert.equal(app.saved.activeServerId,'world-b');
  assert.equal((await app.listHostingGroups())[2].localAuthority,false,'saved membership alone is not helper authority');
