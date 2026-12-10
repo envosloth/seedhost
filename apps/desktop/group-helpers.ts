@@ -1,4 +1,4 @@
-import { mkdir, readdir, access, readFile } from 'node:fs/promises';
+import { mkdir, readdir, access, readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { AlwaysOnHost, type AlwaysOnStatus } from '../../src/core/always-on.js';
@@ -7,6 +7,7 @@ import { readIdentityFingerprint } from '../../src/core/identity-store.js';
 import type { PeerIdentity } from '../../src/core/peer-transport.js';
 import type { AccountEndpoint } from '../../src/core/accounts.js';
 import type { IdentityVault } from '../../src/core/identity-store.js';
+import { readPendingHome, removeStagedHomes } from '../../src/core/keep-online.js';
 
 /*
  * Per-group always-on helpers.
@@ -39,6 +40,8 @@ export interface GroupHelpersDeps {
   directory?: AccountEndpoint;
   /** OS-backed vault, so each group's helper can keep the group's one shared playit key encrypted at rest. */
   vault?: IdentityVault;
+  /** The Seed Hosting device on this PC ("keep this group online" listens only where this device keeps a group online). */
+  localDevice?: () => string | undefined;
 }
 
 export class GroupHelpers {
@@ -52,7 +55,7 @@ export class GroupHelpers {
   private async load(root: string, extra: boolean): Promise<GroupHelper> {
     const identity = await this.deps.loadIdentity(root);
     const role = await this.deps.role(extra);
-    const options = { ...role, loadGroupIdentity: this.deps.loadIdentity, publishStoppedInitial: this.deps.publishStoppedInitial, ...(this.deps.directory ? { directory: this.deps.directory } : {}), ...(this.deps.vault ? { vault: this.deps.vault } : {}) };
+    const options = { ...role, loadGroupIdentity: this.deps.loadIdentity, publishStoppedInitial: this.deps.publishStoppedInitial, ...(this.deps.directory ? { directory: this.deps.directory } : {}), ...(this.deps.vault ? { vault: this.deps.vault } : {}), ...(this.deps.localDevice ? { localDevice: this.deps.localDevice } : {}) };
     const host = new AlwaysOnHost(root, identity, extra ? { ...options, discoveryPort: role.discoveryPort ?? 0 } : options);
     return { root, fingerprint: identity.fingerprint, host };
   }
@@ -77,8 +80,11 @@ export class GroupHelpers {
     const primary = await this.load(this.baseRoot, false);
     this.entries.set(primary.fingerprint, primary);
     await primary.host.restore();
+    await removeStagedHomes(this.groupsDir);
     for (const root of await this.groupRoots()) {
       if (!await this.hasIdentity(root)) continue;
+      // A group received from another PC serves only after that PC confirmed the move (finishHomeMove, then adopt).
+      if (await readPendingHome(root).catch(() => true)) continue;
       const identity = await this.deps.loadIdentity(root);
       // A generation already served by a loaded helper (a rotated group inside the primary, or the same root
       // reached twice) must never be restored a second time: the duplicate cannot bind the same relay port and
@@ -135,6 +141,25 @@ export class GroupHelpers {
     await mkdir(root, { recursive: true });
     const helper = await this.load(root, true);
     this.entries.set(helper.fingerprint, helper);
+    return helper;
+  }
+
+  /**
+   * Serve a group that moved to this PC ("keep this group online"): `root` is the folder receiveGroupHome wrote under
+   * groupsDir, already confirmed by the old PC (finishHomeMove returned 'serving').
+   */
+  async adopt(root: string): Promise<GroupHelper> {
+    if (path.dirname(path.resolve(root)) !== path.resolve(this.groupsDir)) throw new Error('A received group must live in this PC’s group folder');
+    if (await readPendingHome(root)) throw new Error('This group is still moving to this PC');
+    const fingerprint = await readIdentityFingerprint(root);
+    if (!fingerprint) throw new Error('The received group has no identity');
+    const existing = this.forFingerprint(fingerprint);
+    if (existing) return existing;
+    try { await access(path.join(root, 'always-on.json')); }
+    catch { await writeFile(path.join(root, 'always-on.json'), JSON.stringify({ version: 1, enabled: false, groupEnabled: true }), { mode: 0o600 }); }
+    const helper = await this.load(root, true);
+    this.entries.set(helper.fingerprint, helper);
+    await helper.host.restore();
     return helper;
   }
 

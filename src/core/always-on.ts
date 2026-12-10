@@ -138,11 +138,14 @@ export class AlwaysOnHost {
   private retainedRole?: AlwaysOnHost;
   private retainedRoleGeneration?: string;
   private directoryHost?: DirectoryRelayHost;
+  private keepOnlineListening = false;
   constructor(readonly root: string, private readonly identity: PeerIdentity, private readonly options: { port?: number; gamePorts?: number[]; reservedGamePorts?: number[]; discoveryPort?: number; host?: string; advertise?: { host: string; port: number }; loadGroupIdentity?: (root: string) => Promise<PeerIdentity>; publishStoppedInitial?: (group: string, owner: string) => Promise<void>;
     /** The SeedHost account directory: keeps this group reachable for friends on other networks (relayed, end-to-end encrypted). */
     directory?: AccountEndpoint;
     /** OS-backed vault: lets this PC keep a hosting group's one shared playit key, encrypted at rest. */
-    vault?: IdentityVault } = {}) {
+    vault?: IdentityVault;
+    /** The Seed Hosting device on this PC: the group address listens only where that device keeps the group online. */
+    localDevice?: () => string | undefined } = {}) {
     const reserved = options.reservedGamePorts;
     if (reserved !== undefined && (!Array.isArray(reserved) || Array.from(reserved).some(port => !Number.isInteger(port) || port < 1 || port > 65535))) {
       throw new Error('reservedGamePorts must be an array of integer ports between 1 and 65535');
@@ -235,7 +238,7 @@ export class AlwaysOnHost {
     if (existing) await readFile(path.join(root, 'identity.json'));
     const identity = await this.options.loadGroupIdentity(root);
     // Never inherit public routing, fixed ports, or the old role opt-in into a new group.
-    return new AlwaysOnHost(root, identity, { host: this.options.host, port: this.options.port === 0 ? 0 : undefined, gamePorts: this.options.gamePorts, reservedGamePorts: this.options.reservedGamePorts, discoveryPort: this.options.discoveryPort, loadGroupIdentity: this.options.loadGroupIdentity, publishStoppedInitial: this.options.publishStoppedInitial, directory: this.options.directory, vault: this.options.vault });
+    return new AlwaysOnHost(root, identity, { host: this.options.host, port: this.options.port === 0 ? 0 : undefined, gamePorts: this.options.gamePorts, reservedGamePorts: this.options.reservedGamePorts, discoveryPort: this.options.discoveryPort, loadGroupIdentity: this.options.loadGroupIdentity, publishStoppedInitial: this.options.publishStoppedInitial, directory: this.options.directory, vault: this.options.vault, localDevice: this.options.localDevice });
   }
 
   async startGroup(name: string, creating = false): Promise<AlwaysOnStatus> {
@@ -351,6 +354,10 @@ export class AlwaysOnHost {
     const relay = new RelayNode(this.root, this.identity, { log: () => undefined, vault: this.options.vault });
     relay.publishStoppedInitial = this.options.publishStoppedInitial;
     await relay.open();
+    // A group that moved to the PC that keeps it online is never served here again (docs/always-on.md).
+    if (relay.movedAwayDone) { await relay.close(); throw new Error('This group now runs on another member’s PC.'); }
+    // Once the new PC confirms, this PC stops serving the group at once.
+    relay.onMovedAway = () => this.close();
     if (name) await relay.setName(name);
     const host = this.options.host ?? '0.0.0.0';
     try {
@@ -382,10 +389,46 @@ export class AlwaysOnHost {
     }
     this.controlPort = relay.endpoint!.port;
     this.relay = relay;
-    if (this.options.directory) {
+    // While a move finishes, the new PC registers with the directory instead; two registrations would fight.
+    if (this.options.directory && !relay.movedAway) {
       this.directoryHost = new DirectoryRelayHost(this.identity, this.options.directory, (socket) => relay.injectConnection(socket));
       this.directoryHost.start();
     }
+  }
+
+  /** This helper's own group authority (null until it runs). */
+  get groupRelay(): RelayNode | undefined { return this.relay; }
+
+  private get keepOnlineFile(): string { return path.join(this.root, 'keep-online.json'); }
+
+  /**
+   * "Keep this group online" on this PC: the player port the group's address forwards from. Loopback only (this PC's
+   * own playit agent is the only thing that connects to it) and the same port across restarts, so the playit tunnel
+   * never needs re-pointing. Returns null (and closes it) while this PC does not keep the group online.
+   */
+  async ensureKeepOnlineListener(): Promise<number | null> {
+    const relay = this.relay;
+    if (!relay) return null;
+    await relay.reload();
+    const keeper = relay.alwaysOn?.device;
+    const local = this.options.localDevice?.();
+    const mine = Boolean(keeper && !relay.movedAway && (!this.options.localDevice || local === keeper));
+    if (!mine) { if (this.keepOnlineListening) { await relay.closeGame(); this.keepOnlineListening = false; } return null; }
+    if (relay.gameEndpoint) return relay.gameEndpoint.port;
+    let saved: number | undefined;
+    try { const value = JSON.parse(await readFile(this.keepOnlineFile, 'utf8')); if (Number.isInteger(value?.port) && value.port > 0 && value.port <= 65535) saved = value.port; } catch { /* first time */ }
+    if (saved !== undefined && this.options.reservedGamePorts?.includes(saved)) saved = undefined;
+    try { await relay.listenGame({ host: '127.0.0.1', port: saved ?? 0 }); }
+    catch (error) { if (saved === undefined) throw error; await relay.listenGame({ host: '127.0.0.1', port: 0 }); }
+    this.keepOnlineListening = true;
+    const port = relay.gameEndpoint!.port;
+    if (port !== saved) {
+      const temporary = `${this.keepOnlineFile}.${randomUUID()}.tmp`;
+      const handle = await open(temporary, 'wx', 0o600);
+      try { await handle.writeFile(JSON.stringify({ version: 1, port })); await handle.sync(); } finally { await handle.close(); }
+      await rename(temporary, this.keepOnlineFile);
+    }
+    return port;
   }
 
   /** Whether friends on other networks can currently reach this group's helper through the directory. */

@@ -177,6 +177,9 @@ export class RelayNode {
   get trusted(): FriendMember[] { return this.config.trusted.map((host) => ({ ...host })); }
   get gameEndpoint(): { host: string; port: number } | undefined { return this.game?.endpoint; }
 
+  /** Close only the player listener (the group's address on this PC was turned off). */
+  async closeGame(): Promise<void> { const game = this.game; this.game = undefined; await game?.close(); }
+
   /** Explicit opt-in; the player listener is independent of the TLS custody listener. */
   async listenGame(options: GameGatewayOptions = {}): Promise<void> {
     if (this.game) throw new Error('Player gateway is already listening');
@@ -952,6 +955,8 @@ export class RelayNode {
 
   /** True once this authority moved to another PC and that PC confirmed it: it must never serve the group again. */
   get movedAway(): boolean { return this.config.movedTo !== undefined; }
+  /** The new PC confirmed the move: this PC must not even listen for the group any more. */
+  get movedAwayDone(): boolean { return this.config.movedTo?.done === true; }
   get alwaysOn(): AlwaysOnSetting | undefined { return this.config.alwaysOn ? { ...this.config.alwaysOn } : undefined; }
   get keepOnlineRequest(): KeepOnlineRequest | undefined { return this.config.keepOnline ? { ...this.config.keepOnline } : undefined; }
 
