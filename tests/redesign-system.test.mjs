@@ -140,3 +140,13 @@ test('an incoming hand-off sits under the title bar and explains itself plainly'
   assert.doesNotMatch(text, /revision|authorize/i);
   assert.deepEqual(errors, []);
 });
+
+// Redesign 7/7: an empty answer for the Minecraft version list says what to do, never a raw JavaScript error.
+test('setup: a missing version list reads as a plain, actionable error', async () => {
+  await reset(f => { f.state.servers = []; f.state.server = null; f.responses = { listServerVersions: { value: null }, discoverJava: { value: [] } }; });
+  await click('#nav-setup');
+  await page.waitForFunction(() => document.querySelector('#setup-error')?.textContent.trim().length > 0, null, { timeout: 6000 });
+  const text = await page.locator('#setup-error').textContent();
+  assert.doesNotMatch(text, /destructure|undefined|Invalid release list/);
+  assert.match(text, /Couldn’t load Minecraft versions.*internet connection/);
+});

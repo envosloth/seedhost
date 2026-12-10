@@ -211,6 +211,9 @@ const setup = async (qa, step) => {
   if (step) { await qa.page.locator(`[data-setup-step="${step}"]`).click(); await settle(qa, 400); }
 };
 
+/** Fixture helpers shared with tools/redesign-walkthrough.mjs. */
+export { solo, running, empty, account, quietAccount, ownerGroups, groupWorld };
+
 /** Each state: a name, the fixture change, how to get there, and whether its page scrolls (captured in parts). */
 export const STATES = [
   { name: 'shell-splash', go: async qa => { await qa.page.evaluate(() => { document.body.classList.add('is-splashing'); const s = document.getElementById('splash'); s.classList.remove('is-leaving'); s.hidden = false; }); await settle(qa, 900); } },

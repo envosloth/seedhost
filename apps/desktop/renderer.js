@@ -820,12 +820,12 @@
     const results = await Promise.allSettled([trackedCall('listServerVersions'), trackedCall('discoverJava')]);
     try {
       if (results[0].status === 'fulfilled') {
-        const { latest, versions } = results[0].value;
-        if (!Array.isArray(versions) || versions.some(v => typeof v.id !== 'string')) throw new Error('Invalid release list.');
+        const { latest, versions } = results[0].value ?? {};
+        if (!Array.isArray(versions) || versions.some(v => typeof v?.id !== 'string')) throw new Error('Couldn’t load Minecraft versions. Check your internet connection, then try again.');
         setupReleases = versions; setupLatest = latest;
       }
       if (results[1].status === 'fulfilled') {
-        if (!Array.isArray(results[1].value)) throw new Error('Invalid Java discovery result.');
+        if (!Array.isArray(results[1].value)) throw new Error('Couldn’t check which Java is installed. Try again, or choose Java yourself under Advanced.');
         setupJava = [...results[1].value].sort((x, y) => y.major - x.major);
       }
       setupMetadataLoaded = results.every(r => r.status === 'fulfilled');
