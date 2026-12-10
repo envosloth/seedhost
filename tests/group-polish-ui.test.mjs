@@ -49,7 +49,7 @@ test('installed mods come first, filter both sections, and keep discovery and op
 
 test('group hosting has only normal Start, never a separate Take over action', async () => {
   await reset();
-  await page.evaluate(()=>{const f=window.dashboardFixture.read();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:true};f.state.server.group={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:true,endpoint:{host:'192.168.1.5',port:8443}};f.state.server.ownership={state:'transferred',owner:'c'.repeat(64)};window.dashboardFixture.set({state:f.state});document.dispatchEvent(new Event('visibilitychange'));});
+  await page.evaluate(()=>{const f=window.dashboardFixture.read();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:true};f.state.server.group={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:true,endpoint:{host:'192.168.1.5',port:8443}};f.state.server.ownership={state:'transferred',owner:'c'.repeat(64)};f.state.server.groupCopy='behind';window.dashboardFixture.set({state:f.state});document.dispatchEvent(new Event('visibilitychange'));});
   await click('#server-list [data-action="open"][data-id="alpha"]');await click('#peers-tab');
   assert.equal(await page.locator('#claim-relay').count(),0,'redundant button is removed from DOM, not hidden');
   assert.doesNotMatch(await page.locator('#relay-help').textContent(),/take over/i);
@@ -61,6 +61,19 @@ test('group hosting has only normal Start, never a separate Take over action', a
   await click('#start-server');
   await page.waitForFunction(()=>window.dashboardFixture.read().calls.some(c=>c.method==='startServer'));
   assert.equal((await read()).calls.some(c=>c.method==='claimFromRelay'),false);
+});
+
+// "Press Start server to sync the latest world from the group" showed even right after this PC stopped hosting.
+test('a PC that already has the group\'s latest world is not told to sync it', async () => {
+  for (const [copy, expected] of [['latest', /You have the latest version of this world/], ['unknown', /Press Start server to host it here/]]) {
+    await reset();
+    await page.evaluate((copy)=>{const f=window.dashboardFixture.read(),pin='c'.repeat(64);f.state.relay={name:'Group',fingerprint:pin,parkOnStop:true};f.state.server.group={name:'Group',fingerprint:pin,parkOnStop:true};f.state.server.ownership={state:'transferred',owner:pin};f.state.server.groupCopy=copy;window.dashboardFixture.set({state:f.state});document.dispatchEvent(new Event('visibilitychange'));},copy);
+    await click('#server-list [data-action="open"][data-id="alpha"]');await click('#operate-tab');
+    await page.waitForFunction(()=>document.querySelector('#server-action-hint').textContent.includes('Press Start server')||document.querySelector('#server-action-hint').textContent.includes('latest version'));
+    const hint = await page.locator('#server-action-hint').textContent();
+    assert.doesNotMatch(hint,/sync/i,`no sync message when the copy is ${copy}`);
+    assert.match(hint,expected);
+  }
 });
 
 test('setup Escape cannot close while creation is in flight', async () => {

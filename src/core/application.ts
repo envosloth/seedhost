@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { TLSSocket } from 'node:tls';
 import { defaultSettings, validateSettings, type Settings } from './settings.js';
-import { importServer, createSnapshot, materializeSnapshot, readSnapshot, assertSafeStore, loadManifest, pruneStore, pruneBackupHistory, syncDirectory, isEphemeralServerFile, guardOversizedServerLog, type SnapshotManifest } from './snapshots.js';
+import { importServer, createSnapshot, folderMatchesSnapshot, materializeSnapshot, readSnapshot, assertSafeStore, loadManifest, pruneStore, pruneBackupHistory, syncDirectory, isEphemeralServerFile, guardOversizedServerLog, type SnapshotManifest } from './snapshots.js';
 import { warmWindowsProbe } from './windows-probe.js';
 import { discardFailedAotRecording, resolveJavaAotArgs, type JavaAotPlan } from './java-aot.js';
 import { ServerProcess } from './launcher.js';
@@ -18,7 +18,7 @@ import { addMods, addModBatch, exportClientPack, isModKind, isModName, modsDirec
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSearchFilters, type ModSide, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
-import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayLiveStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
+import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayLiveStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, type RelayCustody, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
 import { initializeOnboardingScope, readOnboarding, saveOnboarding, validateOnboarding, onboardingChecks, type SetupConfiguration } from './onboarding.js';
@@ -291,6 +291,10 @@ export class SeedHostApplication {
   private groupCheckInFlight?: Promise<HostingGroupCheck[]>;
   private hostingOverviewInFlight?: Promise<Array<{ serverId: string; hosting: boolean | null; holder: string | null; holderName: string | null; holderIsThisPc: boolean; error: string | null }>>;
   private groupHostReservation?: AdmissionJournal;
+  /** The latest custody each group reported to this PC (group fingerprint → state, holder, revision). Memory only. */
+  private readonly groupCustody = new Map<string, { state: string; owner: string; snapshotId: string }>();
+  /** Set by a claim of the very revision this PC's folder already holds, so the claim reuses that folder. */
+  private claimReuse?: { serverId: string; snapshotId: string };
   private gatewayTunnel?: { close: () => Promise<void> };
   private gatewayEpoch = 0;
   private gatewayState: {state: 'off' | 'connecting' | 'ready' | 'error'; detail: string} = { state: 'off', detail: 'No local host tunnel is active' };
@@ -473,7 +477,7 @@ export class SeedHostApplication {
         tickHealth: this.tickHealth.snapshot(this.process?.state === 'running'),
         crashAutoRestart: this.crashAutoRestartState(active.id),
         lastCrash: this.lastCrashByServer.get(active.id) ?? null,
-        ...(active.group ? { sharedGroupAddress: this.usesSharedGroupAddress(active) } : {}),
+        ...(active.group ? { sharedGroupAddress: this.usesSharedGroupAddress(active), groupCopy: this.groupCopy(active) } : {}),
         location: this.locationView(active),
         bedrock: await this.bedrockView(active, target.loader),
         modSafety: await this.modSafetyView(active, target.loader) };
@@ -4856,6 +4860,7 @@ export class SeedHostApplication {
       try {
         const { peer } = this.groupPeer(entry.id);
         const status = await relayStatus(this.identity, peer);
+        this.noteGroupCustody(peer.fingerprint, status);
         const hosting = status?.hosting === true;
         return { serverId: entry.id, hosting, holder: hosting ? status!.owner : null, holderName: hosting ? status!.ownerName : null,
           holderIsThisPc: hosting && status!.owner === this.identity.fingerprint, error: null };
@@ -4875,8 +4880,26 @@ export class SeedHostApplication {
     return peer.fingerprint === this.selectedGroup()?.relay.fingerprint;
   }
 
+  /** Remember what a group's always-on PC last said about its world, for the "do I have the latest copy" answer. */
+  private noteGroupCustody(fingerprint: string, status: RelayCustody | null): void {
+    if (status) this.groupCustody.set(fingerprint, { state: status.state, owner: status.owner, snapshotId: status.snapshotId });
+  }
+
+  /**
+   * Whether this PC's copy of a group world is the group's latest revision: 'latest' when the group stores exactly this
+   * revision (or this PC holds the world), 'behind' when the group stores a different one, 'unknown' when this PC has not
+   * heard from the group yet or another PC holds the world.
+   */
+  private groupCopy(server: SavedServer): 'latest' | 'behind' | 'unknown' {
+    const known = server.group ? this.groupCustody.get(server.group.fingerprint) : undefined;
+    if (!known) return 'unknown';
+    if (known.state === 'transferred' && known.owner === this.identity.fingerprint) return 'latest';
+    if (known.state !== 'owned') return 'unknown';
+    return !server.installPending && known.snapshotId === server.snapshotId ? 'latest' : 'behind';
+  }
+
   private async reachRelay(relay: SavedPeer, consequence: string): Promise<RelayStatus | null> {
-    try { return await relayStatus(this.identity, relay); }
+    try { const status = await relayStatus(this.identity, relay); this.noteGroupCustody(relay.fingerprint, status); return status; }
     catch (error) {
       if (/^Relay refused/.test((error as Error).message)) throw error;
       throw new Error(`The relay is unreachable (${(error as Error).message}). ${consequence}`, { cause: error });
@@ -4963,6 +4986,8 @@ export class SeedHostApplication {
       throw new Error('The other PC declined or didn’t answer within 2 minutes. Ownership was restored on this PC.');
     }
     await ledger.confirmTransfer(offer.id, peer.fingerprint);
+    // The group now stores exactly this PC's revision: until someone else hosts, this copy is the latest.
+    if (relay) this.groupCustody.set(peer.fingerprint, { state: 'owned', owner: peer.fingerprint, snapshotId: offer.snapshotId });
     this.log(relay
       ? `Parked ${offer.snapshotId} on the relay. Any trusted PC can claim it, even while this one is off.`
       : 'Recipient confirmed verified revision and ownership. Hosting is now blocked on this device.');
@@ -5001,6 +5026,10 @@ export class SeedHostApplication {
         throw new Error(`The server is pending checkout to ${status.pendingName ?? 'another PC'}; that PC must retry its claim first.`);
       }
       const canonicalName = (await relayFriends(this.identity, relay)).serverMetadata?.name;
+      // The group stores exactly the revision this PC handed over: if the folder still holds it, no copy is made.
+      const held = this.activeServer();
+      this.claimReuse = held && !held.installPending && status.state === 'owned' && status.snapshotId === held.snapshotId && await this.folderHolds(held)
+        ? { serverId: held.id, snapshotId: held.snapshotId } : undefined;
       const socket = await openRelayOperation(this.identity, relay, 'claim');
       let activation: Promise<void> | undefined;
       let accepted = false;
@@ -5019,6 +5048,7 @@ export class SeedHostApplication {
         // The acknowledgment is already on the wire here; this only waits for the local install and its housekeeping.
         await activation?.catch((error) => { installError = error as Error; this.log('Claim activation failed: ' + String(error)); });
         socket.destroy();
+        this.claimReuse = undefined;
       }
       if (decline) throw decline;
       if (!accepted) throw new Error('The relay sent no ownership offer; nothing changed.');
@@ -5686,16 +5716,20 @@ export class SeedHostApplication {
       if (JSON.stringify(current) !== originalAuthority) throw new Error('Incoming ownership changed during approval');
     }
     const storeDir = previous ? previous.storeDir : sharedDefaultStore(this.root);
+    // Taking back the very revision this PC handed over (nobody changed the world since): the folder already holds it,
+    // so it is hosted from there with no second copy. Checked by re-reading the folder, never assumed.
+    const reuse = this.claimReuse;
+    const reuseDir = Boolean(previous && reuse && reuse.serverId === previous.id && reuse.snapshotId === snapshot.id && !previous.installPending && previous.snapshotId === snapshot.id);
     // A newer copy of a world already on this PC goes next to its current folder (wherever the user keeps it).
-    const serverDir = previous ? this.newServerDirBeside(previous) : path.join(defaultServerContainer(this.root), randomUUID());
+    const serverDir = reuseDir ? previous!.serverDir : previous ? this.newServerDirBeside(previous) : path.join(defaultServerContainer(this.root), randomUUID());
     // Fast pre-acceptance check only: the copy needs room on its own volume. The copy itself is not made here.
-    await this.requireIncomingInstallSpace(serverDir, snapshot);
+    if (!reuseDir) await this.requireIncomingInstallSpace(serverDir, snapshot);
     revalidate();
     const ledgerFile = previous?.ledgerFile ?? path.join(this.root, `ownership-${randomUUID()}.sqlite`);
     const profile = previous ? { ...previous.profile, args: [...previous.profile.args] } : validateLaunchProfile({ executable: '', args: [] }, true);
     // The durable marker is written BEFORE the acknowledgement: if this app dies or the copy fails between the ack
     // and a finished folder, the next Start/open installs from the published replica instead of downloading again.
-    const candidate: SavedServer = { id: previous?.id ?? newServerId(), name: previous?.group?.fingerprint === authenticatedSource && canonicalName !== undefined ? canonicalName : previous?.name ?? 'Received server', serverDir, storeDir, snapshotId: snapshot.id, profile, ledgerFile, group: previous?.group ?? null, installPending: true };
+    const candidate: SavedServer = { id: previous?.id ?? newServerId(), name: previous?.group?.fingerprint === authenticatedSource && canonicalName !== undefined ? canonicalName : previous?.name ?? 'Received server', serverDir, storeDir, snapshotId: snapshot.id, profile, ledgerFile, group: previous?.group ?? null, ...(reuseDir ? {} : { installPending: true as const }) };
     let authorityAttempted = false;
     this.replaceActive(candidate);
     // A fresh direct receive journals its append too, so an interruption between the state write and the
@@ -5737,11 +5771,18 @@ export class SeedHostApplication {
       }
       // Ownership is durable, so the acknowledgement can go out now. Only the (potentially very slow) copy is left.
       accept(true);
+      if (reuseDir) { this.log('Took back revision ' + snapshot.id + ', which this PC’s folder already holds; no copy was needed.'); return; }
       await afterAck(() => this.installOnce(candidate));
     })();
     activation.catch(() => {});
     track(activation);
     return decision;
+  }
+
+  /** Whether a stopped world's folder still holds exactly its own latest revision (read-only re-check). */
+  private async folderHolds(server: SavedServer): Promise<boolean> {
+    try { return await folderMatchesSnapshot(server.serverDir, server.storeDir, await loadManifest(server.storeDir, server.snapshotId), SNAPSHOT_OPTIONS); }
+    catch { return false; }
   }
 
   /**

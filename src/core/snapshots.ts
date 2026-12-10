@@ -660,6 +660,40 @@ export async function importServer(sourceDir: string, managedRoot: string, optio
   return { serverDir, storeDir, snapshot };
 }
 
+/**
+ * Read-only: whether `sourceDir` holds exactly the files of `manifest` (same paths, sizes and SHA-256 hashes, with the
+ * same exclusions a snapshot applies). Nothing is written to the store. Unchanged files are matched through the stat
+ * cache of an earlier snapshot of this folder; everything else is re-hashed.
+ */
+export async function folderMatchesSnapshot(sourceDir: string, storeDir: string, manifest: SnapshotManifest, options: SnapshotOptions = {}): Promise<boolean> {
+  const expected = new Map(manifest.files.map((file) => [file.path, file]));
+  const cache = await readStatCache(await statCacheFile(path.resolve(storeDir), sourceDir));
+  const started = Date.now();
+  const found: Array<{ relative: string; absolute: string }> = [];
+  async function collect(directory: string, prefix: string): Promise<void> {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const relative = validateRelativePath(prefix ? `${prefix}/${entry.name}` : entry.name);
+      const absolute = path.join(directory, entry.name);
+      if (entry.isDirectory()) await collect(absolute, relative);
+      else found.push({ relative, absolute });
+    }
+  }
+  await collect(path.resolve(sourceDir), '');
+  let matched = 0, same = true;
+  await mapLimit(found, IO_CONCURRENCY, async ({ relative, absolute }) => {
+    if (!same) return;
+    const stat = await lstat(absolute, { bigint: true });
+    if (options.exclude?.(relative, Number(stat.size))) return;
+    const want = expected.get(relative);
+    if (!want || BigInt(want.size) !== stat.size) { same = false; return; }
+    const cached = cache.get(relative);
+    const settled = Number(stat.mtimeMs) < started - STAT_CACHE_SETTLE_MS;
+    const hash = settled && cached?.key === contentKey(stat) && BigInt(cached.size) === stat.size ? cached.hash : (await hashFile(absolute)).hash;
+    if (hash !== want.hash) same = false; else matched++;
+  });
+  return same && matched === expected.size;
+}
+
 export async function createSnapshot(
   sourceDir: string, storeDir: string, parentId: string | null = null, options: SnapshotOptions = {},
 ): Promise<SnapshotManifest> {
