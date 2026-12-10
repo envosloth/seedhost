@@ -54,7 +54,7 @@
     const p = dashboard?.players;
     // Only a running world has a player count; otherwise say what the server is doing (never "Unavailable / Unavailable").
     const phase = state?.server?.state;
-    $('players-count').textContent = phase === 'running' ? (sampled(p?.online) ? `${p.online} / ${sampled(p?.max) ? p.max : '?'} online` : 'Player count unavailable')
+    $('players-count').textContent = phase === 'running' ? (sampled(p?.online) ? `${p.online}${sampled(p?.max) ? ' / ' + p.max : ''} online` : 'Player count unavailable')
       : phase === 'starting' ? 'Server starting…' : phase === 'stopping' ? 'Server stopping…' : (() => {
         let elsewhere = null;
         try { elsewhere = state?.server?.group ? window.seedHosting?.hostedElsewhere?.(state.server.id) ?? null : null; } catch { elsewhere = null; }
@@ -1133,6 +1133,10 @@
     try { elsewhere = server?.group && server.state === 'offline' ? window.seedHosting?.hostedElsewhere?.(server.id) ?? null : null; } catch { elsewhere = null; }
     const livePlayers = window.seedPerformance?.playersFor?.(server?.id) ?? null;
     $('overview-players').textContent = livePlayers !== null ? livePlayers : sampled(players?.online) ? `${players.online}${sampled(players?.max) ? ' / ' + players.max : ''}` : server?.state === 'running' || elsewhere ? '—' : 'Offline';
+    // A world that is starting or stopping says so (muted) rather than "Offline" next to the Starting… button.
+    const playersPhase = livePlayers === null && !sampled(players?.online) ? (server?.state === 'starting' ? 'Starting…' : server?.state === 'stopping' ? 'Stopping…' : null) : null;
+    if (playersPhase) $('overview-players').textContent = playersPhase;
+    $('overview-players').classList.toggle('is-missing', Boolean(playersPhase));
     $('overview-players').title = elsewhere ? `${elsewhere} is hosting: their live player count is in the banner above.` : '';
     const record = entry ? joinAddressRecord(entry) : null, address = $('overview-address');
     // While another member hosts, the address friends use right now is the one their PC published.

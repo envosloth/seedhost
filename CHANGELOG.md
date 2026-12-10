@@ -116,7 +116,7 @@
 - **No more "Multi-host" instructions.** The setup guide's Friends step and several messages (moving files, deleting a
   group world, a stuck host, auto-start) still sent people to the old Multi-host page or a "Multi-host Start" button.
   They now name Sharing → Group, the Friends page, Start server and Confirm stopped & recover.
-- **Starting and stopping read as such.** While a world starts or stops, Performance says "Starting…"/"Stopping…"
+- **Starting and stopping read as such.** While a world starts or stops, the Overview's Players online and Performance say "Starting…"/"Stopping…" A running world that doesn't report a player limit shows "3 online" instead of "3 / ? online".
   and Tick health says when it will be measured, instead of "Not running" next to a Starting… button. Players says
   "Server offline", "Server starting…" or "Hosted by Bob" instead of "Unavailable / Unavailable online".
 - **Sharing → Group agrees with the banner.** When a friend is hosting, the group's world card says so ("Bob is hosting

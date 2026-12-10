@@ -747,6 +747,28 @@ test('a starting world reads as starting on Performance, Tick health and Players
   await page.waitForFunction(() => document.querySelector('#performance-updated')?.textContent === 'Starting…');
   assert.equal(await page.locator('#tick-health-badge').textContent(), 'Starting');
   assert.match(await page.locator('#tick-health-detail').textContent(), /once the server has finished starting/);
+  assert.equal(await page.locator('#overview-players').textContent(), 'Starting…', 'Overview does not say Offline while starting');
+  assert.equal(await page.locator('#overview-players').evaluate(n => n.classList.contains('is-missing')), true, 'the phase is muted, not a count');
   await click('#players-tab');
   assert.equal(await page.locator('#players-count').textContent(), 'Server starting…');
+});
+
+test('a stopping world reads as stopping on the Overview players fact', async () => {
+  await reset();
+  const f = await fixture(); f.state.server.state = 'stopping'; f.state.server.processAlive = true; f.state.servers[0].state = 'stopping'; f.dashboard.alpha.state = 'stopping';
+  await set({ state: f.state, dashboard: f.dashboard });
+  await click('#server-list [data-action="open"][data-id="alpha"]');
+  await page.waitForFunction(() => document.querySelector('#overview-players')?.textContent === 'Stopping…');
+  assert.equal(await page.locator('#overview-players').evaluate(n => n.classList.contains('is-missing')), true);
+});
+
+test('a running world with no player limit shows just the online count', async () => {
+  await reset();
+  const f = await fixture(); f.state.server.state = 'running'; f.state.server.processAlive = true; f.state.servers[0].state = 'running'; f.dashboard.alpha.state = 'running';
+  f.dashboard.alpha.players = { ...(f.dashboard.alpha.players || {}), online: 3, max: null, names: [] };
+  await set({ state: f.state, dashboard: f.dashboard });
+  await click('#server-list [data-action="open"][data-id="alpha"]');
+  await click('#players-tab');
+  await page.waitForFunction(() => /online/.test(document.querySelector('#players-count')?.textContent || ''));
+  assert.equal(await page.locator('#players-count').textContent(), '3 online');
 });
