@@ -78,7 +78,8 @@ async function profile(page) {
   await click(page, '#save-profile');
   await page.waitForFunction(() => !document.querySelector('#start-server').disabled);
 }
-const holder = (page, text) => page.waitForFunction((text) => document.querySelector('#relay-holder').textContent === text, text);
+// Redesign 7/7: the holder pill is sentence case with names as written ("With Laptop B · hosting"); compare case-blind.
+const holder = (page, text) => page.waitForFunction((text) => document.querySelector('#relay-holder').textContent.toLowerCase().startsWith(text.toLowerCase()), text);
 
 let relay, a, b;
 try {

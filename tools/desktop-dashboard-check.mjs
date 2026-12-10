@@ -139,7 +139,7 @@ try {
   for (const section of ['operate', 'console', 'players', 'backups', 'scheduler', 'peers', 'mods', 'tunnels', 'server-settings', 'server-files']) {
     await click('#' + section + '-tab'); assert.equal(await page.locator('#' + section + '-panel').isVisible(), true);
   }
-  assert.match(await page.locator('#multi-host-scope').textContent(), /app-wide/i);
+  assert.match(await page.locator('#multi-host-scope').textContent(), /this world’s group.*Friends page/); // redesign 7/7 wording
   assert.match(await page.locator('#tunnels-scope').textContent(), /app-wide/i);
   await click('#home-tab'); await click(`#server-list [data-action="open"][data-id="${secondId}"]`);
   assert.equal((await state()).server.id, secondId);

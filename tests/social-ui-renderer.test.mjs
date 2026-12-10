@@ -137,7 +137,8 @@ test('Multi-host retains creation and outgoing hosting invitations while ordinar
   assert.equal(await page.locator('#peers-panel #hosting-card').count(), 1, 'hosting card lives in Multi-host');
   assert.equal(await page.locator('#peers-panel #account-card').count(), 0);
   assert.equal(await page.locator('#friends-panel #hosting-card').count(), 0);
-  assert.match(await page.locator('#multi-host-scope').textContent(), /app-wide.*group/i);
+  // Redesign 7/7: same split in plain words: friends are added on the Friends page, the group belongs to this world.
+  assert.match(await page.locator('#multi-host-scope').textContent(), /this world’s group.*Friends page/);
   // Only Multi-host creates a hosting group.
   assert.equal(await page.locator('#hosting-friend-list [data-host-invite="sam"]').isDisabled(), true, 'invite waits for a group');
   await click('#hosting-start-group');
