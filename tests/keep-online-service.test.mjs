@@ -74,3 +74,20 @@ test('the mini PC flips the switch: it waits for the owner, then the group moves
   assert.deepEqual({ mode: after.mode, here: after.keptByThisPc }, { mode: 'address', here: true });
   assert.ok(f.mini.publicAddress.enabled.get(f.pin) > 0, 'the address now lives on the mini PC\'s own agent');
 });
+
+// Live run, 0.9 work in progress: the switch turned "Address + server" on through the service, the always-on PC ran the
+// world, but a member's Start was refused with "Seed Hosting isn't open on the always-on PC": the service's runner
+// was not the one answering the member's request.
+test('Address + server through the switch: a member\'s Start moves hosting to the member', async (t) => {
+  const f = await pcs(t);
+  await f.owner.service.restore();
+  // The mini PC is a member here (Java missing there doesn't matter); the owner's PC keeps the group online.
+  const on = await f.owner.service.set(f.pin, 'server');
+  assert.equal(on.mode, 'server');
+  for (let i = 0; i < 40 && (await f.owner.app.getState()).server.state !== 'running'; i++) await new Promise(r => setTimeout(r, 250));
+  assert.equal((await f.owner.app.getState()).server.state, 'running', 'the always-on PC runs the world when nobody else does');
+  await f.mini.app.startGroup(f.pin, true);
+  assert.equal((await f.mini.app.getState()).server.state, 'running', 'hosting moved to the member who pressed Start');
+  assert.notEqual((await f.owner.app.getState()).server.state, 'running');
+  await f.mini.app.stopServer();
+});

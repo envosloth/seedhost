@@ -257,14 +257,15 @@ export async function connectPeer(
   identity: PeerIdentity, expectedFingerprint: string, host: string, port: number,
 ): Promise<TLSSocket> {
   const fallback = routeFallback;
-  if (!fallback || LOOPBACK_HOST.test(host)) return connectPeerDirect(identity, expectedFingerprint, host, port);
+  if (!fallback) return connectPeerDirect(identity, expectedFingerprint, host, port);
+  const loopback = LOOPBACK_HOST.test(host);
   const viaFallback = async (): Promise<TLSSocket | null> => {
     const outer = await fallback(identity, expectedFingerprint);
     return outer ? connectPeerOver(identity, expectedFingerprint, outer) : null;
   };
   const unreachable = (directError: unknown, relayError: unknown) => new PeerTransportError(relayError instanceof PeerTransportError ? relayError.code : 'PEER_DISCONNECTED',
     `Couldn’t reach the other PC directly (${(directError as Error).message}) or through the SeedHost directory (${(relayError as Error).message}).`);
-  if ((preferFallback.get(expectedFingerprint) ?? 0) > Date.now()) {
+  if (!loopback && (preferFallback.get(expectedFingerprint) ?? 0) > Date.now()) {
     let relayError: unknown;
     try { const relayed = await viaFallback(); if (relayed) return relayed; }
     catch (error) { if (!isPeerRouteFailure(error)) throw error; relayError = error; }
@@ -279,7 +280,9 @@ export async function connectPeer(
     try { relayed = await viaFallback(); }
     catch (relayError) { if (!isPeerRouteFailure(relayError)) throw relayError; throw unreachable(directError, relayError); }
     if (!relayed) throw directError;
-    preferFallback.set(expectedFingerprint, Date.now() + PREFER_FALLBACK_MS);
+    // A loopback route is this PC's own group helper: always try it first (a refusal there costs nothing). When the
+    // group moved to another PC, nothing listens on it any more and the directory finds the group by fingerprint.
+    if (!loopback) preferFallback.set(expectedFingerprint, Date.now() + PREFER_FALLBACK_MS);
     return relayed;
   }
 }

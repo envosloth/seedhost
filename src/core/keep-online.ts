@@ -291,13 +291,15 @@ export class AlwaysOnRunner {
   }
 
   start(intervalMs = 15_000): void {
-    this.stop();
+    // Restarting the timer must keep answering members' Start (stop() below also lets go of that).
+    clearInterval(this.timer);
+    this.relay.onYield = () => this.yieldWorld();
     this.timer = setInterval(() => { void this.tick().catch(() => undefined); }, intervalMs);
     this.timer.unref?.();
   }
 
   stop(): void {
     clearInterval(this.timer); this.timer = undefined;
-    if (this.relay.onYield) this.relay.onYield = undefined;
+    this.relay.onYield = undefined;
   }
 }
