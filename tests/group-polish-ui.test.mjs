@@ -73,6 +73,9 @@ test('a PC that already has the group\'s latest world is not told to sync it', a
     const hint = await page.locator('#server-action-hint').textContent();
     assert.doesNotMatch(hint,/sync/i,`no sync message when the copy is ${copy}`);
     assert.match(hint,expected);
+    await click('#peers-tab');
+    await page.waitForFunction(()=>document.querySelector('#peers-panel, #friends-controls'));
+    assert.doesNotMatch(await page.locator('main').textContent(),/sync it and host/i,`the Multi-host card does not ask to sync when the copy is ${copy}`);
   }
 });
 
