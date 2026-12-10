@@ -2949,13 +2949,16 @@ export class SeedHostApplication {
         await this.options.beforeServerStart?.({ id: server.id, playerPort: await readServerPort(server.serverDir) });
         revalidate();
         if (server.group) {
+          // A 0.9+ group: say this PC opens its tunnels to an address kept online elsewhere (an older group never sees it).
+          const tunnels = await relayAlwaysOnStatus(this.identity, this.requireRelay()).then(() => true, (error) => { if (error instanceof RelayTooOld) return false; throw error; });
+          revalidate();
           const authority = await ledger.status();
           if (!authority.lineage) throw new Error('Group hosting requires verified lineage');
           revision = { generation: authority.generation, snapshotId: authority.snapshotId, lineage: authority.lineage, reservation: randomUUID() };
           this.groupHostReservation = { version: 1, serverId: server.id, deviceId: this.identity.fingerprint, relayFingerprint: this.requireRelay().fingerprint, revision, attempted: true, acknowledged: false, stopped: false, recoverySnapshot: null, phase: 'attempted' };
           await saveAdmission(this.root, this.groupHostReservation);
           admissionAttempted = true;
-          await relayHostState(this.identity, this.requireRelay(), 'host-start', revision);
+          await relayHostState(this.identity, this.requireRelay(), 'host-start', revision, { tunnels });
           admitted = true;
           this.groupHostReservation.acknowledged = true;
           this.groupHostReservation.phase = 'acknowledged';

@@ -7,6 +7,9 @@ import { createIdentity } from '../dist/src/core/peer-transport.js';
 import { SeedHostApplication } from '../dist/src/core/application.js';
 import { RelayNode } from '../dist/src/core/relay.js';
 import { gatewayStatus } from '../dist/src/core/game-gateway.js';
+import { relayHostState } from '../dist/src/core/relay-client.js';
+import { GROUP_MIN_LABEL, tooOldForGroups } from '../dist/src/core/app-version.js';
+import { randomUUID } from 'node:crypto';
 
 // "Keep this group online": ONE address (the always-on PC's player port, which its own playit tunnel points at)
 // forwards players to whichever PC hosts, over the pinned group connection. No extra playit agent is involved.
@@ -75,4 +78,37 @@ test('players use one address; it reaches whoever hosts, and says "nobody is hos
   await eventually(async () => (await gatewayStatus(owner.identity, peer)).ready, 'the owner\'s PC opened its tunnels');
   assert.equal(await play(address, 'again'), 'angel:again');
   await owner.stopServer(); await relay.settled();
+});
+
+// Mixed versions: an 0.8.2 PC hosting would never open its tunnels, so friends would see "nobody is hosting" while it
+// hosts. The group refuses its Start up front, in plain words, instead of failing silently.
+test('an older Seed Hosting is refused before it starts hosting a group kept online, with the update to make', async (t) => {
+  assert.equal(GROUP_MIN_LABEL, '0.9.0');
+  assert.equal(tooOldForGroups('0.8.2-alpha'), true);
+  assert.equal(tooOldForGroups('0.9.0-test.4'), false);
+  const root = await mkdtemp(path.join(process.env.TMPDIR, 'keep-online-old-'));
+  const relay = new RelayNode(path.join(root, 'home'), await createIdentity(), { log() {}, name: 'Friends' });
+  const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), { resolveGroupLaunchProfile: async () => healthy, groupHandbackCheckMs: 0 });
+  const friend = new SeedHostApplication(path.join(root, 'friend'), await createIdentity(), { resolveGroupLaunchProfile: async () => healthy, groupHandbackCheckMs: 0 });
+  t.after(async () => { await friend.close(); await owner.close(); await relay.close(); await rm(root, { recursive: true, force: true }); });
+  await relay.open(); await relay.listen(); await owner.open(); await friend.open();
+  await relay.trust('Angel', owner.identity.fingerprint); await relay.setOwner(owner.identity.fingerprint);
+  await owner.addPeer({ name: relay.name, fingerprint: relay.identity.fingerprint, ...relay.endpoint });
+  const source = path.join(root, 'source'); await mkdir(source);
+  await writeFile(path.join(source, 'world.bin'), 'w'); await writeFile(path.join(source, 'eula.txt'), 'eula=true\n'); await writeFile(path.join(source, 'server.properties'), 'server-port=0\n');
+  await owner.importExisting(source, true);
+  await owner.saveRelay({ fingerprint: relay.identity.fingerprint, parkOnStop: false });
+  await friend.joinHostingGroup({ code: (await owner.createInvite()).code, name: 'pugsy' });
+  await owner.parkAtRelay(); await relay.settled();
+  await friend.claimPendingGroup(relay.identity.fingerprint);
+  const held = (await friend.getState()).server.ownership;
+  const peer = { fingerprint: relay.identity.fingerprint, ...relay.endpoint };
+  const revision = () => ({ generation: held.generation, snapshotId: held.snapshotId, lineage: held.lineage, reservation: randomUUID() });
+  await relay.setAlwaysOn(owner.identity.fingerprint, 'address');
+  // What an 0.8.2 app sends: the plain host-start.
+  await assert.rejects(relayHostState(friend.identity, peer, 'host-start', revision()), /needs Seed Hosting 0\.9\.0 or newer on every PC.*Update Seed Hosting/);
+  // A current app says it opens its tunnels, and is admitted (then this test cancels that start).
+  const current = revision();
+  await relayHostState(friend.identity, peer, 'host-start', current, { tunnels: true });
+  await relayHostState(friend.identity, peer, 'host-cancel', current);
 });

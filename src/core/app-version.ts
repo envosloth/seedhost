@@ -1,10 +1,11 @@
 /** Seed Hosting app versions, as reported to the account directory ("0.8.2-alpha", "0.9.0-test.1", "1.2.3-alpha"). */
 const VERSION = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})(?:-[0-9A-Za-z.]{1,20})?$/;
 
-/** The first version every PC in a hosting group needs: it reports its version and joins across networks. */
-export const GROUP_MIN_VERSION = '0.8.2';
-/** The same minimum as people say it ("0.8.2"). */
-export const GROUP_MIN_LABEL = '0.8.2';
+/** The first version every PC in a hosting group needs: it reports its version, joins across networks, and opens its
+ *  tunnels to a group address kept online by another PC ("keep this group online", 0.9.0). */
+export const GROUP_MIN_VERSION = '0.9.0';
+/** The same minimum as people say it ("0.9.0"). */
+export const GROUP_MIN_LABEL = '0.9.0';
 
 export function validAppVersion(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 32 && VERSION.test(value);
