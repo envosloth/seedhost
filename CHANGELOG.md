@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.9.0-test.4
+
+- Test build of the redesign plus the "Keep this group online" switch and the playit agent-limit help, merged together.
+
 ### New look and easier navigation (redesign, part 1)
 
 - **A calmer, consistent look.** One set of colours, text sizes, spacing, corners and animation speeds now drives the
@@ -116,9 +120,10 @@
 - **No more "Multi-host" instructions.** The setup guide's Friends step and several messages (moving files, deleting a
   group world, a stuck host, auto-start) still sent people to the old Multi-host page or a "Multi-host Start" button.
   They now name Sharing → Group, the Friends page, Start server and Confirm stopped & recover.
-- **Starting and stopping read as such.** While a world starts or stops, the Overview's Players online and Performance say "Starting…"/"Stopping…" A running world that doesn't report a player limit shows "3 online" instead of "3 / ? online".
-  and Tick health says when it will be measured, instead of "Not running" next to a Starting… button. Players says
-  "Server offline", "Server starting…" or "Hosted by Bob" instead of "Unavailable / Unavailable online".
+- **Starting and stopping read as such.** While a world starts or stops, the Overview's Players online and Performance
+  say "Starting…"/"Stopping…", and Tick health says when it will be measured, instead of "Not running" next to a Starting…
+  button. Players says "Server offline", "Server starting…" or "Hosted by Bob" instead of "Unavailable / Unavailable
+  online". A running world that doesn't report a player limit shows "3 online" instead of "3 / ? online".
 - **Sharing → Group agrees with the banner.** When a friend is hosting, the group's world card says so ("Bob is hosting
   the world right now") instead of "Press Start server to host it here", drops the "has not published a join address"
   note when the banner already shows the address, and writes names as they are ("With Bob · hosting", not "With bob").
