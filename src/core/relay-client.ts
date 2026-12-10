@@ -329,8 +329,9 @@ export async function relayRecoveryStatus(identity: PeerIdentity, relay: RelayPe
   return { custody: c, observation: o };
 }
 
-export async function relayHostState(identity: PeerIdentity, relay: RelayPeer, op: 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped', revision: { generation: number; snapshotId: string; lineage: string; reservation: string }): Promise<void> {
-  const reply = await friendRequest(identity, relay, { ...relayRequest(op), ...revision });
+/** `tunnels`: this PC opens its tunnels to a group address kept online by another PC (sent only to 0.9+ groups). */
+export async function relayHostState(identity: PeerIdentity, relay: RelayPeer, op: 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped', revision: { generation: number; snapshotId: string; lineage: string; reservation: string }, options: { tunnels?: boolean } = {}): Promise<void> {
+  const reply = await friendRequest(identity, relay, { ...relayRequest(op), ...revision, ...(op === 'host-start' && options.tunnels ? { tunnels: true } : {}) });
   if (Object.keys(reply).sort().join(',') !== 'type' || reply.type !== 'relay-host-accepted') throw new Error('Group hosting admission could not be verified; do not retry an uncertain launch automatically');
 }
 

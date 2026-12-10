@@ -124,7 +124,7 @@ test('every way an acceptance can fail has its own plain reason', async () => {
     [relayed('The group’s host PC did not answer in time. Try again in a moment.'), 'owner-offline', /isn’t reachable from the internet right now/],
     [relayed('connect ECONNREFUSED 1.2.3.4:10000'), 'unreachable', /couldn’t connect to @alice’s group/i],
     [relayed('the SeedHost directory cannot relay group connections yet'), 'directory-unsupported', /can’t connect PCs on different networks yet/],
-    [new Error('Relay refused: Unsupported relay request; both ends must run the same SeedHost alpha'), 'version-mismatch', /both need 0\.8\.2 or newer/],
+    [new Error('Relay refused: Unsupported relay request; both ends must run the same SeedHost alpha'), 'version-mismatch', /both need 0\.9\.0 or newer/],
     [new Error('Relay refused: Invite has expired'), 'expired', /expired/],
     [new Error('Relay refused: Invite already used or not valid'), 'replaced', /replaced by a newer one or already used/],
     [new Error('Relay refused: Invite already used'), 'used', /already used on another PC/],
@@ -144,10 +144,10 @@ test('every way an acceptance can fail has its own plain reason', async () => {
   }
   // The owner's version, when the directory knows it, is part of the reason.
   const old = explainAcceptFailure(new Error('Relay refused: Unsupported relay request; both ends must run the same SeedHost alpha'), { ...ctx, fromVersion: null });
-  assert.match(old.message, /@alice’s Seed Hosting is older than yours — both need 0\.8\.2 or newer/);
+  assert.match(old.message, /@alice’s Seed Hosting is older than yours — both need 0\.9\.0 or newer/);
   const offlineOld = explainAcceptFailure(relayed('The group’s host PC is offline right now'), { ...ctx, fromVersion: null });
-  assert.match(offlineOld.message, /older than 0\.8\.2/);
-  assert.match(offlineOld.details, /@alice’s Seed Hosting: older than 0\.8\.2/);
+  assert.match(offlineOld.message, /older than 0\.9\.0/);
+  assert.match(offlineOld.details, /@alice’s Seed Hosting: older than 0\.9\.0/);
 });
 
 // The desktop app hands a failed acceptance to the screen as data, so the reason and its details survive the IPC hop

@@ -1,9 +1,9 @@
-import { createHash, createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
+import { createHash, createPrivateKey, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { appendFile, lstat, mkdir, open, readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { TLSSocket } from 'node:tls';
 import type { Duplex } from 'node:stream';
-import { createIdentity, isVerifiedPeerSocket, listenPeer, readInviteFrame, writeInviteFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
+import { createIdentity, isVerifiedPeerSocket, listenPeer, readFrame, readInviteFrame, writeInviteFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { OwnershipLedger, canAcceptOffer } from './ownership.js';
 import { receiveSnapshot, sendSnapshot } from './transfers.js';
 import { loadManifest, pruneStore, syncDirectory } from './snapshots.js';
@@ -15,7 +15,14 @@ import type { PublicAddress } from './public-address.js';
 import { validateSharedAddressRecord, type SharedAddressRecord } from './group-address.js';
 import type { IdentityVault } from './identity-store.js';
 import { durableJSON, fingerprintOK, friendName, validateServerMetadata, readRelayConfig, validAdvertise, withRelayLock,
-  type FriendMember, type PendingInvite, type RelayConfig } from './relay-friends-store.js';
+  alwaysOnModeOK, type AlwaysOnMode, type AlwaysOnSetting, type KeepOnlineRequest, type FriendMember, type PendingInvite, type RelayConfig } from './relay-friends-store.js';
+
+/** Group operations added for "keep this group online" (0.9). */
+/** Raw bytes per frame when a group's own files move to another PC (base64 keeps the frame under one MiB). */
+export const HOME_CHUNK_BYTES = 512 * 1024;
+/** How long a copied group waits for the new PC to confirm it before the move is treated as cancelled. */
+export const MOVE_CONFIRM_MS = 10 * 60_000;
+export const KEEP_ONLINE_OPS = ['always-on-status', 'keep-online-request', 'keep-online-approve', 'always-on-yield', 'home-move', 'home-move-status', 'home-move-done'] as const;
 
 /** A retained, authenticated host control session: liveness, the published join address and the latest live stats. */
 interface HostSession { socket: TLSSocket; generation: number; snapshotId: string; endpoint: HostEndpoint | null; since: number; stats: LiveStats | null; statsAt: number; signalAt: number }
@@ -170,16 +177,29 @@ export class RelayNode {
   get trusted(): FriendMember[] { return this.config.trusted.map((host) => ({ ...host })); }
   get gameEndpoint(): { host: string; port: number } | undefined { return this.game?.endpoint; }
 
+  /** Close only the player listener (the group's address on this PC was turned off). */
+  async closeGame(): Promise<void> { const game = this.game; this.game = undefined; await game?.close(); }
+
   /** Explicit opt-in; the player listener is independent of the TLS custody listener. */
   async listenGame(options: GameGatewayOptions = {}): Promise<void> {
     if (this.game) throw new Error('Player gateway is already listening');
     const game = new RelayGameGateway(() => this.gameRoute());
+    // With "keep this group online" on, the address always answers, even while nobody hosts.
+    game.idleAnswer = () => {
+      const on = this.config.alwaysOn;
+      if (!on) return null;
+      const world = this.config.serverMetadata?.name;
+      return on.mode === 'server'
+        ? { motd: `${world ?? 'The world'} is starting on the always-on PC`, kick: 'The world is starting on the always-on PC. Try again in a minute.' }
+        : { motd: `Nobody is hosting ${world ?? 'this world'} right now`, kick: 'Nobody is hosting right now. Ask someone in the group to press Start.' };
+    };
     await game.listen(options);
     this.game = game;
   }
 
   private async gameRoute(): Promise<GameRoute | null> {
     await this.reload();
+    if (this.config.moving || this.config.movedTo) return null;
     let state;
     try { state = await this.ledger().status(); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
@@ -211,6 +231,8 @@ export class RelayNode {
     await mkdir(this.root, { recursive: true });
     await mkdir(this.invites, { recursive: true, mode: 0o700 });
     await this.reload();
+    // A move that never reached its commit point is cancelled when this PC restarts: the group stays here.
+    if (this.config.moving && !this.config.movedTo) await this.mutate(async config => { delete config.moving; });
     await this.loadContacts();
     // A crash or power cut mid-park leaves its staging directory behind; nothing can be in flight now.
     try {
@@ -276,6 +298,8 @@ export class RelayNode {
 
   private requireMember(source: string, config = this.config): void {
     if (config.disbandedBy || !config.trusted.some((member) => member.fingerprint === source)) throw new Error('Invite required; untrusted device refused');
+    if (config.moving && Date.now() - config.moving.at < MOVE_CONFIRM_MS) throw new Error(`This group is moving to ${this.nameOf(config.moving.to) ?? 'another member'}’s PC; try again in a minute.`);
+    if (config.movedTo) throw new Error(`This group now runs on ${this.nameOf(config.movedTo.device) ?? 'another member'}’s PC. Seed Hosting reconnects to it by itself; try again in a minute.`);
   }
 
   /** Durable admission is consequential work, even when its acknowledgment/session was lost.
@@ -768,15 +792,185 @@ export class RelayNode {
     void writeFrame(session.socket, { type: 'stats-wanted' }).then(() => writeFrame(session.socket, { type: 'stats-wanted-2' })).catch(() => {});
   }
 
+
+  // ---------------------------------------------------------------- keep this group online
+
+  /** Called once by the app on this PC after a move commits and the new PC confirmed it: stop serving the group. */
+  onMovedAway?: () => Promise<void> | void;
+  /** Mode B on this PC: stop the world this PC is hosting and hand it back, because a member pressed Start. */
+  onYield?: () => Promise<void>;
+
+  /** What every member sees: who keeps this group online and how, and any pending request. */
+  private alwaysOnView(source: string) {
+    const on = this.config.alwaysOn, ask = this.config.keepOnline;
+    return { type: 'relay-always-on',
+      alwaysOn: on ? { mode: on.mode, device: on.device, deviceName: this.nameOf(on.device) ?? 'a PC that left', since: on.since, migrated: on.migrated === true } : null,
+      request: ask ? { device: ask.device, deviceName: this.nameOf(ask.device) ?? 'a PC that left', mode: ask.mode, approved: ask.approved, at: ask.at } : null,
+      moving: Boolean(this.config.moving), youKeepItOnline: on?.device === source, youOwn: this.config.owner === source };
+  }
+
+  /** Local only (the app on this PC, never a network request): turn the setting on/off for `device`, the app on this PC. */
+  async setAlwaysOn(device: string, mode: AlwaysOnMode | null, options: { migrated?: boolean } = {}): Promise<void> {
+    if (mode !== null && !alwaysOnModeOK(mode)) throw new Error('Unknown always-on mode');
+    await this.mutate(async config => {
+      if (config.moving || config.movedTo) throw new Error('This group is moving to another PC; try again in a minute');
+      this.requireMember(device, config);
+      if (mode === null) delete config.alwaysOn;
+      else config.alwaysOn = { mode, device, since: config.alwaysOn?.device === device ? config.alwaysOn.since : Date.now(), ...(options.migrated ? { migrated: true as const } : {}) };
+      config.alwaysOnDecided = true;
+      if (config.keepOnline?.device === device) delete config.keepOnline;
+    });
+    await this.game?.validate();
+  }
+
+  /** A member's PC asks to keep this group online. The owner's own request is approved at once. */
+  private async requestKeepOnline(source: string, mode: unknown): Promise<void> {
+    if (!alwaysOnModeOK(mode)) throw new Error('Unknown always-on mode');
+    await this.mutate(async config => {
+      this.requireMember(source, config);
+      const approved = config.owner === source || (config.keepOnline?.device === source && config.keepOnline.approved);
+      config.keepOnline = { device: source, mode, at: Date.now(), approved };
+    });
+  }
+
+  private async approveKeepOnline(source: string, device: unknown, allow: unknown): Promise<void> {
+    if (!fingerprintOK(device) || typeof allow !== 'boolean') throw new Error('Invalid request');
+    await this.mutate(async config => {
+      this.requireMember(source, config);
+      if (config.owner !== source) throw new Error('Only the group owner can choose which PC keeps the group online');
+      if (config.keepOnline?.device !== device) throw new Error('That PC is not asking to keep this group online any more');
+      if (allow) config.keepOnline = { ...config.keepOnline, approved: true };
+      else delete config.keepOnline;
+    });
+  }
+
+  /** Mode B: a member pressed Start while this PC runs the world because nobody else was hosting. */
+  private async yieldFor(source: string): Promise<void> {
+    const on = this.config.alwaysOn;
+    if (!on || on.mode !== 'server') throw new Error('This group’s always-on PC is not running the world for the group');
+    if (on.device === source) throw new Error('This PC keeps the group online itself');
+    const custody = await this.custody();
+    if (!custody || custody.state !== 'transferred' || custody.owner !== on.device) return; // Nothing to hand over.
+    if (!this.onYield) throw new Error('Seed Hosting isn’t open on the always-on PC, so it can’t hand the world over right now');
+    this.log(`${this.nameOf(source) ?? 'A member'} pressed Start: the always-on PC stops the world and hands it over.`);
+    await Promise.race([this.onYield(), new Promise((_, reject) => setTimeout(() => reject(new Error('The always-on PC couldn’t hand the world over in time; try again')), 90_000).unref())]);
+  }
+
+  /** Operations that change custody or membership wait while the authority moves, and stop for good once it moved. */
+  private refuseWhileMoving(op: string, source: string): void {
+    const moved = this.config.movedTo, moving = this.config.moving;
+    if (moved) {
+      if ((op === 'home-move-status' || op === 'home-move-done') && source === moved.device) return;
+      throw new Error(`This group now runs on ${this.nameOf(moved.device) ?? 'another member'}’s PC. Seed Hosting reconnects to it by itself; try again in a minute.`);
+    }
+    if (moving && Date.now() - moving.at < MOVE_CONFIRM_MS && !['status', 'friends', 'always-on-status', 'leave-status', 'disband-status', 'gateway-status', 'host-stats', 'host-stats-2', 'shared-address', 'recovery-status', 'home-move-status'].includes(op)) {
+      throw new Error(`This group is moving to ${this.nameOf(moving.to) ?? 'another member'}’s PC; try again in a minute.`);
+    }
+  }
+
+  /** The PC that asked (and was allowed) to keep the group online takes over this authority: see docs/always-on.md. */
+  private async serveHomeMove(socket: TLSSocket, source: string): Promise<void> {
+    const id = randomUUID();
+    const run = this.queue.then(async () => {
+      const custody = await withRelayLock(this.root, async () => {
+        await this.reload();
+        // A retry by the same PC replaces its own unconfirmed attempt.
+        if (this.config.moving?.to === source) delete this.config.moving;
+        this.requireMember(source);
+        const ask = this.config.keepOnline;
+        if (!ask || ask.device !== source || !ask.approved) throw new Error('The group owner hasn’t allowed this PC to keep the group online');
+        const observation = await this.hostObservation();
+        if (observation && ['starting', 'hosting'].includes(observation.state)) throw new Error('Someone is starting or hosting the world. Try again when they stop.');
+        const held = await this.ledger().statusOrNull();
+        if (held && (held.state !== 'owned' || held.offer)) throw new Error(`The world is with ${this.nameOf(held.offer?.target ?? held.owner) ?? 'another PC'} right now. Try again when it’s back with the group.`);
+        if ([...this.hostSessions.values()].some(session => !session.socket.destroyed)) throw new Error('Someone is hosting the world. Try again when they stop.');
+        this.config.moving = { to: source, id, at: Date.now() };
+        await durableJSON(path.join(this.root, 'relay.json'), this.config);
+        return held ?? null;
+      });
+      await this.game?.validate();
+      let sent = false;
+      try {
+        // Small group files first (names, sizes and hashes, then their bytes in bounded frames), then the world itself
+        // through the ordinary verified snapshot transfer.
+        const files: Array<{ name: string; data: Buffer }> = [];
+        const add = async (name: string) => { try { files.push({ name, data: await readFile(path.join(this.root, name)) }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } };
+        for (const name of ['contacts.json', 'host-observation.json']) await add(name);
+        for (const name of (await readdir(this.invites).catch(() => [] as string[])).filter(name => /^[a-f0-9]{64}\.json$/.test(name))) await add(`invites/${name}`);
+        if (custody) {
+          const copy = path.join(this.root, `.move-${id}.sqlite`);
+          try { await this.ledger().copyTo(copy); files.push({ name: 'ownership.sqlite', data: await readFile(copy) }); }
+          finally { await rm(copy, { force: true }); }
+        }
+        const moved: RelayNodeConfig = { ...this.config, alwaysOn: { mode: this.config.keepOnline!.mode, device: source, since: Date.now() }, alwaysOnDecided: true };
+        delete moved.moving; delete moved.keepOnline; delete moved.movedTo; delete moved.advertise; delete moved.advertiseSource;
+        files.push({ name: 'relay.json', data: Buffer.from(JSON.stringify(moved)) });
+        if (files.reduce((sum, file) => sum + file.data.length, 0) > 256 * 1024 ** 2) throw new Error('This group’s records are too large to move');
+        await writeFrame(socket, { type: 'relay-home', id, identity: { certPem: this.identity.certPem, keyPem: this.identity.keyPem, fingerprint: this.identity.fingerprint },
+          files: files.map(file => ({ name: file.name, size: file.data.length, sha256: createHash('sha256').update(file.data).digest('hex') })), snapshotId: custody?.snapshotId ?? null });
+        for (const file of files) for (let at = 0; at < file.data.length; at += HOME_CHUNK_BYTES) {
+          await writeFrame(socket, { type: 'relay-home-chunk', data: file.data.subarray(at, at + HOME_CHUNK_BYTES).toString('base64') }, 60_000);
+        }
+        if (custody) await sendSnapshot(socket, this.store, custody.snapshotId);
+        sent = true;
+      } finally {
+        // Until the new PC confirms its copy (home-move-status), every member operation waits; a copy that never
+        // arrives is cancelled here at once, and an unconfirmed one expires after MOVE_CONFIRM_MS.
+        if (!sent) await this.mutate(async config => { if (config.moving?.id === id) delete config.moving; }).catch(() => undefined);
+        await this.game?.validate();
+      }
+    });
+    this.queue = run.catch(() => {});
+    await run;
+  }
+
+  /**
+   * The new PC confirms it installed the copy (this commits the move: the single commit point), or asks again after a
+   * lost reply; `done` tells this PC to stop serving the group now.
+   */
+  private async homeMoveStatus(source: string, id: unknown, done: boolean) {
+    if (typeof id !== 'string') throw new Error('Invalid request');
+    if (!done && this.config.moving?.to === source && this.config.moving.id === id) {
+      await this.mutate(async config => {
+        if (config.moving?.to !== source || config.moving.id !== id) throw new Error('The move was cancelled');
+        // Members were free to change the world again after the wait expired: that copy is stale, never committed.
+        if (Date.now() - config.moving.at >= MOVE_CONFIRM_MS) { delete config.moving; return; }
+        delete config.moving;
+        config.movedTo = { device: source, id, at: Date.now(), done: false };
+      });
+      if (this.config.movedTo?.id === id) await this.audit('home-moved', source, { id });
+      if (this.config.movedTo?.id === id) this.log(`This group now runs on ${this.nameOf(source) ?? 'another member'}’s PC.`);
+      await this.game?.validate();
+    }
+    const moved = this.config.movedTo;
+    if (moved && moved.device === source && moved.id === id) {
+      if (done && !moved.done) {
+        await this.mutate(async config => { if (config.movedTo?.id === id) config.movedTo = { ...config.movedTo, done: true }; });
+        setImmediate(() => { void Promise.resolve(this.onMovedAway?.()).catch(() => undefined); });
+      }
+      return { type: 'relay-home-committed', id };
+    }
+    return { type: 'relay-home-cancelled', id };
+  }
+
+  /** True once this authority moved to another PC and that PC confirmed it: it must never serve the group again. */
+  get movedAway(): boolean { return this.config.movedTo !== undefined; }
+  /** The new PC confirmed the move: this PC must not even listen for the group any more. */
+  get movedAwayDone(): boolean { return this.config.movedTo?.done === true; }
+  get alwaysOn(): AlwaysOnSetting | undefined { return this.config.alwaysOn ? { ...this.config.alwaysOn } : undefined; }
+  get keepOnlineRequest(): KeepOnlineRequest | undefined { return this.config.keepOnline ? { ...this.config.keepOnline } : undefined; }
+
   private async handle(socket: TLSSocket, source: string): Promise<void> {
     const who = this.nameOf(source)!;
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2'].includes(request.op as string) ||
-          Object.keys(request).length !== (['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'shared-address-set' ? 4 : 3)) {
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
+          Object.keys(request).length !== (request.op === 'host-start' && request.tunnels === true ? 8 : ['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' || request.op === 'keep-online-approve' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'shared-address-set' || request.op === 'keep-online-request' || request.op === 'home-move-status' || request.op === 'home-move-done' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
+      await this.reload();
+      this.refuseWhileMoving(request.op as string, source);
       if (request.op === 'join') {
         await this.redeemInvite(request.token, request.name, source);
         await writeInviteFrame(socket, { type: 'relay-joined', relayName: this.name });
@@ -803,7 +997,31 @@ export class RelayNode {
         await writeFrame(socket, { type: 'relay-left', fingerprint: source });
         return;
       }
+      if (request.op === 'home-move-status' || request.op === 'home-move-done') {
+        await writeFrame(socket, await this.homeMoveStatus(source, request.id, request.op === 'home-move-done'));
+        return;
+      }
       this.requireMember(source);
+      if (request.op === 'always-on-status') { await writeFrame(socket, this.alwaysOnView(source)); return; }
+      if (request.op === 'keep-online-request') {
+        await this.requestKeepOnline(source, request.mode);
+        await writeFrame(socket, this.alwaysOnView(source));
+        return;
+      }
+      if (request.op === 'keep-online-approve') {
+        await this.approveKeepOnline(source, request.device, request.allow);
+        await writeFrame(socket, this.alwaysOnView(source));
+        return;
+      }
+      if (request.op === 'always-on-yield') {
+        await this.yieldFor(source);
+        await writeFrame(socket, { type: 'relay-yielded' });
+        return;
+      }
+      if (request.op === 'home-move') {
+        await this.serveHomeMove(socket, source);
+        return;
+      }
       if (request.op === 'recover-checkout') {
         await this.recoverCheckout(source, request.fingerprint as string);
         await writeFrame(socket, { type: 'relay-checkout-recovered', fingerprint: request.fingerprint });
@@ -859,6 +1077,8 @@ export class RelayNode {
           const observation = await this.hostObservation();
           const exact = observation?.owner === source && observation.generation === custody.generation && observation.snapshotId === custody.snapshotId && observation.lineage === custody.lineage && observation.reservation === request.reservation;
           if (request.op === 'host-start') {
+            // A PC that does not open tunnels to the group's address would host unseen: refuse it plainly instead.
+            if (this.config.alwaysOn && request.tunnels !== true) throw new Error(`This group’s address is kept online by ${this.nameOf(this.config.alwaysOn.device) ?? 'another member'}’s PC, which needs Seed Hosting 0.9.0 or newer on every PC in the group. Update Seed Hosting (Settings → App → Updates), then press Start again.`);
             await this.requireNoPendingStart();
             if (observation?.state === 'hosting' && observation.owner === source && observation.generation === custody.generation) throw new Error('Hosting is unresolved; stop the previous process before starting again');
           } else {

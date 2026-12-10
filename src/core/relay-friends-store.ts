@@ -28,6 +28,30 @@ export interface RelayConfig {
   advertise?: { host: string; port: number };
   /** Token digests only, for same-certificate retry after a lost join response. */
   redeemed?: Record<string, { fingerprint: string; expiresAt: number }>;
+  /** "Keep this group online": which member's PC keeps it online (this authority's own PC) and how. Absent = off. */
+  alwaysOn?: AlwaysOnSetting;
+  /** Set once the 0.9 upgrade decided the always-on setting, so a later "off" is never undone. */
+  alwaysOnDecided?: true;
+  /** A member's PC asked to keep this group online; the owner approves it. */
+  keepOnline?: KeepOnlineRequest;
+  /** The authority is being copied to another member's PC: every member operation waits. */
+  moving?: { to: string; id: string; at: number };
+  /** Commit point of a move: this PC never serves the group again (except the move's own status questions). */
+  movedTo?: { device: string; id: string; at: number; done: boolean };
+}
+export type AlwaysOnMode = 'address' | 'server';
+export interface AlwaysOnSetting { mode: AlwaysOnMode; device: string; since: number; migrated?: true }
+export interface KeepOnlineRequest { device: string; mode: AlwaysOnMode; at: number; approved: boolean }
+export const alwaysOnModeOK = (value: unknown): value is AlwaysOnMode => value === 'address' || value === 'server';
+const uuidOK = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
+const timeOK = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+function alwaysOnFieldsOK(value: RelayConfig): boolean {
+  const on = value.alwaysOn, ask = value.keepOnline, moving = value.moving, moved = value.movedTo;
+  return (on === undefined || (alwaysOnModeOK(on?.mode) && fingerprintOK(on.device) && timeOK(on.since) && (on.migrated === undefined || on.migrated === true))) &&
+    (value.alwaysOnDecided === undefined || value.alwaysOnDecided === true) &&
+    (ask === undefined || (alwaysOnModeOK(ask?.mode) && fingerprintOK(ask.device) && timeOK(ask.at) && typeof ask.approved === 'boolean')) &&
+    (moving === undefined || (fingerprintOK(moving?.to) && uuidOK(moving.id) && timeOK(moving.at))) &&
+    (moved === undefined || (fingerprintOK(moved?.device) && uuidOK(moved.id) && timeOK(moved.at) && typeof moved.done === 'boolean'));
 }
 export interface PendingInvite { version: 1; expiresAt: number; issuer: string | null; recipient?: string }
 export const fingerprintOK = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -81,7 +105,8 @@ export async function readRelayConfig(root: string, defaultName: string): Promis
         (value.sharedAddress !== undefined && !validRelaySharedAddress(value.sharedAddress, value)) ||
         (value.advertise !== undefined && !validAdvertise(value.advertise)) ||
         (value.redeemed !== undefined && (!value.redeemed || Array.isArray(value.redeemed) || typeof value.redeemed !== 'object' ||
-          Object.entries(value.redeemed).some(([hash, entry]) => !fingerprintOK(hash) || !fingerprintOK(entry?.fingerprint) || !Number.isSafeInteger(entry.expiresAt))))) throw new Error();
+          Object.entries(value.redeemed).some(([hash, entry]) => !fingerprintOK(hash) || !fingerprintOK(entry?.fingerprint) || !Number.isSafeInteger(entry.expiresAt)))) ||
+        !alwaysOnFieldsOK(value)) throw new Error();
   } catch { throw new Error('Invalid relay.json; it was left unchanged'); }
   return { ...value, name: value.name ?? defaultName, memberInvites: value.memberInvites ?? true, redeemed: value.redeemed ?? {} };
 }

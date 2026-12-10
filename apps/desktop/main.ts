@@ -23,6 +23,7 @@ import { onboardingChecks } from '../../src/core/onboarding.js';
 import { AlwaysOnHost } from '../../src/core/always-on.js';
 import { Updater } from '../../src/core/updater.js';
 import { GroupHelpers } from './group-helpers.js';
+import { KeepOnlineService } from '../../src/core/keep-online-service.js';
 import { createFriendAlerts, paintBadge } from './friend-alerts.js';
 import { InlineHandoffConsent } from './inline-consent.js';
 import { PerServerPublicAddresses, playitClaim } from '../../src/core/public-address.js';
@@ -57,7 +58,7 @@ function resolvePickedLocation(token: string): string {
   if (!folder) throw new Error('Choose that folder again before continuing.');
   return folder;
 }
-let window:BrowserWindow;let tray:Tray;let backend:SeedHostApplication;let helpers:GroupHelpers;let publicAddress:PerServerPublicAddresses;let quitAllowed=false;let quitting=false;
+let window:BrowserWindow;let tray:Tray;let backend:SeedHostApplication;let helpers:GroupHelpers;let publicAddress:PerServerPublicAddresses;let keepOnline:KeepOnlineService|undefined;let quitAllowed=false;let quitting=false;
 let appNotice:string|null=null;const incomingHandoff=new InlineHandoffConsent();
 // playit.gg's one-time approval opens inside Seed Hosting: a sandboxed window with its own cookie jar, no preload and
 // no Node, that closes itself once playit hands over the agent key. Only playit's exact claim URL is ever loaded first.
@@ -178,7 +179,7 @@ async function quit(){
     if(state.busy){show();appNotice='An operation is still in progress. Wait until it completes before quitting.';return;}
     if(state.server?.processAlive)show();
     if(state.server?.stopRecovery&&!await confirmForceStop(state.server.id,state.server.stopRecovery.attemptId))return;
-    incomingHandoff.close();await backend.close();await publicAddress?.close();await helpers?.closeAll();
+    incomingHandoff.close();keepOnline?.stop();await backend.close();await publicAddress?.close();await helpers?.closeAll();
     // Release the single-instance lock and tray before quitting so an update relaunch can take over cleanly.
     app.releaseSingleInstanceLock?.();
     if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();
@@ -338,6 +339,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         // Each group's helper keeps the group's one shared playit key, OS-encrypted like every other secret here.
         vault,
         publishStoppedInitial:(pin,owner)=>backend.publishStoppedInitialGroup(pin,owner),
+        // "Keep this group online" listens for players only where THIS PC's device keeps a group online.
+        localDevice:()=>identity?.fingerprint,
         ...(accountConfig?{directory:accountConfig}:{}),
         role:async extra=>{
           const reservedGamePorts=(await backend.getState()).servers.map(server=>server.playerPort);
@@ -362,6 +365,14 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         backend.repairGroupBindings().then(repaired=>{for(const world of repaired)console.log('Reconnected '+world.name+' to the hosting group that stores it.');}).catch(()=>undefined),
         new Promise(resolve=>setTimeout(resolve,5000).unref()),
       ]);
+      // "Keep this group online" (docs/always-on.md): finish moves to this PC, decide the 0.9 upgrade, open each group's
+      // address where it is kept online, and run worlds in Address + server mode. In the background: never delays start-up.
+      keepOnline=new KeepOnlineService({app:backend,helpers,publicAddress,vault,log:line=>console.log('Keep online: '+line.replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300)),
+        javaProblem:async()=>{
+          const runtimes=await discoverJava(path.join(root,'runtimes')).catch(()=>[]);
+          return runtimes.length?null:'Seed Hosting found no Java runtime here. Create or open a world on this PC once so Seed Hosting sets Java up, or choose Java in a world’s Settings.';
+        }});
+      if(process.env.SEEDHOST_TEST_LOOPBACK!=='1')void keepOnline.restore().then(()=>keepOnline?.start()).catch(error=>console.log('Keep online: '+String((error as Error)?.message??error).slice(0,200)));
       // Once per start, in the background: withdraw invitations still delivered for groups closed on this PC (closed
       // before this version, or while the directory was unreachable). Friends' apps also drop one their group refuses.
       void helpers.disbandedGroupFingerprints().then(closed=>accounts.retractClosedGroups(closed)).then(results=>{
@@ -655,6 +666,12 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             onboarding:{...state.onboarding,checks,completed:checks.ready==='complete'}};
         }
         case 'groupAddressSetup':return backend.setUpGroupAddress(null);
+        case 'keepOnlineStatus':case 'keepOnlineSet':case 'keepOnlineApprove':{
+          if(!keepOnline)throw new Error('Seed Hosting is still starting; try again in a moment.');
+          if(method==='keepOnlineStatus')return keepOnline.status(p.fingerprint);
+          if(method==='keepOnlineSet')return keepOnline.set(p.fingerprint,p.mode);
+          return keepOnline.approve(p.fingerprint,p.device,p.allow);
+        }
         case 'alwaysOnStatus':return (await helperForSelected()).status();
         case 'alwaysOnEnable':{
           const host=await helperForSelected();

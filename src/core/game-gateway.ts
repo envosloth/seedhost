@@ -57,6 +57,8 @@ export class RelayGameGateway {
   endpoint?: { host: string; port: number };
   private leaseMs = 15000;
   private idleMs = 120000;
+  /** What players are told when nobody hosts (keep-this-group-online); absent: such players are just disconnected. */
+  idleAnswer?: () => { motd: string; kick: string } | null;
   constructor(private readonly route: () => Promise<GameRoute | null>) {}
 
   async listen({ host = '127.0.0.1', port = 0, leaseMs = 15000, idleMs = 120000 }: GameGatewayOptions = {}): Promise<void> {
@@ -116,9 +118,13 @@ export class RelayGameGateway {
 
   private async forward(player: Socket): Promise<void> {
     const route = await this.route();
-    if (this.stopping || player.destroyed || !route) { player.destroy(); return; }
-    const tunnel = [...this.tunnels].find(t => !t.active && !t.socket.destroyed && sameRoute(route, t.route));
-    if (!tunnel) { player.destroy(); return; }
+    if (this.stopping || player.destroyed) { player.destroy(); return; }
+    const tunnel = route ? [...this.tunnels].find(t => !t.active && !t.socket.destroyed && sameRoute(route, t.route)) : undefined;
+    if (!tunnel) {
+      const idle = this.idleAnswer?.();
+      if (idle) await answerNobodyHosting(player, idle); else player.destroy();
+      return;
+    }
     tunnel.active = true;
     tunnel.socket.off('readable', tunnel.rejectEarlyData);
     clearTimeout(tunnel.lease);
@@ -127,7 +133,7 @@ export class RelayGameGateway {
     try {
       await writeFrame(tunnel.socket, { type: 'relay-tunnel-start' });
       if ((await readFrame(tunnel.socket, 4096)).type !== 'relay-tunnel-connected') throw new Error('Host tunnel did not connect');
-      if (!sameRoute(await this.route(), route) || this.stopping || player.destroyed) throw new Error('Gateway route changed');
+      if (!sameRoute(await this.route(), route!) || this.stopping || player.destroyed) throw new Error('Gateway route changed');
       bridge(player, tunnel.socket, this.idleMs);
     } catch (error) { tunnel.socket.destroy(); throw error; }
   }
@@ -143,6 +149,52 @@ export class RelayGameGateway {
     }
     return this.closing;
   }
+}
+
+const varint = (value: number): Buffer => { const out: number[] = []; do { let byte = value & 0x7f; value >>>= 7; if (value) byte |= 0x80; out.push(byte); } while (value); return Buffer.from(out); };
+const mcString = (text: string): Buffer => { const data = Buffer.from(text, 'utf8'); return Buffer.concat([varint(data.length), data]); };
+const mcPacket = (id: number, body: Buffer): Buffer => { const payload = Buffer.concat([varint(id), body]); return Buffer.concat([varint(payload.length), payload]); };
+
+/**
+ * Answer one player connection as a tiny Minecraft "server" that only says nobody is hosting: the server list gets
+ * `motd` with 0/0 players, a login gets `kick` as its disconnect reason. Reads at most 2 KiB for 5 s; anything that is
+ * not a Minecraft handshake is simply closed. Never forwards bytes anywhere.
+ */
+export async function answerNobodyHosting(player: Socket, text: { motd: string; kick: string }): Promise<void> {
+  player.resume();
+  let buffered = Buffer.alloc(0);
+  const deadline = setTimeout(() => player.destroy(), 5000);
+  const readPacket = (from: number): { id: number; body: Buffer; next: number } | null => {
+    let value = 0, shift = 0, at = from, byte: number;
+    do { if (at >= buffered.length || shift > 21) return null; byte = buffered[at++]!; value |= (byte & 0x7f) << shift; shift += 7; } while (byte & 0x80);
+    if (value < 1 || value > 1024) throw new Error('Not a Minecraft packet');
+    if (at + value > buffered.length) return null;
+    const body = buffered.subarray(at, at + value);
+    return { id: body[0]!, body: body.subarray(1), next: at + value };
+  };
+  const nextState = (body: Buffer): number => body[body.length - 1]!; // The handshake ends with a one-byte VarInt state.
+  try {
+    let offset = 0, state = 0;
+    for await (const chunk of player) {
+      buffered = Buffer.concat([buffered, chunk as Buffer]);
+      if (buffered.length > 2048) break;
+      for (let packet = readPacket(offset); packet; packet = readPacket(offset)) {
+        offset = packet.next;
+        if (state === 0) {
+          if (packet.id !== 0) throw new Error('Not a Minecraft handshake');
+          state = nextState(packet.body);
+          if (state !== 1 && state !== 2 && state !== 3) throw new Error('Unknown Minecraft state');
+        } else if (state === 1 && packet.id === 0) {
+          player.write(mcPacket(0, mcString(JSON.stringify({ version: { name: 'Seed Hosting', protocol: -1 }, players: { max: 0, online: 0 }, description: { text: text.motd } }))));
+        } else if (state === 1 && packet.id === 1) {
+          player.write(mcPacket(1, packet.body)); player.end(); return;
+        } else if (state !== 1) {
+          player.write(mcPacket(0, mcString(JSON.stringify({ text: text.kick })))); player.end(); return;
+        }
+      }
+    }
+  } catch { /* not Minecraft: closed below */ }
+  finally { clearTimeout(deadline); if (!player.writableEnded) player.destroy(); }
 }
 
 /** Caller starts this only while safely owning and running its local server, and closes it before stop/park. */

@@ -239,6 +239,18 @@ let routeFallback: PeerRouteFallback | undefined;
 const preferFallback = new Map<string, number>();
 const PREFER_FALLBACK_MS = 10 * 60_000;
 export function setPeerRouteFallback(fallback: PeerRouteFallback | undefined): void { routeFallback = fallback; preferFallback.clear(); }
+/**
+ * Groups served by a helper in THIS process (this PC runs the group, for example because it keeps the group online),
+ * by group fingerprint. The app reaches them here directly, whatever route it saved: after a group moved to this PC its
+ * saved route still names the old PC, and a detour through the internet directory back to this same PC is slow and
+ * fragile. Returns the function that removes the registration (only its own).
+ */
+const localPeers = new Map<string, { host: string; port: number }>();
+export function registerLocalPeer(fingerprint: string, endpoint: { host: string; port: number }): () => void {
+  const entry = { host: /^(0\.0\.0\.0|::|\[::\])$/.test(endpoint.host) ? '127.0.0.1' : endpoint.host, port: endpoint.port };
+  localPeers.set(fingerprint, entry);
+  return () => { if (localPeers.get(fingerprint) === entry) localPeers.delete(fingerprint); };
+}
 const LOOPBACK_HOST = /^(localhost|127(?:\.\d{1,3}){3}|::1|\[::1\])$/i;
 /** A different PC (another identity) answered at the address: the pinned peer is not there. Searches wrapped causes. */
 export function wrongPeerAnswered(error: unknown, depth = 0): boolean {
@@ -256,15 +268,21 @@ export function isPeerRouteFailure(error: unknown): boolean {
 export async function connectPeer(
   identity: PeerIdentity, expectedFingerprint: string, host: string, port: number,
 ): Promise<TLSSocket> {
+  const local = localPeers.get(expectedFingerprint);
+  if (local && (local.host !== host || local.port !== port)) {
+    try { return await connectPeerDirect(identity, expectedFingerprint, local.host, local.port); }
+    catch (error) { if (!isPeerRouteFailure(error)) throw error; }
+  }
   const fallback = routeFallback;
-  if (!fallback || LOOPBACK_HOST.test(host)) return connectPeerDirect(identity, expectedFingerprint, host, port);
+  if (!fallback) return connectPeerDirect(identity, expectedFingerprint, host, port);
+  const loopback = LOOPBACK_HOST.test(host);
   const viaFallback = async (): Promise<TLSSocket | null> => {
     const outer = await fallback(identity, expectedFingerprint);
     return outer ? connectPeerOver(identity, expectedFingerprint, outer) : null;
   };
   const unreachable = (directError: unknown, relayError: unknown) => new PeerTransportError(relayError instanceof PeerTransportError ? relayError.code : 'PEER_DISCONNECTED',
     `Couldn’t reach the other PC directly (${(directError as Error).message}) or through the SeedHost directory (${(relayError as Error).message}).`);
-  if ((preferFallback.get(expectedFingerprint) ?? 0) > Date.now()) {
+  if (!loopback && (preferFallback.get(expectedFingerprint) ?? 0) > Date.now()) {
     let relayError: unknown;
     try { const relayed = await viaFallback(); if (relayed) return relayed; }
     catch (error) { if (!isPeerRouteFailure(error)) throw error; relayError = error; }
@@ -279,7 +297,9 @@ export async function connectPeer(
     try { relayed = await viaFallback(); }
     catch (relayError) { if (!isPeerRouteFailure(relayError)) throw relayError; throw unreachable(directError, relayError); }
     if (!relayed) throw directError;
-    preferFallback.set(expectedFingerprint, Date.now() + PREFER_FALLBACK_MS);
+    // A loopback route is this PC's own group helper: always try it first (a refusal there costs nothing). When the
+    // group moved to another PC, nothing listens on it any more and the directory finds the group by fingerprint.
+    if (!loopback) preferFallback.set(expectedFingerprint, Date.now() + PREFER_FALLBACK_MS);
     return relayed;
   }
 }

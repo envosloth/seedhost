@@ -55,12 +55,16 @@ export const AGENT_CHECK_IN_MS = 90_000;
  * nothing, so the same request is sent again while the agent comes online; after `waitMs` the refusal ends with
  * `message` (plain English: what to do next).
  */
-export async function createOnceAgentCheckedIn<T>(create: () => Promise<T>, options: { waitMs: number; pollMs: number; message: string; waiting?: () => void; guard?: () => void }): Promise<T> {
+export async function createOnceAgentCheckedIn<T>(create: () => Promise<T>, options: { waitMs: number; pollMs: number; message: string; waiting?: () => void; guard?: () => void;
+  /** A definitive reason the agent will never come online (read from its own log), checked on every refusal. */
+  refusal?: () => Promise<Error | null> }): Promise<T> {
   const deadline = Date.now() + Math.max(0, options.waitMs);
   for (;;) {
     try { return await create(); }
     catch (error) {
       if (!(error instanceof PlayitApiRefusal) || error.code !== 'AgentVersionTooOld') throw error;
+      const refused = options.refusal ? await options.refusal().catch(() => null) : null;
+      if (refused) throw refused;
       if (Date.now() >= deadline) throw new PlayitApiRefusal(options.message, 'AgentVersionTooOld');
       options.waiting?.();
       await sleep(Math.max(1, Math.min(options.pollMs, deadline - Date.now())));
@@ -68,6 +72,42 @@ export async function createOnceAgentCheckedIn<T>(create: () => Promise<T>, opti
     }
   }
 }
+/**
+ * playit turns a newly started agent off when the playit.gg account already has more agents than its plan allows.
+ * playit's API then only says the agent is not online yet (AgentVersionTooOld); the agent's own log says why, every
+ * 30 s: "failed to sign and register error=Fail(AgentDisabledOverLimit)" / "agent disabled because the account is
+ * over the agent limit".
+ */
+const OVER_LIMIT_LINE = /AgentDisabledOverLimit|over the agent limit/;
+const AGENT_START_LINE = /Starting playitd/;
+/** How recent that line must be to count: the agent retries every 30 s, so an older line is from before a fix. */
+const OVER_LIMIT_FRESH_MS = 75_000;
+export const AGENT_OVER_LIMIT_HELP = 'playit turned off this PC’s new playit agent because your playit.gg account has more agents than its plan allows. Delete old agents you no longer use at playit.gg/account/agents, then turn the public address on again. Your approval is kept, so you won’t need to approve again.';
+
+/** The agent's own log says playit turned it off for being over the account's agent limit (recently, since its last start). */
+export async function agentLogRefusal(logFile: string, message: string, now = Date.now()): Promise<PlayitApiRefusal | null> {
+  let text: string;
+  try {
+    const handle = await open(logFile, 'r');
+    try {
+      const { size } = await handle.stat();
+      const length = Math.min(size, 64 * 1024), buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, size - length);
+      text = buffer.toString('utf8');
+    } finally { await handle.close(); }
+  } catch { return null; }
+  const lines = text.split(/\r?\n/);
+  let since = 0;
+  lines.forEach((line, index) => { if (AGENT_START_LINE.test(line)) since = index + 1; });
+  for (let i = lines.length - 1; i >= since; i--) {
+    const line = lines[i] ?? '';
+    if (!OVER_LIMIT_LINE.test(line)) continue;
+    const at = Date.parse(line.trim().split(/\s/, 1)[0] ?? '');
+    return Number.isFinite(at) && Math.abs(now - at) <= OVER_LIMIT_FRESH_MS ? new PlayitApiRefusal(message, 'AgentDisabledOverLimit') : null;
+  }
+  return null;
+}
+
 export interface PublicAddressDeps {
   vault: IdentityVault;
   /** Exact world identity for a scoped binding. Legacy unscoped tunnels are never inferred as belonging to it. */
@@ -512,6 +552,7 @@ export class PublicAddress {
         // A just-approved agent is refused until it has come online at playit; nothing is created meanwhile.
         created = await createOnceAgentCheckedIn(() => this.deps.api(key, '/tunnels/create', request), {
           waitMs: this.deps.agentReadyMs ?? AGENT_CHECK_IN_MS, pollMs: this.deps.pollMs ?? 2000, guard: () => this.guard(epoch),
+          refusal: () => agentLogRefusal(path.join(this.dir, 'agent.log'), AGENT_OVER_LIMIT_HELP),
           waiting: () => { this.progress = { state: 'creating', address: null, detail: 'Waiting for playit to see this PC’s playit agent come online (up to a minute)…', approveUrl: null }; },
           message: 'playit hasn’t seen this PC’s playit agent come online yet, so it can’t make the address. Check this PC’s internet connection, then turn the public address on again. Your approval is kept, so you won’t need to approve again.' });
       } catch (error) {
@@ -609,6 +650,9 @@ export class PublicAddress {
  * address away from anyone.
  */
 export interface PublicServer { id: string; playerPort: number; state: string; group?: unknown; sharedGroupAddress?: boolean }
+/** Binding id of a group's "keep this group online" address (never a library world id, which are UUID-like). */
+export const groupGatewayId = (groupFingerprint: string): string => `group-${groupFingerprint.slice(0, 40)}`;
+const isGroupGatewayId = (id: string): boolean => /^group-[a-f0-9]{40}$/.test(id);
 const GROUP_SHARED_DETAIL = 'This world uses the hosting group’s one shared public address, not an address of its own.';
 export type PerServerPublicDeps = Omit<PublicAddressDeps, 'target' | 'agentOnly' | 'validateTarget'> & {
   servers?: () => Promise<PublicServer[]>;
@@ -633,10 +677,13 @@ export class PerServerPublicAddresses {
       const port = server.playerPort;
       const id = server.id;
       const directory = createHash('sha256').update(server.id).digest('hex');
+      const gateway = isGroupGatewayId(id);
       binding = { port, generation: 0, public: new PublicAddress(path.join(this.root, 'public-servers', directory), {
         ...this.deps, serverId: id, agentOnly: false, externalAgent: true, openBrowser: undefined,
         adoptKey: () => this.agentKey(), target: () => ({ host: '127.0.0.1', port }),
         validateTarget: async () => {
+          // The group address points at this PC's own loopback player port for that group, never at a world.
+          if (gateway) { if (this.bindings.get(id)?.port !== port) throw new Error('The group address port changed. No public tunnel was rebound.'); return; }
           if (this.deps.servers) {
             const servers = await this.deps.servers(), current = servers.find(server => server.id === id);
             if (!current || current.playerPort !== port) throw new Error('The captured server or Minecraft port changed. No public tunnel was rebound.');
@@ -904,6 +951,46 @@ export class PerServerPublicAddresses {
       return result;
     } finally { ++this.reservationRevision; }
   }
+  /**
+   * "Keep this group online": the group's one address, a tunnel on this PC's own approved agent to the loopback player
+   * port where this PC forwards players to whoever hosts. No new agent is ever approved for it.
+   */
+  async enableGroupGateway(groupFingerprint: string, port: number): Promise<PublicStatus> {
+    if (!/^[a-f0-9]{64}$/.test(groupFingerprint)) throw new Error('Invalid hosting group');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid player port');
+    const server: PublicServer = { id: groupGatewayId(groupFingerprint), playerPort: port, state: 'running' };
+    const existing = this.bindings.get(server.id);
+    if (existing && existing.port !== port) { ++existing.generation; existing.pending = undefined; await existing.public.close(); this.bindings.delete(server.id); }
+    const binding = this.binding(server);
+    if (binding.pending) return this.groupGatewayStatus(groupFingerprint);
+    const generation = ++binding.generation;
+    ++this.reservationRevision;
+    binding.error = undefined; binding.attemptAt = Date.now();
+    binding.pending = (async () => {
+      await binding.public.validateSaved();
+      if (this.closed || binding.generation !== generation) return;
+      await this.agentKey();
+      if (this.closed || binding.generation !== generation) return;
+      await binding.public.enable(); await binding.public.settled();
+    })().catch(error => { if (binding.generation === generation) binding.error = String((error as Error).message).slice(0, 300); })
+      .finally(() => { ++this.reservationRevision; if (binding.generation === generation) binding.pending = undefined; });
+    return this.groupGatewayStatus(groupFingerprint);
+  }
+
+  groupGatewayStatus(groupFingerprint: string): PublicStatus {
+    const id = groupGatewayId(groupFingerprint), binding = this.bindings.get(id);
+    if (!binding) return { state: 'off', address: null, detail: 'The group address is off on this PC.', approveUrl: null };
+    if (binding.error) return { state: 'error', address: null, detail: binding.error.replace(/[a-fA-F0-9]{32,}/g, '[redacted]'), approveUrl: null };
+    const status = binding.public.status();
+    if (binding.pending && status.state === 'off') return { ...this.owner.status(), address: null, state: 'starting' };
+    return status;
+  }
+
+  async disableGroupGateway(groupFingerprint: string): Promise<void> {
+    const binding = this.bindings.get(groupGatewayId(groupFingerprint));
+    if (binding) { ++binding.generation; binding.pending = undefined; await binding.public.disable(); binding.error = undefined; }
+  }
+
   /** Remove addresses left behind by servers that no longer exist on this PC (deleted before automatic cleanup
    * existed, or a deletion playit could not confirm). Bindings of servers still in the library are never touched. */
   async releaseOrphans(liveServerIds: Iterable<string>): Promise<Array<{ serverId: string; released: boolean; detail: string }>> {
@@ -916,7 +1003,7 @@ export class PerServerPublicAddresses {
       if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
       const saved = await readFile(path.join(base, entry.name, 'public-address', 'playit.json'), 'utf8').then(JSON.parse).catch(() => null);
       const serverId = saved?.serverId;
-      if (typeof serverId !== 'string' || !/^[\w-]{1,128}$/.test(serverId) || createHash('sha256').update(serverId).digest('hex') !== entry.name || live.has(serverId)) continue;
+      if (typeof serverId !== 'string' || !/^[\w-]{1,128}$/.test(serverId) || createHash('sha256').update(serverId).digest('hex') !== entry.name || live.has(serverId) || isGroupGatewayId(serverId)) continue;
       try { results.push({ serverId, ...await this.release(serverId) }); }
       catch (error) { results.push({ serverId, released: false, detail: String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300) }); }
     }

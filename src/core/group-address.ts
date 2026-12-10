@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { IdentityVault } from './identity-store.js';
-import { AGENT_CHECK_IN_MS, PublicAddress, createOnceAgentCheckedIn, playitAgentMissing, tunnelEndpoints, type PublicAddressDeps, type PublicStatus } from './public-address.js';
+import { AGENT_CHECK_IN_MS, PublicAddress, agentLogRefusal, createOnceAgentCheckedIn, playitAgentMissing, tunnelEndpoints, type PublicAddressDeps, type PublicStatus } from './public-address.js';
 import { ensureBedrockTunnel, removeBedrockTunnels, type BedrockEndpoint } from './bedrock-tunnel.js';
 
 /** The group's one Bedrock (UDP) tunnel, on the group's own agent next to its Java tunnel. */
@@ -97,6 +97,8 @@ interface SetupReservation { version: 1; agentId: string; tunnelName: string; tu
 /** How long playit may take to assign a new tunnel's address. */
 const ADDRESS_READY_MS = 120_000;
 const AGAIN = 'press “Set up the group’s address…” again';
+/** playit turned the group's new agent off: the owner's playit account has more agents than its plan allows. */
+export const GROUP_AGENT_OVER_LIMIT = 'playit turned off the group’s new playit agent because your playit.gg account has more agents than its plan allows. Delete old agents you no longer use at playit.gg/account/agents, then press Set up the group’s address… again. Your approval is kept, so you won’t need to approve again.';
 export const GROUP_AGENT_OFFLINE = `playit hasn’t seen the group’s new agent come online yet, so it can’t make the address. Check this PC’s internet connection, then ${AGAIN}. Your approval is kept, so you won’t need to approve again.`;
 export const GROUP_ADDRESS_SLOW = `playit is still preparing the group’s address. Wait a minute, then ${AGAIN}. Seed Hosting picks up the same address, so no new approval is needed.`;
 
@@ -324,6 +326,7 @@ export class GroupSharedAddress {
           trace('waiting for playit to see the group’s agent come online');
         },
         message: GROUP_AGENT_OFFLINE,
+        refusal: () => agentLogRefusal(path.join(this.setupDir, 'public-address', 'agent.log'), GROUP_AGENT_OVER_LIMIT),
       });
       if (uuid(created?.id)) { reservation = { ...reservation, tunnelId: created.id }; await this.writeSetup(reservation); }
       trace('tunnel created');

@@ -214,15 +214,29 @@ export class DirectoryRelayHost {
     }
   }
 
+  /**
+   * Answer one friend: a new connection to the directory carries their session. A dropped connection (a lost
+   * handshake while this PC is busy, a network blip) is tried again at once, within the directory's 15 s wait, so the
+   * friend isn't told "did not answer in time". The directory's own answer (spliced, or the session is gone) is final.
+   */
   private async acceptSession(session: string): Promise<void> {
-    let socket: TLSSocket | undefined;
-    try {
-      socket = await connectPeerDirect(this.identity, this.endpoint.fingerprint, this.endpoint.host, this.endpoint.port);
-      await writeFrame(socket, { type: 'account', version: 1, op: 'relay-accept', payload: { session } });
-      const reply = await readFrame(socket, 4096, 20000);
-      if (reply?.type !== 'account-result' || reply.data?.spliced !== true || this.stopped) throw new Error('Relay session refused');
-      this.inject(socket);
-    } catch { socket?.destroy(); }
+    const deadline = Date.now() + 12_000;
+    for (let attempt = 0; attempt < 3 && !this.stopped; attempt++) {
+      let socket: TLSSocket | undefined, answered = false;
+      try {
+        socket = await connectPeerDirect(this.identity, this.endpoint.fingerprint, this.endpoint.host, this.endpoint.port);
+        await writeFrame(socket, { type: 'account', version: 1, op: 'relay-accept', payload: { session } });
+        const reply = await readFrame(socket, 4096, 20000);
+        answered = reply !== null && reply !== undefined;
+        if (reply?.type !== 'account-result' || reply.data?.spliced !== true || this.stopped) throw new Error('Relay session refused');
+        this.inject(socket);
+        return;
+      } catch {
+        socket?.destroy();
+        if (answered || Date.now() > deadline) return;
+        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+      }
+    }
   }
 }
 

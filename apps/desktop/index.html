@@ -492,6 +492,14 @@
               <p id="friend-feedback" class="field-help" role="status" aria-live="polite">Not in a group yet.</p>
               <p id="friend-last-checked" class="field-help"></p><p id="friend-holder" class="holder-line" role="status">Current holder: not checked</p><ul id="friend-list" class="friend-list" aria-label="Relay members"></ul>
             </div>
+            <div id="keep-online-card" class="card card-tight keep-online-card" hidden>
+              <div class="compact-heading"><h3>Keep this group online</h3></div>
+              <p class="field-help">Turn this on, on the PC that stays on. It keeps the group’s address working and stores the world between hosts, so friends can start even when your PC is off.</p>
+              <div class="keep-online-row"><label for="keep-online-mode">On this PC</label>
+                <select id="keep-online-mode"><option value="off">Off</option><option value="address">Address + hand-offs</option><option value="server">Address + server (runs the world when nobody else does)</option></select></div>
+              <p id="keep-online-status" class="field-help" role="status" aria-live="polite">Checking…</p>
+              <div id="keep-online-request" class="keep-online-request" hidden><p id="keep-online-request-text" class="field-help"></p><div class="keep-online-actions"><button id="keep-online-allow" type="button" class="button button-small button-primary">Allow</button><button id="keep-online-decline" type="button" class="button button-small">Decline</button></div></div>
+            </div>
           </section>
             <div id="hosting-invite-section" class="hosting-invite-section">
             <div class="compact-heading"><h3>Invite a friend to host</h3></div>

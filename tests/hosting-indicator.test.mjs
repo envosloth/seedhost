@@ -267,7 +267,9 @@ test('server page header agrees with the banner: "Hosted by Bob" pill, no "host 
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#server-status .hosting-dot'), '::after').animationName), 'none');
   // Bob stops: the header goes back to Stopped with the normal hint.
   await page.evaluate(() => { const f = window.fixture; f.overview = [{ ...f.overview[0], hosting: false, holder: null, holderName: null }];
-    f.stats = { ...f.stats, hosting: false, holder: null, holderName: null, hostingForMs: null, endpoint: null, stats: null, statsAgeMs: null }; });
+    f.stats = { ...f.stats, hosting: false, holder: null, holderName: null, hostingForMs: null, endpoint: null, stats: null, statsAgeMs: null };
+    // Always-on 1/2: the sync hint shows only when this PC's copy is behind the group's latest (Bob hosted since).
+    f.state = { ...f.state, server: { ...f.state.server, groupCopy: 'behind' } }; });
   await page.locator('#hosted-elsewhere').waitFor({ state: 'hidden', timeout: 8000 });
   await pill.filter({ hasText: /^Stopped$/ }).waitFor({ timeout: 8000 });
   assert.match(await hint.textContent(), /Press Start server to sync/);

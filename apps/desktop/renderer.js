@@ -52,6 +52,7 @@
     saveModTarget: 'Saving mod compatibility…', installMod: 'Reviewing / installing mod and dependencies…',
     createInvite: 'Creating an invitation code…', joinWithInvite: 'Joining the group…',
     alwaysOnEnable: 'Setting up this PC as the always-on PC…', alwaysOnDisable: 'Turning off the always-on PC…', alwaysOnNewCode: 'Making a new code…',
+    keepOnlineSet: 'Changing who keeps the group online…', keepOnlineApprove: 'Answering the request to keep the group online…',
     pairAlwaysOn: 'Finding your always-on PC and connecting…', publicAddressEnable: 'Setting up your public address…', publicAddressDisable: 'Turning off the public address…', setupFabricMods: 'Installing your mods/plugins and anything they need…',
     saveAppHostingPrefs: 'Saving startup preferences…', saveServerHostingPrefs: 'Saving automation preferences…',
     pickBackupMirrorDir: 'Choosing backup mirror folder…', mirrorLatestBackup: 'Mirroring latest backup to external folder…', pinSnapshot: 'Updating backup pin…',
@@ -175,6 +176,7 @@
     selectServer: 'Couldn’t switch servers', deleteServer: 'Couldn’t delete the server', managePlayer: 'Couldn’t manage the player',
     saveServerSchedule: 'Couldn’t save the schedule', deleteServerSchedule: 'Couldn’t delete the schedule', runServerSchedule: 'Couldn’t run the schedule',
     alwaysOnEnable: 'Couldn’t make this the always-on PC', alwaysOnDisable: 'Couldn’t turn off the always-on PC', alwaysOnNewCode: 'Couldn’t make a new code',
+    keepOnlineSet: 'Couldn’t change who keeps the group online', keepOnlineApprove: 'Couldn’t answer the request',
     pairAlwaysOn: 'Couldn’t connect to the always-on PC', publicAddressEnable: 'Couldn’t set up the public address', publicAddressDisable: 'Couldn’t turn off the public address', setupFabricMods: 'Couldn’t install the mods/plugins',
     saveAppHostingPrefs: 'Couldn’t save startup preferences', saveServerHostingPrefs: 'Couldn’t save server automation preferences',
     pickBackupMirrorDir: 'Couldn’t set the backup mirror folder', mirrorLatestBackup: 'Couldn’t mirror the backup', pinSnapshot: 'Couldn’t update the backup pin',
@@ -1780,7 +1782,7 @@
       $('stop-timeout').value = server?.profile?.stopTimeoutSeconds ?? '';
     }
     $('profile-feedback').textContent = !server ? 'Create or import a server first.' : profileDirty ? 'Unsaved changes · save before starting.' : active ? 'Stop the server to edit these settings.' : 'Saved.';
-    const hint = !server ? '' : !bridgeReady ? 'Seed Hosting can’t reach its background service; buttons are paused.' : isBusy() ? '' : active ? '' : hostedBy ? `${hostedBy} is hosting right now; you can host after they stop.` : server.modInstallError ? `${server.modInstallError}. Repair the mod files before starting.` : pendingOffer() ? 'Your world is being handed to another PC. Use Retry on that PC if it didn’t finish; if they decline, it comes back here.' : !ownsServer() ? ownership?.state === 'uncertain' && ownership.owner === state.deviceId ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership before starting.' : server.group ? 'Press Start server to sync the latest world from the group and host it here.' : 'This PC does not hold the latest copy of this world. Check the hand-over status before starting.' : profileDirty ? 'Save your launch settings before starting.' : '';
+    const hint = !server ? '' : !bridgeReady ? 'Seed Hosting can’t reach its background service; buttons are paused.' : isBusy() ? '' : active ? '' : hostedBy ? `${hostedBy} is hosting right now; you can host after they stop.` : server.modInstallError ? `${server.modInstallError}. Repair the mod files before starting.` : pendingOffer() ? 'Your world is being handed to another PC. Use Retry on that PC if it didn’t finish; if they decline, it comes back here.' : !ownsServer() ? ownership?.state === 'uncertain' && ownership.owner === state.deviceId ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership before starting.' : server.group ? (server.groupCopy === 'behind' ? 'Press Start server to sync the latest world from the group and host it here.' : server.groupCopy === 'latest' ? 'You have the latest version of this world. Press Start server to host it here.' : 'Press Start server to host it here.') : 'This PC does not hold the latest copy of this world. Check the hand-over status before starting.' : profileDirty ? 'Save your launch settings before starting.' : '';
     const needsJava = Boolean(server) && !hint && !active && (!server.profile?.executable || !server.profile?.args?.length);
     $('server-action-hint').textContent = needsJava ? 'Choose Java before starting: open the Setup guide → Memory → Advanced: change Java.' : hint; $('server-action-hint').hidden = !needsJava && !hint;
     renderPublishPending(blocked);
@@ -2452,9 +2454,54 @@
     } finally {
       finishLoading?.();
       if (token === friendRequest) { friendsLoading = false; friendCheckedAt = Date.now(); renderFriends(); }
+      if (token === friendRequest && typeof refreshKeepOnline === 'function') void refreshKeepOnline();
     }
   }
   $('refresh-friends').addEventListener('click', () => { if (!$('refresh-friends').disabled) void refreshFriends(true); });
+
+  // ---- "Keep this group online" (temporary control; the redesign replaces it). See docs/always-on.md.
+  let keepOnline = null, keepOnlineError = '', keepOnlineFor = null;
+  const KEEP_ONLINE_MODES = { off: 'off', address: 'address + hand-offs', server: 'address + server' };
+  async function refreshKeepOnline() {
+    const fingerprint = state?.server?.group?.fingerprint ?? null;
+    keepOnlineFor = fingerprint;
+    if (!fingerprint || !bridgeReady) { keepOnline = null; renderKeepOnline(); return; }
+    try { const result = await window.seedhost.call('keepOnlineStatus', { fingerprint }); if (keepOnlineFor === fingerprint) { keepOnline = result; keepOnlineError = ''; } }
+    catch (error) { if (keepOnlineFor === fingerprint) { keepOnline = null; keepOnlineError = String(error?.message ?? error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').replace(/^Relay refused: /, ''); } }
+    renderKeepOnline();
+  }
+  function renderKeepOnline() {
+    const card = $('keep-online-card');
+    if (!card) return;
+    card.hidden = !state?.server?.group;
+    if (card.hidden) return;
+    const k = keepOnline;
+    $('keep-online-mode').value = k?.keptByThisPc ? k.mode : 'off';
+    $('keep-online-mode').disabled = !k || isBusy();
+    const lines = [];
+    if (!k) lines.push(keepOnlineError ? `Couldn’t check: ${keepOnlineError}` : 'Checking…');
+    else {
+      if (k.keptByThisPc) lines.push(`This PC keeps the group online (${KEEP_ONLINE_MODES[k.mode]}).`, k.address ? `Group address: ${k.address}` : (k.addressDetail || 'The group address is being set up.'));
+      else if (k.mode !== 'off') lines.push(`${k.keptBy} keeps the group online (${KEEP_ONLINE_MODES[k.mode]}).`);
+      else lines.push('Off. Between hosts the world rests on the PC that runs the group, which must be on for friends to start.');
+      if (k.waitingForOwner) lines.push('Waiting for the group owner to allow this PC.');
+      if (k.problem) lines.push(k.problem);
+    }
+    $('keep-online-status').textContent = lines.join(' ');
+    const ask = k?.youOwn && k.request && !k.request.approved ? k.request : null;
+    $('keep-online-request').hidden = !ask;
+    if (ask) $('keep-online-request-text').textContent = `${ask.deviceName} wants to keep this group online (${KEEP_ONLINE_MODES[ask.mode]}). The world and the group move to that PC.`;
+  }
+  $('keep-online-mode').addEventListener('change', () => {
+    const fingerprint = state?.server?.group?.fingerprint, mode = $('keep-online-mode').value;
+    if (!fingerprint || !['off', 'address', 'server'].includes(mode)) return;
+    void runAction('keepOnlineSet', { fingerprint, mode }, result => { keepOnline = result; keepOnlineError = ''; }).then(renderKeepOnline);
+  });
+  for (const [id, allow] of [['keep-online-allow', true], ['keep-online-decline', false]]) $(id).addEventListener('click', () => {
+    const fingerprint = state?.server?.group?.fingerprint, device = keepOnline?.request?.device;
+    if (!fingerprint || !device) return;
+    void runAction('keepOnlineApprove', { fingerprint, device, allow }, result => { keepOnline = result; }).then(renderKeepOnline);
+  });
 
   /** Short, human age for the stuck-host note ("4 minutes", "2 hours"). */
   function stuckAge(ms) {
@@ -2503,7 +2550,7 @@
       if (!stuck || !stuck.recoverable) $('recover-stuck-confirm').hidden = true;
       $('relay-help').textContent = relayStatusError ? `Couldn’t reach the always-on PC: ${relayStatusError}`
         : !server ? 'No world on this PC yet. Use the group’s Start server action in Friends to sync it and host here.'
-        : atRelay ? 'The world is waiting on the always-on PC. Press Start server to sync it and host here safely.'
+        : atRelay ? (server.groupCopy === 'behind' ? 'The world is waiting on the always-on PC. Press Start server to sync it and host here safely.' : server.groupCopy === 'latest' ? 'The world is waiting on the always-on PC, and this PC already has its latest version. Press Start server to host it here.' : 'The world is waiting on the always-on PC. Press Start server to host it here.')
         : here && ownership?.state === 'uncertain' ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership on Performance before starting.'
         : ownership?.state === 'offered' ? 'A hand-over is pending. Hosting has not been confirmed; check its status before retrying.'
         : here && ['owned', 'hosting'].includes(ownership?.state) ? server.state === 'running' ? 'This PC is running the server. Stop it before handing the world off.' : 'This PC owns the stopped world. Start it here, or hand it off to the always-on PC.'
