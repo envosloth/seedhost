@@ -468,7 +468,7 @@ export const SCENARIOS = [
     const scope = await qa.text('#tunnels-scope');
     assert.doesNotMatch(scope, /Each server has its own Playit address|do not follow multi-host handoffs/, 'the Tunnels intro does not contradict the group address');
     assert.match(scope, /hosting group/);
-    assert.equal(await qa.text('#public-title'), 'Hosted by Bob', 'Tunnels agrees: not “Resting on the always-on PC”');
+    assert.equal(await qa.text('#public-title'), 'Hosted by Bob', 'Tunnels agrees: not “Resting with the group”');
     assert.doesNotMatch(await qa.text('#public-detail'), /Nobody is hosting/);
     // A member sees the group's one shared address in the group panel too (only a remote world's shared address reaches this PC).
     assert.equal(await qa.text('#group-address-value'), 'friends-smp.joinmc.link');
@@ -728,7 +728,7 @@ export const SCENARIOS = [
     };
     await tunnels(solo, 'solo');
     assert.equal(await page.locator('#group-address').isHidden(), true, 'a solo world has no group-address section');
-    assert.match(await qa.text('#tunnels-scope'), /Each server has its own Playit address/, 'solo worlds keep the per-server explanation');
+    assert.match(await qa.text('#tunnels-scope'), /Each world gets its own free address/, 'solo worlds keep the per-world explanation');
     await tunnels(f => groupWorld(f, { role: 'owner' }), 'not-set-owner');
     assert.equal(await page.locator('#group-address').isVisible(), true, 'shown as soon as a group world is open (not only after a window focus)');
     assert.match(await qa.text('#group-address-status'), /No public address is shared with this group yet/);

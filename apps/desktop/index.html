@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="tools.css">
   <link rel="stylesheet" href="keep-online.css">
   <link rel="stylesheet" href="social.css">
+  <link rel="stylesheet" href="system.css">
   <script src="loading.js" defer></script>
   <script src="sounds.js" defer></script>
   <script src="hosting.js" defer></script>
@@ -184,7 +185,7 @@
       <div class="sidebar-footer">
         <div class="footer-nav">
           <button class="guide-button" id="nav-setup" type="button"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-guide"/></svg></span><span class="nav-copy"><span class="nav-text">Setup guide</span><span class="nav-sub">Step by step</span></span></button>
-          <button id="settings-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><span class="nav-copy"><span class="nav-text">App settings</span><span class="nav-sub">Look, network &amp; updates</span></span><span id="nav-update-badge" class="nav-count nav-update-badge" hidden>NEW</span></button>
+          <button id="settings-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><span class="nav-copy"><span class="nav-text">App settings</span><span class="nav-sub">Look, startup &amp; updates</span></span><span id="nav-update-badge" class="nav-count nav-update-badge" hidden>NEW</span></button>
         </div>
         <div class="footer-row">
           <button id="profile-open" type="button" class="profile-button" aria-haspopup="dialog"><span id="profile-avatar" class="avatar" aria-hidden="true"></span><span class="profile-copy"><span class="profile-label">Profile</span><span id="profile-name" class="section-caption"></span></span><span id="device-led" class="led" aria-hidden="true" title="App connection"></span></button>
@@ -215,7 +216,7 @@
       <div id="update-banner" class="notice update-banner" role="status" aria-live="polite" hidden>
         <div class="update-banner-main">
           <span id="update-banner-pill" class="update-pill">Update available</span>
-          <div class="update-banner-copy"><strong id="update-banner-title">A newer version of Seed Hosting is available</strong><span id="update-banner-detail"></span></div>
+          <div class="update-banner-copy"><strong id="update-banner-title">A newer version of Seed Hosting is available</strong><span id="update-banner-detail"></span><div id="update-banner-progress" class="progress" role="progressbar" aria-label="Update download" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div></div>
         </div>
         <div class="update-banner-actions">
           <button id="update-banner-action" type="button" class="button button-small button-primary">Download update</button>
@@ -262,10 +263,11 @@
                     <ol><li data-step="download">Getting ready</li><li data-step="approve">Click <strong>Approve</strong> on playit.gg</li><li data-step="address">Making your address</li></ol>
                   </div>
                   <div id="public-live" class="public-live" hidden><code id="public-value"></code><button id="public-copy" type="button" class="button button-primary">Copy</button></div>
-                  <div id="public-reserved" class="field-help" hidden><span class="subtle-label">IF THE NAME DOESN’T CONNECT YET</span> <code id="public-reserved-value" class="mono"></code></div>
+                  <div id="public-reserved" class="field-help" hidden><span class="subtle-label">If the name doesn’t connect yet, use</span> <code id="public-reserved-value" class="mono"></code></div>
                   <div class="public-actions">
                     <button id="public-go" type="button" class="button button-primary button-large">Get my address</button>
                     <button id="public-approve" type="button" class="button" hidden>Open playit.gg again</button>
+                    <button id="public-agents" type="button" class="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>Manage agents on playit.gg</button>
                     <button id="public-port-settings" type="button" class="button" hidden>Fix server port</button>
                     <button id="public-off" type="button" class="text-button" hidden>Disconnect locally</button>
                   </div>
@@ -573,11 +575,12 @@
       <section id="settings-panel" class="page" role="tabpanel" aria-labelledby="settings-tab" hidden>
         <div class="page-inner page-inner-narrow">
           <header class="page-header">
-            <div><p class="eyebrow">OPTIONAL</p><h1>App settings</h1><p class="page-lead">Everything here is optional — your server works without changing anything. Appearance applies instantly; Network and App changes are kept with <b>Save settings</b>.</p></div>
+            <div><h1>App settings</h1><p class="page-lead">Everything here is optional: your worlds work without changing anything. Appearance applies instantly; window and startup changes are kept with <b>Save settings</b>.</p></div>
           </header>
           <div class="category-tabs" role="tablist" aria-label="Settings categories">
             <button id="settings-cat-appearance" type="button" role="tab" aria-selected="true" aria-controls="settings-appearance" tabindex="0" class="is-active"><svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg>Appearance</button>
             <button id="settings-cat-app" type="button" role="tab" aria-selected="false" aria-controls="settings-app" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-window"/></svg>App<span id="settings-app-update-dot" class="update-dot" hidden aria-hidden="true"></span></button>
+            <button id="settings-cat-advanced" type="button" role="tab" aria-selected="false" aria-controls="settings-advanced" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>Advanced</button>
           </div>
 
           <div id="settings-appearance" class="category" role="tabpanel" aria-labelledby="settings-cat-appearance">
@@ -631,6 +634,7 @@
               <div class="card settings-card">
                 <div class="settings-card-head"><div><h2>Updates</h2><p class="field-help">Seed Hosting checks its official GitHub releases and can download, verify and install a newer version for you.</p></div><span id="update-badge" class="badge badge-neutral">Not checked</span></div>
                 <p id="update-version" class="field-help">Current version: —</p>
+                <div id="update-progress" class="progress" role="progressbar" aria-label="Update download" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
                 <p id="update-notes" class="field-help" hidden></p>
                 <div class="setting-row"><span class="setting-label">Version check<small>Downloads are verified against the published SHA-256 before anything is installed.</small></span><div class="update-buttons"><button id="update-check" type="button" class="button button-small">Check for updates</button><button id="update-download" type="button" class="button button-small button-primary" hidden>Download update</button><button id="update-restart" type="button" class="button button-small button-primary" hidden>Restart &amp; update</button></div></div>
                 <p id="update-feedback" class="field-help" role="status" aria-live="polite">Nothing checked yet.</p>
@@ -640,6 +644,10 @@
               <span id="settings-feedback" class="field-help" role="status">Preferences loaded from this PC.</span><button id="save-settings" type="submit" class="button button-small button-primary" disabled>Save settings</button>
             </div>
           </form>
+          <!-- Advanced: direct PC-to-PC transfers (#advanced-peers) are moved in here by dashboard.js. -->
+          <div id="settings-advanced" class="category" role="tabpanel" aria-labelledby="settings-cat-advanced" hidden>
+            <p class="field-help settings-advanced-lead">For people who move worlds between their own PCs by hand. Hosting groups and friends never need anything on this page.</p>
+          </div>
         </div>
       </section>
     </main>
@@ -755,11 +763,12 @@
               <h4 id="setup-address-title">Connect playit.gg once</h4>
               <p id="setup-address-detail" class="setup-address-detail">Seed Hosting uses playit.gg, a free tunnel service. A playit window opens right here: sign in or make a free account, then press Approve. You only do this once on this PC. After that, every world you create gets its own address automatically.</p>
               <ol id="setup-address-steps" class="setup-address-steps" hidden><li data-step="download">Getting playit ready</li><li data-step="approve">Sign in and press <strong>Approve</strong></li><li data-step="done">Your address</li></ol>
-              <div id="setup-address-result" class="setup-address-result" hidden><span class="subtle-label">YOUR WORLD’S ADDRESS</span><div class="setup-address-row"><code id="setup-address-value"></code><button id="setup-address-copy" type="button" class="button button-small">Copy</button></div><p id="setup-address-note" class="field-help">Friends add it in Minecraft → Multiplayer → Add Server. It answers whenever this world is running.</p></div>
+              <div id="setup-address-result" class="setup-address-result" hidden><span class="subtle-label">Your world’s address</span><div class="setup-address-row"><code id="setup-address-value"></code><button id="setup-address-copy" type="button" class="button button-small">Copy</button></div><p id="setup-address-note" class="field-help">Friends add it in Minecraft → Multiplayer → Add Server. It answers whenever this world is running.</p></div>
               <div class="setup-inline-actions">
                 <button id="setup-address-connect" type="button" class="button button-primary"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Sign in with playit.gg</span></button>
                 <button id="setup-address-enable" type="button" class="button button-primary" hidden>Get this world’s address</button>
                 <button id="setup-address-reopen" type="button" class="text-button" hidden>Open the sign-in window again</button>
+                <button id="setup-address-agents" type="button" class="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg>Manage agents on playit.gg</button>
               </div>
             </div>
           </div>

@@ -191,12 +191,43 @@
   });
 
   const tunnelsBody = addPage('tunnels', 'Tunnels', 'Player addresses & routing', 'i-globe');
-  const SOLO_TUNNELS_SCOPE = 'Each server has its own Playit address pointing to its Minecraft port on this PC. Assign distinct ports in Server settings before setting up the addresses. These local addresses do not follow multi-host handoffs; the shared-hosting gateway is configured separately below. An address is not proof of public reachability.';
-  const GROUP_TUNNELS_SCOPE = 'This world belongs to a hosting group. Once the group has a shared address (Group address, below), it follows whoever is hosting; until then, the PC that hosts uses its own Playit address. An address is not proof of public reachability.';
+  const SOLO_TUNNELS_SCOPE = 'How friends join this world from anywhere. Each world gets its own free address from playit.gg, and friends type it into Minecraft → Multiplayer → Add Server.';
+  const GROUP_TUNNELS_SCOPE = 'This world belongs to a hosting group. Once the group has its own address (Group address, below), friends use that one address whoever hosts; until then, they use the address of the PC that is hosting.';
   const tunnelsScope = el('p', 'field-help', SOLO_TUNNELS_SCOPE); tunnelsScope.id = 'tunnels-scope';
   // The intro must not contradict the Group address section a group world shows below it.
   const renderTunnelsScope = () => { tunnelsScope.textContent = state?.server?.group ? GROUP_TUNNELS_SCOPE : SOLO_TUNNELS_SCOPE; };
-  tunnelsBody.append(tunnelsScope, $('public-card'), ...[$('group-address'), $('group-address-kept')].filter(Boolean), $('playit-panel'));
+  // Bedrock players (phones, consoles, Windows Bedrock Edition) need an address AND a port. The switch itself stays in
+  // Settings → Server; this row shows what to share, or where to turn it on.
+  const addressesBedrock = el('section', 'card dashboard-card addresses-bedrock'); addressesBedrock.id = 'addresses-bedrock';
+  addressesBedrock.innerHTML = '<div class="addresses-bedrock-head"><h2>Bedrock players</h2><button id="addresses-bedrock-open" type="button" class="button button-small">Bedrock setting</button></div>'
+    + '<p id="addresses-bedrock-status" class="field-help"></p><div id="addresses-bedrock-slot" class="addresses-bedrock-slot"></div>';
+  tunnelsBody.append(tunnelsScope, $('public-card'), addressesBedrock, ...[$('group-address'), $('group-address-kept')].filter(Boolean), $('playit-panel'));
+  function renderAddressesBedrock() {
+    const server = state?.server ?? null, bedrock = server?.bedrock;
+    addressesBedrock.hidden = !server || !bedrock || (!bedrock.supported && !bedrock.enabled);
+    if (addressesBedrock.hidden) return;
+    const row = seedBedrock?.addressRow(server) ?? null;
+    // The Home card's row is the one tests and scripts find by data-bedrock-for; this copy is the Addresses page's own.
+    if (row) { row.classList.remove('server-card-bedrock'); delete row.dataset.bedrockFor; }
+    const shown = row ? `${row.querySelector('.bedrock-address').textContent}:${row.querySelector('.bedrock-port').textContent}` : '';
+    if (addressesBedrock.dataset.shown !== shown) {
+      addressesBedrock.dataset.shown = shown;
+      if (row) {
+        const copy = el('button', 'button button-small', 'Copy address'); copy.type = 'button'; copy.id = 'addresses-bedrock-copy';
+        copy.addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(row.querySelector('.bedrock-address').textContent); window.seedToast?.('Bedrock address copied', 'success'); }
+          catch { window.seedToast?.('Couldn’t copy the address. Select it and copy it by hand.', 'error'); }
+        });
+        row.append(copy);
+      }
+      $('addresses-bedrock-slot').replaceChildren(...(row ? [row] : []));
+    }
+    $('addresses-bedrock-status').textContent = row ? 'Friends on phones, consoles and Windows Bedrock Edition add this address and port in Minecraft → Servers → Add Server.'
+      : bedrock.enabled ? 'On. The Bedrock address and port show here once this world has its public address.'
+      : 'Off. Turn on “Let Bedrock players join” in Settings → Server so friends on phones and consoles can join too.';
+    $('addresses-bedrock-open').hidden = Boolean(row);
+  }
+  $('addresses-bedrock-open').addEventListener('click', () => { selectPage('server-settings'); $('server-bedrock-card')?.scrollIntoView({ block: 'start' }); $('settings-bedrock-switch')?.focus({ preventScroll: true }); });
 
   const settingsBody = addPage('server-settings', 'Settings', 'Properties & launch', 'i-settings');
   // Each server.properties key keeps its field id (property-<key>, also the guard-tested hook) and is shown in a
@@ -333,6 +364,7 @@
     seedBedrock.bind(bedrockSwitch, { server: () => state?.server ?? null, run: (method, payload) => hooks ? hooks.runAction(method, payload) : Promise.resolve(false), after: () => renderBedrock() });
   }
   function renderBedrock() {
+    renderAddressesBedrock();
     if (bedrockSwitch) seedBedrock.render(bedrockSwitch, state?.server ?? null, { editable: stoppedShared(), blocker: groupEditBlocker(), busy: blocked, group: Boolean(state?.server?.group) });
   }
   const memoryCard = el('section', 'card dashboard-card'); memoryCard.id = 'server-memory-card';
@@ -687,7 +719,7 @@
   // Friends is a static global page: its account card never moves between ordinary and hosting contexts.
   pages.splice(pages.length - 1, 0, 'friends');
   // Direct device trust is an advanced app setting, not friend enrollment.
-  $('settings-panel').querySelector('.page-inner').append($('advanced-peers'));
+  $('settings-advanced').append($('advanced-peers'));
 
   const multiBody = $('peers-panel').querySelector('.page-inner');
   $('peers-tab').querySelector('.nav-text').textContent = 'Group'; $('peers-tab').querySelector('.nav-sub').textContent = 'Hosting group & world hand-off';

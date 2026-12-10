@@ -590,11 +590,12 @@
     const serverState = setupServerPublic?.state || 'off';
     const reserving = approved && server && !readyAddress && (setupPublicFetchedId !== server.id || ['starting', 'creating', 'pending', 'downloading'].includes(serverState));
     const failed = !approved && agentState === 'error' && !playitAgentBusy;
+    const overLimit = failed && agentLimitHit(playitAgent?.detail);
     const view = readyAddress ? 'ready' : reserving ? 'reserving' : approved ? 'approved' : waiting ? 'approve' : preparing ? 'preparing' : failed ? 'error' : 'off';
     $('setup-address-card').dataset.state = view;
     $('setup-address-title').textContent = {
       ready: 'Your world has a public address', reserving: 'Reserving your world’s address…', approved: 'playit.gg is connected',
-      approve: 'Finish in the playit.gg window', preparing: 'Getting playit ready…', error: 'That didn’t work', off: 'Connect playit.gg once',
+      approve: 'Finish in the playit.gg window', preparing: 'Getting playit ready…', error: overLimit ? 'Your playit.gg account has too many agents' : 'Couldn’t connect playit.gg', off: 'Connect playit.gg once',
     }[view];
     $('setup-address-detail').textContent = {
       ready: 'Done. Every world you create from now on gets its own address automatically.',
@@ -602,7 +603,7 @@
       approved: server ? (serverState === 'error' ? `This world’s address couldn’t be set up: ${setupServerPublic?.detail || 'unknown error'}` : 'Every new world gets its own address automatically. This world doesn’t have one yet.') : 'Every world you create from now on gets its own address automatically.',
       approve: 'Sign in or make a free account, then press Approve. The window closes by itself when you’re done.',
       preparing: 'Downloading playit.gg’s official agent (about 6 MB) and checking it. This only happens once.',
-      error: `${playitAgent?.detail || 'playit couldn’t be reached.'} Press the button to try again.`,
+      error: overLimit ? agentLimitHelp() : plainDetail(playitAgent?.detail) || 'playit.gg couldn’t be reached. Check your internet connection, then try again.',
       off: 'Seed Hosting uses playit.gg, a free tunnel service. A playit window opens right here: sign in or make a free account, then press Approve. You only do this once on this PC. After that, every world you create gets its own address automatically.',
     }[view];
     const steps = $('setup-address-steps');
@@ -615,6 +616,7 @@
     $('setup-address-connect').hidden = approved || waiting || preparing;
     $('setup-address-connect').querySelector('span').textContent = failed ? 'Try again' : 'Sign in with playit.gg';
     $('setup-address-reopen').hidden = !waiting;
+    $('setup-address-agents').hidden = !overLimit;
     $('setup-address-enable').hidden = !(approved && server && !readyAddress && ['off', 'error'].includes(serverState) && setupServerPublic !== null);
     for (const id of ['setup-address-connect', 'setup-address-reopen', 'setup-address-enable']) $(id).disabled = blocked || playitAgentBusy;
     schedulePlayitAgent();
@@ -639,6 +641,7 @@
     catch (error) { setupServerPublic = { state: 'error', detail: errorMessage(error) }; }
     finally { playitAgentBusy = false; await refresh(); renderSetup(); }
   });
+  $('setup-address-agents').addEventListener('click', () => { if (!$('setup-address-agents').disabled) void runAction('openSetupLink', { page: 'playit-agents' }); });
   $('setup-address-copy').addEventListener('click', () => {
     const value = $('setup-address-value').textContent;
     if (value) void copyText('setup-address-copy', value);
@@ -1203,6 +1206,13 @@
   let publicStatus = null, publicTimer = null;
   let publicSelection = '', publicPort = null, publicGeneration = 0, publicRequest = 0, publicBusy = false;
   const PUBLIC_WORKING = ['downloading', 'approve', 'starting', 'creating', 'pending'];
+  // playit switches a new agent off when the playit.gg account has more agents than its plan allows (the core reads
+  // it from the agent's own log, public-address.ts AGENT_OVER_LIMIT_HELP). Function declarations: the setup guide
+  // (earlier in this file) uses them too.
+  function agentLimitHit(detail) { return typeof detail === 'string' && /more agents than its plan allows|over the agent limit|AgentDisabledOverLimit/i.test(detail); }
+  function agentLimitHelp() { return 'playit switched off this PC’s agent because your playit.gg account has more agents than its plan allows. Remove agents you no longer use on playit.gg, then press Try again. Your approval is kept, so you won’t need to approve again.'; }
+  /** A status detail worth showing to a person: a sentence, never an internal code such as "needs-always-on". */
+  function plainDetail(detail) { return typeof detail === 'string' && /\s/.test(detail.trim()) ? detail.trim() : ''; }
   function syncPublicContext() {
     const id = state?.server?.id ?? '';
     const port = state?.server?.playerPort ?? null;
@@ -1269,35 +1279,37 @@
       'dns-failure': 'This address is brand new: its name can take a few minutes to appear in DNS. Seed Hosting checks again automatically; nothing needs to be recreated.',
       'game-failure': 'playit didn’t reach Minecraft through this address yet. If the server just started, give it a moment; Seed Hosting checks again automatically.',
       'provider-failure': 'Couldn’t reach playit to check the address right now. It retries automatically; the address itself is unchanged.',
-      'agent-failure': 'playit reports the approved agent is missing. Approve a new agent explicitly; the world and its old route reservations stay protected.',
-      'missing-binding': 'The saved playit tunnel is missing. Repair needs provider review; nothing was recreated or rebound.',
-      'route-changed': 'The saved tunnel’s route changed. Review the provider binding before trusting any address.',
+      'agent-failure': 'playit says this PC’s agent is gone. Approve a new one; this world’s address names stay protected.',
+      'missing-binding': 'This world’s saved address is missing on playit.gg, and Seed Hosting didn’t recreate it on its own. Check the tunnel on playit.gg before making a new one.',
+      'route-changed': 'This world’s address on playit.gg now points somewhere else. Check it on playit.gg before sharing it with friends.',
     };
     const ownDetail = () => {
-      if (!running) return groupOwnNote ? groupOwnNote.trim() + ' Start the server so friends can join.' : 'This is your server’s own address, and it stays the same every time. Start the server so friends can join.';
+      if (!running) return groupOwnNote ? groupOwnNote.trim() + ' Start the server so friends can join.' : 'This is your world’s own address, and it stays the same every time. Start the server so friends can join.';
       if (st === 'pending') return 'playit is finishing your address (usually under a minute). You can already share it.' + groupOwnNote;
       const readiness = status?.readiness;
       if (readiness === 'dns-failure' || readiness === 'game-failure' || readiness === 'provider-failure') return READINESS_DETAIL[readiness] + groupOwnNote;
       return 'Checking that friends can reach your server through this address…' + groupOwnNote;
     };
+    const overLimit = st === 'error' && agentLimitHit(status?.detail);
     card.dataset.state = st;
     card.hidden = st === 'unsupported';
-    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : groupShared ? 'Your group’s address' : hostedBy && !remoteJoin ? `Hosted by ${hostedBy}` : parked && !remoteJoin ? 'Resting on the always-on PC' : strandedWith && !working ? 'Stored with another group' : remote && !working ? 'Hosted on another PC' : own ? 'Your server’s address' : working ? 'Setting up your address…' : st === 'error' && status?.repairAction === 'approve-new-agent' ? 'playit no longer has this PC’s agent' : st === 'error' ? 'That didn’t work' : 'Let friends join from anywhere';
+    $('public-title').textContent = live ? 'Your world is open to friends 🎉' : groupShared ? 'Your group’s address' : hostedBy && !remoteJoin ? `Hosted by ${hostedBy}` : parked && !remoteJoin ? 'Resting with the group' : strandedWith && !working ? 'Stored with another group' : remote && !working ? 'Hosted on another PC' : own ? 'Your world’s address' : working ? 'Setting up your address…' : st === 'error' && status?.repairAction === 'approve-new-agent' ? 'playit no longer has this PC’s agent' : overLimit ? 'Your playit.gg account has too many agents' : st === 'error' ? 'Couldn’t set up the address' : 'Let friends join from anywhere';
     $('public-detail').textContent = live ? (groupShared ? sharedDetail() : status?.nameReady === false && numeric
         ? 'Verified: friends can join now (Minecraft → Multiplayer → Add Server). The name is brand new; if it doesn’t connect for someone yet, they can use the number address below.' + groupOwnNote
-        : 'Verified on this PC. Friends put this in Minecraft → Multiplayer → Add Server.' + (groupOwnNote || ' This local address does not follow multi-host handoffs.'))
+        : 'Verified on this PC. Friends put this in Minecraft → Multiplayer → Add Server.' + groupOwnNote)
       : groupShared ? sharedDetail()
       : remoteJoin ? `Join at ${remoteJoin} — the address the current host published through the group. It changes when hosting moves to another PC.`
       : own ? ownDetail()
       : st === 'approve' ? 'Sign in to playit.gg in the window that opened (or make a free account), then press Approve. You only do this once on this PC; every new world gets its address automatically after that.'
       : working ? 'This takes about a minute. You don’t need to do anything.'
       : st === 'error' && status?.repairAction === 'approve-new-agent' ? 'playit no longer has this PC’s agent (it was deleted on playit.gg), so this server’s old address is gone too. Press Approve a new playit agent: a playit window opens, and once you approve, this server gets a new address.'
-      : st === 'error' ? `${status.detail} Press the button to try again.`
+      : overLimit ? agentLimitHelp()
+      : st === 'error' ? plainDetail(status?.detail) || 'Something went wrong while setting up the address.'
       : hostedBy && !shownAddress ? `${hostedBy} is hosting this shared world right now, so friends join through their PC. You can host it after they stop.`
       : parked && !shownAddress ? 'Nobody is hosting this shared world right now. Press Start server to host it from this PC; its address is set up automatically when it starts.'
-      : strandedWith && !shownAddress ? `This world is stored on the always-on PC of another hosting group (${strandedWith.name} · ${formatEndpoint(strandedWith.host, strandedWith.port)}), not the group it is in now. Choose that group in Settings → Relay, then press Start server to host it again.`
-      : remote && !shownAddress ? 'This world is hosted on another PC. Its current public endpoint is not available to this PC yet; ask the host for their address. Any address saved on this PC is a reserved local route, not a join address.'
-      : READINESS_DETAIL[status?.readiness] ?? status?.detail ?? 'Get an address for this server on this PC. No hosting group or helper is required. Each server needs a distinct Minecraft port.';
+      : strandedWith && !shownAddress ? `This world is stored with another hosting group (${strandedWith.name} · ${formatEndpoint(strandedWith.host, strandedWith.port)}), not the group it is in now. Choose that group in Settings → Relay, then press Start server to host it again.`
+      : remote && !shownAddress ? 'Someone else in your group is hosting this world from their PC, and this PC doesn’t know their address yet. Ask whoever is hosting for it.'
+      : READINESS_DETAIL[status?.readiness] ?? (plainDetail(status?.detail) || 'Get a free address your friends can type into Minecraft. It belongs to this world and stays the same every time.');
     $('public-steps').hidden = !working || Boolean(own);
     const order = ['download', 'approve', 'address'], now = st === 'approve' ? 'approve' : ['downloading', 'starting'].includes(st) && !status?.approveUrl ? 'download' : 'address';
     for (const li of $('public-steps').querySelectorAll('li')) {
@@ -1317,13 +1329,15 @@
     $('public-go').textContent = needsNewAgent ? 'Approve a new playit agent' : st === 'error' ? 'Try again' : 'Get my address';
     $('public-go').dataset.method = needsNewAgent ? 'publicAddressReapprove' : 'publicAddressEnable';
     $('public-approve').hidden = st !== 'approve';
+    // Too many agents: the fix is on playit.gg's agents page, one click away.
+    $('public-agents').hidden = !overLimit;
     // Only a real port problem offers "Fix server port" (a whole word: "playit reports…" is not one). A deleted
     // agent's only action is approving a new one.
     $('public-port-settings').hidden = st !== 'error' || needsNewAgent || !(status?.readiness === 'route-changed' || /\bport\b/i.test(status?.detail ?? ''));
     $('public-off').hidden = remote || needsNewAgent || (!own && st !== 'error');
     $('public-off').textContent = 'Disconnect locally';
     const blocked = !bridgeReady || isBusy() || publicBusy || !publicSelection;
-    for (const id of ['public-go', 'public-approve', 'public-off', 'public-copy', 'public-port-settings']) $(id).disabled = blocked;
+    for (const id of ['public-go', 'public-approve', 'public-off', 'public-copy', 'public-port-settings', 'public-agents']) $(id).disabled = blocked;
     $('public-copy').disabled = blocked || !shownAddress;
     // Poll quickly while something is happening or a running server is not verified yet, slowly otherwise.
     const wanted = working ? 2000 : own && running && !live ? 5000 : 30000;
@@ -1356,12 +1370,16 @@
   $('public-go').addEventListener('click', () => publicAction($('public-go').dataset.method === 'publicAddressReapprove' ? 'publicAddressReapprove' : 'publicAddressEnable'));
   $('public-off').addEventListener('click', () => publicAction('publicAddressDisable'));
   $('public-approve').addEventListener('click', () => publicAction('publicAddressOpenApproval'));
+  $('public-agents').addEventListener('click', async () => {
+    if ($('public-agents').disabled) return;
+    try { await window.seedhost.call('openSetupLink', { page: 'playit-agents' }); } catch { /* the browser could not open; the text names the page */ }
+  });
   $('public-copy').addEventListener('click', async () => {
     if ($('public-copy').disabled) return;
     const value = $('public-value').textContent; if (!value) return;
     // The shown value is this server's own playit address (or the live remote holder's verified one); the card
     // never renders a stale, broken or other world's address, so what is shown is what is copied.
-    try { await navigator.clipboard.writeText(value); $('public-copy').textContent = 'Copied ✓'; setTimeout(() => { $('public-copy').textContent = 'Copy'; }, 2000); } catch { /* text is selectable */ }
+    try { await navigator.clipboard.writeText(value); $('public-copy').textContent = 'Copied ✓'; window.seedToast?.('Copied the address', 'success'); setTimeout(() => { $('public-copy').textContent = 'Copy'; }, 2000); } catch { /* text is selectable */ }
   });
 
   async function refreshAlwaysOn() {
@@ -1691,7 +1709,7 @@
     $('activity-message').classList.toggle('is-busy', Boolean(busy));
     $('activity-message').classList.toggle('is-offline', !bridgeReady);
 
-    $('settings-savebar').hidden = settingsCategory === 'appearance' && !settingsDirty;
+    $('settings-savebar').hidden = ['appearance', 'advanced'].includes(settingsCategory) && !settingsDirty;
     window.seedDashboard.update(state, blocked);
     window.seedModSafety?.render(state, typeof modsEditable === 'function' ? !modsEditable() : blocked);
   }
@@ -3002,6 +3020,13 @@
     $('update-restart').hidden = !staged && !updateRestarting;
     $('update-restart').disabled = Boolean(busy || updateRestarting);
     $('update-restart').textContent = updateRestarting ? 'Restarting…' : 'Restart & update';
+    // Download progress: the same bar in the Updates card and the banner (width only, so it moves with reduced motion too).
+    const percent = downloading && downloading.total > 0 ? Math.max(0, Math.min(100, Math.round(downloading.received / downloading.total * 100))) : null;
+    for (const id of ['update-progress', 'update-banner-progress']) {
+      const bar = $(id); if (!bar) continue;
+      bar.hidden = percent === null;
+      if (percent !== null) { bar.style.setProperty('--value', percent + '%'); bar.setAttribute('aria-valuenow', String(percent)); }
+    }
     const feedback = $('update-feedback');
     if (updateRestarting) feedback.textContent = `Restarting Seed Hosting to install ${targetVersion || 'the update'}… The app will close, apply the update, and reopen automatically.`;
     else if (downloading) feedback.textContent = `Downloading and verifying ${latest ? latest.version : 'the update'}… ${Math.floor(downloading.received / 1048576)} of ${Math.max(1, Math.floor(downloading.total / 1048576))} MB. The file is checked against its published SHA-256 before anything is installed.`;
@@ -3087,10 +3112,8 @@
     // Download finished: only the one the user started, heard once. An update staged by a background check is silent.
     if (staged && updateDownloadRequested) { updateDownloadRequested = false; window.seedSounds?.action('updateDownload'); }
     else if (updateInfo?.error && updateDownloadRequested) updateDownloadRequested = false;
-    if (latest?.version && !staged && notifiedUpdateVersion !== latest.version) {
-      notifiedUpdateVersion = latest.version;
-      window.seedToast?.(`Update available: Seed Hosting v${latest.version}`, 'info');
-    }
+    // No toast for an available update: the banner and the sidebar pill already say it (one message, one place).
+    if (latest?.version && !staged && notifiedUpdateVersion !== latest.version) notifiedUpdateVersion = latest.version;
     // Keep polling while any operation runs (including the quiet launch check, downloads started from the banner,
     // and a re-check that reported "already running"), so every indicator settles on its own.
     if (downloading || busy) { if (!updatePoll) updatePoll = setInterval(() => void refreshUpdates(), 1300); }
@@ -3144,9 +3167,9 @@
   // Re-check status shortly after boot so the launch check's result surfaces even without push events.
   setTimeout(() => { if (!updateInfo?.checkedAt && !updateInfo?.busy) void refreshUpdates(); }, 4500);
   selectPage = window.seedDashboard.bind({ runAction, refresh, showError, groupEditBlocker });
-  selectCategory = tabGroup(['appearance', 'app'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
+  selectCategory = tabGroup(['appearance', 'app', 'advanced'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
     settingsCategory = name;
-    $('settings-savebar').hidden = name === 'appearance' && !settingsDirty;
+    $('settings-savebar').hidden = ['appearance', 'advanced'].includes(name) && !settingsDirty;
     if (name === 'app') void refreshUpdates();
     else if (!updateInfo?.downloading && !updateInfo?.busy) stopUpdatePoll();
   });

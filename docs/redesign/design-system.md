@@ -210,3 +210,13 @@ unchanged.
 - Notifications stay a modal `<dialog>` (same ids) styled as a popover anchored beside the sidebar footer, with a transparent backdrop.
 - Feedback lines that report a warning or failure get `data-tone="warning"` / `"error"` (amber / red soft callout); success stays plain text, never green.
 - Destructive group actions confirm in place (`#disband-confirm`, `#leave-confirm`, Friends `.group-confirm`), Cancel first and focused.
+
+## 8. System states (card 6)
+
+- `apps/desktop/system.css` is the card-6 screen layer (loaded last): the public address card, the Bedrock row on Sharing → Addresses, setup step 2's error state, App settings → Advanced, the update cues and toast icons.
+- **Address card states** colour only the icon tile: green (`--c-running`) when the address is ready or live, amber (`--c-attention`) when it needs the user; the panel itself stays `--c-surface-1`. Buttons in one row share one height.
+- **Status details** from the main process are shown only when they are a sentence (`plainDetail`); internal codes fall back to a plain sentence. playit's "too many agents" switch-off (`agentLimitHit`) gets its own title, help and a **Manage agents on playit.gg** link (`openSetupLink` page `playit-agents`).
+- **Updates**: the banner plus ONE sidebar cue (the pill). `#nav-update-badge` is shown only in the collapsed sidebar, where the pill is hidden. No toast for an available update. Downloads show `.progress` bars (`#update-banner-progress`, `#update-progress`).
+- **Toasts** carry a tone icon (`.toast-icon`: check / alert / info) before `.toast-text`; colour is never the only signal.
+- **App settings** categories: Appearance, App, Advanced (`#settings-cat-advanced` → `#settings-advanced`, holds `#advanced-peers`). Scripts that open `#advanced-peers` select the Advanced category first (`revealElement` does it).
+- Labels beside copyable values are sentence case (`.subtle-label` there drops the uppercase transform).

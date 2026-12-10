@@ -663,8 +663,9 @@ test('Tunnels retains public/playit/gateway controls with per-server Playit addr
   assert.equal(await page.locator('#player-gateway').count(), 0, 'the old always-on address card is gone (Always-on 2/2)');
   assert.equal(await page.locator('#home-panel #join-help, #home-panel .marquee').count(), 0, 'the recap and join widgets are gone from Home');
   const tunnelsScope = await page.locator('#tunnels-scope').textContent();
-  assert.match(tunnelsScope, /each server has its own playit address/i);
-  assert.match(tunnelsScope, /not proof of public reachability/i);
+  // Redesign 6/7: plain words. Whether friends can reach the address is the card's own status line ("Checking that
+  // friends can reach…" / "Verified"), so the intro no longer repeats a reachability caveat.
+  assert.match(tunnelsScope, /each world gets its own free address from playit\.gg/i);
   assert.doesNotMatch(tunnelsScope, /app-wide/i, 'addresses are per server, not one app-wide route');
   await click('#playit-panel summary'); await click('#playit-check');
   await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'playitCheck'));

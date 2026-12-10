@@ -85,6 +85,25 @@
 - **Warnings and errors read as warnings and errors:** an invitation to a friend whose Seed Hosting is too old is shown
   in amber, and a failed acceptance (with its **Copy details** button) in red.
 
+### Setup, addresses, App settings and updates (redesign, part 5)
+
+- **"Your playit.gg account has too many agents"**: when playit switches this PC's address off because the account
+  has more agents than its plan allows, the address card and setup step 2 now say exactly that, with a **Manage agents
+  on playit.gg** button that opens the page where you remove old ones, then **Try again**. Other failures get a plain
+  title ("Couldn't set up the address", "Couldn't connect playit.gg") and their reason once, without "Press the button".
+- **Sharing → Addresses** explains itself in one plain sentence, shows the address card as one calm panel (amber when
+  it needs you, green when it is ready), never prints an internal status code, and no longer talks about relays,
+  routes or providers. A group world with nobody hosting says "Resting with the group".
+- **Bedrock players on Addresses**: the Bedrock address and port show next to the Java address with **Copy address**;
+  when Bedrock is off, the row says so and **Bedrock setting** takes you to the switch.
+- **Updates are announced once**: the banner on top and the update pill under the sidebar (the App settings badge
+  only stands in for the pill when the sidebar is shrunk to icons). The extra "Update available" pop-up is gone.
+  While an update downloads, a progress bar shows how far it got, in the banner and in App settings → App.
+- **App settings → Advanced**: direct PC-to-PC transfers moved out from under every settings page into their own
+  category. The page header lost its "OPTIONAL" label and no longer mentions the removed Network settings.
+- **Notifications have an icon** for their kind (done, problem, information) so they don't rely on colour alone.
+- Labels next to addresses ("Bedrock address", "Your world's address") are written normally instead of in capitals.
+
 ### Keep a hosting group online
 
 - **The switch, in the new design (Sharing → Group).** "Keep this group online" is one switch with the two modes side by

@@ -65,15 +65,21 @@ test('an available update surfaces prominently on Home, sidebar, and Settings, a
   assert.equal(await page.locator('#update-banner-pill').textContent(), 'Update available');
   assert.match(await page.locator('#update-banner-title').textContent(), /0\.7\.1-alpha/);
   assert.equal(await page.locator('#update-banner-action').textContent(), 'Download update');
-  assert.equal(await page.locator('#nav-update-badge').isVisible(), true);
+  // Redesign 6/7 (one sidebar cue): the full sidebar shows the pill; the App settings badge stands in for it only
+  // when the sidebar is collapsed to icons, where the pill is hidden.
+  assert.equal(await page.locator('#nav-update-badge').isVisible(), false);
   assert.equal(await page.locator('#nav-update-badge').textContent(), 'NEW');
   assert.equal(await page.locator('#sidebar-update-pill').isVisible(), true);
   assert.match(await page.locator('#sidebar-update-pill').textContent(), /0\.7\.1-alpha/);
+  await page.keyboard.press('Control+\\');
+  await page.waitForFunction(() => document.body.classList.contains('sidebar-collapsed'));
+  assert.equal(await page.locator('#nav-update-badge').isVisible(), true);
+  await page.keyboard.press('Control+\\');
+  await page.waitForFunction(() => !document.body.classList.contains('sidebar-collapsed'));
 
   // Dismissing the banner hides it for this version while keeping sidebar cues visible.
   await page.locator('#update-banner-dismiss').click();
   assert.equal(await page.locator('#update-banner').isHidden(), true);
-  assert.equal(await page.locator('#nav-update-badge').isVisible(), true);
   assert.equal(await page.locator('#sidebar-update-pill').isVisible(), true);
 
   // Clicking the sidebar pill jumps straight to Settings -> App and restores the banner.

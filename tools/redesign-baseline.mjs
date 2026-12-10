@@ -168,6 +168,43 @@ export const SOCIAL_STATES = [
   { name: 'social-profile-signed-out', mutate: f => { f.accountStatus = { configured: true, signedIn: false, online: true, username: null, detail: 'Not signed in' }; }, go: async q => { await settle(q, 900); await q.page.evaluate(() => document.getElementById('account-dialog').close()); await q.page.locator('#profile-open').click(); await settle(q, 600); } },
   { name: 'social-notifications', mutate: account, go: async q => { await settle(q, 900); await q.page.locator('#notifications-open').click(); await settle(q, 500); } },
 ];
+// ------------------------------------------------------------------ redesign 6/7 (setup, addresses, app settings, system states)
+const OVER_LIMIT = 'playit turned off this PC’s new playit agent because your playit.gg account has more agents than its plan allows. Delete old agents you no longer use at playit.gg/account/agents, then turn the public address on again. Your approval is kept, so you won’t need to approve again.';
+/** The world's own address card on Sharing → Addresses, with the public-address reply `status` (port moved so it re-reads). */
+const addr = (status, { run = false, port = 25580 } = {}) => f => { if (run) running(f); else solo(f); f.state.server.playerPort = port; f.publicStatus = status; return f; };
+const addresses = async q => { await openServer(q); await tab(q, 'tunnels-tab'); await settle(q, 700); };
+const agent = playitAgent => f => { solo(f); f.playitAgent = playitAgent; return f; };
+const toasts = async q => { await settle(q, 600); await q.page.evaluate(() => { window.seedToast('Copied the join address', 'success'); window.seedToast('Couldn’t save the backup: the disk is full.', 'error'); window.seedToast('Removed 1 mod from Mossy Hollow', 'info', 8000, false, { label: 'Undo', title: 'Put the mod back', run: () => {} }); }); await settle(q, 500); };
+export const SYSTEM_STATES = [
+  { name: 'c6-addr-off', mutate: addr({ state: 'off', address: null, detail: 'needs-always-on' }), go: addresses, scroll: true },
+  { name: 'c6-addr-preparing', mutate: addr({ state: 'downloading', address: null, detail: 'Downloading playit', approveUrl: null }, { port: 25581 }), go: addresses },
+  { name: 'c6-addr-approve', mutate: addr({ state: 'approve', address: null, detail: 'Waiting for approval', approveUrl: 'https://playit.gg/claim/0123456789' }, { port: 25582 }), go: addresses },
+  { name: 'c6-addr-stopped', mutate: addr({ state: 'reachable', address: 'mossy-hollow.joinmc.link', reservedAddress: 'mossy-hollow.joinmc.link', joinAddress: null, detail: '' }, { port: 25583 }), go: addresses, scroll: true },
+  { name: 'c6-addr-checking', mutate: addr({ state: 'reachable', address: 'mossy-hollow.joinmc.link', reservedAddress: 'mossy-hollow.joinmc.link', joinAddress: null, detail: '', readiness: 'dns-failure', numericAddress: '147.185.221.20:41234', nameReady: false }, { run: true, port: 25584 }), go: addresses, scroll: true },
+  { name: 'c6-addr-live', mutate: addr({ state: 'reachable', address: 'mossy-hollow.joinmc.link', reservedAddress: 'mossy-hollow.joinmc.link', joinAddress: 'mossy-hollow.joinmc.link', detail: '', readiness: 'verified' }, { run: true, port: 25585 }), go: addresses, scroll: true },
+  { name: 'c6-addr-over-limit', mutate: addr({ state: 'error', address: null, detail: OVER_LIMIT, approveUrl: null }, { port: 25586 }), go: addresses, scroll: true },
+  { name: 'c6-addr-agent-deleted', mutate: addr({ state: 'error', address: null, detail: 'playit no longer accepts this PC’s agent (AgentNotFound): it was deleted or replaced on playit.gg. Approve a new agent. No existing tunnel was changed.', approveUrl: null, repairAction: 'approve-new-agent' }, { port: 25587 }), go: addresses },
+  { name: 'c6-addr-port-error', mutate: addr({ state: 'error', address: null, detail: 'Minecraft port 25565 is already used by another world on this PC.', approveUrl: null }, { port: 25588 }), go: addresses },
+  { name: 'c6-addr-bedrock', mutate: f => { addr({ state: 'reachable', address: 'mossy-hollow.joinmc.link', reservedAddress: 'mossy-hollow.joinmc.link', joinAddress: 'mossy-hollow.joinmc.link', detail: '', readiness: 'verified' }, { run: true, port: 25589 })(f); f.state.server.bedrock = { supported: true, enabled: true, public: { address: 'mossy-bedrock.joinmc.link', port: 19132 } }; }, go: addresses, scroll: true },
+  { name: 'c6-setup-address-off', mutate: agent({ approved: false, state: 'off', detail: '', approveUrl: null }), go: q => setup(q, 'address'), scroll: true },
+  { name: 'c6-setup-address-preparing', mutate: agent({ approved: false, state: 'downloading', detail: '', approveUrl: null }), go: q => setup(q, 'address'), scroll: true },
+  { name: 'c6-setup-address-approve', mutate: agent({ approved: false, state: 'approve', detail: 'Waiting for approval', approveUrl: 'https://playit.gg/claim/0123456789' }), go: q => setup(q, 'address'), scroll: true },
+  { name: 'c6-setup-address-error', mutate: agent({ approved: false, state: 'error', detail: OVER_LIMIT, approveUrl: null }), go: q => setup(q, 'address'), scroll: true },
+  { name: 'c6-setup-address-ready', mutate: f => { agent({ approved: true, state: 'ready', detail: '', approveUrl: null })(f); f.state.publicAgent = true; }, go: q => setup(q, 'address'), scroll: true },
+  { name: 'c6-setup-memory-no-java', mutate: f => { solo(f); f.responses = { ...(f.responses ?? {}), discoverJava: { value: [] } }; }, go: q => setup(q, 'runtime'), scroll: true },
+  { name: 'c6-settings-appearance', go: q => tab(q, 'settings-tab'), scroll: true },
+  { name: 'c6-settings-app', mutate: f => { f.updateState = { checkedAt: new Date().toISOString(), upToDate: true, latest: null }; }, go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-app'); }, scroll: true },
+  { name: 'c6-settings-advanced', mutate: solo, go: async q => { await tab(q, 'settings-tab'); if (await q.page.locator('#settings-cat-advanced').count()) await tab(q, 'settings-cat-advanced'); else await q.page.locator('#advanced-peers').scrollIntoViewIfNeeded(); }, scroll: true },
+  { name: 'c6-update-available', mutate: f => { solo(f); update(f); }, go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-app'); await q.page.locator('#update-check').click().catch(() => {}); await settle(q, 900); }, scroll: true },
+  { name: 'c6-update-downloading', mutate: f => { solo(f); update(f); f.updateState.downloading = { received: 23 * 1048576, total: 61 * 1048576 }; }, go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-app'); await q.page.locator('#update-check').click().catch(() => {}); await settle(q, 900); } },
+  { name: 'c6-update-ready', mutate: f => { solo(f); update(f); f.updateState.staged = { version: '0.9.0-alpha', tag: 'v0.9.0-alpha' }; }, go: async q => { await settle(q, 400); await q.page.evaluate(() => window.dispatchEvent(new Event('focus'))); await tab(q, 'settings-tab'); await tab(q, 'settings-cat-app'); await settle(q, 900); await tab(q, 'home-tab'); await settle(q, 500); } },
+  { name: 'c6-update-failed', mutate: f => { solo(f); f.updateState = { checkedAt: new Date().toISOString(), upToDate: false, latest: null, error: 'Couldn’t reach GitHub to check for updates. Check your internet connection and try again.' }; }, go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-app'); await q.page.locator('#update-check').click().catch(() => {}); await settle(q, 900); } },
+  { name: 'c6-toasts', mutate: solo, go: toasts },
+  { name: 'c6-error-banner', mutate: f => { solo(f); f.fail = 'selectServer'; }, go: async q => { await q.page.locator('#server-list [data-action="open"][data-id="bravo"]').first().click().catch(() => {}); await settle(q, 700); } },
+  { name: 'c6-splash', go: async qa => { await qa.page.evaluate(() => { document.body.classList.add('is-splashing'); const s = document.getElementById('splash'); s.classList.remove('is-leaving'); s.hidden = false; }); await settle(qa, 900); } },
+  { name: 'c6-backups-empty', mutate: f => { solo(f); f.responses = { ...(f.responses ?? {}), listSnapshots: { value: [] } }; }, go: async q => { await openServer(q); await tab(q, 'backups-tab'); await settle(q, 700); }, scroll: true },
+  { name: 'c6-players-empty', mutate: f => running(f), go: async q => { await q.page.evaluate(() => { const f = window.dashboardFixture.read(); f.dashboard.alpha.players = { online: 0, max: 20, sample: [], error: null }; window.dashboardFixture.set({ dashboard: f.dashboard }); }); await openServer(q); await tab(q, 'players-tab'); await settle(q, 700); }, scroll: true },
+];
 const setup = async (qa, step) => {
   await qa.page.locator('#nav-setup').click(); await settle(qa, 400);
   if (step) { await qa.page.locator(`[data-setup-step="${step}"]`).click(); await settle(qa, 400); }
@@ -247,6 +284,8 @@ export const STATES = [
   ...KEEP_ONLINE_STATES,
   // ---- redesign 5/7: Friends, hosting groups, invitations, Profile
   ...SOCIAL_STATES,
+  // ---- redesign 6/7: setup, public address, App settings, updates, toasts, empty and error states
+  ...SYSTEM_STATES,
   // ---- redesign 2/7 shell: palette, shortcuts sheet, collapsed sidebar, keyboard focus
   { name: 'shell-command-palette', mutate: f => running(f), go: async q => { await openServer(q); await q.page.keyboard.press('Control+k'); await settle(q, 350); } },
   { name: 'shell-command-palette-search', mutate: solo, go: async q => { await openServer(q); await q.page.keyboard.press('Control+k'); await q.page.keyboard.type('sett'); await settle(q, 350); } },

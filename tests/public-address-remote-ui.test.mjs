@@ -28,7 +28,8 @@ test('a shared world hosted by another PC offers no "Get my address" or "Disconn
 
 test('a shared world resting on the always-on PC explains that Start hosts it here', async () => {
   const get = await card(world({state: 'transferred', owner: RELAY}));
-  assert.equal(get('public-title').textContent, 'Resting on the always-on PC');
+  // Redesign 6/7: the card says it in the group's words (same as Home and Sharing → Group), not "always-on PC".
+  assert.equal(get('public-title').textContent, 'Resting with the group');
   assert.match(get('public-detail').textContent, /Press Start server to host it from this PC/);
   assert.equal(get('public-go').hidden, true);
 });

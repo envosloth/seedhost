@@ -224,7 +224,8 @@ test('a missing provider binding is explained distinctly and cannot be copied',a
 
 test('a route change and an unverified route never offer the join copy',async()=>{
   const {get,copies}=await publicFixture({state:'reserved',address:'old.tun.ply.gg',joinAddress:null,reservedAddress:'old.tun.ply.gg',verifiedAt:null,readiness:'route-changed',detail:'Address reserved; not verified.'});
-  assert.match(get('public-detail').textContent,/route/i);
+  // Redesign 6/7: said in plain words ("points somewhere else") instead of "route".
+  assert.match(get('public-detail').textContent,/points somewhere else/i);
   assert.equal(get('public-copy').disabled,true);
   await get('public-copy').handlers.click();assert.deepEqual(copies,[]);
 });

@@ -1,0 +1,75 @@
+/* Redesign 6/7 screen layer: the public address card (Sharing → Addresses), the Bedrock row, setup step 2's states,
+   App settings → Advanced, the update cues (one sidebar cue, download progress) and toasts with a tone icon.
+   Loaded after social.css. Tokens only: no new colours, sizes, radii or durations. */
+
+/* ------------------------------------------------------------------ public address card: one calm panel */
+.public-card {
+  grid-template-columns: 44px minmax(0, 1fr); gap: var(--s-6); margin: var(--s-6) 0; padding: var(--s-8);
+  border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface-1); box-shadow: none;
+}
+.public-card::after { content: none; }
+.public-card-art {
+  width: 44px; height: 44px; border-radius: var(--r-md); background: var(--accent-soft); color: var(--accent-text); box-shadow: none;
+  transition: background-color var(--d-slow) var(--ease-standard), color var(--d-slow) var(--ease-standard);
+}
+.public-card-art .icon { width: 22px; height: 22px; }
+/* State colour lives on the icon tile only: live/ready = running green, needs you = attention amber. */
+.public-card:is([data-state="reachable"], [data-state="reserved"]) .public-card-art { background: var(--c-running-soft); color: var(--c-running); }
+.public-card[data-state="error"] .public-card-art { background: var(--c-attention-soft); color: var(--c-attention); }
+.public-card[data-state="error"] { border-color: color-mix(in srgb, var(--c-attention) 35%, var(--c-border)); }
+.public-card-body h3 { font: var(--t-heading); font-family: var(--font-display); letter-spacing: 0; }
+.public-card-body > p { max-width: 68ch; margin-top: var(--s-2); color: var(--c-text-2); font: var(--t-body); }
+.public-live { gap: var(--s-4); margin-top: var(--s-6); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-6); border: 1px solid var(--c-border); border-radius: var(--r-sm); background: var(--c-inset); }
+.public-live code { padding: var(--s-3) 0; border-radius: 0; background: transparent; color: var(--c-text); font: var(--t-mono); font-size: var(--fs-heading); font-weight: 600; }
+.public-live .button { flex: none; }
+#public-reserved { margin-top: var(--s-4); }
+.public-steps li { color: var(--c-text-3); }
+.public-steps li.is-now { color: var(--c-text); background: var(--accent-soft); }
+.public-actions { gap: var(--s-4); margin-top: var(--s-6); }
+.public-actions .button, .setup-inline-actions .button { display: inline-flex; align-items: center; }
+/* One row, one height: the primary keeps its fill, not a bigger box than the buttons beside it. */
+.public-actions .button-large { min-height: var(--h-md); padding: 0 var(--s-7); font: var(--t-label); }
+#public-agents .icon, #setup-address-agents .icon { width: 14px; height: 14px; }
+
+/* Sentence-case labels next to values people copy (no tracked caps, plan §2.4). */
+.bedrock-address-row .subtle-label, #public-reserved .subtle-label, .setup-address-result .subtle-label {
+  color: var(--c-text-3); font: var(--t-small); letter-spacing: 0; text-transform: none;
+}
+.bedrock-address-row .bedrock-address, .bedrock-address-row .bedrock-port { color: var(--c-text); font: var(--t-mono); font-weight: 600; }
+
+/* ------------------------------------------------------------------ Bedrock players on Sharing → Addresses */
+.addresses-bedrock { margin: 0 0 var(--s-6); }
+.addresses-bedrock[hidden] { display: none; }
+.addresses-bedrock-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); }
+.addresses-bedrock-head h2 { margin: 0; font: var(--t-heading); }
+.addresses-bedrock-slot:empty { display: none; }
+.addresses-bedrock-slot .bedrock-address-row { gap: var(--s-3) var(--s-5); margin-top: var(--s-5); padding: var(--s-3) var(--s-3) var(--s-3) var(--s-6); border-color: var(--c-border); border-radius: var(--r-sm); background: var(--c-inset); }
+.addresses-bedrock-slot #addresses-bedrock-copy { margin-left: auto; }
+
+/* ------------------------------------------------------------------ setup step 2 */
+.setup-address-card[data-state="error"] { border-color: color-mix(in srgb, var(--c-attention) 40%, var(--c-border)); }
+.setup-address-card[data-state="error"]::before { opacity: 0; }
+.setup-address-card[data-state="error"] .setup-address-orb { background: var(--c-attention-soft); color: var(--c-attention); border-color: color-mix(in srgb, var(--c-attention) 40%, var(--c-border)); }
+
+/* ------------------------------------------------------------------ App settings → Advanced */
+.settings-advanced-lead { margin: 0 0 var(--s-6); max-width: 68ch; }
+#settings-advanced .advanced-peers { margin-top: 0; }
+
+/* ------------------------------------------------------------------ updates: one sidebar cue, visible progress */
+/* The full sidebar shows the update pill under the footer; the App settings badge only stands in for it when the
+   sidebar is collapsed to icons (the pill is hidden there). */
+body:not(.sidebar-collapsed) .nav-update-badge { display: none; }
+body.sidebar-collapsed .sidebar .nav-update-badge:not([hidden]) { width: 8px; min-width: 8px; height: 8px; padding: 0; overflow: hidden; color: transparent; border-radius: var(--r-full); }
+.update-banner-copy .progress, #update-progress { width: 100%; max-width: 360px; margin-top: var(--s-3); }
+#update-progress { margin: var(--s-3) 0 var(--s-2); max-width: none; }
+.update-banner .progress[hidden], #update-progress[hidden] { display: none; }
+
+/* ------------------------------------------------------------------ toasts: tone icon + text (+ action) */
+.toast { align-items: flex-start; }
+.toast-text { flex: 1; min-width: 0; padding-top: 1px; }
+.toast-icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--accent-text); }
+.toast-success .toast-icon { color: var(--c-running); }
+.toast-warn .toast-icon { color: var(--c-attention); }
+.toast-error .toast-icon { color: var(--c-danger-text); }
+.toast.toast-has-action { align-items: center; }
+.toast.toast-has-action .toast-icon { margin-top: 0; }

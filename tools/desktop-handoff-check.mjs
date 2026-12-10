@@ -41,7 +41,7 @@ async function launch(name){
  },realFolder);return{app,page};
 }
 async function action(page,selector){await page.bringToFront();await reveal(page,selector);await page.locator(selector).click();}
-async function advanced(page){await page.bringToFront();await page.locator('#home-tab').click();await page.locator('#settings-tab').click();if(!await page.locator('#advanced-peers').evaluate(e=>e.open))await page.locator('#advanced-peers > summary').click();}
+async function advanced(page){await page.bringToFront();await page.locator('#home-tab').click();await page.locator('#settings-tab').click();await page.locator('#settings-cat-advanced').click();if(!await page.locator('#advanced-peers').evaluate(e=>e.open))await page.locator('#advanced-peers > summary').click();}
 async function trust(page,name,s){
  await advanced(page);if(!await page.locator('#add-peer-details').evaluate(e=>e.open))await page.locator('#add-peer-details > summary').click();
  await page.locator('#peer-name').fill(name);await page.locator('#peer-fingerprint').fill(s.deviceId);await page.locator('#peer-host').fill(s.peerEndpoint.host);await page.locator('#peer-port').fill(String(s.peerEndpoint.port));await page.locator('#add-peer').click();await idle(page);

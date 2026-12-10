@@ -54,6 +54,15 @@
   }
   window.seedLoading = Object.freeze({begin, run, detail});
 
+  // One icon per tone, from the shared sprite, so a toast's meaning doesn't rest on its colour alone.
+  const TOAST_ICONS = {success: 'i-check', error: 'i-alert', warn: 'i-alert', info: 'i-info'};
+  function toastIcon(kind) {
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), use = document.createElementNS(ns, 'use');
+    svg.setAttribute('class', 'icon toast-icon'); svg.setAttribute('aria-hidden', 'true');
+    use.setAttribute('href', '#' + (TOAST_ICONS[kind] || 'i-info'));
+    svg.append(use);
+    return svg;
+  }
   // `action` ({ label, run }) adds one button, e.g. "Undo": such a toast stays longer, pauses while the pointer or
   // keyboard focus is on it, and closes when its button is used.
   function showToast(message, kind = 'info', durationMs = 3000, sound, action = null) {
@@ -66,7 +75,8 @@
     if (cueAction) window.seedSounds?.action(cueAction);
     const toast = document.createElement('div');
     toast.className = `toast toast-${kind}`;
-    toast.textContent = text;
+    const body = document.createElement('span'); body.className = 'toast-text'; body.textContent = text;
+    toast.replaceChildren(toastIcon(kind), body);
     const reduced = document.documentElement.dataset.motion === 'reduced' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     let timer = null;
     const leave = () => { clearTimeout(timer); toast.classList.add('is-leaving'); setTimeout(() => toast.remove(), reduced ? 0 : 200); };
@@ -74,11 +84,10 @@
     const wait = hasAction ? Math.max(6000, durationMs) : Math.max(1200, durationMs);
     if (hasAction) {
       toast.classList.add('toast-has-action');
-      const label = document.createElement('span'); label.className = 'toast-text'; label.textContent = text;
       const button = document.createElement('button'); button.type = 'button'; button.className = 'toast-action'; button.textContent = action.label;
       if (action.title) button.title = action.title;
       button.addEventListener('click', () => { leave(); try { action.run(); } catch { /* the action reports its own errors */ } });
-      toast.replaceChildren(label, button);
+      toast.append(button);
       const pause = () => clearTimeout(timer), resume = () => { clearTimeout(timer); if (!toast.matches(':hover, :focus-within')) timer = setTimeout(leave, 2500); };
       toast.addEventListener('mouseenter', pause); toast.addEventListener('focusin', pause);
       toast.addEventListener('mouseleave', resume); toast.addEventListener('focusout', resume);

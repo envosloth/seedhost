@@ -81,7 +81,7 @@ test('incoming inline consent remains actionable while the receive operation hol
 test('explicit peer handoff runs without a warning popup and keeps transfer consequences inline',async t=>{
  const peer={name:'Trusted fixture',host:'127.0.0.1',port:47642,fingerprint:'b'.repeat(64)};
  const page=await renderer(t,{...appState(server()),peers:[peer]});
- await page.locator('#settings-tab').click();await page.locator('#advanced-peers > summary').click();
+ await page.locator('#settings-tab').click();await page.locator('#settings-cat-advanced').click();await page.locator('#advanced-peers > summary').click();
  assert.equal(await page.locator('#send-dialog').count(),0,'the outgoing warning dialog must be removed, not merely hidden');
  assert.match(await page.locator('#peer-transfer-warning').textContent(),/files.*configuration.*player data|configuration.*player data/i);
  assert.match(await page.locator('#peer-transfer-warning').textContent(),/fenced|retry/i);

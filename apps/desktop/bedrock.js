@@ -21,7 +21,7 @@
   function addressBlock() {
     const block = make('div', 'bedrock-address-row');
     const address = make('code', 'mono bedrock-address'), port = make('code', 'mono bedrock-port');
-    block.append(make('span', 'subtle-label', 'BEDROCK ADDRESS'), address, make('span', 'subtle-label', 'PORT'), port);
+    block.append(make('span', 'subtle-label', 'Bedrock address'), address, make('span', 'subtle-label', 'Port'), port);
     return block;
   }
 

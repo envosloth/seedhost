@@ -215,7 +215,8 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
     await page.screenshot({ path: path.join(root, 'opened-server.png') });
     // Status lights follow real state: a loopback-only peer listener lights the listener LED.
     await page.locator('#home-tab').click();
-    await page.locator('#settings-tab').click(); await page.locator('#advanced-peers').evaluate((el) => { el.open = true; });
+    // Redesign 6/7: direct transfers have their own App settings → Advanced category.
+    await page.locator('#settings-tab').click(); await page.locator('#settings-cat-advanced').click(); await page.locator('#advanced-peers').evaluate((el) => { el.open = true; });
     assert.equal(await page.locator('#settings-panel #advanced-peers').isVisible(), true, 'direct listener is an advanced app setting, not username enrollment');
     assert.equal(await page.locator('#listener-led').getAttribute('class'), 'led');
     await page.locator('#start-listener').click();
@@ -229,7 +230,7 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'home-tab', 'arrow keys skip every hidden server tab on app settings');
     assert.equal(await page.locator('#home-panel').isHidden(), false);
 
-    const categories = ['appearance', 'app']; // Always-on 2/2 removed Network (displayed address + relay)
+    const categories = ['appearance', 'app', 'advanced']; // Always-on 2/2 removed Network; redesign 6/7 added Advanced
     for (const theme of ['dark', 'light']) {
       await page.locator('#settings-tab').click();
       await page.locator('#settings-cat-appearance').click();
@@ -239,7 +240,7 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
         await page.locator('#settings-cat-' + cat).click();
         assert.deepEqual(await page.evaluate((names) => names.filter((n) => !document.getElementById('settings-' + n).hidden), categories), [cat], 'one settings category at a time');
         assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-cat-' + cat);
-        assert.equal(await page.locator('#settings-savebar').isHidden(), cat === 'appearance', 'Save settings only where saved preferences live');
+        assert.equal(await page.locator('#settings-savebar').isHidden(), cat !== 'app', 'Save settings only where saved preferences live');
         assert.deepEqual(await layoutProblems(page), [], theme + ' settings/' + cat + ' at minimum size');
       }
       await openSelectedServer(page);
@@ -247,7 +248,7 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
       assert.equal(await page.locator('#advanced-peers').isVisible(), false, 'Multi-host does not expose fingerprint enrollment');
       assert.deepEqual(await layoutProblems(page), [], theme + ' username Multi-host page at minimum size');
       await page.locator('#home-tab').click();
-      await page.locator('#settings-tab').click();
+      await page.locator('#settings-tab').click(); await page.locator('#settings-cat-advanced').click();
       await page.locator('#advanced-peers').evaluate((el) => { el.open = true; });
       await page.locator('#add-peer-details').evaluate((el) => { el.open = true; });
       assert.equal(await page.locator('#settings-panel #add-peer-details').isVisible(), true, 'direct peer trust is only in app settings');

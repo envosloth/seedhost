@@ -151,7 +151,7 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
       if(Object.keys(p).sort().join(',')!=='enabled,localPort'||typeof p.enabled!=='boolean'||!Number.isInteger(p.localPort)||Number(p.localPort)<1||Number(p.localPort)>65535)throw new Error('Invalid game gateway configuration');
       return {enabled:p.enabled,localPort:p.localPort};
     case 'openSetupLink':
-      if(Object.keys(p).join(',')!=='page'||!['eula','java','fabric','paper','purpur','neoforge','forge','modrinth','relay'].includes(p.page as string))throw new Error('Invalid setup link');
+      if(Object.keys(p).join(',')!=='page'||!['eula','java','fabric','paper','purpur','neoforge','forge','modrinth','relay','playit-agents'].includes(p.page as string))throw new Error('Invalid setup link');
       return {page:p.page};
     case 'alwaysOnEnable':
       if(Object.keys(p).join(',')!=='name'||!boundedString(p.name,60)||!p.name.trim()||/[\x00-\x1f\x7f]/.test(p.name))throw new Error('Invalid always-on PC name');
