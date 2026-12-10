@@ -27,6 +27,33 @@ export interface RelayOptions {
   log?: (line: string) => void;
   /** OS-backed vault for the group's shared playit key. Without it no shared address can be stored here. */
   vault?: IdentityVault;
+  /** How long a holder that never ran the world must be silent before any member may release it. Default IDLE_RELEASE_MS. */
+  idleReleaseMs?: number;
+}
+
+/**
+ * A PC that took the world but never got it running (a Start that failed or is stuck, an edit, a claim) and has been
+ * silent this long is released by the relay when another member asks. Safety argument:
+ * - Nothing was played on it: the relay's own observation for that exact checkout is absent, "starting" or
+ *   "cancelled" — never "hosting" or "stopped" (those keep the ten-minute STUCK_HOST_TIMEOUT_MS protection, because
+ *   that PC may hold gameplay nobody else has).
+ * - It is longer than the app's hosting lease grace (two minutes): a PC that did get Minecraft running and lost
+ *   contact has stopped the group's public address before anyone else may host.
+ * - The release bumps the generation (OwnershipLedger.recoverCustodyToRelay), so the quiet PC can never park its
+ *   older copy over the group's world later, and the relay checks the world out to one PC at a time, so two hosts are
+ *   never admitted.
+ */
+export const IDLE_RELEASE_MS = 3 * 60_000;
+
+/** What the relay knows about a PC that holds the world without hosting it, and whether it released it just now. */
+export interface IdleReleaseResult {
+  released: boolean;
+  generation: number | null;
+  holderName: string | null;
+  silentForMs: number | null;
+  releaseAfterMs: number;
+  /** The relay's observation of the holder's current checkout: 'none' (an edit or claim), or how far a Start got. */
+  observed: 'none' | 'starting' | 'cancelled' | 'hosting' | 'stopped' | null;
 }
 
 
@@ -113,9 +140,12 @@ export class RelayNode {
   private readonly log: (line: string) => void;
   private readonly defaultName: string;
   private readonly vault?: IdentityVault;
+  private readonly idleReleaseMs: number;
 
   constructor(readonly root: string, readonly identity: PeerIdentity, options: RelayOptions = {}) {
     this.keepRevisions = options.keepRevisions ?? 10;
+    this.idleReleaseMs = options.idleReleaseMs ?? IDLE_RELEASE_MS;
+    if (!Number.isSafeInteger(this.idleReleaseMs) || this.idleReleaseMs < 1 || this.idleReleaseMs > STUCK_HOST_TIMEOUT_MS) throw new RangeError('idleReleaseMs must be a positive whole number of milliseconds, at most the stuck-host window');
     if (!Number.isInteger(this.keepRevisions) || this.keepRevisions < 1) throw new RangeError('keepRevisions must be a positive integer');
     this.log = options.log ?? ((line) => console.log(line));
     this.vault = options.vault;
@@ -336,15 +366,15 @@ export class RelayNode {
   }
 
   /**
-   * Owner-only escape from a host that vanished while it owned the world. The last published revision comes back to
-   * the relay and the generation is bumped, so the lost PC can never park its own copy over it later. Refused while
+   * Escape from a host that vanished while it owned the world, open to every member of the group (any of them could
+   * equally host next, and the safety checks below do not depend on who asks). The last published revision comes back
+   * to the relay and the generation is bumped, so the lost PC can never park its own copy over it later. Refused while
    * that PC looks alive: it must have been silent for STUCK_HOST_TIMEOUT_MS and have no live host session.
    */
   async recoverStuckHosting(source: string): Promise<{ generation: number; silentForMs: number }> {
     let result: { generation: number; silentForMs: number } | undefined;
     const run = this.queue.then(() => withRelayLock(this.root, async () => {
       await this.reload(); this.requireMember(source);
-      if (this.config.owner !== source) throw new Error('Only the group owner can recover a stuck host');
       const observation = await this.hostObservation();
       const activeObservation = observation && ['starting', 'hosting'].includes(observation.state) ? observation : null;
       let custody;
@@ -375,6 +405,45 @@ export class RelayNode {
         snapshotId: custody.snapshotId, silentForMs });
       this.log(`Recovered the world from ${this.nameOf(holder) ?? 'a device'} after ${Math.round(silentForMs / 60_000)} minutes without contact (generation ${generation}). Anything that PC changed since its last hand-off was not kept.`);
       result = { generation, silentForMs };
+    }));
+    this.queue = run.catch(() => {});
+    await run;
+    await this.game?.validate();
+    return result!;
+  }
+
+  /**
+   * Another member wants the world while a PC holds it without hosting it. Releases it back to the relay only when
+   * that PC never got the world running since it took it and has been silent for idleReleaseMs (see IDLE_RELEASE_MS
+   * for the safety argument); otherwise reports what is known so the asking PC can wait or explain. A PC that is still
+   * online and runs a current Seed Hosting hands an idle world back by itself within seconds.
+   */
+  async releaseIdleHolder(source: string): Promise<IdleReleaseResult> {
+    let result: IdleReleaseResult | undefined;
+    const run = this.queue.then(() => withRelayLock(this.root, async () => {
+      await this.reload(); this.requireMember(source);
+      const custody = await this.ledger().statusOrNull();
+      const none: IdleReleaseResult = { released: false, generation: custody?.generation ?? null, holderName: null, silentForMs: null, releaseAfterMs: this.idleReleaseMs, observed: null };
+      if (!custody || custody.state !== 'transferred' || custody.offer || custody.owner === this.identity.fingerprint || custody.owner === source) { result = none; return; }
+      const holder = custody.owner;
+      const observation = await this.hostObservation();
+      const exact = observation && observation.owner === holder && observation.generation === custody.generation &&
+        observation.snapshotId === custody.snapshotId && observation.lineage === custody.lineage ? observation : null;
+      const observed = (exact && ['starting', 'cancelled', 'hosting', 'stopped'].includes(exact.state) ? exact.state : 'none') as IdleReleaseResult['observed'];
+      const session = this.hostSessions.get(holder);
+      const connected = Boolean(session && !session.socket.destroyed);
+      const silentForMs = Math.max(0, Date.now() - (this.contacts[holder] ?? this.openedAt));
+      result = { ...none, holderName: this.nameOf(holder), silentForMs, observed };
+      // A world that ran on that PC may hold gameplay nobody else has: only the ten-minute recovery applies to it.
+      if (connected || observed === 'hosting' || observed === 'stopped' || silentForMs < this.idleReleaseMs) return;
+      const generation = await this.ledger().recoverCustodyToRelay(holder, custody.generation);
+      await durableJSON(path.join(this.root, 'host-observation.json'), {
+        owner: holder, generation, snapshotId: custody.snapshotId, lineage: custody.lineage,
+        ...(exact?.reservation ? { reservation: exact.reservation } : {}), state: 'recovered',
+      });
+      await this.audit('release-idle-holder', source, { device: holder, generation, previousGeneration: custody.generation, observed, silentForMs });
+      this.log(`Took the world back from ${this.nameOf(holder) ?? 'a PC'}, which had it without hosting it and was silent for ${Math.round(silentForMs / 1000)} seconds (generation ${generation}). Nothing had been played on it.`);
+      result = { ...result, released: true, generation };
     }));
     this.queue = run.catch(() => {});
     await run;
@@ -682,7 +751,7 @@ export class RelayNode {
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats'].includes(request.op as string) ||
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats'].includes(request.op as string) ||
           Object.keys(request).length !== (['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'shared-address-set' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
@@ -721,6 +790,11 @@ export class RelayNode {
       if (request.op === 'recover-host') {
         const recovered = await this.recoverStuckHosting(source);
         await writeFrame(socket, { type: 'relay-host-recovered', generation: recovered.generation, silentForMs: recovered.silentForMs });
+        return;
+      }
+      if (request.op === 'release-idle') {
+        const released = await this.releaseIdleHolder(source);
+        await writeFrame(socket, { type: 'relay-idle-release', ...released });
         return;
       }
       if (request.op === 'server-metadata') {
@@ -796,7 +870,7 @@ export class RelayNode {
         const owner = await withRelayLock(this.root, async () => {
           await this.reload(); this.requireMember(source);
           if (await this.custody()) return null;
-          if (!this.config.owner || !this.publishStoppedInitial) throw new Error('The group owner application is offline or not bound here; initial hosting status is unknown');
+          if (!this.config.owner || !this.publishStoppedInitial) throw new Error('The group owner’s Seed Hosting isn’t open on the always-on PC, so the world can’t be shared with the group for the first time yet. Ask the group owner to open Seed Hosting, then try again.');
           return this.config.owner;
         });
         // Never hold the relay queue/lock across the callback: it parks through this same TLS listener.
@@ -932,14 +1006,14 @@ export class RelayNode {
             const connected = Boolean(session && !session.socket.destroyed);
             const silentForMs = Math.max(0, Date.now() - (this.contacts[observation.owner] ?? this.openedAt));
             stuck = { device: observation.owner, name: this.nameOf(observation.owner), silentForMs, timeoutMs: STUCK_HOST_TIMEOUT_MS,
-              connected, recoverable: this.config.owner === source && !connected && silentForMs >= STUCK_HOST_TIMEOUT_MS };
+              connected, recoverable: !connected && silentForMs >= STUCK_HOST_TIMEOUT_MS };
           } else if (custody && custody.state === 'transferred' && !custody.pendingTarget && custody.owner !== source) {
             const session = this.hostSessions.get(custody.owner);
             const connected = Boolean(session && !session.socket.destroyed);
             const silentForMs = Math.max(0, Date.now() - (this.contacts[custody.owner] ?? this.openedAt));
             if (!connected && silentForMs >= STUCK_HOST_TIMEOUT_MS) {
               stuck = { device: custody.owner, name: this.nameOf(custody.owner), silentForMs, timeoutMs: STUCK_HOST_TIMEOUT_MS,
-                connected: false, recoverable: this.config.owner === source };
+                connected: false, recoverable: true };
             }
           }
           return { custody, pendingStart: pending, stuckHosting: stuck };
@@ -1106,8 +1180,8 @@ export class RelayNode {
         return (await ledger.status()).offer!;
       }
       if (custody.owner === target) throw new Error('Your device already holds the server; there is nothing to claim.');
-      const name = this.nameOf(custody.owner);
-      throw new Error(`The server is checked out by ${name} (generation ${custody.generation}); hosting status is unknown. Ask ${name} to open Seed Hosting and press Stop, or, if that PC is gone, ask the group owner to recover the world after ten minutes without contact.`);
+      const name = this.nameOf(custody.owner) ?? 'Another member';
+      throw new Error(`${name}’s PC has the world right now, so it can’t be handed to you yet. A current Seed Hosting hands it back by itself as soon as it isn’t hosting; try again in a moment.`);
     });
     let result;
     try { result = await sendSnapshot(socket, this.store, offer.snapshotId, offer, () => withRelayLock(this.root, async () => {

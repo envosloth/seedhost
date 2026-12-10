@@ -67,6 +67,30 @@
 - If your account directory has not been updated yet, the Profile page says so and everything else keeps working.
   Older versions of the app keep working with an updated directory; they just don't show photos.
 
+### Multi-host: a failed Start no longer strands a group world
+
+- **A failed Start no longer locks the group out of its world.** When a friend's server crashed while starting (for
+  example because of a broken mod), their PC kept the world and everyone else got "The server is checked out by …;
+  hosting status is unknown", even though nobody was hosting. Now, whenever nobody is hosting a group world, it goes
+  back to the group's always-on PC by itself, so anyone in the group can press Start or change mods and settings:
+  - After a Start that fails, is cancelled, or a server that stops by itself, the world goes straight back to the
+    group (keeping anything played on it). The person who pressed Start sees the real reason, such as the mod that
+    crashed.
+  - A change made by a friend (adding or removing a mod, settings) always hands the world back, and keeps retrying by
+    itself if the always-on PC can't be reached right then.
+  - When Seed Hosting opens, and every few seconds while it runs, it hands back any group world it has but isn't
+    hosting. This also frees a world an older version left stuck: update Seed Hosting on that PC and open it. The
+    check runs quietly in the background: it never makes the app look busy, waits longer between tries while the
+    always-on PC is off, and isn't fooled when Windows reuses an old server's process number after a restart.
+  - If another PC has the world without hosting it, Start and mod or settings changes get it back from that PC
+    first. A PC that never got the world running and has gone quiet for 3 minutes is released by the always-on PC
+    (nothing was played on it, and its old copy can never overwrite the group's world later).
+  - **Remove** and the other mod buttons stay usable while nobody hosts, and a change that fails always says why.
+- **Recover stuck host…** is available to everyone in the group, not only the owner, once a PC that was hosting has
+  been silent for ten minutes.
+- Clearer messages, such as "Sam is starting the world right now…" or "Sam's PC has the world but isn't hosting
+  it…", replace "checked out by …; hosting status is unknown".
+
 ## 0.8.1-alpha
 
 Unsigned portable Windows alpha. Fixes for closing a hosting group. **Update every PC in a group** (the owner and

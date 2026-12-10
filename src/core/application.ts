@@ -10,6 +10,7 @@ import { resolveJavaAotArgs } from './java-aot.js';
 import { ServerProcess } from './launcher.js';
 import { preflightMinecraftPort } from './port-preflight.js';
 import { readAdmission, saveAdmission, type AdmissionJournal } from './recovery-journal.js';
+import { launchedBeforeBoot, processImageName, sameProgram } from './process-image.js';
 import { OwnershipLedger, canAcceptOffer, type TransferOffer } from './ownership.js';
 import { receiveSnapshot, requireFreeSpaceFor, sendSnapshotToPeer } from './transfers.js';
 import { listenPeer, connectPeer, type PeerIdentity } from './peer-transport.js';
@@ -17,7 +18,7 @@ import { addMods, addModBatch, exportClientPack, isModKind, isModName, modsDirec
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSearchFilters, type ModSide, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
-import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayHostStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession } from './relay-client.js';
+import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayHostStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
 import { initializeOnboardingScope, readOnboarding, saveOnboarding, validateOnboarding, onboardingChecks, type SetupConfiguration } from './onboarding.js';
@@ -73,6 +74,20 @@ export interface ServerGroupInfo {
 }
 /** Result of accepting an invitation through joinHostingGroup: which local world (if any) the group now belongs to. */
 export interface HostingGroupJoinResult { relayName: string; fingerprint: string; serverId: string | null; pending: boolean }
+/** Whether a running Minecraft holds this world's session lock (Windows locks the file; elsewhere this is never sure). */
+async function worldLockHeld(serverDir: string): Promise<boolean> {
+  let level = 'world';
+  try { const value = /^[ \t]*level-name[ \t]*[=:][ \t]*([^\r\n]*?)[ \t]*\r?$/m.exec(await readFile(path.join(serverDir, 'server.properties'), 'utf8'))?.[1]; if (value) level = value; }
+  catch { /* the default world folder */ }
+  // An unusual folder name can't be checked safely, so it counts as held.
+  if (!/^[^\\/:*?"<>|\u0000-\u001f]{1,128}$/u.test(level) || level === '.' || level === '..') return true;
+  let handle;
+  try { handle = await open(path.join(serverDir, level, 'session.lock'), 'r+'); }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+  try { await handle.read(Buffer.alloc(1), 0, 1, 0); return false; }
+  catch { return true; }
+  finally { await handle.close().catch(() => undefined); }
+}
 /** Physical memory of this PC in MiB: the ceiling for any server's Java heap on it. */
 export function systemMemoryMiB(): number { return Math.floor(totalmem() / 1048576); }
 function assertMemoryFitsThisPC(memoryMiB: unknown): void {
@@ -107,9 +122,26 @@ interface ApplicationOptions {
   groupLeaseCheckMs?: number;
   /** Live host-stats sampling cadence; defaults are HOST_STATS_INTERVAL_MS / HOST_STATS_DEMAND_MS. Tests shorten them. */
   hostStatsTiming?: { intervalMs?: number; demandMs?: number };
+  /**
+   * How often this PC checks for a group world it holds without hosting it (a failed Start, a crash, an edit whose
+   * hand-back failed, a state left by an older version) and hands it back. Default 10 s; 0 turns the check off (tests
+   * use that to stand in for an older app: a failed Start then also keeps the world, as 0.8.1 did).
+   */
+  groupHandbackCheckMs?: number;
+  /** How long Start or a change waits for another PC that holds the world without hosting it to hand it back. Default 45 s. */
+  groupHandbackWaitMs?: number;
 }
 
 const DEFAULT_GROUP_LEASE_GRACE_MS = 2 * 60_000;
+const DEFAULT_GROUP_HANDBACK_CHECK_MS = 10_000;
+const DEFAULT_GROUP_HANDBACK_WAIT_MS = 45_000;
+/** The longest the background hand-back check waits between tries after failures or no-op results (shorter than the
+ *  always-on PC's 3-minute idle grace, so a PC whose hand-back failed for a while still retries before it is released). */
+const MAX_HANDBACK_BACKOFF_MS = 2 * 60_000;
+/** A local ledger state, as the background hand-back check remembers it: any change (a claim, a Start) means look again. */
+function handbackKey(local: { state: string; generation: number; snapshotId?: string | null; offer?: { target?: string } | null }): string {
+  return `${local.state}:${local.generation}:${local.snapshotId ?? ''}:${local.offer?.target ?? ''}`;
+}
 /** The hosting lease behind the group's running playit agent on this PC (see armGroupLease). */
 interface GroupLease {
   serverId: string; fingerprint: string; confirmedAt: number; probing: boolean;
@@ -251,6 +283,17 @@ export class SeedHostApplication {
 
   private readonly groupLeaseGraceMs: number;
   private readonly groupLeaseCheckMs: number;
+  private readonly groupHandbackCheckMs: number;
+  private readonly groupHandbackWaitMs: number;
+  private handbackTimer?: ReturnType<typeof setInterval>;
+  private handbackRun?: Promise<void>;
+  private closing = false;
+  /** Last reason a background hand-back could not finish, per server, so the log says it once instead of every check. */
+  private readonly handbackNotes = new Map<string, string>();
+  /** Per server: the local ledger state the always-on PC last confirmed has nothing to hand back (the group moved on). */
+  private readonly handbackSettled = new Map<string, string>();
+  /** Per server: consecutive checks that couldn't hand back, and when to look again. Any user action clears it. */
+  private readonly handbackBackoff = new Map<string, { failures: number; until: number }>();
 
   constructor(readonly root: string, readonly identity: PeerIdentity, private readonly options: ApplicationOptions = {}) {
     const grace = options.groupLeaseGraceMs ?? DEFAULT_GROUP_LEASE_GRACE_MS;
@@ -259,11 +302,18 @@ export class SeedHostApplication {
     if (!Number.isSafeInteger(check) || check < 1 || check > grace) throw new Error('The group lease check interval must be between 1 ms and the grace period');
     this.groupLeaseGraceMs = grace;
     this.groupLeaseCheckMs = check;
+    const handbackCheck = options.groupHandbackCheckMs ?? DEFAULT_GROUP_HANDBACK_CHECK_MS;
+    const handbackWait = options.groupHandbackWaitMs ?? DEFAULT_GROUP_HANDBACK_WAIT_MS;
+    if (!Number.isSafeInteger(handbackCheck) || handbackCheck < 0 || handbackCheck > 10 * 60_000) throw new Error('The group hand-back check interval must be between 0 (off) and ten minutes');
+    if (!Number.isSafeInteger(handbackWait) || handbackWait < 0 || handbackWait > 10 * 60_000) throw new Error('The group hand-back wait must be between 0 and ten minutes');
+    this.groupHandbackCheckMs = handbackCheck;
+    this.groupHandbackWaitMs = handbackWait;
   }
 
   // ---------------------------------------------------------------- state and locking
 
   async open(): Promise<void> {
+    this.closing = false;
     warmWindowsProbe();
     await mkdir(this.root, { recursive: true });
     let text: string | undefined;
@@ -325,6 +375,13 @@ export class SeedHostApplication {
       this.log('A shared world was downloaded but its server folder is not finished. Finishing the install from the local copy; it will not be downloaded again.', unfinished.id);
       void this.ensureInstalled(unfinished).catch(error => this.log(
         'The interrupted install could not be finished right now; start the world to retry it. ' + String((error as Error).message).slice(0, 400), unfinished.id));
+    }
+    // A group world this PC holds without hosting it (a Start that failed, a crash, a change whose hand-back didn't
+    // finish, or a state an older version left behind) goes back to the group now, and is re-checked while the app runs.
+    if (this.groupHandbackCheckMs > 0 && !this.handbackTimer) {
+      this.handbackTimer = setInterval(() => { void this.reconcileGroupHandbacks(); }, this.groupHandbackCheckMs);
+      this.handbackTimer.unref();
+      setTimeout(() => { void this.reconcileGroupHandbacks(); }, 0).unref();
     }
   }
 
@@ -1298,7 +1355,11 @@ export class SeedHostApplication {
 
   /** One operation at a time. An unexpected server exit is fenced before the operation starts and before it releases. */
   private async operation<T>(name: string, work: (token: symbol) => Promise<T>): Promise<T> {
+    // A background hand-back check takes a few seconds at most: a click made meanwhile waits for it instead of failing.
+    if (this.busy && this.handbackRun && name !== 'groupHandback') await this.handbackRun;
     if (this.busy) throw new Error('An operation is already in progress');
+    // Someone is using the app: the background hand-back check looks again at the next tick instead of after a long wait.
+    if (name !== 'groupHandback') this.handbackBackoff.clear();
     this.setBusy(name);
     const token = Symbol(name);
     this.operationToken = token;
@@ -2228,20 +2289,34 @@ export class SeedHostApplication {
         }
       }
       const server = this.requireActive();
-      const beforeProfile = JSON.stringify(server.profile);
-      if (this.options.resolveGroupLaunchProfile) {
-        server.profile = validateLaunchProfile(await this.options.resolveGroupLaunchProfile(server.serverDir, Object.freeze({ ...server.profile, args: [...server.profile.args] })));
-      } else {
-        if (!server.profile.executable) throw new Error('Configure an approved local Java runtime and launch profile before starting this group');
-        const [, args] = await Promise.all([
-          probeJava(server.profile.executable),
-          groupJavaLaunchArgs(server.serverDir, server.profile.args),
-        ]);
-        server.profile = validateLaunchProfile({ ...server.profile, args });
+      // From here on this PC holds the group's world. If it doesn't end up hosting it — Java or a mod crashes while
+      // starting, the port is taken, the launch settings are wrong, or the trust prompt is cancelled — the world goes
+      // straight back to the group so anyone in it can start it, and the person who pressed Start sees why.
+      const launchedAt = Date.now();
+      try {
+        const beforeProfile = JSON.stringify(server.profile);
+        if (this.options.resolveGroupLaunchProfile) {
+          server.profile = validateLaunchProfile(await this.options.resolveGroupLaunchProfile(server.serverDir, Object.freeze({ ...server.profile, args: [...server.profile.args] })));
+        } else {
+          if (!server.profile.executable) throw new Error('Configure an approved local Java runtime and launch profile before starting this group');
+          const [, args] = await Promise.all([
+            probeJava(server.profile.executable),
+            groupJavaLaunchArgs(server.serverDir, server.profile.args),
+          ]);
+          server.profile = validateLaunchProfile({ ...server.profile, args });
+        }
+        if (JSON.stringify(server.profile) !== beforeProfile) await this.persist();
+        this.setBusy('startGroup: starting');
+        await this.launchInsideOperation(confirm);
+      } catch (error) {
+        if (this.groupHandbackCheckMs === 0) throw error;
+        throw await this.handBackAfterFailedStart(server, error, launchedAt);
       }
-      if (JSON.stringify(server.profile) !== beforeProfile) await this.persist();
-      this.setBusy('startGroup: starting');
-      await this.launchInsideOperation(confirm);
+      if (this.process?.pid === undefined && this.groupHandbackCheckMs > 0) {
+        // Nothing is running (the trust prompt was cancelled, or the server already exited): nothing to host.
+        await this.handBackAfterFailedStart(server, null, launchedAt);
+        return;
+      }
       // The lease is ours and Minecraft is up: publish the group's own address from this PC.
       await this.startGroupSharedAddress(server);
     });
@@ -2361,6 +2436,15 @@ export class SeedHostApplication {
           // 'starting' is emitted synchronously after spawn; even a child that immediately exits
           // counts as launched. ENOENT with no child PID is provably pre-spawn.
           if (launched.pid !== undefined) spawned = true;
+          // Name the process in the admission journal: after a restart that is how this PC proves it is gone before
+          // handing the world back by itself.
+          const journal = this.groupHostReservation;
+          if (state === 'starting' && launched.pid !== undefined && journal?.serverId === server.id && journal.pid === undefined) {
+            journal.pid = launched.pid;
+            journal.launchedAt = Date.now();
+            journal.executable = approval.profile.executable;
+            void saveAdmission(this.root, journal).catch(() => undefined);
+          }
           if (this.process === launched) this.emitStateEvent();
           if ((state !== 'offline' && state !== 'failed') || this.process !== launched || this.controlledProcess === launched) return;
           this.groupHostSession?.close(); this.groupHostSession = undefined;
@@ -2368,6 +2452,8 @@ export class SeedHostApplication {
           this.unexpectedExit = ledger;
           const exitServerId = server.id, exitServerDir = server.serverDir, isGroup = Boolean(server.group);
           const afterExit = () => { void this.handleUnexpectedCrash(exitServerId, exitServerDir, isGroup).catch(() => undefined); };
+          // A group world whose server stopped by itself goes back to the group once the process has fully closed.
+          if (isGroup) void launched.whenClosed().then(() => this.scheduleGroupHandback());
           if (!this.busy) void this.operation('processExit', async () => {}).then(afterExit, (error) => { this.log('Ownership recovery error: ' + String(error)); afterExit(); });
           else afterExit();
         });
@@ -2440,7 +2526,7 @@ export class SeedHostApplication {
     const prefs = this.serverHostingPrefs(serverId);
     if (!prefs.autoRestartOnCrash) return;
     if (isGroup) {
-      this.log('Auto-restart skipped: shared hosting groups require explicit recovery to keep ownership safe.', serverId);
+      this.log('Auto-restart is off for shared group worlds: the world goes back to the group instead, so anyone in it can start it again.', serverId);
       return;
     }
     if (diagnosis.category === 'port-conflict' || diagnosis.category === 'java-version' || diagnosis.category === 'world-corrupt') {
@@ -2780,6 +2866,12 @@ export class SeedHostApplication {
     await this.operation('recoverStopped', async () => {
       const server = this.activeServer();
       if (!server) throw new Error('No server imported');
+      await this.recoverStoppedInside(server);
+    });
+  }
+
+  /** Stopped-process recovery of the selected world, inside an operation, once the process is known to be gone. */
+  private async recoverStoppedInside(server: SavedServer): Promise<void> {
       const ledger = this.ledger(); let state = await ledger.status();
       if (server.group && state.owner === this.identity.fingerprint && ['offered', 'uncertain'].includes(state.state) && state.offer?.target === this.requireRelay().fingerprint) {
         const receipt = await relayWithdrawOffer(this.identity, this.requireRelay(), state.offer);
@@ -2857,7 +2949,6 @@ export class SeedHostApplication {
         }
       }
       this.log('Explicit stopped-process recovery completed with verified snapshot ' + snapshot.id + '. No uncertain remote takeover was performed.');
-    });
   }
 
   /**
@@ -3060,8 +3151,10 @@ export class SeedHostApplication {
     if (!server?.group) return edit();
     this.assertStopped();
     const relay = this.requireRelay();
-    const status = await this.reachRelay(relay, 'Nothing was changed: an edit made now could not reach the rest of the group.');
+    let status = await this.reachRelay(relay, 'Nothing was changed: an edit made now could not reach the rest of the group.');
     if (!status) return edit();
+    // Another PC holding the world without hosting it hands it back first (or is released): changes never wait on it.
+    if (status.state === 'transferred' && status.owner !== this.identity.fingerprint && !status.hosting) status = await this.waitForGroupWorld(relay, status, 'edit');
     const refusal = this.groupEditRefusal(status);
     if (refusal) throw new Error(refusal);
     const me = this.identity.fingerprint;
@@ -3084,7 +3177,7 @@ export class SeedHostApplication {
     catch (error) {
       const reason = String((error as Error)?.message ?? error).slice(0, 400);
       if (!edited) { this.log('The world could not be handed back to the always-on PC after a failed change: ' + reason); throw failure; }
-      throw Object.assign(new Error(`Your change is saved on this PC, but it isn’t shared with the group yet: ${reason} Press Stop to share it; until then nobody else can change or host the world.`), { code: GROUP_PUBLISH_PENDING, cause: error });
+      throw Object.assign(new Error(`Your change is saved on this PC, but it isn’t shared with the group yet: ${reason} It goes to the group by itself as soon as the always-on PC can be reached; you don’t need to do anything.`), { code: GROUP_PUBLISH_PENDING, cause: error });
     }
     if (!edited) throw failure;
     this.log('Shared the change with everyone in the hosting group as its newest revision.');
@@ -4091,12 +4184,11 @@ export class SeedHostApplication {
 
   private async claimBoundServer(relay: SavedPeer, token: symbol, purpose: 'host' | 'edit' = 'host'): Promise<void> {
       const me = this.identity.fingerprint;
-      const status = await this.reachRelay(relay, 'Nothing was changed.');
+      let status = await this.reachRelay(relay, 'Nothing was changed.');
       if (!status) throw new Error('The relay holds no server yet. Park one on it from the PC that has it.');
       if (status.state === 'transferred') {
         if (status.owner === me) throw new Error('This PC already holds the server; there is nothing to claim.');
-        if (status.hosting) throw new Error(`Start refused: ${status.ownerName ?? 'another PC'} is hosting this group. Nobody else may start or take over.`);
-        throw new Error(`The server is checked out by ${status.ownerName ?? 'another PC'}; hosting status is unknown. Ask ${status.ownerName ?? 'that PC'} to open Seed Hosting and press Stop, or, if that PC is gone, ask the group owner to recover the world after ten minutes without contact.`);
+        status = await this.waitForGroupWorld(relay, status, purpose);
       }
       if (status.state === 'offered' && status.pendingTarget !== me) {
         throw new Error(`The server is pending checkout to ${status.pendingName ?? 'another PC'}; that PC must retry its claim first.`);
@@ -4131,6 +4223,306 @@ export class SeedHostApplication {
   }
 
   /**
+   * The world is checked out to another PC that isn't hosting it (live host sessions are refused before this). Ask the
+   * always-on PC for it, then wait: a current Seed Hosting on that PC hands an idle world back by itself within
+   * seconds, and the always-on PC releases a PC that never got the world running and has gone quiet. Returns the
+   * relay's status once the world is free for this PC; otherwise explains, in plain words, what is still holding it.
+   */
+  private async waitForGroupWorld(relay: SavedPeer, initial: RelayStatus, purpose: 'host' | 'edit'): Promise<RelayStatus> {
+    const me = this.identity.fingerprint;
+    const unchanged = purpose === 'edit' ? ' Nothing was changed.' : ' Nothing was started.';
+    const deadline = Date.now() + this.groupHandbackWaitMs;
+    let status: RelayStatus | null = initial;
+    let release: RelayIdleRelease | null = null;
+    let oldRelay = false;
+    let asked = 0;
+    const previousBusy = this.busy;
+    try {
+      for (;;) {
+        if (!status) throw new Error('The group’s always-on PC no longer has a copy of the world.' + unchanged);
+        if (status.state !== 'transferred' || status.owner === me) return status;
+        const name = status.ownerName ?? 'Another member';
+        if (status.hosting) throw new Error(`${name} is hosting right now — try again when they stop.${unchanged}`);
+        this.setBusy(`${purpose === 'edit' ? 'groupEdit' : 'startGroup'}: waiting for hand-back`);
+        // Ask now and every few seconds: the always-on PC may release a quiet PC as soon as its short grace is over.
+        if (!oldRelay && Date.now() - asked >= 3000) {
+          asked = Date.now();
+          try { release = await relayReleaseIdle(this.identity, relay); }
+          catch (error) {
+            if (error instanceof RelayTooOld) oldRelay = true;
+            else if (!/^Relay refused/.test(String((error as Error)?.message ?? error))) throw new Error(`The relay is unreachable (${(error as Error).message}).${unchanged}`, { cause: error });
+          }
+          if (release?.released) { status = await this.reachRelay(relay, unchanged.trim()); continue; }
+          // That PC started the world and it ran: waiting can't free it, so say so at once.
+          if (release?.observed === 'hosting') throw new Error(this.heldElsewhereMessage(name, release, false) + unchanged);
+        }
+        if (Date.now() >= deadline) throw new Error(this.heldElsewhereMessage(name, release, oldRelay) + unchanged);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        status = await this.reachRelay(relay, unchanged.trim());
+      }
+    } finally { if (this.busy !== null) this.setBusy(previousBusy); }
+  }
+
+  /** Why another PC still holds the group's world after the wait, and what the person who asked can do about it. */
+  private heldElsewhereMessage(name: string, release: RelayIdleRelease | null, oldRelay: boolean): string {
+    const graceMinutes = Math.max(1, Math.round((release?.releaseAfterMs ?? 3 * 60_000) / 60_000));
+    if (oldRelay) return `${name}’s PC has the world but isn’t hosting it, and it hasn’t handed it back. The group’s always-on PC runs an older Seed Hosting, so it can’t take the world back: update Seed Hosting on every PC in the group, then try again.`;
+    if (release?.observed === 'hosting' && (release.silentForMs ?? 0) < 60_000) return `${name} is hosting right now — try again when they stop.`;
+    if (release?.observed === 'hosting') return `${name}’s PC was hosting the world and stopped answering. If that PC is gone for good, anyone in the group can take the world back with Multi-host → Recover stuck host… once it has been quiet for 10 minutes (anything played on it since its last hand-off is lost).`;
+    if (release?.observed === 'stopped') return `${name} stopped the world, but their PC hasn’t finished handing it back, so the newest progress is only on that PC. Ask ${name} to open Seed Hosting so it can finish handing the world back.`;
+    const quiet = release?.silentForMs ?? 0;
+    const starting = release?.observed === 'starting' ? ' (its Start never finished)' : '';
+    const minutes = `${graceMinutes} minute${graceMinutes === 1 ? '' : 's'}`;
+    if (release?.observed === 'starting' && quiet < 15_000) return `${name} is starting the world right now, or their Start got stuck. Try again in a minute. If this keeps happening, ask ${name} to update Seed Hosting, or to close Seed Hosting completely: the world then comes back to the group by itself about ${minutes} later.`;
+    if (quiet >= 15_000) return `${name}’s PC has the world but isn’t hosting it${starting}, and it has gone quiet. The group takes the world back by itself once that PC has been quiet for ${graceMinutes} minute${graceMinutes === 1 ? '' : 's'}; try again then.`;
+    return `${name}’s PC has the world but isn’t hosting it${starting}, and it hasn’t handed it back. Ask ${name} to update Seed Hosting, or to close Seed Hosting completely: the world then comes back to the group by itself about ${graceMinutes} minute${graceMinutes === 1 ? '' : 's'} later.`;
+  }
+
+  // ---------------------------------------------------------------- group hand-back
+
+  /**
+   * The rule a hosting group runs on: whenever nobody is hosting its world, the always-on PC holds it, so anyone in the
+   * group can press Start or change its mods and settings. This hands back every group world this PC holds without
+   * hosting it — after a failed Start, a crash, a Force stop, a change whose hand-back didn't finish, or a state an
+   * older version left behind. It runs when the app opens, every groupHandbackCheckMs, and right after a group server
+   * stops by itself, and never while an operation or a server process is running.
+   */
+  async reconcileGroupHandbacks(): Promise<void> {
+    if (this.handbackRun) return this.handbackRun;
+    const run = (async () => {
+      try { await this.reconcileGroupHandbacksOnce(); }
+      catch (error) { this.log('Checking for a group world to hand back failed: ' + String((error as Error)?.message ?? error).slice(0, 300)); }
+      finally { this.handbackRun = undefined; }
+    })();
+    this.handbackRun = run;
+    return run;
+  }
+
+  /** A quick follow-up check (a group server just stopped by itself): retried a few times while another operation finishes. */
+  private scheduleGroupHandback(attempt = 0): void {
+    if (!this.opened || this.groupHandbackCheckMs === 0 || attempt > 20) return;
+    setTimeout(() => {
+      if (!this.opened || this.closing) return;
+      if (this.busy || this.handbackRun) { this.scheduleGroupHandback(attempt + 1); return; }
+      void this.reconcileGroupHandbacks();
+    }, 250).unref();
+  }
+
+  private async reconcileGroupHandbacksOnce(): Promise<void> {
+    const me = this.identity.fingerprint;
+    for (const server of [...this.saved.servers]) {
+      if (!this.opened || this.closing || this.busy || this.process?.pid !== undefined || this.controlledProcess) return;
+      if (!server.group || server.installPending) continue;
+      const local = await new OwnershipLedger(server.ledgerFile, me).statusOrNull().catch(() => undefined);
+      const held = local?.owner === me && (local.state === 'owned' || local.state === 'uncertain' ||
+        (local.state === 'offered' && local.offer?.target === server.group.fingerprint));
+      if (!held || !local) { this.forgetHandback(server.id); continue; }
+      // Settled: nothing to hand back while this PC's ledger stays exactly as it was when the relay said so.
+      const key = handbackKey(local);
+      if (this.handbackSettled.get(server.id) === key) continue;
+      const wait = this.handbackBackoff.get(server.id);
+      if (wait && Date.now() < wait.until) continue;
+      // The read-only look comes first and holds no lock: the app is never busy (and a click never waits) unless there
+      // really is something to hand back.
+      let verdict: 'hand back' | 'nothing to do';
+      try { verdict = await this.handbackPrecheck(server, local); }
+      catch (error) { this.handbackFailed(server, error); continue; }
+      if (verdict === 'nothing to do') {
+        this.handbackSettled.set(server.id, key);
+        this.handbackBackoff.delete(server.id); this.handbackNotes.delete(server.id);
+        continue;
+      }
+      if (!this.opened || this.closing || this.busy || this.process?.pid !== undefined || this.controlledProcess) return;
+      try {
+        if (await this.operation('groupHandback', () => this.onServer(server.id, () => this.handBackGroupWorld()))) {
+          this.forgetHandback(server.id);
+        } else {
+          // Nothing was handed back after all. When the ledger changed meanwhile (the group moved on while this PC was
+          // away), the next tick takes another read-only look; otherwise look again later, not every tick.
+          const now = await new OwnershipLedger(server.ledgerFile, me).statusOrNull().catch(() => undefined);
+          if (now && handbackKey(now) !== key) this.handbackBackoff.delete(server.id);
+          else this.handbackFailed(server, null);
+        }
+      } catch (error) {
+        if (/operation is already in progress/.test(String((error as Error)?.message))) return;
+        this.handbackFailed(server, error);
+      }
+    }
+  }
+
+  private forgetHandback(serverId: string): void {
+    this.handbackNotes.delete(serverId); this.handbackSettled.delete(serverId); this.handbackBackoff.delete(serverId);
+  }
+
+  /** A check that couldn't hand back (`error`) or found nothing it could do (null): wait longer before the next one. */
+  private handbackFailed(server: SavedServer, error: unknown): void {
+    const failures = (this.handbackBackoff.get(server.id)?.failures ?? 0) + 1;
+    const delayMs = Math.min(this.groupHandbackCheckMs * 2 ** (failures + 1), Math.max(this.groupHandbackCheckMs, MAX_HANDBACK_BACKOFF_MS));
+    this.handbackBackoff.set(server.id, { failures, until: Date.now() + delayMs });
+    if (error === null) return;
+    const reason = String((error as Error)?.message ?? error).slice(0, 400);
+    if (this.handbackNotes.get(server.id) !== reason) {
+      this.handbackNotes.set(server.id, reason);
+      this.log(`This PC has the group’s world without hosting it and couldn’t hand it back yet: ${reason} It keeps trying by itself.`, server.id);
+    }
+  }
+
+  /**
+   * Without taking the operation lock: is there something to hand back right now? Throws when there is but it can't
+   * be done yet (a server process may still run, or the always-on PC can't be reached).
+   */
+  private async handbackPrecheck(server: SavedServer, local: { state: string; generation: number }): Promise<'hand back' | 'nothing to do'> {
+    const relay = this.saved.peers.find((peer) => peer.fingerprint === server.group?.fingerprint);
+    if (!relay) throw new Error('The group’s always-on PC isn’t in this PC’s list of trusted PCs.');
+    if (local.state === 'uncertain' && !await this.serverProcessGone(server, await readAdmission(this.root, server.id).catch(() => null))) {
+      throw new Error('A server process for this world may still be running on this PC, so it was left alone. Close it (or restart this PC); the world then goes back by itself.');
+    }
+    const status = await this.reachRelay(relay, 'The world stays on this PC for now.');
+    if (local.state !== 'owned') return 'hand back';
+    // A world the group never published stays here until its first Start shares it; a world the group moved on with
+    // (taken back while this PC was away) is adopted by the next Start here. Neither is handed over anything.
+    return status && status.state === 'transferred' && status.owner === this.identity.fingerprint ? 'hand back' : 'nothing to do';
+  }
+
+  /** Run `work` with another library world selected, inside the current operation; the selection is restored after. */
+  private async onServer<T>(serverId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.saved.activeServerId;
+    if (previous === serverId) return work();
+    if (!this.saved.servers.some(entry => entry.id === serverId)) throw new Error('That world is no longer in this library');
+    this.saved.activeServerId = serverId;
+    try { return await work(); }
+    finally { this.saved.activeServerId = previous; await this.persist().catch(() => undefined); }
+  }
+
+  /**
+   * Inside an operation, with the world selected: if this PC holds the group's world and isn't hosting it, put it back
+   * on the group's always-on PC. Returns true when it was handed back. Throws when it should be, but can't be yet.
+   */
+  private async handBackGroupWorld(): Promise<boolean> {
+    const server = this.requireActive();
+    if (!server.group || this.process?.pid !== undefined) return false;
+    const me = this.identity.fingerprint;
+    await this.fenceUnexpectedExit();
+    let local = await this.ledger().status();
+    if (local.owner !== me) return false;
+    if (local.state === 'uncertain') {
+      if (!await this.recoverExitedGroupStart(server)) return false;
+      local = await this.ledger().status();
+    }
+    if (local.state === 'owned') {
+      const status = await this.reachRelay(this.requireRelay(), 'The world stays on this PC for now.');
+      // A world the group never published stays with this PC until its first Start shares it.
+      if (!status) return false;
+      // The group moved on without this PC (it was taken back while this PC was away): the next Start here adopts the
+      // group's newer revision, and nothing is handed over it.
+      if (status.state !== 'transferred' || status.owner !== me) return false;
+    } else if (!(local.state === 'offered' && local.offer?.target === server.group.fingerprint)) return false;
+    this.setBusy('groupHandback: handing back');
+    await this.stopGroupSharedAddress();
+    await this.park();
+    this.log('This PC wasn’t hosting the group’s world, so it handed it back to the group. Anyone in the group can start it now.', server.id);
+    return true;
+  }
+
+  /**
+   * A group world left "uncertain" after its server process ended: a Start that failed after the always-on PC
+   * admitted it, a server that stopped by itself, a Force stop, or an app that quit mid-start (including the state
+   * 0.8.1 left behind). It is recovered by itself only when this PC can show the process is gone. Returns true when the
+   * world is held safely here again and can be handed back.
+   */
+  private async recoverExitedGroupStart(server: SavedServer): Promise<boolean> {
+    const reservation = await readAdmission(this.root, server.id).catch(() => null);
+    if (!await this.serverProcessGone(server, reservation)) {
+      throw new Error('A server process for this world may still be running on this PC, so it was left alone. Close it (or restart this PC); the world then goes back by itself.');
+    }
+    const status = await this.reachRelay(this.requireRelay(), 'The world stays on this PC for now.');
+    const local = await this.ledger().status();
+    if (status && !(status.state === 'transferred' && status.owner === this.identity.fingerprint) && status.generation > local.generation) {
+      // The group already took the world back while this PC was away: this PC's unfinished Start is moot.
+      if (reservation && !['stopped', 'cancelled'].includes(reservation.phase)) { reservation.phase = 'cancelled'; await saveAdmission(this.root, reservation); }
+      if (this.groupHostReservation?.serverId === server.id) this.groupHostReservation = undefined;
+      await this.ledger().recoverStopped(true);
+      this.log('The group took this world back while this PC was away, so there was nothing to hand back. Press Start to get the group’s newest copy.', server.id);
+      return false;
+    }
+    await this.recoverStoppedInside(server);
+    const after = await this.ledger().status();
+    return after.owner === this.identity.fingerprint && after.state === 'owned';
+  }
+
+  /**
+   * Proof that no server process for this world is running on this PC. A journal that names the process is checked
+   * directly: a live id counts as running unless this PC restarted since the launch, or the id now runs another program
+   * than the one launched (ids are reused). Older journals name none: then nothing may answer on the world's Minecraft
+   * port and nothing may hold its world lock.
+   */
+  private async serverProcessGone(server: SavedServer, reservation: AdmissionJournal | null): Promise<boolean> {
+    if (this.process?.pid !== undefined) return false;
+    if (reservation?.pid !== undefined) {
+      try { globalThis.process.kill(reservation.pid, 0); }
+      catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+      if (reservation.launchedAt !== undefined && launchedBeforeBoot(reservation.launchedAt)) return true;
+      if (reservation.executable !== undefined) {
+        const image = await processImageName(reservation.pid).catch(() => null);
+        if (image !== null && !sameProgram(image, reservation.executable)) return true;
+      }
+      return false;
+    }
+    try { await preflightMinecraftPort(server.serverDir); } catch { return false; }
+    return !await worldLockHeld(server.serverDir);
+  }
+
+  /**
+   * A group Start that didn't end up hosting: hand the world back (unless a server process is still running) and turn
+   * the failure into what the person who pressed Start needs to know. `error` is null for a cancelled Start.
+   */
+  private async handBackAfterFailedStart(server: SavedServer, error: unknown, since: number): Promise<Error> {
+    const reason = error === null ? '' : await this.startFailureReason(server, error, since);
+    let handedBack = false, handBackError: unknown;
+    if (this.process?.pid === undefined) {
+      try { this.setBusy('startGroup: handing back'); handedBack = await this.handBackGroupWorld(); }
+      catch (failure) { handBackError = failure; }
+    }
+    const pending = handBackError ? ` The world is still on this PC and goes back to the group by itself as soon as it can (${String((handBackError as Error)?.message ?? handBackError).slice(0, 240)})` : '';
+    if (error === null) {
+      this.log(handedBack ? 'Start was cancelled, so the world went back to the group.' : 'Start was cancelled.' + pending, server.id);
+      return new Error('Start was cancelled');
+    }
+    const after = handedBack ? ' The world went back to the group, so anyone in it (you too) can start it again.' : pending;
+    const result = new Error(`${reason}${after}`, { cause: error });
+    const code = (error as { code?: unknown })?.code;
+    if (typeof code === 'string') Object.assign(result, { code });
+    return result;
+  }
+
+  /** The real reason a Start failed, in plain words: the crash diagnosis (naming a suspected mod) when the server died while starting. */
+  private async startFailureReason(server: SavedServer, error: unknown, since: number): Promise<string> {
+    const message = String((error as Error)?.message ?? error);
+    const exited = /Server exited before stdout readiness/.exec(message);
+    const timedOut = /Server stdout readiness timed out/.test(message);
+    if (!exited && !timedOut) return message;
+    const startup = message.includes('Startup log:\n') ? message.slice(message.indexOf('Startup log:\n') + 13).split('\n').filter(Boolean) : [];
+    let diagnosis: CrashDiagnosis | null = diagnoseConsoleLines(startup);
+    let filename: string | null = null;
+    try {
+      const newest = (await listCrashReports(server.serverDir))[0];
+      if (newest && newest.timestampMs >= since - 1000) {
+        filename = newest.filename;
+        diagnosis = { category: newest.category, headline: newest.headline, suggestion: newest.suggestion, description: newest.description, exception: newest.exception, suspectedMods: [...newest.suspectedMods] };
+      }
+    } catch { /* the console lines are enough */ }
+    const code = /\(code (-?\d+), signal/.exec(message)?.[1];
+    const what = timedOut ? 'The server didn’t finish starting in time, so it was stopped.' : `The server stopped while it was starting${code ? ` (exit code ${code})` : ''}.`;
+    if (diagnosis) {
+      this.lastCrashByServer.set(server.id, { ...diagnosis, at: Date.now(), filename });
+      this.emitEvent({ type: 'crash', serverId: server.id, diagnosis });
+      return `${what} ${diagnosis.headline}. ${diagnosis.suggestion}`;
+    }
+    const last = startup.slice(-3).map(line => line.trim()).filter(Boolean).join(' · ').slice(0, 400);
+    return `${what}${last ? ` Last lines from the server: ${last}` : ' Check the Console for the reason.'}`;
+  }
+
+  /**
    * Download a joined group's world on request, even while OTHER unrelated worlds are in the library: the newest
    * revision is materialized into a NEW library server bound to that group. Existing worlds are never replaced.
    */
@@ -4153,12 +4545,11 @@ export class SeedHostApplication {
     this.assertCapacity(1);
     const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
     if (!peer) throw new Error('This hosting group’s always-on PC is missing from trusted peers. Restore its peer entry before claiming.');
-    const status = await this.reachRelay(peer, 'Nothing was changed.');
+    let status = await this.reachRelay(peer, 'Nothing was changed.');
     if (!status) throw new Error('The group holds no server yet. Park one on it from the PC that has it.');
     if (status.state === 'transferred') {
       if (status.owner === me) throw new Error('This PC already holds the server; there is nothing to claim.');
-      if (status.hosting) throw new Error(`Start refused: ${status.ownerName ?? 'another PC'} is hosting this group. Nobody else may start or take over.`);
-      throw new Error(`The server is checked out by ${status.ownerName ?? 'another PC'}; hosting status is unknown. Ask ${status.ownerName ?? 'that PC'} to open Seed Hosting and press Stop, or, if that PC is gone, ask the group owner to recover the world after ten minutes without contact.`);
+      status = await this.waitForGroupWorld(peer, status, 'host');
     }
     if (status.state === 'offered' && status.pendingTarget !== me) {
       throw new Error(`The server is pending checkout to ${status.pendingName ?? 'another PC'}; that PC must retry its claim first.`);
@@ -4583,6 +4974,9 @@ export class SeedHostApplication {
   }
 
   async close(): Promise<void> {
+    this.closing = true;
+    clearInterval(this.handbackTimer); this.handbackTimer = undefined;
+    if (this.handbackRun) await this.handbackRun;
     if (this.busy) throw new Error('An operation is in progress; wait before closing');
     this.cancelPendingCrashRestart();
     clearInterval(this.scheduleTimer); this.scheduleTimer = undefined;

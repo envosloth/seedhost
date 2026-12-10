@@ -63,6 +63,11 @@ export class ServerProcess extends EventEmitter {
     return child && child.exitCode === null && child.signalCode === null ? child.pid : undefined;
   }
 
+  /** Resolves once the current launch's process has exited and its output has closed (at once when nothing ran). */
+  whenClosed(): Promise<void> {
+    return this.launch?.closed ?? Promise.resolve();
+  }
+
   private setState(state: ServerProcessState, launch: LaunchContext): void {
     if (this.launch !== launch || this.currentState === state) return;
     this.currentState = state;

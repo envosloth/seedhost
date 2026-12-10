@@ -12,7 +12,9 @@ import { createIdentity } from '../dist/src/core/peer-transport.js';
 import { saveAdmission, readAdmission } from '../dist/src/core/recovery-journal.js';
 
 const FAKE = path.resolve('tools/fake-java-server.mjs');
-const options = { resolveGroupLaunchProfile: async (_dir, local) => local.executable ? local : { executable: process.execPath, args: [FAKE, '--lifetime-ms=30000'] } };
+// This PC stands in for Seed Hosting 0.8.1, which never handed a group world back by itself: these tests pin the
+// explicit recovery of an unacknowledged admission. Automatic hand-back is covered by group-failed-start-handback.test.mjs.
+const options = { groupHandbackCheckMs: 0, resolveGroupLaunchProfile: async (_dir, local) => local.executable ? local : { executable: process.execPath, args: [FAKE, '--lifetime-ms=30000'] } };
 
 async function stage(t, name) {
   const root = await mkdtemp(path.join(process.env.TMPDIR, name));

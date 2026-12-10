@@ -36,6 +36,8 @@ async function startRelay(t, root) {
 async function member(t, root, name, relay) {
   const identity = await createIdentity();
   const app = new SeedHostApplication(path.join(root, name), identity, {
+    // These PCs vanish or stand in for Seed Hosting 0.8.1, so they never hand a world back by themselves.
+    groupHandbackCheckMs: 0,
     resolveGroupLaunchProfile: async () => ({ executable: process.execPath, args: [path.resolve('tools/fake-java-server.mjs'), '--lifetime-ms=30000'] }),
   });
   await app.open();
@@ -74,9 +76,9 @@ test('the owner can take the world back from a PC that admitted a Start and vani
   assert.equal(status.stuckHosting?.device, b.identity.fingerprint);
   assert.equal(status.stuckHosting?.recoverable, false, 'a host that just contacted the relay is never recoverable');
 
-  // b is gone: no more contact. Before the window elapses the owner is refused, and a member can never do it.
+  // b is gone: no more contact. Before the window elapses everyone is refused (any member may recover once it has).
   await assert.rejects(a.app.recoverStuckHosting(true), /in contact \d+ seconds ago|minutes without contact/i);
-  await assert.rejects(c.app.recoverStuckHosting(true), /Only the group owner|No stuck hosting/i);
+  await assert.rejects(c.app.recoverStuckHosting(true), /in contact \d+ seconds ago|minutes without contact/i);
   await assert.rejects(a.app.recoverStuckHosting(false), /Confirm/i);
 
   skewClock(t, STUCK_HOST_TIMEOUT_MS + 60_000);

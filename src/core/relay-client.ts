@@ -9,7 +9,7 @@ import { validHostStats, type HostStats } from './host-stats.js';
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'recover-host' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** The only hostnames this app's public addresses take; shared by the relay store and its clients. */
@@ -32,7 +32,7 @@ export interface RelayCustody {
   pendingTarget: string | null;
 }
 /** A host that admitted a start (or opened a session) and never resolved it. Present only while the relay records
- *  such an observation; `recoverable` is true only for the group owner once that PC has been silent long enough. */
+ *  such an observation; `recoverable` is true for every member once that PC has been silent long enough. */
 export interface RelayStuckHosting {
   device: string;
   name: string | null;
@@ -42,7 +42,7 @@ export interface RelayStuckHosting {
   connected: boolean;
   recoverable: boolean;
 }
-export interface RelayStatus extends RelayCustody { ownerName: string | null; pendingName: string | null; /** True only with a current authenticated host control session; null means unknown, never idle. */ hosting: true | null; /** Null for older relays: absence never proves no pending admission. */ pendingStart: boolean | null; /** The verified join address the current host session published, or null. Only meaningful while `hosting` is true. */ holderEndpoint: HostEndpoint | null; /** Set while a host admission is unresolved; drives the owner-only stuck-host recovery control. */ stuckHosting: RelayStuckHosting | null }
+export interface RelayStatus extends RelayCustody { ownerName: string | null; pendingName: string | null; /** True only with a current authenticated host control session; null means unknown, never idle. */ hosting: true | null; /** Null for older relays: absence never proves no pending admission. */ pendingStart: boolean | null; /** The verified join address the current host session published, or null. Only meaningful while `hosting` is true. */ holderEndpoint: HostEndpoint | null; /** Set while a host admission is unresolved; drives the stuck-host recovery control. */ stuckHosting: RelayStuckHosting | null }
 export type RelayFriendsCustody = 'unknown' | 'parked' | 'pending' | 'held';
 export interface RelayFriends {
   serverMetadata?: { owner: string; name: string };
@@ -209,7 +209,7 @@ export async function relayRecoverCheckout(identity: PeerIdentity, relay: RelayP
 }
 
 /**
- * Owner-only: ask the relay to take the world back from a host that has been silent for at least ten minutes.
+ * Any member: ask the relay to take the world back from a host that has been silent for at least ten minutes.
  * The relay refuses while that PC looks alive and never while a host session is connected.
  */
 export async function relayRecoverStuckHosting(identity: PeerIdentity, relay: RelayPeer): Promise<{ generation: number; silentForMs: number }> {
@@ -225,6 +225,37 @@ export async function relayRecoverStuckHosting(identity: PeerIdentity, relay: Re
     throw new Error('Stuck-host recovery readback changed or is unavailable; nothing was assumed');
   }
   return { generation: reply.generation as number, silentForMs: reply.silentForMs as number };
+}
+
+/** What the always-on PC knows about a PC that holds the world without hosting it (see RelayNode.releaseIdleHolder). */
+export interface RelayIdleRelease {
+  released: boolean;
+  generation: number | null;
+  holderName: string | null;
+  silentForMs: number | null;
+  releaseAfterMs: number;
+  observed: 'none' | 'starting' | 'cancelled' | 'hosting' | 'stopped' | null;
+}
+/** Thrown when the always-on PC runs a Seed Hosting too old to know a newer request. */
+export class RelayTooOld extends Error {}
+
+/**
+ * Ask the group's always-on PC for the world held by a PC that isn't hosting it. The relay releases it only when that
+ * PC never got it running and has been quiet for its short grace; otherwise it says what it knows. Any member may ask.
+ */
+export async function relayReleaseIdle(identity: PeerIdentity, relay: RelayPeer): Promise<RelayIdleRelease> {
+  let reply: Record<string, unknown>;
+  // Serialized with park/claim on the relay, like stuck-host recovery.
+  try { reply = await friendRequest(identity, relay, relayRequest('release-idle'), 60000); }
+  catch (error) {
+    if (/Unsupported relay request/.test(String((error as Error)?.message ?? error))) throw new RelayTooOld('The group’s always-on PC runs an older Seed Hosting.', { cause: error });
+    throw error;
+  }
+  const ms = (value: unknown): number | null => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
+  if (reply.type !== 'relay-idle-release' || typeof reply.released !== 'boolean' || ms(reply.releaseAfterMs) === null) throw new Error('Invalid hand-back reply from the always-on PC');
+  const observed = ['none', 'starting', 'cancelled', 'hosting', 'stopped'].includes(reply.observed as string) ? reply.observed as RelayIdleRelease['observed'] : null;
+  return { released: reply.released, generation: ms(reply.generation), holderName: typeof reply.holderName === 'string' ? friendName(reply.holderName, 100) : null,
+    silentForMs: ms(reply.silentForMs), releaseAfterMs: ms(reply.releaseAfterMs)!, observed };
 }
 
 export async function relayRemoveFriend(identity: PeerIdentity, relay: RelayPeer, fingerprint: string): Promise<void> {

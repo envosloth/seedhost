@@ -39,6 +39,8 @@ async function startRelay(t: TestContext, root: string, identity?: PeerIdentity,
 async function host(t: TestContext, root: string, name: string, relay: RelayNode, identity?: PeerIdentity, confirm = async () => true) {
   const id = identity ?? await createIdentity();
   const app = new SeedHostApplication(path.join(root, name), id, {
+    // Protocol tests: these PCs stand in for Seed Hosting 0.8.1, which never handed a world back by itself.
+    groupHandbackCheckMs: 0, groupHandbackWaitMs: 300,
     confirmIncomingHandoff: confirm,
     // Explicit local approval for a synthetic process; never a peer-provided runtime.
     resolveGroupLaunchProfile: async () => ({ executable: process.execPath, args: [fixture, '--lifetime-ms=30000'] }),
@@ -340,7 +342,7 @@ test('claims are refused while another PC has the server checked out, and the re
   await assert.rejects(b.claimFromRelay(), /holds no server/i);
   await a.parkAtRelay();
   await b.claimFromRelay();
-  await assert.rejects(a.claimFromRelay(), /checked out by b\b/i, 'the error names the holder');
+  await assert.rejects(a.claimFromRelay(), /b’s PC has the world but isn’t hosting it/, 'the error names the holder');
   assert.equal((await a.getState()).server!.ownership.state, 'transferred');
   const status = await a.checkRelay();
   assert.equal(status!.owner, ib.fingerprint);

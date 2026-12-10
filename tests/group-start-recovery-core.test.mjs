@@ -47,15 +47,19 @@ import { RelayNode } from '../dist/src/core/relay.js';
 import { relayHostState, relayStatus } from '../dist/src/core/relay-client.js';
 import { randomUUID } from 'node:crypto';
 
+// These PCs stand in for Seed Hosting 0.8.1, which never handed a group world back by itself: the tests below pin the
+// explicit-recovery protocol that still guards an older app, or a PC that can't prove its server process is gone.
+// Automatic hand-back is covered by group-failed-start-handback.test.mjs.
+const legacy = { groupHandbackCheckMs: 0, groupHandbackWaitMs: 300 };
 async function fixture(t) {
   const scratch = process.env.TMPDIR;
   assert.ok(scratch?.replaceAll('\\', '/').toLowerCase().includes('hermes/cache/scratch'), 'disposable scratch root required');
   const root = await mkdtemp(path.join(scratch, 'seedhost-member-download-'));
   const relay = new RelayNode(path.join(root, 'relay'), await createIdentity(), { log() {}, name: 'Shared world' });
-  const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), {
+  const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), { ...legacy,
     resolveGroupLaunchProfile: async () => ({ executable: process.execPath, args: [path.resolve('tools/fake-java-server.mjs'), '--lifetime-ms=30000'] }),
   });
-  const member = new SeedHostApplication(path.join(root, 'member'), await createIdentity(), {
+  const member = new SeedHostApplication(path.join(root, 'member'), await createIdentity(), { ...legacy,
     // Locally approved synthetic process, NEVER received from the peer or a renderer.
     resolveGroupLaunchProfile: async () => ({ executable: process.execPath, args: [path.resolve('tools/fake-java-server.mjs'), '--lifetime-ms=30000'] }),
   });
@@ -102,7 +106,7 @@ test('explicit recovery after application and relay restart retains child writes
   const endpoint = relay.endpoint;
   await member.close(); await relay.close();
   const restoredRelay = new RelayNode(relay.root, relay.identity, { log() {} }); await restoredRelay.open(); await restoredRelay.listen(endpoint);
-  const restored = new SeedHostApplication(member.root, member.identity); await restored.open();
+  const restored = new SeedHostApplication(member.root, member.identity, legacy); await restored.open();
   t.after(async () => { await restored.close(); await restoredRelay.close(); });
   await restored.recoverStopped(true);
   const recovered = await restored.getState();
@@ -123,7 +127,7 @@ test('lost Start acknowledgment journal permits only explicit confirmed recovery
   const socket = await pause.admitted; socket.destroy(); pause.release();
   await assert.rejects(start);
   await member.close();
-  const restored = new SeedHostApplication(member.root, member.identity); await restored.open(); t.after(() => restored.close());
+  const restored = new SeedHostApplication(member.root, member.identity, legacy); await restored.open(); t.after(() => restored.close());
   await assert.rejects(restored.recoverStopped(false), /Confirm/);
   const recovery = await restored.groupRecoveryStatus();
   assert.equal(recovery.admission.acknowledged, false);
@@ -210,7 +214,7 @@ test('Stop publication lost accepted ack retries after both restarts without res
   const accepted = await relay.custody(); assert.equal(accepted.state, 'owned');
   const endpoint = relay.endpoint; await member.close(); await relay.close();
   const second = new RelayNode(relay.root, relay.identity, { log() {} }); await second.open(); await second.listen(endpoint);
-  const restored = new SeedHostApplication(member.root, member.identity); await restored.open();
+  const restored = new SeedHostApplication(member.root, member.identity, legacy); await restored.open();
   t.after(async () => { await restored.close(); await second.close(); });
   await restored.stopServer();
   assert.equal((await restored.getState()).server.ownership.state, 'transferred');
