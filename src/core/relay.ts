@@ -9,7 +9,7 @@ import { receiveSnapshot, sendSnapshot } from './transfers.js';
 import { pruneStore, syncDirectory } from './snapshots.js';
 import { RELAY_PROTOCOL_VERSION, validHostEndpoint, type HostEndpoint, type RelayCustody } from './relay-client.js';
 import { encodeInvite, USERNAME_INVITE_HOURS, type CreatedInvite } from './invites.js';
-import { validHostStats, HOST_STATS_SIGNAL_MS, type HostStats } from './host-stats.js';
+import { validHostStats, decodeLiveStats, legacyHostStats, liveFromLegacy, HOST_STATS_MIN_ASK_MS, HOST_STATS_SIGNAL_MS, type LiveStats } from './host-stats.js';
 import { RelayGameGateway, type GameRoute, type GameGatewayOptions } from './game-gateway.js';
 import type { PublicAddress } from './public-address.js';
 import { validateSharedAddressRecord, type SharedAddressRecord } from './group-address.js';
@@ -18,7 +18,7 @@ import { durableJSON, fingerprintOK, friendName, validateServerMetadata, readRel
   type FriendMember, type PendingInvite, type RelayConfig } from './relay-friends-store.js';
 
 /** A retained, authenticated host control session: liveness, the published join address and the latest live stats. */
-interface HostSession { socket: TLSSocket; generation: number; snapshotId: string; endpoint: HostEndpoint | null; since: number; stats: HostStats | null; statsAt: number; signalAt: number }
+interface HostSession { socket: TLSSocket; generation: number; snapshotId: string; endpoint: HostEndpoint | null; since: number; stats: LiveStats | null; statsAt: number; signalAt: number }
 
 export interface RelayOptions {
   name?: string;
@@ -129,6 +129,8 @@ export class RelayNode {
   publishStoppedInitial?: (group: string, owner: string) => Promise<void>;
   private initialPublication?: Promise<void>;
   private hostSessions = new Map<string, HostSession>();
+  /** When each member last asked for live stats (host-stats-2), for the per-viewer rate limit. */
+  private statsAsks = new Map<string, number>();
   /** Last authenticated contact per device (epoch ms). Authoritative in memory; persisted to contacts.json. */
   private contacts: Record<string, number> = {};
   private contactsLoaded = false;
@@ -712,11 +714,18 @@ export class RelayNode {
     catch { this.log(`Relay ${who}: ignored malformed join-address frame.`); return; }
     const record = frame as Record<string, unknown>;
     if (record && typeof frame === 'object' && !Array.isArray(frame) && record.type === 'host-stats') {
-      // Numbers only, exact keys; a bad sample is dropped quietly (it is sent every few seconds while viewed).
+      // An older host's seven numbers. Numbers only, exact keys; a bad sample is dropped quietly (it is sent every
+      // second or so while viewed). What it does not send (server CPU, -Xmx, TPS, MSPT) is unknown, never zero.
       if (Object.keys(record).sort().join(',') !== 'stats,type' || !validHostStats(record.stats)) return;
-      const stats = record.stats;
-      session.stats = { cpuPercent: stats.cpuPercent, memoryUsedMiB: stats.memoryUsedMiB, memoryTotalMiB: stats.memoryTotalMiB, serverMemoryMiB: stats.serverMemoryMiB,
-        playersOnline: stats.playersOnline, playersMax: stats.playersMax, uptimeSeconds: stats.uptimeSeconds };
+      session.stats = liveFromLegacy(record.stats);
+      session.statsAt = Date.now();
+      return;
+    }
+    if (record && typeof frame === 'object' && !Array.isArray(frame) && record.type === 'host-stats-2') {
+      // The compact positional frame (LIVE_STATS_KEYS order); exact keys and every number checked.
+      const stats = Object.keys(record).sort().join(',') === 's,type' ? decodeLiveStats(record.s) : null;
+      if (!stats) return;
+      session.stats = stats;
       session.statsAt = Date.now();
       return;
     }
@@ -743,7 +752,8 @@ export class RelayNode {
     const session = current.session, now = Date.now();
     if (now - session.signalAt < HOST_STATS_SIGNAL_MS) return;
     session.signalAt = now;
-    void writeFrame(session.socket, { type: 'stats-wanted' }).catch(() => {});
+    // Older hosts act on the first and ignore the second; newer ones learn they may send the compact frame.
+    void writeFrame(session.socket, { type: 'stats-wanted' }).then(() => writeFrame(session.socket, { type: 'stats-wanted-2' })).catch(() => {});
   }
 
   private async handle(socket: TLSSocket, source: string): Promise<void> {
@@ -751,7 +761,7 @@ export class RelayNode {
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats'].includes(request.op as string) ||
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2'].includes(request.op as string) ||
           Object.keys(request).length !== (['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'shared-address-set' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
@@ -981,15 +991,24 @@ export class RelayNode {
           ...(this.config.serverMetadata ? { serverMetadata: this.config.serverMetadata } : {}) });
         return;
       }
-      if (request.op === 'host-stats') {
+      if (request.op === 'host-stats' || request.op === 'host-stats-2') {
+        const live = request.op === 'host-stats-2';
+        if (live) {
+          // Viewers refresh about once a second; one member asking much faster than that is refused, not served.
+          const now = Date.now(), last = this.statsAsks.get(source) ?? 0;
+          if (now - last < HOST_STATS_MIN_ASK_MS && now >= last) throw new Error('Asking for live stats too often; wait a moment.');
+          this.statsAsks.set(source, now);
+          if (this.statsAsks.size > 256) this.statsAsks.clear();
+        }
         const custody = await withRelayLock(this.root, async () => { await this.reload(); this.requireMember(source); return this.custody(); });
         const current = this.currentHostSession(custody);
         if (current) this.signalStatsWanted(current);
-        const now = Date.now();
+        const now = Date.now(), type = live ? 'relay-host-stats-2' : 'relay-host-stats';
+        const stats = current?.session.stats ? (live ? { ...current.session.stats } : legacyHostStats(current.session.stats)) : null;
         await writeFrame(socket, current && custody ? {
-          type: 'relay-host-stats', hosting: true, holder: custody.owner, holderName: this.nameOf(custody.owner), hostingForMs: Math.max(0, now - current.session.since),
-          endpoint: current.session.endpoint ? { ...current.session.endpoint } : null, stats: current.session.stats, statsAgeMs: current.session.stats ? Math.max(0, now - current.session.statsAt) : null,
-        } : { type: 'relay-host-stats', hosting: null, holder: null, holderName: null, hostingForMs: null, endpoint: null, stats: null, statsAgeMs: null });
+          type, hosting: true, holder: custody.owner, holderName: this.nameOf(custody.owner), hostingForMs: Math.max(0, now - current.session.since),
+          endpoint: current.session.endpoint ? { ...current.session.endpoint } : null, stats, statsAgeMs: stats ? Math.max(0, now - current.session.statsAt) : null,
+        } : { type, hosting: null, holder: null, holderName: null, hostingForMs: null, endpoint: null, stats: null, statsAgeMs: null });
         return;
       }
       if (request.op === 'status') {

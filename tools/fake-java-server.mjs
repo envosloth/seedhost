@@ -13,6 +13,15 @@ setTimeout(() => {
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on('line', (command) => {
+  // --tick-reply: answer `tick query` the way vanilla 1.20.3+ does (several lines, no echo), with --mspt=<ms>.
+  if (command === 'tick query' && args.includes('--tick-reply')) {
+    const mspt = Number(value('--mspt', '12.5'));
+    console.log('[12:00:00] [Server thread/INFO]: The game is running normally');
+    console.log('[12:00:00] [Server thread/INFO]: Target tick rate: 20.0 per second.');
+    console.log(`Average time per tick: ${mspt}ms (Target: 50.0ms)`);
+    console.log(`[12:00:00] [Server thread/INFO]: Percentiles: P50: ${mspt}ms P95: ${mspt}ms P99: ${mspt}ms, sample: 100`);
+    return;
+  }
   console.log(`console:${command}`);
   if (args.includes('--exit-on-command')) process.exit(7);
   if (command === 'stop' && args.includes('--shutdown-error')) console.error('[Server thread/ERROR]: Exception stopping the server');

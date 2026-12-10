@@ -5,11 +5,11 @@ import type { TransferPeer } from './transfers.js';
 import { decodeInvite, inviteRoutes, type CreatedInvite } from './invites.js';
 import { isPrivateEndpointHost } from './endpoints.js';
 import { friendName, validateServerMetadata } from './relay-friends-store.js';
-import { validHostStats, type HostStats } from './host-stats.js';
+import { validHostStats, validLiveStats, encodeLiveStats, legacyHostStats, liveFromLegacy, type HostStats, type LiveStats } from './host-stats.js';
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** The only hostnames this app's public addresses take; shared by the relay store and its clients. */
@@ -337,8 +337,11 @@ export interface RelayHostSession {
   close(): void;
   /** Publish (or clear, with null) the verified join address on the retained session socket. Transport errors surface to the caller only. */
   sendEndpoint(endpoint: HostEndpoint | null): Promise<void>;
-  /** Publish one live stats sample (numbers only) on the retained session socket. */
-  sendStats(stats: HostStats): Promise<void>;
+  /**
+   * Publish one live stats sample (numbers only) on the retained session socket: the compact frame once the relay
+   * has said it understands it, otherwise the original seven numbers an older relay accepts.
+   */
+  sendStats(stats: HostStats | LiveStats): Promise<void>;
 }
 export interface RelayHostSessionOptions {
   /** Called when the relay says a group member is viewing this host's stats. Throttled by the relay. */
@@ -353,12 +356,14 @@ export async function openRelayHostSession(identity: PeerIdentity, relay: RelayP
     if (reply?.type === 'error') throw new Error(`Relay refused: ${String(reply.message).slice(0, 512)}`);
     if (!reply || Object.keys(reply).join(',') !== 'type' || reply.type !== 'relay-host-accepted') throw new Error('Group host session could not be verified');
     socket.on('error', () => {});
-    attachRelaySignalParser(socket, options);
+    const relayFeatures = { compactStats: false };
+    attachRelaySignalParser(socket, options, relayFeatures);
     return {
       close: () => socket.destroy(),
       sendStats: async (stats) => {
-        if (!validHostStats(stats)) throw new Error('Invalid host stats');
-        await writeFrame(socket, { type: 'host-stats', stats: pickStats(stats) });
+        const live = validLiveStats(stats) ? stats : validHostStats(stats) ? liveFromLegacy(stats) : null;
+        if (!live) throw new Error('Invalid host stats');
+        await writeFrame(socket, relayFeatures.compactStats ? { type: 'host-stats-2', s: encodeLiveStats(live) } : { type: 'host-stats', stats: legacyHostStats(live) });
       },
       sendEndpoint: async (endpoint) => {
         if (endpoint !== null && !validHostEndpoint(endpoint)) throw new Error('Invalid join address: expected a verified hostname or null');
@@ -376,7 +381,7 @@ function pickStats(stats: HostStats): HostStats {
 }
 
 /** Incremental reader for the relay's small signals on a retained host session. Anything unexpected closes only this session. */
-function attachRelaySignalParser(socket: TLSSocket, options: RelayHostSessionOptions): void {
+function attachRelaySignalParser(socket: TLSSocket, options: RelayHostSessionOptions, features: { compactStats: boolean }): void {
   let buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   socket.on('data', (chunk: Buffer) => {
     buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
@@ -390,7 +395,9 @@ function attachRelaySignalParser(socket: TLSSocket, options: RelayHostSessionOpt
       try { frame = JSON.parse(buffer.subarray(offset + 4, offset + 4 + length).toString('utf8')); } catch { frame = null; }
       offset += 4 + length;
       const record = frame as Record<string, unknown> | null;
-      if (record && typeof record === 'object' && Object.keys(record).join(',') === 'type' && record.type === 'stats-wanted') {
+      if (record && typeof record === 'object' && Object.keys(record).join(',') === 'type' && (record.type === 'stats-wanted' || record.type === 'stats-wanted-2')) {
+        // The second frame of a newer relay's signal only says it accepts the compact frame; the first already asked.
+        if (record.type === 'stats-wanted-2') { features.compactStats = true; continue; }
         try { options.onStatsWanted?.(); } catch { /* a listener failure never breaks the session */ }
       }
     }
@@ -421,6 +428,46 @@ export async function relayHostStats(identity: PeerIdentity, relay: RelayPeer): 
   if (!hex(reply.holder)) throw new Error('Invalid host stats reply');
   const stats = validHostStats(reply.stats) ? pickStats(reply.stats) : null;
   return { hosting, holder: reply.holder, holderName: typeof reply.holderName === 'string' ? friendName(reply.holderName, 100) : null,
+    hostingForMs: ms(reply.hostingForMs), endpoint: validHostEndpoint(reply.endpoint) ? { address: reply.endpoint.address, verifiedAt: reply.endpoint.verifiedAt } : null,
+    stats, statsAgeMs: stats ? ms(reply.statsAgeMs) : null };
+}
+
+/** The same picture with the full live record (server CPU share, -Xmx scale, TPS, MSPT) when the relay has it. */
+export interface RelayLiveStats extends Omit<RelayHostStats, 'stats'> { stats: LiveStats | null }
+
+/** Relays (by pinned fingerprint) that answered the newer op as unsupported: asked the original op for a while. */
+const olderRelays = new Map<string, number>();
+const OLDER_RELAY_RECHECK_MS = 10 * 60_000;
+/**
+ * Read the live host stats with the full record. An older relay does not know this op: then the original seven
+ * numbers are returned with the newer four unknown (null), and that relay is remembered so a viewer refreshing every
+ * second does not send a refused request each time.
+ */
+export async function relayLiveStats(identity: PeerIdentity, relay: RelayPeer): Promise<RelayLiveStats> {
+  const olderAt = olderRelays.get(relay.fingerprint);
+  if (olderAt === undefined || Date.now() - olderAt > OLDER_RELAY_RECHECK_MS) {
+    let reply: Record<string, unknown> | null = null;
+    try { reply = await friendRequest(identity, relay, relayRequest('host-stats-2')); }
+    catch (error) {
+      if (!/Unsupported relay request/.test((error as Error)?.message ?? '')) throw error;
+      olderRelays.set(relay.fingerprint, Date.now());
+      if (olderRelays.size > 64) olderRelays.clear();
+    }
+    if (reply) {
+      olderRelays.delete(relay.fingerprint);
+      if (reply.type !== 'relay-host-stats-2' || Object.keys(reply).sort().join(',') !== 'endpoint,holder,holderName,hosting,hostingForMs,stats,statsAgeMs,type') throw new Error('Invalid host stats reply');
+      return hostStatsReply(reply, validLiveStats(reply.stats) ? { ...reply.stats } : null);
+    }
+  }
+  const legacy = await relayHostStats(identity, relay);
+  return { ...legacy, stats: legacy.stats ? liveFromLegacy(legacy.stats) : null };
+}
+
+function hostStatsReply<T>(reply: Record<string, unknown>, stats: T | null) {
+  const ms = (value: unknown): number | null => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
+  if (reply.hosting !== true) return { hosting: null, holder: null, holderName: null, hostingForMs: null, endpoint: null, stats: null, statsAgeMs: null };
+  if (!hex(reply.holder)) throw new Error('Invalid host stats reply');
+  return { hosting: true as const, holder: reply.holder as string, holderName: typeof reply.holderName === 'string' ? friendName(reply.holderName, 100) : null,
     hostingForMs: ms(reply.hostingForMs), endpoint: validHostEndpoint(reply.endpoint) ? { address: reply.endpoint.address, verifiedAt: reply.endpoint.verifiedAt } : null,
     stats, statsAgeMs: stats ? ms(reply.statsAgeMs) : null };
 }
