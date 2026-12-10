@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { GroupSharedAddress } from '../dist/src/core/group-address.js';
 import { PlayitApiRefusal } from '../dist/src/core/playit-network.js';
 import { PublicAddress } from '../dist/src/core/public-address.js';
@@ -217,4 +217,33 @@ test('this PC’s own address also waits for its new agent to check in instead o
   assert.equal(pa.status().state, 'reachable', pa.status().detail);
   assert.ok(fake.account.refusals >= 1);
   assert.equal(fake.account.tunnels.length, 1);
+});
+
+test('playit turned the group’s new agent off for being over the account’s agent limit: the setup stops at once and says so', async (t) => {
+  // The user's real attempt: the agent log said "agent disabled because the account is over the agent limit" every
+  // 30 s while /tunnels/create kept answering AgentVersionTooOld; the setup waited 90 s and blamed the internet.
+  const { groupAddressDir, GROUP_AGENT_OVER_LIMIT } = await import('../dist/src/core/group-address.js');
+  const log = (root) => path.join(groupAddressDir(root, FINGERPRINT), 'setup', 'public-address', 'agent.log');
+  let fakeApi, logRoot;
+  const api = async (key, route, payload) => {
+    if (route === '/v1/agents/rundata') {
+      const now = Date.now(), at = (ms) => new Date(ms).toISOString();
+      await mkdir(path.dirname(log(logRoot)), { recursive: true });
+      await writeFile(log(logRoot), [`${at(now - 2000)}  INFO playitd::daemon: Starting playitd version=1.0.10`,
+        `${at(now - 500)}  ERROR playit_agent_core::agent_control: failed to sign and register error=Fail(AgentDisabledOverLimit)`,
+        `${at(now - 500)}  WARN playitd::daemon: agent disabled because the account is over the agent limit error=ApiFail("\\"AgentDisabledOverLimit\\"")`].join('\r\n') + '\r\n');
+    }
+    return fakeApi(key, route, payload);
+  };
+  const { root, address, account, api: playitApi } = await owner(t, { checkInMs: 1e9 }, { agentReadyMs: 30_000, api });
+  fakeApi = playitApi; // owner() spreads the fake's own api; the address uses the wrapper above
+  logRoot = root;
+  const begun = Date.now();
+  const error = await address.provision(PORT).then(() => null, (failure) => failure);
+  assert.ok(error, 'the setup failed');
+  assert.equal(error.message, GROUP_AGENT_OVER_LIMIT);
+  assert.ok(Date.now() - begun < 15_000, 'it did not wait out the 30 s check-in time');
+  assert.ok(account.refusals >= 1, 'it did try to make the address first');
+  assert.equal(account.tunnels.length, 0, 'nothing was created');
+  assert.equal(account.approvals, 1, 'the approval is kept for the retry');
 });

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Public addresses
+
+- **A clear reason when playit turns a new agent off.** If your playit.gg account already has more agents than its
+  plan allows, playit switches the new one off and only ever says it isn't online yet. Setting up the group's address
+  (or this PC's own address) used to wait a minute and a half and then blame the internet connection. It now stops
+  within seconds and says what happened: delete old agents you no longer use at playit.gg/account/agents, then press
+  the button again. Your approval is kept, so you won't need to approve again.
+
 ## 0.8.2-alpha
 
 Unsigned portable Windows alpha. Mods that can't break your server, a redesigned Friends tab, profiles with photos,

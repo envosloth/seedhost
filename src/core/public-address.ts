@@ -55,12 +55,16 @@ export const AGENT_CHECK_IN_MS = 90_000;
  * nothing, so the same request is sent again while the agent comes online; after `waitMs` the refusal ends with
  * `message` (plain English: what to do next).
  */
-export async function createOnceAgentCheckedIn<T>(create: () => Promise<T>, options: { waitMs: number; pollMs: number; message: string; waiting?: () => void; guard?: () => void }): Promise<T> {
+export async function createOnceAgentCheckedIn<T>(create: () => Promise<T>, options: { waitMs: number; pollMs: number; message: string; waiting?: () => void; guard?: () => void;
+  /** A definitive reason the agent will never come online (read from its own log), checked on every refusal. */
+  refusal?: () => Promise<Error | null> }): Promise<T> {
   const deadline = Date.now() + Math.max(0, options.waitMs);
   for (;;) {
     try { return await create(); }
     catch (error) {
       if (!(error instanceof PlayitApiRefusal) || error.code !== 'AgentVersionTooOld') throw error;
+      const refused = options.refusal ? await options.refusal().catch(() => null) : null;
+      if (refused) throw refused;
       if (Date.now() >= deadline) throw new PlayitApiRefusal(options.message, 'AgentVersionTooOld');
       options.waiting?.();
       await sleep(Math.max(1, Math.min(options.pollMs, deadline - Date.now())));
@@ -68,6 +72,42 @@ export async function createOnceAgentCheckedIn<T>(create: () => Promise<T>, opti
     }
   }
 }
+/**
+ * playit turns a newly started agent off when the playit.gg account already has more agents than its plan allows.
+ * playit's API then only says the agent is not online yet (AgentVersionTooOld); the agent's own log says why, every
+ * 30 s: "failed to sign and register error=Fail(AgentDisabledOverLimit)" / "agent disabled because the account is
+ * over the agent limit".
+ */
+const OVER_LIMIT_LINE = /AgentDisabledOverLimit|over the agent limit/;
+const AGENT_START_LINE = /Starting playitd/;
+/** How recent that line must be to count: the agent retries every 30 s, so an older line is from before a fix. */
+const OVER_LIMIT_FRESH_MS = 75_000;
+export const AGENT_OVER_LIMIT_HELP = 'playit turned off this PC’s new playit agent because your playit.gg account has more agents than its plan allows. Delete old agents you no longer use at playit.gg/account/agents, then turn the public address on again. Your approval is kept, so you won’t need to approve again.';
+
+/** The agent's own log says playit turned it off for being over the account's agent limit (recently, since its last start). */
+export async function agentLogRefusal(logFile: string, message: string, now = Date.now()): Promise<PlayitApiRefusal | null> {
+  let text: string;
+  try {
+    const handle = await open(logFile, 'r');
+    try {
+      const { size } = await handle.stat();
+      const length = Math.min(size, 64 * 1024), buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, size - length);
+      text = buffer.toString('utf8');
+    } finally { await handle.close(); }
+  } catch { return null; }
+  const lines = text.split(/\r?\n/);
+  let since = 0;
+  lines.forEach((line, index) => { if (AGENT_START_LINE.test(line)) since = index + 1; });
+  for (let i = lines.length - 1; i >= since; i--) {
+    const line = lines[i] ?? '';
+    if (!OVER_LIMIT_LINE.test(line)) continue;
+    const at = Date.parse(line.trim().split(/\s/, 1)[0] ?? '');
+    return Number.isFinite(at) && Math.abs(now - at) <= OVER_LIMIT_FRESH_MS ? new PlayitApiRefusal(message, 'AgentDisabledOverLimit') : null;
+  }
+  return null;
+}
+
 export interface PublicAddressDeps {
   vault: IdentityVault;
   /** Exact world identity for a scoped binding. Legacy unscoped tunnels are never inferred as belonging to it. */
@@ -512,6 +552,7 @@ export class PublicAddress {
         // A just-approved agent is refused until it has come online at playit; nothing is created meanwhile.
         created = await createOnceAgentCheckedIn(() => this.deps.api(key, '/tunnels/create', request), {
           waitMs: this.deps.agentReadyMs ?? AGENT_CHECK_IN_MS, pollMs: this.deps.pollMs ?? 2000, guard: () => this.guard(epoch),
+          refusal: () => agentLogRefusal(path.join(this.dir, 'agent.log'), AGENT_OVER_LIMIT_HELP),
           waiting: () => { this.progress = { state: 'creating', address: null, detail: 'Waiting for playit to see this PC’s playit agent come online (up to a minute)…', approveUrl: null }; },
           message: 'playit hasn’t seen this PC’s playit agent come online yet, so it can’t make the address. Check this PC’s internet connection, then turn the public address on again. Your approval is kept, so you won’t need to approve again.' });
       } catch (error) {
