@@ -126,6 +126,10 @@
   above the window buttons, unstyled; it is now a card under the title bar with the other notices, and says "Bob's PC
   wants to hand a world over to this PC" instead of "offers world revision".
 - **Players on a stopped world** says "Start the server to see who's online." instead of "No player names reported."
+- **Start stays beside the world's name** when the "Bob is hosting this server" banner shows, instead of dropping
+  under the banner on its own row.
+- **Sharing → Group** opens with one plain line ("This is this world's group. Add friends on the Friends page, then
+  invite them to host it here.") instead of a sentence about "the selected server's group page".
 
 ### Keep a hosting group online
 

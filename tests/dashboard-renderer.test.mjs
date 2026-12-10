@@ -629,7 +629,8 @@ test('new dashboard text controls retain the existing themed input styling', asy
 test('Multi-host reuses group/relay controls, explicitly distinguishes app-wide group from selected-world handoff', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
   assert.equal(await page.locator('#peers-tab .nav-text').textContent(), 'Group'); await click('#sharing-tab'); await click('#peers-tab');
-  assert.match(await page.locator('#multi-host-scope').textContent(), /selected server.*group/i);
+  // Redesign 7/7: same distinction in plain words ("this world’s group", friends added on the Friends page).
+  assert.match(await page.locator('#multi-host-scope').textContent(), /^This is this world’s group\..*Friends page/);
   assert.equal(await page.locator('#peers-panel #relay-card').count(), 1);
   assert.equal(await page.locator('#peers-panel #hosting-card').count(), 1);
   assert.equal(await page.locator('#peers-panel #friends-controls').count(), 1);

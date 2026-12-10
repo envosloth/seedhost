@@ -840,6 +840,9 @@ export const SCENARIOS = [
     await qa.open();
     await page.waitForFunction(() => document.querySelector('#server-status .profile-avatar')?.dataset.profilePhoto === 'true', null, { timeout: 10000 });
     assert.equal(await qa.text('#server-status'), 'Hosted by Bob', 'the status reads exactly as before');
+    // Redesign 7/7: the live-host banner goes under the title row; Start/Stop stay on the title row beside the name.
+    const rows = await page.evaluate(() => ({ title: document.querySelector('.server-workspace-header > .server-identity').getBoundingClientRect().top, toolbar: document.getElementById('server-toolbar').getBoundingClientRect().top, banner: document.getElementById('hosted-elsewhere').getBoundingClientRect().top }));
+    assert.ok(rows.toolbar < rows.banner, 'Start/Stop sit on the title row, above the banner: ' + JSON.stringify(rows));
     await qa.audit({ clip: HEADER_CLIP, contrast: {} });
     await qa.shot('faces-hosted-by-server');
     await qa.page_('peers-tab');

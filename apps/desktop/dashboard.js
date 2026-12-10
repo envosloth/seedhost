@@ -731,7 +731,7 @@
   const multiBody = $('peers-panel').querySelector('.page-inner');
   $('peers-tab').querySelector('.nav-text').textContent = 'Group'; $('peers-tab').querySelector('.nav-sub').textContent = 'Hosting group & world hand-off';
   multiBody.querySelector('h1').textContent = 'Group';
-  const multiScope = el('p', 'field-help multi-host-scope', 'Each world has its own group; this is the selected server’s group page. Friends are app-wide, on the Friends page, and you invite them to a group here.'); multiScope.id = 'multi-host-scope';
+  const multiScope = el('p', 'field-help multi-host-scope', 'This is this world’s group. Add friends on the Friends page, then invite them to host it here.'); multiScope.id = 'multi-host-scope';
   multiBody.querySelector('.page-header').after(multiScope, $('relay-card'));
   const groupDanger = el('section', 'card dashboard-card group-danger'); groupDanger.id = 'group-danger'; groupDanger.innerHTML = '<h2>Disband hosting group</h2><p class="field-help">Only you, the owner, can disband, with the world stopped and the group reachable. If the group is keeping the world, it comes back to this PC first. Older versions of Seed Hosting can’t confirm disbanding, so this never just disconnects this PC on its own. Everyone else loses access; worlds, backups, accounts, friendships and playit addresses are kept. Copies friends already have can’t be erased, and a disbanded group can’t be brought back.</p><button id="disband-group" type="button" class="button button-danger">Disband group…</button><p id="disband-feedback" class="field-help" role="status"></p>'; multiBody.append(groupDanger);
   let groupMembership = null;

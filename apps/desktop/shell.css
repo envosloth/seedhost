@@ -97,6 +97,8 @@
 .server-workspace-header > * { grid-column: 1 / -1; }
 .server-workspace-header > .server-identity { grid-column: 1; justify-content: flex-start; flex-wrap: nowrap; min-width: 0; }
 .server-workspace-header > #server-toolbar { grid-column: 2; margin: 0; padding: 0; border: 0; justify-content: flex-end; flex-wrap: nowrap; }
+/* Name and Start/Stop share the first row even when a banner (hosted on another PC) is inserted after the name. */
+.server-workspace-header > .server-identity, .server-workspace-header > #server-toolbar { grid-row: 1; }
 .server-title { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 12px; align-items: center; min-width: 0; }
 .server-avatar {
   grid-row: span 2; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-lg);

@@ -203,7 +203,7 @@ export const SYSTEM_STATES = [
   { name: 'c6-toasts', mutate: solo, go: toasts },
   { name: 'c6-error-banner', mutate: f => { solo(f); f.fail = 'selectServer'; }, go: async q => { await q.page.locator('#server-list [data-action="open"][data-id="bravo"]').first().click().catch(() => {}); await settle(q, 700); } },
   { name: 'c6-splash', go: async qa => { await qa.page.evaluate(() => { document.body.classList.add('is-splashing'); const s = document.getElementById('splash'); s.classList.remove('is-leaving'); s.hidden = false; }); await settle(qa, 900); } },
-  { name: 'c6-backups-empty', mutate: f => { solo(f); f.responses = { ...(f.responses ?? {}), listSnapshots: { value: [] } }; }, go: async q => { await openServer(q); await tab(q, 'backups-tab'); await settle(q, 700); }, scroll: true },
+  { name: 'c6-backups-empty', mutate: f => { solo(f); f.responses = { ...(f.responses ?? {}), listSnapshots: { value: [] } }; }, go: async q => { await openServer(q); await tab(q, 'backups-tab'); await q.page.locator('#refresh-snapshots').click(); await settle(q, 700); }, scroll: true }, // the list loaded before the canned reply: re-read it
   { name: 'c6-players-empty', mutate: f => running(f), go: async q => { await q.page.evaluate(() => { const f = window.dashboardFixture.read(); f.dashboard.alpha.players = { online: 0, max: 20, sample: [], error: null }; window.dashboardFixture.set({ dashboard: f.dashboard }); }); await openServer(q); await tab(q, 'players-tab'); await settle(q, 700); }, scroll: true },
 ];
 const setup = async (qa, step) => {
