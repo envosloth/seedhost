@@ -16,7 +16,8 @@ test('snapshot history lists the bounded current revision; deferred retention ke
  await writeFile(path.join(initial.serverDir,'level.txt'),'second');await app.createSnapshot();
  // Automatic one-backup retention replaces the ordinary revision only after the new backup is durable.
  const bounded=await app.listSnapshots();assert.equal(bounded.length,1);
- assert.equal(bounded[0].current,true);assert.equal(bounded[0].fileCount,2);assert.ok(bounded[0].bytes>0);
+ // level.txt, eula.txt and the server.properties an import without its own settings now gets (whitelist off).
+ assert.equal(bounded[0].current,true);assert.equal(bounded[0].fileCount,3);assert.ok(bounded[0].bytes>0);
  await assert.rejects(readFile(path.join(initial.storeDir,'snapshots',initial.snapshotId+'.json')),{code:'ENOENT'});
  // While recovery evidence is required, retention defers and listed ancestry keeps its parent chain.
  app.saved.pendingGroups.push({fingerprint:'a'.repeat(64),parkOnStop:false,adoptable:false});
