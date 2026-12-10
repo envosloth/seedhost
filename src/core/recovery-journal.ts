@@ -7,6 +7,8 @@ export interface AdmissionJournal {
   version: 1; serverId: string; deviceId: string; relayFingerprint: string;
   revision: HostingRevision; attempted: boolean; acknowledged: boolean; stopped: boolean;
   recoverySnapshot: string | null; phase: 'attempted' | 'acknowledged' | 'snapshot-retained' | 'stopped' | 'cancelled';
+  /** The server process this admission launched, when it got that far. Older journals have none. */
+  pid?: number;
 }
 export function validRevision(value: unknown): value is HostingRevision {
   const v = value as HostingRevision;
@@ -26,7 +28,8 @@ export async function readAdmission(root: string, serverId: string): Promise<Adm
   if (!j || j.version !== 1 || j.serverId !== serverId || !fingerprintOK(j.deviceId) || !fingerprintOK(j.relayFingerprint) || !validRevision(j.revision) ||
       typeof j.attempted !== 'boolean' || typeof j.acknowledged !== 'boolean' || typeof j.stopped !== 'boolean' ||
       (j.recoverySnapshot !== null && !fingerprintOK(j.recoverySnapshot)) ||
-      !['attempted', 'acknowledged', 'snapshot-retained', 'stopped', 'cancelled'].includes(j.phase)) throw new Error('Admission journal is invalid; recovery remains blocked');
+      !['attempted', 'acknowledged', 'snapshot-retained', 'stopped', 'cancelled'].includes(j.phase) ||
+      (j.pid !== undefined && (!Number.isSafeInteger(j.pid) || j.pid < 1))) throw new Error('Admission journal is invalid; recovery remains blocked');
   return j;
 }
 export async function saveAdmission(root: string, journal: AdmissionJournal): Promise<void> {

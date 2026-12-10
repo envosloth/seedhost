@@ -15,8 +15,9 @@ async function fixture(t) {
   assert.ok(scratch?.replaceAll('\\', '/').toLowerCase().includes('hermes/cache/scratch'), 'disposable scratch root required');
   const root = await mkdtemp(path.join(scratch, 'seedhost-member-edits-'));
   const relay = new RelayNode(path.join(root, 'relay'), await createIdentity(), { log() {}, name: 'Shared world' });
-  const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), { resolveGroupLaunchProfile: launch });
-  const member = new SeedHostApplication(path.join(root, 'member'), await createIdentity(), { resolveGroupLaunchProfile: launch });
+  // A short hand-back check so a PC that holds the world without hosting it gives it back within the test's time.
+  const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), { resolveGroupLaunchProfile: launch, groupHandbackCheckMs: 300 });
+  const member = new SeedHostApplication(path.join(root, 'member'), await createIdentity(), { resolveGroupLaunchProfile: launch, groupHandbackCheckMs: 300 });
   t.after(async () => {
     await member.close(); await owner.close(); await relay.close();
     await rm(root, { recursive: true, force: true });
@@ -149,15 +150,14 @@ test('editing while someone else hosts is refused with a clear message and chang
 
 test('concurrent edits never silently overwrite each other', async (t) => {
   const { owner, member, relay, jar } = await fixture(t);
-  // The owner holds the world (a stopped checkout, as during its own edit): the member is refused, not merged blindly.
+  // The owner holds the world without hosting it (a stopped checkout): the member's edit waits until the owner's app
+  // hands it back by itself, then applies on top of the group's newest revision, never on a stale copy.
   await owner.claimFromRelay(); await relay.settled();
-  await assert.rejects(member.addMods('server', [await jar('member-a.jar')]),
-    { message: 'Owner has the group’s world right now — try again when they’re done. Nothing was changed.' });
-  // The holder's own edit publishes and releases the world ...
+  await member.addMods('server', [await jar('member-a.jar')]);
+  assert.equal((await relay.custody()).state, 'owned');
+  // ... and the owner's later edit is applied on top of the member's.
   await owner.addMods('server', [await jar('owner-a.jar')]);
   assert.equal((await relay.custody()).state, 'owned');
-  // ... and the member's later edit is applied on top of it, not on its stale copy.
-  await member.addMods('server', [await jar('member-a.jar')]);
   await owner.syncGroupWorld();
   assert.deepEqual(await serverMods(owner), ['member-a.jar', 'owner-a.jar']);
 
@@ -167,7 +167,7 @@ test('concurrent edits never silently overwrite each other', async (t) => {
   const outcomes = await Promise.allSettled([owner.addMods('server', [ownerJar]), member.addMods('server', [memberJar])]);
   assert.ok(outcomes.some((outcome) => outcome.status === 'fulfilled'));
   for (const outcome of outcomes) {
-    if (outcome.status === 'rejected') assert.match(outcome.reason.message, /^(Owner|Member) (has the group’s world right now|is taking the group’s world right now)/);
+    if (outcome.status === 'rejected') assert.match(outcome.reason.message, /^(Owner|Member)( has the group’s world right now| is taking the group’s world right now|’s PC has the world)/);
   }
   await relay.settled();
   assert.equal((await relay.custody()).state, 'owned', 'nobody is left holding the world');

@@ -77,6 +77,20 @@ test('while another member hosts, shared edits are disabled with their name; thi
   assert.equal(await page.locator('#settings-memory-slider').isEnabled(), true);
 });
 
+test('a PC that holds the world without hosting it (a stuck Start) never disables Remove; a failed change is always shown', async () => {
+  // The user's report: pugsy's Start failed and left the world with his PC; the owner's Remove button "was not working".
+  await memberCopy({ ...parked, owner: 'e'.repeat(64), state: 'transferred', ownerName: 'pugsy', hosting: null, pendingStart: true });
+  await click('#mods-tab');
+  await page.waitForFunction(() => /pugsy’s PC has the world/.test(document.querySelector('#group-edit-hint').textContent));
+  assert.doesNotMatch(await page.locator('#group-edit-hint').textContent(), /is hosting right now/);
+  for (const id of ['#add-server-mods', '#add-client-mods', '#mod-loader']) assert.equal(await page.locator(id).isEnabled(), true, id);
+  assert.equal(await page.locator('#server-mods button.mod-remove').first().isEnabled(), true, 'Remove stays usable');
+  await page.evaluate(() => { const f = window.dashboardFixture.read(); window.dashboardFixture.set({ responses: { ...(f.responses ?? {}), removeMod: { error: 'pugsy’s PC has the world but isn’t hosting it, and it hasn’t handed it back. Nothing was changed.' } } }); });
+  await click('#server-mods button.mod-remove');
+  await page.waitForFunction(() => !document.querySelector('#error-banner').hidden);
+  assert.match(await page.locator('#error-banner').textContent(), /Couldn’t remove the mod: pugsy’s PC has the world but isn’t hosting it/);
+});
+
 test('a stale copy of the group world is synced quietly once when the group has a newer revision', async () => {
   await memberCopy({ ...parked, snapshotId: 'newer-revision' });
   await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'syncGroupWorld'));

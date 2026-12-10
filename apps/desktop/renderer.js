@@ -42,6 +42,11 @@
     repairGroupBindings: 'Reconnecting worlds to the group that stores them…',
     publicAddressReapprove: 'Opening playit.gg to approve a new agent…',
     'disbandGroup: taking the world back': 'Taking the world back from the always-on PC before disbanding…',
+    groupHandback: 'Handing the group’s world back so anyone in the group can start it…',
+    'groupHandback: handing back': 'Handing the group’s world back so anyone in the group can start it…',
+    'startGroup: handing back': 'The server didn’t start, so the world is going back to the group…',
+    'startGroup: waiting for hand-back': 'Another PC has the world without hosting it. Getting it back from that PC…',
+    'groupEdit: waiting for hand-back': 'Another PC has the world without hosting it. Getting it back from that PC before making your change…',
     addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', exportClientPack: 'Exporting the client pack…',
     parkAtRelay: 'Handing the world to your always-on PC…', claimFromRelay: 'Taking over hosting…', checkRelay: 'Checking the always-on PC…',
     saveModTarget: 'Saving mod compatibility…', installMod: 'Reviewing / installing mod and dependencies…',
@@ -118,11 +123,19 @@
     if (!groupCopy() || !relayStatus || !state?.relay) return null;
     const me = state.deviceId, pin = state.relay.fingerprint;
     if (relayStatus.state === 'offered' && relayStatus.pendingTarget && relayStatus.pendingTarget !== me) return `${relayStatus.pendingName || 'Another member'} is taking the group’s world right now — try again in a moment.`;
-    if (relayStatus.state === 'transferred' && relayStatus.owner && relayStatus.owner !== me && relayStatus.owner !== pin) {
-      const name = relayStatus.ownerName || 'Another member';
-      return relayStatus.hosting || relayStatus.pendingStart ? `${name} is hosting right now — try again when they stop.` : `${name} has the group’s world right now — try again when they’re done.`;
+    // Only a PC that is really hosting blocks a change. A PC that holds the world without hosting it (a Start that
+    // failed or got stuck, an unfinished change) is asked for it back by the change itself, so nothing is disabled.
+    if (relayStatus.state === 'transferred' && relayStatus.owner && relayStatus.owner !== me && relayStatus.owner !== pin && relayStatus.hosting) {
+      return `${relayStatus.ownerName || 'Another member'} is hosting right now — try again when they stop.`;
     }
     return null;
+  };
+  /** A non-blocking note while another PC holds the world without hosting it: say what a change will do first. */
+  const groupHeldNote = () => {
+    if (!groupCopy() || !relayStatus || !state?.relay || relayStatus.hosting) return null;
+    const me = state.deviceId, pin = state.relay.fingerprint;
+    if (relayStatus.state !== 'transferred' || !relayStatus.owner || relayStatus.owner === me || relayStatus.owner === pin) return null;
+    return `${relayStatus.ownerName || 'Another member'}’s PC has the world right now but isn’t hosting it. A change you make here gets the world back from that PC first, which can take a few seconds.`;
   };
   const sharedEditable = () => ownsServer() || (groupCopy() && !groupEditBlocker());
   // A copy this PC doesn't hold goes stale when another member changes the world: fetch the newest revision once
@@ -1982,7 +1995,7 @@
     for (const button of document.querySelectorAll('.mod-list button')) button.disabled = !editable;
     const blocker = groupEditBlocker();
     $('group-edit-hint').hidden = !server?.group;
-    $('group-edit-hint').textContent = blocker ?? (server?.group ? 'Changes you make here are shared with everyone in your hosting group: they become the group’s newest world, whoever hosts next.' : '');
+    $('group-edit-hint').textContent = blocker ?? groupHeldNote() ?? (server?.group ? 'Changes you make here are shared with everyone in your hosting group: they become the group’s newest world, whoever hosts next.' : '');
   }
 
   // Catalogue reads do not claim the mutation lock or call getState. A request token
@@ -2256,7 +2269,7 @@
     if (/unreachable|timed out|ETIMEDOUT|ECONN|EHOST|no relay|not configured/i.test(text)) {
       return 'Start needs attention: the always-on PC could not be reached, so nothing was started. Check that it is on and open, then retry. Your unrelated servers are unchanged.';
     }
-    if (/hosting this group|checked out by|nobody else may start|pending checkout|takes it over/i.test(text)) {
+    if (/hosting this group|checked out by|nobody else may start|pending checkout|takes it over|has the world|is hosting right now|is starting the world|handing (it|the world) back|went back to the group|goes back to the group|while it was starting|finish starting/i.test(text)) {
       return `Start needs attention: ${text}`;
     }
     if (/Java|runtime|launch profile|executable/i.test(text)) {
@@ -2329,8 +2342,8 @@
       $('park-relay').disabled = blocked || !server || !isStopped() || !(ownsServer() || pendingPark);
 
       $('check-relay').disabled = blocked;
-      // Owner-only escape from a host PC that vanished mid-start or mid-session. The relay decides when this is
-      // allowed (ten minutes of silence, no live session, owner only); this control only reflects that verdict.
+      // Any member's escape from a host PC that vanished mid-session. The relay decides when this is allowed (ten
+      // minutes of silence, no live session); this control only reflects that verdict.
       const stuck = relayStatus && typeof relayStatus === 'object' ? relayStatus.stuckHosting : null;
       const confirmOpen = !$('recover-stuck-confirm').hidden;
       $('recover-stuck').hidden = !(stuck && stuck.recoverable) || confirmOpen;

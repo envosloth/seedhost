@@ -47,15 +47,19 @@ import { RelayNode } from '../dist/src/core/relay.js';
 import { relayHostState, relayStatus } from '../dist/src/core/relay-client.js';
 import { randomUUID } from 'node:crypto';
 
+// These PCs stand in for Seed Hosting 0.8.1, which never handed a group world back by itself: the tests below pin the
+// explicit-recovery protocol that still guards an older app, or a PC that can't prove its server process is gone.
+// Automatic hand-back is covered by group-failed-start-handback.test.mjs.
+const legacy = { groupHandbackCheckMs: 0, groupHandbackWaitMs: 300 };
 async function fixture(t) {
   const scratch = process.env.TMPDIR;
   assert.ok(scratch?.replaceAll('\\', '/').toLowerCase().includes('hermes/cache/scratch'), 'disposable scratch root required');
   const root = await mkdtemp(path.join(scratch, 'seedhost-member-download-'));
   const relay = new RelayNode(path.join(root, 'relay'), await createIdentity(), { log() {}, name: 'Shared world' });
-  const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), {
+  const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), { ...legacy,
     resolveGroupLaunchProfile: async () => ({ executable: process.execPath, args: [path.resolve('tools/fake-java-server.mjs'), '--lifetime-ms=30000'] }),
   });
-  const member = new SeedHostApplication(path.join(root, 'member'), await createIdentity(), {
+  const member = new SeedHostApplication(path.join(root, 'member'), await createIdentity(), { ...legacy,
     // Locally approved synthetic process, NEVER received from the peer or a renderer.
     resolveGroupLaunchProfile: async () => ({ executable: process.execPath, args: [path.resolve('tools/fake-java-server.mjs'), '--lifetime-ms=30000'] }),
   });
@@ -95,7 +99,7 @@ test('a second invited member cannot take a held world or replace an unrelated s
   const { root, owner, member, relay, pin } = await fixture(t);
   await owner.parkAtRelay();
   await member.claimPendingGroup(pin); await relay.settled();
-  const other = new SeedHostApplication(path.join(root, 'other'), await createIdentity());
+  const other = new SeedHostApplication(path.join(root, 'other'), await createIdentity(), legacy);
   await other.open(); t.after(() => other.close());
   const source = path.join(root, 'unrelated'); await mkdir(source);
   await writeFile(path.join(source, 'world.bin'), 'unrelated');
@@ -103,7 +107,7 @@ test('a second invited member cannot take a held world or replace an unrelated s
   await other.joinHostingGroup({ code: (await owner.createInvite()).code, name: 'Other' });
   const before = (await other.getState()).server;
   const custody = await relay.custody();
-  await assert.rejects(other.claimPendingGroup(pin), /checked out by Member/);
+  await assert.rejects(other.claimPendingGroup(pin), /Member’s PC has the world but isn’t hosting it/);
   assert.deepEqual(await relay.custody(), custody);
   assert.deepEqual((await other.getState()).server, before);
   assert.equal((await other.getState()).servers.length, 1);
@@ -146,7 +150,7 @@ test('explicit stopped Park/Claim seam still preserves complete bytes without ex
   assert.deepEqual(await bytes(member), a);
   assert.equal((await member.getState()).server.ownership.generation, 2);
   await configure(owner); await configure(member);
-  await assert.rejects(owner.startServer(true), /checked out by Member.*unknown/);
+  await assert.rejects(owner.startServer(true), /Member’s PC has the world but isn’t hosting it/);
   await editStopped(member, 'B'); const b = await bytes(member);
   await member.parkAtRelay(); await relay.settled();
   await owner.claimFromRelay(); await relay.settled();
@@ -270,7 +274,7 @@ test('relay restart loses hosting observation but never releases an unknown hold
   const endpoint = relay.endpoint;
   await relay.close(); await relay.listen({ host: endpoint.host, port: endpoint.port });
   assert.equal((await owner.checkRelay()).hosting, null);
-  await assert.rejects(owner.startGroup(pin, true), /checked out by Member.*unknown/);
+  await assert.rejects(owner.startGroup(pin, true), /Member is hosting right now/);
   assert.equal((await member.getState()).server.state, 'running');
   await member.stopServer();
 });
@@ -320,7 +324,7 @@ test('Stop publication failure stays unavailable and ordinary Stop retries after
 });
 
 test('group Start never executes an arbitrary locally stored non-Java command without a trusted fixture approval', async t => {
-  const { root, owner, pin } = await fixture(t);
+  const { root, owner, relay, pin } = await fixture(t);
   const app = new SeedHostApplication(path.join(root, 'non-java'), await createIdentity());
   await app.open();
   try {
@@ -328,7 +332,8 @@ test('group Start never executes an arbitrary locally stored non-Java command wi
     await owner.parkAtRelay(); await app.claimPendingGroup(pin); await configure(app);
     await assert.rejects(app.startGroup(pin, true), /Java|java|launch plan/i);
     assert.notEqual((await app.getState()).server.state, 'running');
-    await app.stopServer();
+    // Nothing ran, so the world went straight back to the group.
+    assert.equal((await relay.custody()).state, 'owned');
   } finally { await app.close(); }
 });
 
@@ -424,7 +429,7 @@ test('lost admitted acknowledgment cannot be bypassed by recovered local Park', 
   }
   await assert.rejects(relayHostState(owner.identity, peer, 'host-cancel', revision), /refused/i);
   await assert.rejects(relayHostState(member.identity, peer, 'host-start', { ...revision, reservation: randomUUID() }), /pending/i);
-  await assert.rejects(owner.claimFromRelay(), /checked out|pending|unknown/i);
+  await assert.rejects(owner.claimFromRelay(), /checked out|pending|unknown|is starting the world right now/i);
   assert.equal((await revokeInOtherProcess(relay, member.identity.fingerprint)).revoked, false);
   await assert.rejects(relay.disbandGroup(owner.identity.fingerprint), /pending/i);
   await member.ledger().recoverStopped(true);
@@ -574,7 +579,7 @@ test('authenticated journal recovery requires confirmation and exact local and r
           const id = (await member.getState()).server.id;
           await rm(path.join(member.root, 'admissions', id + '.json'));
         }
-        app = new SeedHostApplication(member.root, member.identity);
+        app = new SeedHostApplication(member.root, member.identity, legacy);
         await app.open(); t.after(() => app.close());
       }
       if (kind === 'wrong-revision') member.groupHostReservation.revision.generation++;
