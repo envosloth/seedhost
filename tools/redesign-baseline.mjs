@@ -93,6 +93,46 @@ const mods = f => {
   return f;
 };
 
+// ------------------------------------------------------------------ Always-on 2/2 (keep this group online)
+const MINI = 'a'.repeat(64);
+const keepStatus = (extra = {}) => ({ fingerprint: PIN, mode: 'off', keptBy: null, keptByThisPc: false, waitingForOwner: false, request: null, youOwn: true, address: null, addressState: null, addressDetail: null, problem: null, migrated: false, ...extra });
+/** A group world with the keep-online status the PC would report (`status`), or an error reading it. */
+const keepOnline = (role, status, { hosting = null, error = null, hold = null } = {}) => f => {
+  account(f); if (role === 'owner') ownerGroups(f); else groupWorld(f, { role: 'member', hosting });
+  f.responses = { ...f.responses, keepOnlineStatus: error ? { error } : { value: status },
+    keepOnlineSet: { value: status }, keepOnlineApprove: { value: { ...status, request: null } } };
+  if (hold) f.holdCalls = [hold];
+  return f;
+};
+const sharingGroup = async q => { await openServer(q); await tab(q, 'peers-tab'); await settle(q, 700); await q.page.locator('#keep-online-card').scrollIntoViewIfNeeded().catch(() => {}); await settle(q, 300); };
+/** Flip the switch to the chosen mode while the reply is held, so the "turning on" moment is on record. */
+const turnOn = mode => async q => {
+  await sharingGroup(q);
+  const radio = q.page.locator(`#keep-online-mode-${mode}`);
+  if (await radio.count()) { await radio.check({ force: true }).catch(() => {}); if (await q.page.locator('#keep-online-switch').count()) await q.page.locator('#keep-online-switch').click({ force: true }); }
+  else await q.page.locator('#keep-online-mode').selectOption(mode).catch(() => {});
+  await settle(q, 500);
+};
+const HERE = { keptBy: 'Your PC', keptByThisPc: true, address: 'friends-smp.joinmc.link', addressState: 'reachable', addressDetail: 'Online' };
+export const KEEP_ONLINE_STATES = [
+  { name: 'ao-switch-off', mutate: keepOnline('owner', keepStatus()), go: sharingGroup, scroll: true },
+  { name: 'ao-turning-on-address', mutate: keepOnline('owner', keepStatus(), { hold: 'keepOnlineSet' }), go: turnOn('address') },
+  { name: 'ao-turning-on-server', mutate: keepOnline('owner', keepStatus(), { hold: 'keepOnlineSet' }), go: turnOn('server') },
+  { name: 'ao-on-online-address', mutate: keepOnline('owner', keepStatus({ mode: 'address', ...HERE })), go: sharingGroup },
+  { name: 'ao-on-online-server', mutate: keepOnline('owner', keepStatus({ mode: 'server', ...HERE })), go: sharingGroup },
+  { name: 'ao-on-offline', mutate: keepOnline('owner', keepStatus({ mode: 'address', ...HERE, address: null, addressState: 'error', addressDetail: 'playit says this agent is over your account’s agent limit.' })), go: sharingGroup },
+  { name: 'ao-friend-address', mutate: keepOnline('member', keepStatus({ mode: 'address', keptBy: 'Mini PC', youOwn: false }), { hosting: 'bob' }), go: sharingGroup },
+  { name: 'ao-friend-server', mutate: keepOnline('member', keepStatus({ mode: 'server', keptBy: 'Mini PC', youOwn: false })), go: sharingGroup },
+  { name: 'ao-friend-offline', mutate: keepOnline('member', null, { error: 'The PC that keeps this group online did not answer.' }), go: sharingGroup },
+  { name: 'ao-friend-waiting', mutate: keepOnline('member', keepStatus({ mode: 'address', keptBy: 'Mini PC', youOwn: false, waitingForOwner: true })), go: sharingGroup },
+  { name: 'ao-owner-request', mutate: keepOnline('owner', keepStatus({ request: { device: MINI, deviceName: 'Mini PC', mode: 'server', approved: false } })), go: sharingGroup },
+  { name: 'ao-migrated', mutate: keepOnline('owner', keepStatus({ mode: 'address', ...HERE, migrated: true })), go: sharingGroup },
+  // Where the old always-on screens were: Overview of a group world, App settings → Network, Sharing → Addresses.
+  { name: 'ao-old-overview-group', mutate: keepOnline('member', keepStatus({ mode: 'address', keptBy: 'Mini PC', youOwn: false })), go: q => openServer(q), scroll: true },
+  { name: 'ao-old-settings-network', mutate: f => { solo(f); f.state.relay = { name: 'Friends SMP', fingerprint: PIN, parkOnStop: true }; }, go: async q => { await tab(q, 'settings-tab'); if (await q.page.locator('#settings-cat-network').count()) await tab(q, 'settings-cat-network'); }, scroll: true },
+  { name: 'ao-old-addresses-group', mutate: keepOnline('owner', keepStatus({ mode: 'address', ...HERE })), go: async q => { await openServer(q); await tab(q, 'tunnels-tab'); await settle(q, 600); }, scroll: true },
+];
+
 // ------------------------------------------------------------------ navigation helpers
 const settle = (qa, ms = 300) => qa.page.waitForTimeout(ms);
 const tab = async (qa, id) => { await openTab(qa.page, id); await settle(qa, 400); };
@@ -114,7 +154,6 @@ export const STATES = [
   { name: 'friends-signed-out', go: q => tab(q, 'friends-tab'), scroll: true },
   { name: 'friends-signed-in', mutate: ownerGroups, go: async qa => { await tab(qa, 'friends-tab'); await settle(qa, 800); }, scroll: true },
   { name: 'settings-appearance', go: q => tab(q, 'settings-tab'), scroll: true },
-  { name: 'settings-network', go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-network'); }, scroll: true },
   { name: 'settings-app', go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-app'); }, scroll: true },
   { name: 'settings-app-update-available', mutate: update, go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-app'); await q.page.locator('#update-check').click().catch(() => {}); await settle(q, 700); }, scroll: true },
   { name: 'dialog-account-sign-in', mutate: f => { f.accountStatus = { configured: true, signedIn: false, online: true, username: null, detail: 'Not signed in' }; }, go: async q => { await settle(q, 800); await q.page.evaluate(() => { const d = document.getElementById('account-dialog'); if (!d.open) d.showModal(); }); await settle(q, 500); } },
@@ -164,8 +203,6 @@ export const STATES = [
   { name: 'settings-advanced-direct-transfers-open', mutate: solo, go: async q => { await tab(q, 'settings-tab'); await q.page.evaluate(() => { for (const id of ['advanced-peers', 'add-peer-details']) document.getElementById(id).open = true; document.getElementById('advanced-peers').scrollIntoView({ block: 'start' }); }); await settle(q, 400); }, scroll: true },
   { name: 'home-delete-confirm', mutate: solo, go: async q => { await q.page.locator('#server-list .server-row[data-server-id="bravo"] button[data-action="delete"]').click(); await settle(q, 400); } },
   { name: 'home-incoming-handoff', mutate: f => { solo(f); f.state.incomingHandoff = { id: 'offer-1', source: 'Bob’s PC', sourceName: 'Bob', snapshotId: 'bravo-backup', serverName: 'Sky Islands', expiresAt: Date.now() + 110_000 }; }, go: async q => settle(q, 700) },
-  // Not reachable in 0.8.2 (kept hidden in Multi-host); forced visible so the old always-on screen is on record.
-  { name: 'legacy-multi-host-always-on-forced', mutate: solo, go: async q => { await openServer(q); await tab(q, 'peers-tab'); await q.page.evaluate(() => { const g = document.getElementById('setup-gateway'); g.hidden = false; document.getElementById('setup-gateway-advanced').open = true; g.scrollIntoView({ block: 'start' }); }); await settle(q, 400); }, scroll: true },
   { name: 'server-overview-rename', mutate: solo, go: async q => { await openServer(q); await q.page.locator('#rename-server').click(); await settle(q); } },
   // ---- redesign 4/7 world tools: live states and results
   { name: 'tools-performance-live', mutate: f => { running(f); f.responses = { getServerPerformance: { value: { serverId: 'alpha', state: 'running', sampledAt: Date.now(), pid: 4242, error: null, stats: { cpuPercent: 31, memoryUsedMiB: 9200, memoryTotalMiB: 16384, serverMemoryMiB: 2860, playersOnline: 3, playersMax: 20, uptimeSeconds: 5400, serverCpuPercent: 12.4, serverMemoryMaxMiB: 4096, tps: 19.8, mspt: 22.4 } } } }; }, go: async q => { await openServer(q); await settle(q, 3500); await q.page.locator('#performance-card').scrollIntoViewIfNeeded(); await settle(q, 200); } },
@@ -174,6 +211,9 @@ export const STATES = [
   { name: 'tools-settings-unsaved', mutate: solo, go: async q => { await openServer(q); await tab(q, 'server-settings-tab'); await q.page.locator('#property-max-players').fill('12'); await q.page.locator('#property-pvp').uncheck(); await q.page.locator('#properties-save').scrollIntoViewIfNeeded(); await settle(q, 200); } },
   { name: 'tools-files-moving', mutate: solo, go: async q => { await openServer(q); await tab(q, 'server-files-tab'); await q.page.evaluate(() => { const s = window.dashboardFixture.read().state; s.busy = 'moveServerFiles'; s.serverMove = { serverId: 'alpha', phase: 'copying', doneBytes: 600_000_000, totalBytes: 1_400_000_000, doneFiles: 1240, totalFiles: 2980 }; window.dashboardFixture.set({ state: s }); document.dispatchEvent(new Event('visibilitychange')); }); await settle(q, 700); } },
   { name: 'tools-schedules', mutate: f => { solo(f); f.dashboard.alpha.schedules = [{ id: 'job-1', serverId: 'alpha', name: 'Nightly backup', action: 'backup', intervalMinutes: 1440, dailyTime: '04:00', enabled: true, nextRunAt: Date.now() + 9 * HOUR, lastRunAt: Date.now() - 15 * HOUR, lastOutcome: 'Completed backup: alpha-backup' }, { id: 'job-2', serverId: 'alpha', name: 'Restart every 6 hours', action: 'restart', warnSeconds: 60, intervalMinutes: 360, enabled: false, nextRunAt: null, lastRunAt: null, lastOutcome: null }]; }, go: async q => { await openServer(q); await tab(q, 'scheduler-tab'); }, scroll: true },
+  // ---- Always-on 2/2: "Keep this group online" (Sharing → Group), every state of the switch for the owner, the PC
+  // that keeps the group online and a friend, plus where the old always-on screens used to be.
+  ...KEEP_ONLINE_STATES,
   // ---- redesign 2/7 shell: palette, shortcuts sheet, collapsed sidebar, keyboard focus
   { name: 'shell-command-palette', mutate: f => running(f), go: async q => { await openServer(q); await q.page.keyboard.press('Control+k'); await settle(q, 350); } },
   { name: 'shell-command-palette-search', mutate: solo, go: async q => { await openServer(q); await q.page.keyboard.press('Control+k'); await q.page.keyboard.type('sett'); await settle(q, 350); } },

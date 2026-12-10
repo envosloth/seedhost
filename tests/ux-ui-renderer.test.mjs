@@ -92,7 +92,9 @@ test('UX optional always-on role status lives in Multi-host without requiring gu
  const page=await renderer(t,appState(server()));
  await page.evaluate(()=>{const old=window.seedhost.call;window.seedhost.call=async(m,p)=>m==='alwaysOnStatus'?{enabled:false,running:false}:old(m,p);});
  await page.locator('.server-row-name').click();await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
- await page.waitForFunction(()=>document.querySelector('#multi-always-on-status').textContent==='Off. Your group and worlds are kept.',{},{timeout:4000});
+ // Always-on 2/2: the old app-wide role is only mentioned when it is still on (to turn it off); off says nothing.
+ assert.equal(await page.locator('#multi-always-on-status').count(),0);
+ assert.equal(await page.locator('#keep-online-legacy').isHidden(),true);
  assert.equal(await page.locator('#setup-dialog').isVisible(),false);
 });
 test('UX social failed progress save cannot tick Friends optimistically',async t=>{

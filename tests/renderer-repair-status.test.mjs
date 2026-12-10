@@ -119,7 +119,7 @@ test('friends display explicit custody instead of claiming every null holder mea
   const members = [{ name: 'Sam', fingerprint: state.deviceId, you: true }];
   for (const [custody, holder, label] of [
     ['unknown', null, 'Hosting: unknown · the always-on PC hasn’t stored this world yet.'],
-    ['parked', null, 'Hosting: nobody · the world is waiting on the always-on PC.'],
+    ['parked', null, 'Hosting: nobody · the world is waiting with the group.'],
     ['pending', null, 'Hosting: a hand-over is in progress.'],
     ['held', 'Sam <qa>', 'World held by Sam <qa> · hosting not observed'],
   ]) {

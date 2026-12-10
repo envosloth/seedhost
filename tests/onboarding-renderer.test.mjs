@@ -170,7 +170,7 @@ test('“Join a friend’s world” closes the guide onto the Friends sign-in fl
   assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('#account-dialog'))), false, 'dismissing Join sign-in does not trap focus');
 });
 
-test('guide excludes gateway stages and leaves the optional role in Multi-host', async t => {
+test('guide excludes gateway stages and leaves keeping a group online to Multi-host', async t => {
   const page = await renderer(t, appState(server()));
   await page.locator('#nav-setup').click();
   assert.equal(await page.locator('[data-setup-step="gateway"]').count(), 0);
@@ -182,8 +182,9 @@ test('guide excludes gateway stages and leaves the optional role in Multi-host',
   assert.equal(await page.evaluate(() => window.fixture.state.onboarding.completed), true);
     await page.locator('.server-row-name').click();
     await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
-  assert.equal(await page.locator('#multi-always-on-enable').isVisible(), true);
-  assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.method === 'alwaysOnEnable')), false);
+  // Always-on 2/2: the per-group switch replaced the app-wide role; finishing the guide never turns either on.
+  assert.equal(await page.locator('#peers-panel #keep-online-switch').count(), 1);
+  assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.method === 'alwaysOnEnable' || c.method === 'keepOnlineSet')), false);
 });
 
 test('real revision list uses native restore API, cancellation retains world and unsafe states disable restore but not Stop', async t => {
@@ -257,14 +258,5 @@ test('ready completion requires a real launch command, not just an executable or
   assert.equal(await page.evaluate(() => window.fixture.state.onboarding.completed), false, 'missing arguments are not a prepared server');
 });
 
-test('Operate displays actual player tunnel status independently of the saved address preference', async t => {
-  const state = appState(server()); state.gateway = { enabled: true, localPort: 25565, state: 'ready', detail: 'Pinned confirmed holder' };
-  state.settings = { persistentAddress: true, gatewayAddress: 'relay.example:25565' };
-  const page = await renderer(t, state);
-  assert.equal(await page.locator('#player-gateway-status').count(), 1, 'actual gateway status lives in Operate');
-  assert.match(await page.locator('#player-gateway-status').textContent(), /Ready.*Pinned confirmed holder/);
-  assert.equal(await page.locator('#player-address').textContent(), 'Displayed player address: relay.example:25565');
-  await page.evaluate(() => { window.fixture.state.gateway.state = 'error'; window.fixture.state.gateway.detail = 'Relay unreachable'; document.dispatchEvent(new Event('visibilitychange')); });
-  await page.waitForFunction(() => document.querySelector('#player-gateway-status').textContent.includes('Relay unreachable'));
-  assert.match(await page.locator('#player-gateway-status').textContent(), /Error/);
-});
+// Always-on 2/2 removed the old player-gateway status card and the displayed player address; a group kept online shows
+// its real address and online/offline state in Sharing → Group (tests/keep-online-ui.test.mjs).

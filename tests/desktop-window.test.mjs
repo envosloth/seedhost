@@ -229,7 +229,7 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'home-tab', 'arrow keys skip every hidden server tab on app settings');
     assert.equal(await page.locator('#home-panel').isHidden(), false);
 
-    const categories = ['appearance', 'network', 'app'];
+    const categories = ['appearance', 'app']; // Always-on 2/2 removed Network (displayed address + relay)
     for (const theme of ['dark', 'light']) {
       await page.locator('#settings-tab').click();
       await page.locator('#settings-cat-appearance').click();

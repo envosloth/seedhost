@@ -199,12 +199,15 @@ test('stepper shows completed stages and Ready summarises what was set up', asyn
   assert.equal(await page.locator('#setup-next').textContent(), 'Go to my server');
 });
 
-test('optional always-on role belongs to Multi-host, not the beginner guide', async t => {
+// Always-on 2/2: the app-wide always-on role is replaced by one "Keep this group online" switch per group, on Sharing →
+// Group; it is still optional and still outside the beginner guide, and its words are still plain.
+test('keeping a group online is optional, per group on Sharing → Group, and not in the beginner guide', async t => {
   const page = await renderer(t, appState(server(), { onboarding: { ...progress('ready'), dismissed: true } }));
   await openSelectedServer(page); await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
-  assert.equal(await page.locator('#multi-always-on-enable').isVisible(), true);
+  assert.equal(await page.locator('#peers-panel #keep-online-switch').count(), 1);
+  assert.equal(await page.locator('#multi-always-on-enable').count(), 0, 'the app-wide role buttons are gone');
   assert.equal(await page.locator('#setup-dialog #setup-gateway').count(), 0);
-  assert.doesNotMatch(await page.locator('#multi-always-on-help').textContent(), /terminal|Node\.js|seedhost-relay|--host/i);
+  assert.doesNotMatch(await page.locator('#keep-online-card').textContent(), /terminal|Node\.js|seedhost-relay|--host/i);
 });
 
 test('Operate without a server shows a getting-started checklist', async t => {
@@ -213,7 +216,7 @@ test('Operate without a server shows a getting-started checklist', async t => {
   assert.equal(await page.locator('#getting-started').isVisible(), true);
   assert.equal(await page.locator('#getting-started li').count(), 4);
   assert.equal(await page.locator('#create-server-empty').textContent(), 'Create a server');
-  assert.equal(await page.locator('#player-gateway').isVisible(), false, 'gateway jargon hidden until used');
+  assert.equal(await page.locator('#player-gateway').count(), 0, 'the old always-on gateway card is gone (Always-on 2/2)');
   assert.equal(await page.locator('#advanced-peers').evaluate(d => d.open), false, 'fingerprints are advanced');
   assert.equal(await page.locator('#device-fingerprint').isVisible(), false);
   for (const id of ['mods-details', 'profile-details', 'console-section']) assert.equal(await page.locator('#' + id).isVisible(), false, id + ' hidden until a server exists');
@@ -248,16 +251,8 @@ test('the server card shows a playit address only from the playit record, never 
   assert.doesNotMatch(await page.locator('.server-card-address').textContent(), /localhost|100\.97\./);
 });
 
-test('first gateway start explains the one-time hand-off in plain words', async t => {
-  const running = server(); running.state = 'running'; running.ownership.state = 'hosting';
-  const state = appState(running, { relay: { fingerprint: 'c'.repeat(64), name: 'Home relay', parkOnStop: true }, gateway: { enabled: true, localPort: 25565, state: 'error', detail: 'Park and Claim once to establish confirmed relay custody before forwarding' }, onboarding: { ...progress('ready'), dismissed: true } });
-  const page = await renderer(t, state);
-  const text = await page.locator('#player-gateway').textContent();
-  assert.doesNotMatch(text, /Park and Claim|custody/);
-  assert.match(text, /Stop server/);
-  assert.match(text, /Start server/);
-  assert.doesNotMatch(text, /Take over hosting/);
-});
+// Always-on 2/2 removed the old player-gateway card (and its one-time "Park and Claim" step): a group kept online has
+// one address that follows whoever hosts (tests/keep-online-ui.test.mjs, tests/gateway-nobody-hosting.test.mjs).
 
 for (const scenario of ['other group result','round trip result','same pin new endpoint','old error','newer request wins','cached status cleared'])
   test('relay check rejects stale context: ' + scenario, async t => {

@@ -16,7 +16,6 @@
   let pendingWithdraw = null;
 
   let errorKind = null;
-  let relayDirty = false;
   let settingsCategory = 'appearance';
 
   const busyLabels = {
@@ -48,7 +47,7 @@
     'startGroup: waiting for hand-back': 'Another PC has the world without hosting it. Getting it back from that PC…',
     'groupEdit: waiting for hand-back': 'Another PC has the world without hosting it. Getting it back from that PC before making your change…',
     addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', undoModChange: 'Putting back the mods that last worked…', exportClientPack: 'Exporting the client pack…',
-    parkAtRelay: 'Handing the world to your always-on PC…', claimFromRelay: 'Taking over hosting…', checkRelay: 'Checking the always-on PC…',
+    parkAtRelay: 'Giving the world back to the group…', claimFromRelay: 'Taking over hosting…', checkRelay: 'Checking the always-on PC…',
     saveModTarget: 'Saving mod compatibility…', installMod: 'Reviewing / installing mod and dependencies…',
     createInvite: 'Creating an invitation code…', joinWithInvite: 'Joining the group…',
     alwaysOnEnable: 'Setting up this PC as the always-on PC…', alwaysOnDisable: 'Turning off the always-on PC…', alwaysOnNewCode: 'Making a new code…',
@@ -171,7 +170,7 @@
     startPeerListener: 'Couldn’t start the listener', cleanUp: 'Couldn’t free up space', addMods: 'Couldn’t add the mods',
     removeMod: 'Couldn’t remove the mod', updateMod: 'Couldn’t update the mod', undoModChange: 'Couldn’t undo the mod change', exportClientPack: 'Couldn’t export the client pack', installMod: 'Couldn’t install the mod',
     saveModTarget: 'Couldn’t save mod compatibility', createInvite: 'Couldn’t create an invitation', joinWithInvite: 'Couldn’t join the group',
-    parkAtRelay: 'Couldn’t hand off to the always-on PC', claimFromRelay: 'Couldn’t take over hosting', saveOnboarding: 'Couldn’t save your setup progress',
+    parkAtRelay: 'Couldn’t give the world back to the group', claimFromRelay: 'Couldn’t take over hosting', saveOnboarding: 'Couldn’t save your setup progress',
     saveGameGateway: 'Couldn’t save the player address', checkGameGateway: 'Couldn’t test the player address', recoverStopped: 'Couldn’t recover ownership',
     selectServer: 'Couldn’t switch servers', deleteServer: 'Couldn’t delete the server', managePlayer: 'Couldn’t manage the player',
     saveServerSchedule: 'Couldn’t save the schedule', deleteServerSchedule: 'Couldn’t delete the schedule', runServerSchedule: 'Couldn’t run the schedule',
@@ -255,9 +254,6 @@
   let setupReleases = [];
   let setupLatest = '';
   let setupMode = 'choose';
-  let setupGatewayDirty = false;
-  let setupGatewayCheck = null;
-  let setupGatewayContext = null;
   let setupCustomJavaDirty = false;
   // Display only the supported single-token prefix. The core validator is authoritative on save.
   const customJvmNames = new Set(['UseG1GC', 'UseZGC', 'UseShenandoahGC', 'UseParallelGC', 'UseSerialGC', 'MaxGCPauseMillis', 'DisableExplicitGC', 'AlwaysPreTouch', 'UseStringDeduplication', 'ParallelRefProcEnabled', 'UnlockExperimentalVMOptions', 'UnlockDiagnosticVMOptions', 'G1NewSizePercent', 'G1MaxNewSizePercent', 'G1HeapRegionSize', 'G1ReservePercent', 'G1HeapWastePercent', 'G1MixedGCCountTarget', 'InitiatingHeapOccupancyPercent', 'G1MixedGCLiveThresholdPercent', 'G1RSetUpdatingPauseTimePercent', 'SurvivorRatio', 'PerfDisableSharedMem', 'MaxTenuringThreshold', 'ParallelGCThreads', 'ConcGCThreads', 'UseNUMA', 'UseNUMAInterleaving']);
@@ -502,11 +498,8 @@
     renderMemoryValue();
     $('setup-runtime-feedback').textContent = !server ? 'Create or import a server first.' : !isStopped() ? 'Stop the server before changing Java or memory.' : !ownsServer() ? 'Ownership is not confirmed on this PC. Recover local ownership or check the group before changing settings.' : server.modInstallError ? server.modInstallError : $('setup-runtime-feedback').textContent || '';
     renderSetupAddress(blocked);
-    // Always-on PC stage.
-    renderAlwaysOn(blocked);
     renderSetupMods(blocked, server);
     renderSetupModpack(blocked, server);
-    renderGatewayCheck(blocked);
     $('setup-status').textContent = blocked ? busyLabels[pendingMethod || state?.busy] || 'Saving…' : 'Progress is saved automatically.';
     // Ready stage.
     $('setup-ready-title').textContent = setupProgress()?.completed && setupChecks().ready === 'complete' ? 'You’re all set' : 'Almost there';
@@ -665,8 +658,6 @@
       setupCustomJavaDirty = false;
       $('setup-custom-java-args').value = JSON.stringify(profileCustomJavaArgs(setupServer()), null, 2);
       $('setup-runtime-feedback').textContent = '';
-      delete $('setup-storage-status').dataset.checked;
-      setupGatewayDirty = false;
       // Preserve a saved release even when offline; metadata never overwrites an explicit draft.
       $('setup-version').replaceChildren();
       renderVersions();
@@ -676,7 +667,6 @@
       if (saved?.error) { $('setup-error').textContent = saved.error; $('setup-error').hidden = false; }
       $('setup-dialog').showModal();
       if (!setupMetadataLoaded) void loadSetupMetadata();
-      void refreshAlwaysOn();
     }
     if (step) setupDraft.step = step;
     renderSetup(); $('setup-save-close').focus();
@@ -743,7 +733,6 @@
     };
   } });
   $('nav-setup').addEventListener('click', () => openSetup());
-  $('open-gateway-setup').addEventListener('click', () => window.seedDashboard?.selectPage('peers'));
   $('create-server-empty').addEventListener('click', () => { openSetup('server'); if (!state?.server) { setupMode = 'create'; renderSetup(); $('setup-name').focus(); } });
   $('add-server').addEventListener('click', () => { if ($('add-server').disabled) return; openSetup('server', true); setupMode = 'create'; renderSetup(); $('setup-name').focus(); });
   $('server-list').addEventListener('click', (event) => {
@@ -877,41 +866,6 @@
     });
   });
   $('setup-advanced').addEventListener('click', async () => { await saveSetup(setupDraft.step, true); if (!$('setup-dialog').open) { revealElement($('java-executable')); $('java-executable').focus(); } });
-  for (const id of ['setup-gateway-enabled', 'setup-gateway-port']) $(id).addEventListener('input', () => { setupGatewayDirty = true; setupGatewayCheck = null; });
-  $('setup-gateway-form').addEventListener('submit', event => {
-    event.preventDefault(); if ($('setup-gateway-save').disabled) return;
-    const enabled = $('setup-gateway-enabled').checked, localPort = Number($('setup-gateway-port').value);
-    if (!Number.isSafeInteger(localPort) || localPort < 1 || localPort > 65535) return invalid('setup-gateway-port', 'Enter a local Minecraft port from 1 to 65535.');
-    return runAction('saveGameGateway', { enabled, localPort }, () => {
-      if (state.gateway?.enabled !== enabled || state.gateway?.localPort !== localPort) throw new Error('Saved gateway opt-in could not be confirmed.');
-      setupGatewayDirty = false; setupGatewayCheck = null;
-    });
-  });
-  $('setup-gateway-check').addEventListener('click', async () => {
-    setupGatewayCheck = null;
-    // The always-on PC's advertised routes tell us what a friend can actually type, so load them before checking.
-    if (!alwaysOnStatus) await refreshAlwaysOn();
-    const checked = await runAction('checkGameGateway', undefined, result => {
-      if (!result || typeof result.ready !== 'boolean' || typeof result.enabled !== 'boolean') throw new Error('Gateway returned an invalid check result.');
-      // The tunnel reports the address it bound (often 0.0.0.0 on the always-on PC); sharing that would be useless.
-      const shareable = !unshareableHost(result.host) ? { host: result.host, port: result.port } : shareableGatewayRoute();
-      setupGatewayCheck = result.ready
-        ? shareable
-          ? `Verified · friends can join at ${formatEndpoint(shareable.host, shareable.port)} (${result.detail}). Try joining from a friend’s network to be sure it’s reachable from the internet.`
-          : 'Verified · the tunnel works from this PC, but it only reports a local binding address (not something a friend can type). Open the Always-on PC card to copy the address players should use.'
-        : `Not ready · ${result.detail || 'this PC isn’t hosting through the always-on PC yet'}. It turns on automatically while you host.`;
-    });
-    if (!checked) setupGatewayCheck = `Unreachable · ${$('setup-error').textContent}`;
-    renderSetup();
-  });
-  $('setup-storage-check').addEventListener('click', async () => {
-    $('setup-storage-status').dataset.checked = 'true';
-    $('setup-storage-status').textContent = 'Checking the always-on PC…';
-    const checked = await runAction('checkRelay', undefined, result => {
-      $('setup-storage-status').textContent = result ? '✓ Connected · the always-on PC has a copy of your world.' : '✓ Connected · no world stored there yet. Stop your server and choose “Hand off to always-on PC”.';
-    });
-    if (!checked) $('setup-storage-status').textContent = `Couldn’t reach the always-on PC · ${$('setup-error').textContent}`;
-  });
   for (const button of document.querySelectorAll('[data-setup-link]')) button.addEventListener('click', () => runAction('openSetupLink', { page: button.dataset.setupLink }));
   $('setup-create-form').addEventListener('submit', async event => {
     event.preventDefault(); if ($('setup-create').disabled) return;
@@ -1175,7 +1129,11 @@
   });
 
   // ---------- Setup guide: one-click always-on PC ----------
-  let alwaysOnStatus = null, alwaysOnMode = null, alwaysOnPaired = '', alwaysOnTimer = null;
+  // The app-wide always-on role of older versions (pairing codes). Read only to offer turning it off.
+  let alwaysOnStatus = null;
+  // "Keep this group online": the last answer, the last good answer (kept while the group's PC can't be reached), the
+  // group it belongs to, a change on its way, and a mode picked while off.
+  let keepOnline = null, keepOnlineLast = null, keepOnlineError = '', keepOnlineFor = null, keepOnlineTurning = null, keepOnlineModeDirty = false;
   // ---------- Recovery: exact-evidence status for group worlds ----------
   // Read-only evidence only. Nothing here starts, publishes, or recovers automatically: the explicit
   // captured-world click and confirmation stay required, and main rechecks the context before the call.
@@ -1229,7 +1187,7 @@
     else if (!recoveryStatus) text = '';
     else if (!admission) { text = ''; stateName = 'blocked'; }
     else if (observation && observation.owner && observation.owner !== state?.deviceId) { text = 'Another PC has this world right now, so it can’t be recovered here. Let them finish, or sort it out with them.'; stateName = 'refused'; }
-    else if (admission.stopped && observation && observation.state !== 'stopped') { text = 'Your last stop didn’t reach the group. Try Stop again below, or hand the world to your always-on PC (Park).'; stateName = 'publication-pending'; }
+    else if (admission.stopped && observation && observation.state !== 'stopped') { text = 'Your last stop didn’t reach the group. Try Stop again below, or give the world back to the group.'; stateName = 'publication-pending'; }
     else if (!observation || observation.state === 'cancelled') { text = 'The group couldn’t confirm who last hosted this world, so it can’t be recovered right now.'; stateName = 'blocked'; }
     else if (observation.reservation !== admission.revision.reservation || observation.generation !== admission.revision.generation || observation.snapshotId !== admission.revision.snapshotId || observation.lineage !== admission.revision.lineage) { text = 'The group’s record of this world doesn’t match this PC’s, so it can’t be recovered here. Don’t force it.'; stateName = 'blocked'; }
     else { text = 'This PC can recover the world. First make sure the old server has fully stopped (no Java still running), then click Confirm stopped & recover.'; stateName = 'ready'; }
@@ -1408,99 +1366,9 @@
 
   async function refreshAlwaysOn() {
     try { alwaysOnStatus = await window.seedhost.call('alwaysOnStatus'); } catch { alwaysOnStatus = null; }
-    renderAlwaysOn(!bridgeReady || isBusy());
-    renderSetup();
+    if (typeof renderKeepOnline === 'function') renderKeepOnline();
   }
-  function renderAlwaysOn(blocked) {
-    const running = alwaysOnStatus?.running === true;
-    const paired = Boolean(state.relay);
-    const mode = running ? 'host' : alwaysOnMode;
-    $('multi-always-on-enable').disabled = blocked;
-    $('multi-always-on-disable').disabled = blocked;
-    $('multi-always-on-status').textContent = !alwaysOnStatus ? 'Not checked — no setting was changed.' : alwaysOnStatus.enabled ? (running ? 'Enabled on this PC.' : 'Enabled, but unavailable: ' + (alwaysOnStatus.error || 'not running')) : 'Off. Your group and worlds are kept.';
-    $('always-on-choices').hidden = Boolean(mode) || paired;
-    $('always-on-host').hidden = mode !== 'host';
-    $('always-on-pair-form').hidden = mode !== 'pair' || paired;
-    $('always-on-paired').hidden = !paired || running;
-    $('always-on-paired').textContent = paired ? (alwaysOnPaired || `Connected to ${state.relay.name}. Your world is kept there when you stop playing.`) + (state.gateway?.enabled ? ' Friends join through it.' : '') : '';
-    $('always-on-back').hidden = !alwaysOnMode || running || paired;
-    for (const id of ['always-on-be', 'always-on-pair', 'always-on-new-code', 'always-on-off', 'always-on-connect', 'always-on-code-input', 'always-on-back']) $(id).disabled = blocked;
-    if (mode === 'host') {
-      const ok = running && !alwaysOnStatus.error;
-      $('always-on-led').className = 'led ' + (ok ? 'led-ok' : 'led-bad');
-      $('always-on-title').textContent = running ? `${alwaysOnStatus.name} is your always-on PC` : 'Always-on PC is off';
-      $('always-on-detail').textContent = alwaysOnStatus?.error ? alwaysOnStatus.error : 'Running. Keep this PC on with Seed Hosting open — it can sit in the tray.';
-      const code = alwaysOnStatus?.code;
-      if ($('always-on-code').textContent !== (code || '— — —')) { $('always-on-code').textContent = code || '— — —'; $('always-on-code').classList.remove('is-new'); void $('always-on-code').offsetWidth; if (code) $('always-on-code').classList.add('is-new'); }
-      $('always-on-new-code').textContent = code ? 'New code' : 'Show a code';
-      // Name each route for who it works for: a bare LAN IP looks universal but only works at home.
-      const port = alwaysOnStatus?.gamePort, suffix = port === 25565 ? '' : ':' + port;
-      const routes = Array.isArray(alwaysOnStatus?.routes) && alwaysOnStatus.routes.length ? alwaysOnStatus.routes
-        : (alwaysOnStatus?.addresses ?? []).slice(0, 1).map(host => ({ kind: null, host }));
-      const labels = { tailscale: 'Tailscale', lan: 'Same network' };
-      $('always-on-address').textContent = port && routes.length
-        ? routes.slice(0, 3).map(route => (labels[route.kind] ? labels[route.kind] + ': ' : '') + route.host + suffix).join(' · ') : '—';
-      const members = alwaysOnStatus?.members ?? [];
-      $('always-on-members').textContent = members.length ? members.map(m => m.name).join(', ') : 'None yet';
-    }
-    renderGatewayCheck(blocked);
-    // Keep the code and the paired list fresh while the host panel is visible.
-    const live = $('setup-dialog').open && setupDraft?.step === 'gateway' && running;
-    if (live && !alwaysOnTimer) alwaysOnTimer = setInterval(() => void refreshAlwaysOn(), 4000);
-    if (!live && alwaysOnTimer) { clearInterval(alwaysOnTimer); alwaysOnTimer = null; }
-  }
-  // The player-address form and its check result live on the Multi-host page, outside the setup dialog: keep them
-  // current on every render so a check never writes a result nothing displays.
-  function renderGatewayCheck(blocked) {
-    for (const id of ['setup-gateway-enabled', 'setup-gateway-port', 'setup-gateway-save', 'setup-gateway-check']) $(id).disabled = blocked;
-    $('setup-storage-check').disabled = blocked || !state?.relay;
-    if (!state?.relay && !$('setup-storage-status').dataset.checked) $('setup-storage-status').textContent = 'Join the always-on PC’s group first (Friends step).';
-    if (!setupGatewayDirty) { $('setup-gateway-enabled').checked = state?.gateway?.enabled === true; $('setup-gateway-port').value = state?.gateway?.localPort ?? 25565; }
-    const gatewayContext = JSON.stringify([state?.relay?.fingerprint, state?.gateway, state?.server?.state, state?.server?.ownership]);
-    if (gatewayContext !== setupGatewayContext) { setupGatewayContext = gatewayContext; setupGatewayCheck = null; }
-    $('setup-gateway-status').textContent = setupGatewayCheck || `Not checked yet · player address is ${state?.gateway?.enabled ? 'on' : 'off'}${state?.gateway?.detail ? ` (${state.gateway.detail})` : ''}.`;
-  }
-  $('multi-always-on-enable').addEventListener('click', async () => {
-    if ($('multi-always-on-enable').disabled) return;
-    await runAction('alwaysOnEnable', { name: state.deviceName || 'Always-on PC' });
-    await refreshAlwaysOn();
-  });
-  $('multi-always-on-disable').addEventListener('click', async () => {
-    if ($('multi-always-on-disable').disabled) return;
-    await runAction('alwaysOnDisable');
-    await refreshAlwaysOn();
-  });
   $('peers-tab').addEventListener('click', () => void refreshAlwaysOn());
-  $('always-on-be').addEventListener('click', async () => {
-    alwaysOnMode = 'host';
-    const ok = await runAction('alwaysOnEnable', { name: state.deviceName || 'Always-on PC' }, result => { alwaysOnStatus = result; });
-    if (!ok || !alwaysOnStatus?.running) { alwaysOnMode = null; return renderSetup(); }
-    await runAction('alwaysOnNewCode', undefined, result => { alwaysOnStatus = result; });
-  });
-  $('always-on-new-code').addEventListener('click', () => runAction('alwaysOnNewCode', undefined, result => { alwaysOnStatus = result; }));
-  $('always-on-off').addEventListener('click', async () => {
-    await runAction('alwaysOnDisable', undefined, result => { alwaysOnStatus = result; if (!result?.running) alwaysOnMode = null; });
-  });
-  $('always-on-pair').addEventListener('click', () => { alwaysOnMode = 'pair'; renderSetup(); $('always-on-code-input').focus(); });
-  $('always-on-back').addEventListener('click', () => { alwaysOnMode = null; $('always-on-pair-status').textContent = ''; renderSetup(); });
-  $('always-on-code-input').addEventListener('input', () => {
-    const raw = $('always-on-code-input').value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 12);
-    const formatted = raw.match(/.{1,4}/g)?.join('-') ?? '';
-    if ($('always-on-code-input').value !== formatted) $('always-on-code-input').value = formatted;
-    $('always-on-code-input').removeAttribute('aria-invalid'); $('always-on-pair-status').textContent = '';
-  });
-  $('always-on-pair-form').addEventListener('submit', async event => {
-    event.preventDefault(); if ($('always-on-connect').disabled) return;
-    const code = $('always-on-code-input').value;
-    if (code.replace(/-/g, '').length !== 12) { $('always-on-pair-status').textContent = 'Type all 12 characters shown on the always-on PC.'; return invalid('always-on-code-input', 'Type all 12 characters shown on the always-on PC.'); }
-    $('always-on-pair-status').textContent = 'Looking for your always-on PC on this network…';
-    const ok = await runAction('pairAlwaysOn', { code, name: state.deviceName || 'Gaming PC' }, result => {
-      if (!result) { $('always-on-pair-status').textContent = ''; return; }
-      $('always-on-code-input').value = '';
-      alwaysOnPaired = `Connected to ${result.relayName}. Your world is kept there when you stop playing.`;
-    });
-    if (!ok) $('always-on-pair-status').textContent = 'Not connected. Check the code, and that both PCs are on the same network with Seed Hosting open on the always-on PC.';
-  });
 
   let snapshotContext = null;
   let snapshotRequest = 0;
@@ -1613,22 +1481,6 @@
     await loadSnapshots();
   });
 
-  // Binding addresses (0.0.0.0, 127.x, localhost, ::1) describe this machine, not something a friend can type.
-  const unshareableHost = host => typeof host !== 'string' || !host || /^(?:0\.0\.0\.0|127(?:\.\d{1,3}){3}|localhost|::1|\[::1\])$/i.test(host.trim());
-  // What the always-on PC advertises for players (Tailscale/LAN), used when the tunnel only reports a wildcard bind.
-  function shareableGatewayRoute() {
-    const routes = Array.isArray(alwaysOnStatus?.routes) ? alwaysOnStatus.routes : [];
-    const route = routes.find(item => item && !unshareableHost(item.host));
-    if (!route) return null;
-    const port = Number.isInteger(alwaysOnStatus?.gamePort) ? alwaysOnStatus.gamePort : Number.isInteger(route.port) ? route.port : null;
-    return port ? { host: route.host, port } : null;
-  }
-  function gatewayStatusText(label) {
-    const detail = state?.gateway?.detail || '';
-    if (/Park and Claim once/.test(detail)) return 'One-time step: Stop server (it hands the world to your always-on PC), then press Start server again. After that, the always-on PC address works every time you host.';
-    if (state?.gateway?.state === 'ready') return `Ready · ${detail || 'tunnel connected'}. Friends can join through your always-on PC while this server runs.`;
-    return `${label}${detail ? ` · ${detail}` : ''}.`;
-  }
   // One row per server on this PC. Only the server in use can run; deleting is guarded in the backend.
   function renderServers(blocked) { window.seedDashboard.renderServers(state, blocked); }
   function renderGettingStarted() {
@@ -1700,7 +1552,6 @@
     if (publicStatus) renderPublicCard();
     renderGroupRecovery();
     renderAppNotices(blocked);
-    renderAlwaysOn(blocked);
     if (updateInfo?.staged) renderUpdates();
     const active = !isStopped() || isHosting();
     const profileEditable = !blocked && Boolean(server) && !active;
@@ -1813,6 +1664,7 @@
     $('listener-led').className = state?.peerEndpoint ? 'led led-info' : 'led';
     renderPeerList();
     renderRelay();
+    renderKeepOnline();
     renderMods();
     renderModBrowser();
     renderFriends();
@@ -1820,24 +1672,13 @@
     renderHistory();
     for (const id of ['peer-name', 'peer-fingerprint', 'peer-host', 'peer-port', 'add-peer']) $(id).disabled = blocked;
     if (!settingsDirty) {
-      $('persistent-address').checked = state?.settings?.persistentAddress === true;
-      $('gateway-address').value = state?.settings?.gatewayAddress || '';
       $('start-at-login').checked = state?.settings?.startAtLogin === true;
       if ($('start-minimized-to-tray')) $('start-minimized-to-tray').checked = state?.appPrefs?.startMinimizedToTray === true;
     }
-    $('persistent-address').disabled = blocked;
-    $('gateway-address').disabled = blocked || !$('persistent-address').checked;
     $('start-at-login').disabled = blocked;
     if ($('start-minimized-to-tray')) $('start-minimized-to-tray').disabled = blocked;
     $('save-settings').disabled = blocked || !settingsDirty;
-    const gatewayLabels = { off: 'Off', connecting: 'Connecting', ready: 'Ready tunnel', error: 'Error' };
-    const gatewayLabel = state?.gateway ? gatewayLabels[state.gateway.state] || 'Unknown' : 'Unavailable in this build';
-    $('gateway-status').textContent = state?.gateway?.enabled ? gatewayLabel : 'Unconnected';
-    $('player-gateway').hidden = !(state?.gateway?.enabled || state?.relay || state?.settings?.persistentAddress);
-    $('player-gateway-status').textContent = gatewayStatusText(gatewayLabel);
-    $('player-address').textContent = state?.settings?.persistentAddress && state.settings.gatewayAddress ? `Displayed player address: ${state.settings.gatewayAddress}` : '';
     renderGettingStarted();
-    $('open-gateway-setup').disabled = blocked;
     $('settings-feedback').textContent = settingsDirty ? 'Unsaved preferences.' : 'Preferences loaded from this PC.';
     const busy = pendingMethod || state?.busy;
     // A long sub-step the backend names (e.g. updating Fabric Loader) replaces the generic progress text.
@@ -2313,7 +2154,7 @@
     $('friend-last-checked').textContent = friendCheckedAt ? `Last checked ${new Date(friendCheckedAt).toLocaleTimeString()}${friendError ? ' · unsuccessful' : ''}. Membership is not online presence.` : '';
     const custodyLabels = {
       unknown: 'Hosting: unknown · the always-on PC hasn’t stored this world yet.',
-      parked: 'Hosting: nobody · the world is waiting on the always-on PC.',
+      parked: 'Hosting: nobody · the world is waiting with the group.',
       pending: 'Hosting: a hand-over is in progress.',
       held: `World held by ${friends?.holder} · hosting not observed`,
     };
@@ -2459,43 +2300,153 @@
   }
   $('refresh-friends').addEventListener('click', () => { if (!$('refresh-friends').disabled) void refreshFriends(true); });
 
-  // ---- "Keep this group online" (temporary control; the redesign replaces it). See docs/always-on.md.
-  let keepOnline = null, keepOnlineError = '', keepOnlineFor = null;
-  const KEEP_ONLINE_MODES = { off: 'off', address: 'address + hand-offs', server: 'address + server' };
+  // ---- "Keep this group online" (Always-on 2/2, docs/always-on.md): one switch per group on the PC that stays on, the
+  // two modes as a clear choice, and a status every member understands. The switch means "this PC keeps it online".
+  const KEEP_ONLINE_MODES = { off: 'Off', address: 'Address + hand-offs', server: 'Address + server' };
+  const ADDRESS_ONLINE = new Set(['reachable', 'reserved', 'ready', 'ok', 'running']);
+  const ADDRESS_SETUP = new Set(['starting', 'downloading', 'creating', 'pending', 'approve', 'off', 'none']);
+  const cleanError = error => String(error?.message ?? error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').replace(/^Relay refused: /, '');
   async function refreshKeepOnline() {
     const fingerprint = state?.server?.group?.fingerprint ?? null;
+    if (keepOnlineFor !== fingerprint) { keepOnline = null; keepOnlineLast = null; keepOnlineError = ''; }
     keepOnlineFor = fingerprint;
     if (!fingerprint || !bridgeReady) { keepOnline = null; renderKeepOnline(); return; }
-    try { const result = await window.seedhost.call('keepOnlineStatus', { fingerprint }); if (keepOnlineFor === fingerprint) { keepOnline = result; keepOnlineError = ''; } }
-    catch (error) { if (keepOnlineFor === fingerprint) { keepOnline = null; keepOnlineError = String(error?.message ?? error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').replace(/^Relay refused: /, ''); } }
+    try {
+      const result = await window.seedhost.call('keepOnlineStatus', { fingerprint });
+      if (keepOnlineFor === fingerprint) { keepOnline = result; keepOnlineLast = result; keepOnlineError = ''; }
+    } catch (error) { if (keepOnlineFor === fingerprint) { keepOnline = null; keepOnlineError = cleanError(error); } }
     renderKeepOnline();
+  }
+  /** Who is hosting this group world right now, in plain words. */
+  function keepOnlineHost(k) {
+    const server = state?.server;
+    if (server && !isStopped()) return 'This PC';
+    const other = typeof hostedElsewhereBy === 'function' ? hostedElsewhereBy() : null;
+    if (other) return other;
+    if (k.mode === 'server') return `${k.keptByThisPc ? 'This PC' : k.keptBy || 'The always-on PC'}, while nobody else hosts`;
+    return 'Nobody right now';
   }
   function renderKeepOnline() {
     const card = $('keep-online-card');
     if (!card) return;
     card.hidden = !state?.server?.group;
-    if (card.hidden) return;
-    const k = keepOnline;
-    $('keep-online-mode').value = k?.keptByThisPc ? k.mode : 'off';
-    $('keep-online-mode').disabled = !k || isBusy();
-    const lines = [];
-    if (!k) lines.push(keepOnlineError ? `Couldn’t check: ${keepOnlineError}` : 'Checking…');
-    else {
-      if (k.keptByThisPc) lines.push(`This PC keeps the group online (${KEEP_ONLINE_MODES[k.mode]}).`, k.address ? `Group address: ${k.address}` : (k.addressDetail || 'The group address is being set up.'));
-      else if (k.mode !== 'off') lines.push(`${k.keptBy} keeps the group online (${KEEP_ONLINE_MODES[k.mode]}).`);
-      else lines.push('Off. Between hosts the world rests on the PC that runs the group, which must be on for friends to start.');
-      if (k.waitingForOwner) lines.push('Waiting for the group owner to allow this PC.');
-      if (k.problem) lines.push(k.problem);
+    if (card.hidden) { $('group-address-kept').hidden = true; $('group-address')?.classList.remove('is-kept-online'); return; }
+    const live = keepOnline, k = live ?? keepOnlineLast, offline = !live && Boolean(keepOnlineLast) && Boolean(keepOnlineError);
+    const fingerprint = state.server.group.fingerprint;
+    const pending = keepOnlineTurning && keepOnlineTurning.fingerprint === fingerprint ? keepOnlineTurning : null;
+    const on = Boolean(k?.keptByThisPc && k.mode !== 'off');
+    const sw = $('keep-online-switch');
+    sw.checked = pending ? pending.mode !== 'off' : on;
+    sw.disabled = !k || offline || isBusy() || Boolean(pending);
+    sw.setAttribute('aria-checked', String(sw.checked));
+    card.classList.toggle('is-on', sw.checked);
+    // The mode choice: what this PC does when it keeps the group online. While on here, a change applies at once.
+    const otherKeeps = Boolean(k && !k.keptByThisPc && k.mode !== 'off');
+    if (!keepOnlineModeDirty && k) $(`keep-online-mode-${on ? k.mode : (k.waitingForOwner ? (k.mode === 'off' ? 'address' : k.mode) : 'address')}`).checked = true;
+    if (pending && pending.mode !== 'off') $(`keep-online-mode-${pending.mode}`).checked = true;
+    $('keep-online-modes').hidden = !k || (otherKeeps && !k.waitingForOwner);
+    for (const radio of document.querySelectorAll('#keep-online-modes input')) radio.disabled = !k || offline || isBusy() || Boolean(pending);
+    $('keep-online-modes-legend').textContent = on ? 'What this PC does' : 'What this PC would do';
+    $('keep-online-switch-help').textContent = otherKeeps
+      ? 'Turning it on here asks the group owner to move it to this PC.'
+      : k && !k.youOwn && !on ? 'Optional. Turn it on, on the PC that stays on. Turning it on here asks the group owner first.'
+      : 'Optional. Turn it on, on the PC that stays on (for example a mini PC), and friends can play even when your PC is off.';
+    // One plain status line.
+    const chosen = $('keep-online-mode-server').checked ? 'server' : 'address';
+    let line;
+    if (pending) line = pending.mode === 'off' ? 'Turning off…' : `Turning on (${KEEP_ONLINE_MODES[pending.mode]})…`;
+    else if (!k) line = keepOnlineError ? `Couldn’t check: ${keepOnlineError}` : 'Checking…';
+    else if (offline) line = `Can’t reach ${k.keptByThisPc || k.mode === 'off' ? 'the group’s PC' : k.keptBy} right now. ${keepOnlineError}`.trim();
+    else if (k.waitingForOwner) line = `Waiting for the group owner to allow this PC (${KEEP_ONLINE_MODES[k.mode === 'off' ? chosen : k.mode] ?? KEEP_ONLINE_MODES[chosen]}).`;
+    else if (on) line = k.problem || (ADDRESS_ONLINE.has(k.addressState) ? 'On. Keep this PC on with Seed Hosting open; it can sit in the tray.' : k.addressDetail || 'On. The group’s address is being set up.');
+    else if (otherKeeps) line = `${k.keptBy} keeps this group online.`;
+    else line = 'Off. Between hosts the world waits on the group owner’s PC, which must be on for friends to start.';
+    if (!pending && k && on && k.problem && k.addressDetail && !ADDRESS_ONLINE.has(k.addressState)) line = `${k.problem} ${k.addressDetail}`;
+    $('keep-online-status').textContent = line;
+    $('keep-online-status').dataset.tone = !k && keepOnlineError || offline || (on && (k.problem || k.addressState === 'error')) ? 'problem' : 'normal';
+    // Facts, once anybody keeps the group online.
+    const showFacts = Boolean(k && k.mode !== 'off');
+    $('keep-online-facts').hidden = !showFacts;
+    $('keep-online-explain').hidden = !showFacts;
+    if (showFacts) {
+      const keeper = k.keptByThisPc ? 'This PC' : k.keptBy || 'Another PC';
+      $('keep-online-by').textContent = keeper;
+      $('keep-online-mode-label').textContent = KEEP_ONLINE_MODES[k.mode];
+      const online = $('keep-online-online');
+      const stateName = offline ? 'offline' : !k.keptByThisPc ? 'online' : ADDRESS_ONLINE.has(k.addressState) ? 'online' : ADDRESS_SETUP.has(k.addressState) || !k.addressState ? 'setup' : 'offline';
+      online.dataset.state = stateName;
+      const dot = element('span', 'status-dot'); dot.dataset.state = stateName === 'online' ? 'leaf' : stateName === 'setup' ? 'sprout' : 'failed'; dot.setAttribute('aria-hidden', 'true');
+      online.replaceChildren(document.createTextNode(stateName === 'online' ? 'Online' : stateName === 'setup' ? 'Setting up the address' : 'Offline'), dot);
+      online.prepend(dot);
+      const address = $('keep-online-address');
+      if (k.keptByThisPc && k.address) {
+        if (address.dataset.shown !== k.address) {
+          const value = element('code', 'mono', k.address);
+          const copy = element('button', 'icon-button icon-button-small copy-button'); copy.type = 'button'; copy.id = 'keep-online-address-copy';
+          copy.setAttribute('aria-label', 'Copy the group’s address'); copy.title = 'Copy the group’s address'; copy.dataset.copyValue = k.address;
+          copy.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon copy-check" aria-hidden="true"><use href="#i-check"/></svg>';
+          address.replaceChildren(value, copy); address.dataset.shown = k.address;
+        }
+        address.classList.add('copy-field'); address.classList.remove('is-missing');
+      } else {
+        delete address.dataset.shown; address.classList.remove('copy-field'); address.classList.add('is-missing');
+        address.textContent = k.keptByThisPc ? 'Not set up yet' : `Shown on ${keeper}`;
+      }
+      $('keep-online-host').textContent = keepOnlineHost(k);
+      const who = k.keptByThisPc ? 'this PC' : keeper;
+      $('keep-online-explain').textContent = k.mode === 'server'
+        ? (k.keptByThisPc
+          ? 'When nobody else hosts, this PC runs the world. When a friend presses Start, it saves and stops the world here and hosting moves to their PC; it comes back here when they stop. Players keep the same address.'
+          : `${keeper} runs the world whenever nobody else hosts. Pressing Start moves hosting to your PC (players reconnect to the same address); when you stop, it goes back to ${keeper}.`)
+        : (k.keptByThisPc
+          ? 'Friends can press Start any time, even when the last host’s PC is off: this PC hands them the latest world and keeps the address working. It never runs Minecraft itself.'
+          : `The world stays on ${who} between hosts, so you can press Start even when the last host’s PC is off. Start hosts it on your PC, and players use the same address.`);
     }
-    $('keep-online-status').textContent = lines.join(' ');
+    $('keep-online-migrated').hidden = !(k && k.migrated && on);
+    // Sharing → Addresses: while a PC keeps the group online, its one address replaces the older per-group address
+    // (which needed an extra playit agent), so that section steps aside and points here.
+    const kept = Boolean(k && k.mode !== 'off');
+    $('group-address')?.classList.toggle('is-kept-online', kept);
+    $('group-address-kept').hidden = !kept;
+    if (kept) $('group-address-kept-text').textContent = k.keptByThisPc
+      ? (k.address ? `This PC keeps the group online. The group’s address, ${k.address}, works whoever hosts.` : 'This PC keeps the group online. The group’s address is being set up; see Sharing → Group.')
+      : `${k.keptBy || 'Another PC'} keeps the group online, and its address works whoever hosts. ${k.keptBy || 'That PC'} shows the address.`;
     const ask = k?.youOwn && k.request && !k.request.approved ? k.request : null;
     $('keep-online-request').hidden = !ask;
     if (ask) $('keep-online-request-text').textContent = `${ask.deviceName} wants to keep this group online (${KEEP_ONLINE_MODES[ask.mode]}). The world and the group move to that PC.`;
+    for (const id of ['keep-online-allow', 'keep-online-decline']) $(id).disabled = isBusy();
+    // The app-wide always-on setting of older versions, if this PC still has it: one way to turn it off.
+    $('keep-online-legacy').hidden = !(alwaysOnStatus && alwaysOnStatus.enabled === true);
+    $('keep-online-legacy-off').disabled = isBusy();
   }
-  $('keep-online-mode').addEventListener('change', () => {
-    const fingerprint = state?.server?.group?.fingerprint, mode = $('keep-online-mode').value;
-    if (!fingerprint || !['off', 'address', 'server'].includes(mode)) return;
-    void runAction('keepOnlineSet', { fingerprint, mode }, result => { keepOnline = result; keepOnlineError = ''; }).then(renderKeepOnline);
+  async function setKeepOnline(mode) {
+    const fingerprint = state?.server?.group?.fingerprint;
+    if (!fingerprint || !['off', 'address', 'server'].includes(mode) || keepOnlineTurning) return;
+    keepOnlineTurning = { fingerprint, mode };
+    renderKeepOnline();
+    try {
+      await runAction('keepOnlineSet', { fingerprint, mode }, result => { if (state?.server?.group?.fingerprint === fingerprint && result) { keepOnline = result; keepOnlineLast = result; keepOnlineError = ''; } });
+    } finally { keepOnlineTurning = null; keepOnlineModeDirty = false; renderKeepOnline(); }
+  }
+  $('keep-online-switch').addEventListener('change', () => {
+    const sw = $('keep-online-switch'), wanted = sw.checked;
+    sw.checked = !wanted; // the switch shows the saved setting; renderKeepOnline moves it once the change is made
+    void setKeepOnline(wanted ? ($('keep-online-mode-server').checked ? 'server' : 'address') : 'off');
+  });
+  for (const radio of document.querySelectorAll('#keep-online-modes input[name="keep-online-mode"]')) radio.addEventListener('change', () => {
+    const k = keepOnline ?? keepOnlineLast;
+    if (k?.keptByThisPc && k.mode !== 'off') { if (radio.value !== k.mode) void setKeepOnline(radio.value); return; }
+    keepOnlineModeDirty = true; renderKeepOnline();
+  });
+  $('keep-online-card').addEventListener('click', async event => {
+    const copy = event.target instanceof Element ? event.target.closest('#keep-online-address-copy') : null; if (!copy) return;
+    try { await navigator.clipboard.writeText(copy.dataset.copyValue || ''); copy.classList.add('is-copied'); setTimeout(() => copy.classList.remove('is-copied'), 1600); window.seedToast?.('Group address copied', 'success', 2500); } catch { /* the address is selectable */ }
+  });
+  $('group-address-kept-open').addEventListener('click', () => { window.seedDashboard?.selectPage('peers'); });
+  $('keep-online-legacy-off').addEventListener('click', async () => {
+    if ($('keep-online-legacy-off').disabled) return;
+    await runAction('alwaysOnDisable', undefined, result => { alwaysOnStatus = result ?? null; });
+    await refreshAlwaysOn();
   });
   for (const [id, allow] of [['keep-online-allow', true], ['keep-online-decline', false]]) $(id).addEventListener('click', () => {
     const fingerprint = state?.server?.group?.fingerprint, device = keepOnline?.request?.device;
@@ -2530,11 +2481,15 @@
       $('relay-holder').textContent = relayStatusError ? 'UNREACHABLE' : relayStatus === undefined ? 'EMPTY'
         : relayStatus ? (relayStatus.state === 'transferred'
           ? `WITH ${holderName.toUpperCase()} · ${relayStatus.hosting === true ? 'HOSTING' : 'NOT HOSTING'}`
-          : relayStatus.state === 'offered' ? 'HAND-OVER IN PROGRESS' : 'WAITING ON ALWAYS-ON PC')
+          : relayStatus.state === 'offered' ? 'HAND-OVER IN PROGRESS' : 'WAITING WITH THE GROUP')
         : 'NOT CHECKED';
       const pendingPark = ownership?.state === 'offered' && ownership.offer?.target === relay.fingerprint;
-      $('park-relay').textContent = pendingPark ? 'Retry hand-off' : 'Hand off to always-on PC';
-      $('park-relay').disabled = blocked || !server || !isStopped() || !(ownsServer() || pendingPark);
+      // Giving a stopped world back to the group happens by itself on Stop; the button only appears when that didn't
+      // finish (this PC still holds a stopped world, or a hand-back is pending), as the way to try again.
+      const canGiveBack = Boolean(server) && isStopped() && (ownsServer() || pendingPark);
+      $('park-relay').textContent = pendingPark ? 'Retry hand-off' : 'Give the world back to the group';
+      $('park-relay').hidden = !canGiveBack;
+      $('park-relay').disabled = blocked || !canGiveBack;
 
       $('check-relay').disabled = blocked;
       // Any member's escape from a host PC that vanished mid-session. The relay decides when this is allowed (ten
@@ -2546,14 +2501,14 @@
       $('relay-stuck-note').hidden = !stuck;
       $('relay-stuck-note').textContent = !stuck ? '' : stuck.connected
         ? `${stuck.name || 'Another PC'} is still connected as the host, so the world cannot be taken back yet.`
-        : `${stuck.name || 'Another PC'} has not finished hosting or handed the world back. ${stuck.recoverable ? 'This PC can take the world back from the always-on PC’s last save.' : `Recovery unlocks after ten minutes without contact (last seen ${stuckAge(stuck.silentForMs)} ago).`}`;
+        : `${stuck.name || 'Another PC'} has not finished hosting or handed the world back. ${stuck.recoverable ? 'This PC can take the world back from the group’s last save.' : `Recovery unlocks after ten minutes without contact (last seen ${stuckAge(stuck.silentForMs)} ago).`}`;
       if (!stuck || !stuck.recoverable) $('recover-stuck-confirm').hidden = true;
-      $('relay-help').textContent = relayStatusError ? `Couldn’t reach the always-on PC: ${relayStatusError}`
+      $('relay-help').textContent = relayStatusError ? `Couldn’t reach the group’s PC: ${relayStatusError}`
         : !server ? 'No world on this PC yet. Use the group’s Start server action in Friends to sync it and host here.'
-        : atRelay ? (server.groupCopy === 'behind' ? 'The world is waiting on the always-on PC. Press Start server to sync it and host here safely.' : server.groupCopy === 'latest' ? 'The world is waiting on the always-on PC, and this PC already has its latest version. Press Start server to host it here.' : 'The world is waiting on the always-on PC. Press Start server to host it here.')
+        : atRelay ? (server.groupCopy === 'behind' ? 'The world is waiting with the group. Press Start server to sync it and host here safely.' : server.groupCopy === 'latest' ? 'The world is waiting with the group, and this PC already has its latest version. Press Start server to host it here.' : 'The world is waiting with the group. Press Start server to host it here.')
         : here && ownership?.state === 'uncertain' ? 'No server process is tracked here. Confirm previous processes are stopped & recover local ownership on Performance before starting.'
         : ownership?.state === 'offered' ? 'A hand-over is pending. Hosting has not been confirmed; check its status before retrying.'
-        : here && ['owned', 'hosting'].includes(ownership?.state) ? server.state === 'running' ? 'This PC is running the server. Stop it before handing the world off.' : 'This PC owns the stopped world. Start it here, or hand it off to the always-on PC.'
+        : here && ['owned', 'hosting'].includes(ownership?.state) ? server.state === 'running' ? 'This PC is running the server. Stopping it gives the world back to the group.' : 'This PC still holds the stopped world. Start it here, or give it back to the group so friends can host.'
         : remoteHold && relayStatus.hosting !== true ? `Ask ${holderName} to press Start server — ${holderName} has the world but is not hosting it yet.`
         : 'Hosting is not observed here. Check the group’s world status before requesting a hand-over.';
       // The verified join address published by the ACTIVE host session on another PC: shown only while the
@@ -2568,17 +2523,13 @@
       $('relay-join-copy').disabled = blocked || !joinAddress;
       $('relay-join-note').hidden = !hostedElsewhere || Boolean(joinAddress);
       $('relay-join-note').textContent = hostedElsewhere && !joinAddress ? 'The host has not published a join address yet — they can open Join address on their PC.' : '';
+      // Always-on 2/2: "Keep this group online" shows who keeps the group online and who hosts. This card only appears
+      // when there is something to do or know about the world itself: a problem reaching the group, a stuck host, a
+      // world this PC still has to give back, a hand-over in progress, or the address a friend is hosting on.
+      const attention = Boolean(relayStatusError || stuck || canGiveBack || joinAddress || hostedElsewhere || ownership?.state === 'offered'
+        || (here && ownership?.state === 'uncertain') || (remoteHold && relayStatus.hosting !== true));
+      $('relay-card').hidden = !attention && Boolean(server?.group);
     }
-    const select = $('relay-peer');
-    // Several groups can share a name: mark the one whose always-on PC holds the selected world.
-    const worldHolder = state?.server?.ownership?.state === 'transferred' ? state.server.ownership.owner : null;
-    const options = [['', 'None: hand off directly between PCs'], ...(state?.peers || []).map((peer) => [peer.fingerprint, `${peer.name} · ${formatEndpoint(peer.host, peer.port)}${peer.fingerprint === worldHolder ? ' · stores this world' : ''}`])];
-    if (select.dataset.signature !== JSON.stringify(options)) {
-      select.dataset.signature = JSON.stringify(options);
-      select.replaceChildren(...options.map(([value, label]) => { const option = element('option', '', label); option.value = value; return option; }));
-    }
-    if (!relayDirty) select.value = relay?.fingerprint || '';
-    select.disabled = blocked;
   }
 
   // The verified join address the current remote holder published through the relay. Null unless the exact
@@ -2846,7 +2797,6 @@
       await checkRelay();
     });
   }
-  $('relay-peer').addEventListener('change', () => { relayDirty = true; settingsDirty = true; render(); });
   for (const kind of ['server', 'client']) {
     $(`add-${kind}-mods`).addEventListener('click', () => {
       if ($(`add-${kind}-mods`).disabled) return;
@@ -3172,7 +3122,7 @@
   // Re-check status shortly after boot so the launch check's result surfaces even without push events.
   setTimeout(() => { if (!updateInfo?.checkedAt && !updateInfo?.busy) void refreshUpdates(); }, 4500);
   selectPage = window.seedDashboard.bind({ runAction, refresh, showError, groupEditBlocker });
-  selectCategory = tabGroup(['appearance', 'network', 'app'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
+  selectCategory = tabGroup(['appearance', 'app'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
     settingsCategory = name;
     $('settings-savebar').hidden = name === 'appearance' && !settingsDirty;
     if (name === 'app') void refreshUpdates();
@@ -3237,10 +3187,10 @@
     const method = button.dataset.method === 'handoff' ? 'handoff' : 'sendSnapshot';
     const retry = method === 'handoff' && pendingOffer()?.target === peer.fingerprint;
     if (!retry && !canSnapshot()) return;
-    if (peer.fingerprint === state.relay?.fingerprint) return showError('This peer is your relay. Use Park on relay instead; it stores the server for any PC to claim.');
+    if (peer.fingerprint === state.relay?.fingerprint) return showError('This PC runs your hosting group. Stop the world instead: the group keeps it for every member.');
     return runAction(method, { fingerprint: peer.fingerprint });
   });
-  for (const [id, eventName] of [['persistent-address', 'change'], ['gateway-address', 'input'], ['start-at-login', 'change'], ['start-minimized-to-tray', 'change']]) {
+  for (const [id, eventName] of [['start-at-login', 'change'], ['start-minimized-to-tray', 'change']]) {
     if (!$(id)) continue;
     $(id).addEventListener(eventName, () => {
       settingsDirty = true;
@@ -3251,34 +3201,20 @@
   $('settings-form').addEventListener('submit', (event) => {
     event.preventDefault();
     if ($('save-settings').disabled) return;
-    const persistentAddress = $('persistent-address').checked;
-    const gatewayAddress = $('gateway-address').value;
+    // The displayed player address and the relay choice moved into "Keep this group online" (Always-on 2/2): the saved
+    // values are sent back unchanged, so saving startup preferences never clears them.
+    const persistentAddress = state?.settings?.persistentAddress === true;
+    const gatewayAddress = state?.settings?.gatewayAddress || '';
     const startAtLogin = $('start-at-login').checked;
     const startMinimizedToTray = $('start-minimized-to-tray') ? $('start-minimized-to-tray').checked : Boolean(state?.appPrefs?.startMinimizedToTray);
     const minimizedChanged = $('start-minimized-to-tray') ? startMinimizedToTray !== Boolean(state?.appPrefs?.startMinimizedToTray) : false;
-    if (gatewayAddress.length > 253) return invalid('gateway-address', 'Gateway address must be at most 253 characters.');
-    if (persistentAddress) {
-      const match = /^([A-Za-z0-9.-]+):(\d{1,5})$/.exec(gatewayAddress);
-      const port = match ? Number(match[2]) : 0;
-      if (!match || port < 1 || port > 65535 || match[1].startsWith('.') || match[1].endsWith('.') || match[1].includes('..')) return invalid('gateway-address', 'Enter the mini-PC gateway as hostname:port, with a port from 1 to 65535. No protocol or path.');
-    }
-    const relayFingerprint = $('relay-peer').value;
-    // The UI no longer offers a park-on-stop switch: every clean Stop hands a group world to the always-on PC, so the
-    // stored relay always carries parkOnStop: true. Only a change of relay is worth re-saving.
-    const relay = relayFingerprint ? { fingerprint: relayFingerprint, parkOnStop: true } : null;
-    const relayChanged = (relay?.fingerprint ?? null) !== (state.relay?.fingerprint ?? null);
     return runAction('saveSettings', { persistentAddress, gatewayAddress, startAtLogin }, () => {
       if (state.settings.persistentAddress !== persistentAddress || state.settings.gatewayAddress !== gatewayAddress || state.settings.startAtLogin !== startAtLogin) throw new Error('The saved preferences could not be confirmed. Your edits have been kept.');
     }).then(async (saved) => {
       if (!saved) return;
       if (minimizedChanged && !await runAction('saveAppHostingPrefs', { startMinimizedToTray })) return;
-      if (relayChanged && !await runAction('saveRelay', relay)) return;
-      relayDirty = false;
       settingsDirty = false;
-      relayStatus = null;
-      relayStatusError = null;
       render();
-      if (relay) void checkRelay();
     });
   });
 

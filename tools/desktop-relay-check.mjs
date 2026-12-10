@@ -106,13 +106,13 @@ try {
   await writeFile(path.join((await state(a.page)).server.serverDir, 'world.bin'), 'played on A');
   await click(a.page, '#stop-server'); await a.page.waitForFunction(() => document.querySelector('#server-status').textContent === 'Stopped'); await idle(a.page);
   await click(a.page, '#park-relay'); await idle(a.page);
-  await holder(a.page, 'WAITING ON ALWAYS-ON PC');
+  await holder(a.page, 'WAITING WITH THE GROUP');
   assert.equal(await a.page.locator('#start-server').isDisabled(), true, 'A is fenced once the relay holds the server');
   await a.page.screenshot({ path: path.join(root, 'A-parked.png') });
 
   console.log('STEP 4: Close A completely. B, which has never had the server, claims it from the relay.');
   await a.app.close(); a = undefined;
-  await b.page.bringToFront(); await click(b.page, '#check-relay'); await holder(b.page, 'WAITING ON ALWAYS-ON PC');
+  await b.page.bringToFront(); await click(b.page, '#check-relay'); await holder(b.page, 'WAITING WITH THE GROUP');
   await click(b.page, '#claim-relay'); await idle(b.page);
   await b.page.waitForFunction(() => document.querySelector('#ownership-state').textContent.includes('this device'));
   const claimed = await state(b.page);
@@ -137,7 +137,7 @@ try {
 
   console.log('STEP 6: A comes back and claims the newest revision, skipping the generations it missed.');
   a = await launch('a');
-  await click(a.page, '#check-relay'); await holder(a.page, 'WAITING ON ALWAYS-ON PC');
+  await click(a.page, '#check-relay'); await holder(a.page, 'WAITING WITH THE GROUP');
   await click(a.page, '#claim-relay'); await idle(a.page);
   await a.page.waitForFunction(() => document.querySelector('#ownership-state').textContent.includes('this device'));
   const back = await state(a.page);

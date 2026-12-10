@@ -62,6 +62,23 @@
 
 ### Keep a hosting group online
 
+- **The switch, in the new design (Sharing → Group).** "Keep this group online" is one switch with the two modes side by
+  side, each explained in one line. Choose a mode, flip the switch, and it says "Turning on…" until it's done; while
+  it's on, picking the other mode changes it at once. Underneath, everyone in the group sees the same facts in plain
+  words: which PC keeps it online, the mode, Online / Offline / Setting up the address, the group's address (in full,
+  with a copy button, on the PC that has it) and who is hosting right now. Friends are told what Start does in each
+  mode. If the group's PC can't be reached, the card says so and keeps showing the last known setting.
+- **Upgraded groups show the switch already on** in Address + hand-offs, with a note that it was turned on during the
+  update and nothing was moved.
+- **The old always-on screens are gone:** the setup guide's always-on step and pairing code, the "Always-on PC"
+  Enable/Disable card, "Hand off to always-on PC" and "Hand off (Park)", the "Always-on PC address" card, and App
+  settings → Network (Displayed player address and Relay). Stopping a group world already gives it back to the group;
+  when that didn't finish, **Give the world back to the group** appears to try again, and **Recover stuck host…** is
+  still there when a host's PC vanished. A PC that still has the old always-on setting on can turn it off from the new
+  card. Saving App settings keeps any address you saved before.
+- **Sharing → Addresses** points to the group's one address while a PC keeps the group online, instead of offering the
+  older per-group address that needed an extra playit agent.
+
 - **One switch: "Keep this group online".** On the PC that stays on (for example a mini PC), open the world's
   Multi-host tab and choose how it keeps the group online. No pairing codes, network settings or commands: it uses
   the group and account you already have, and works across different home networks. Off is the default and works as

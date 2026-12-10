@@ -68,6 +68,12 @@ test('upgrade: the group becomes "Address + hand-offs" on the PC that runs it, w
   assert.equal(status.address, 'group.tun.ply.gg');
   const seen = await f.mini.service.status(f.pin);
   assert.deepEqual({ mode: seen.mode, by: seen.keptBy, here: seen.keptByThisPc }, { mode: 'address', by: 'Angel', here: false });
+  // Always-on 2/2: the switch tells an upgraded user it was turned on for them, on every PC of the group.
+  assert.equal(status.migrated, true, 'the PC that keeps it online knows the setting came from the upgrade');
+  assert.equal(seen.migrated, true, 'members see it too');
+  // A setting someone chose is not a migration.
+  const chosen = await f.owner.service.set(f.pin, 'address');
+  assert.equal(chosen.migrated, false);
 });
 
 test('the mini PC flips the switch: it waits for the owner, then the group moves there by itself', async (t) => {

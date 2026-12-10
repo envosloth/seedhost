@@ -162,7 +162,7 @@ if (process.argv.includes('--static')) {
     await wait(a.page, () => document.querySelector('#friend-holder').textContent.includes('unknown'));
     await click(a.page, '#park-relay'); await settled(a.page);
     await click(a.page, '#refresh-friends');
-    await wait(a.page, () => document.querySelector('#friend-holder').textContent.includes('waiting on the always-on PC'));
+    await wait(a.page, () => document.querySelector('#friend-holder').textContent.includes('waiting with the group'));
     await click(b.page, '#claim-relay'); await settled(b.page);
     await wait(b.page, () => document.querySelector('#server-name').textContent === 'Received server');
     const claimed = await getState(b.page);

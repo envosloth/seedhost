@@ -91,7 +91,7 @@ test('while the Multi-host card is on screen, a take-over on another PC updates 
   await openWorkspace(page);
   await page.evaluate(() => window.seedDashboard.selectPage('peers', true));
   await page.waitForTimeout(150);
-  assert.match(await page.locator('#relay-holder').textContent(), /WAITING ON ALWAYS-ON PC/);
+  assert.match(await page.locator('#relay-holder').textContent(), /WAITING WITH THE GROUP/);
 
   // Bob takes over and starts hosting; nothing in THIS PC's state changes, only the relay knows.
   await page.evaluate((status) => { window.fixture.relay = status; }, remoteStatus(true));
@@ -157,35 +157,23 @@ test('a group created on this PC with no world is your group, not a remote group
   assert.doesNotMatch(text, /Remote group/);
 });
 
-test('saving the relay no longer exposes a park-on-stop switch and still stores the hand-back', async (t) => {
+// Always-on 2/2: App settings no longer pick a relay (a group's PC comes from its invitation, and "Keep this group
+// online" moves it). Saving startup preferences must keep the saved address settings and never change the group.
+test('App settings have no relay or park-on-stop choice; saving preferences keeps the group and saved addresses', async (t) => {
   const state = baseState();
   state.peers = [{ name: 'Relay PC', fingerprint: PIN, host: '10.0.0.9', port: 8443 }];
-  state.settings = { persistentAddress: false, gatewayAddress: '', startAtLogin: false };
+  state.settings = { persistentAddress: true, gatewayAddress: 'mini.example:25565', startAtLogin: false };
   const page = await open(t, state);
   assert.equal(await page.locator('#park-on-stop').count(), 0, 'the switch is removed from the page, not hidden');
   await page.evaluate(() => window.seedDashboard.selectPage('settings', true));
-  await page.locator('#settings-cat-network').click();
-  await page.waitForTimeout(100);
-  await page.locator('#relay-peer').selectOption(PIN);
+  assert.equal(await page.locator('#settings-cat-network, #relay-peer, #gateway-address, #persistent-address').count(), 0);
+  await page.locator('#settings-cat-app').click();
+  await page.locator('#start-at-login').check();
   await page.click('#save-settings');
-  await page.waitForFunction(() => window.fixture.calls.some((c) => c.method === 'saveRelay'));
-  assert.deepEqual(await page.evaluate(() => window.fixture.calls.find((c) => c.method === 'saveRelay').payload), { fingerprint: PIN, parkOnStop: true });
+  await page.waitForFunction(() => window.fixture.calls.some((c) => c.method === 'saveSettings'));
+  assert.deepEqual(await page.evaluate(() => window.fixture.calls.find((c) => c.method === 'saveSettings').payload), { persistentAddress: true, gatewayAddress: 'mini.example:25565', startAtLogin: true });
+  assert.equal(await page.evaluate(() => window.fixture.calls.some((c) => c.method === 'saveRelay')), false);
 });
 
-test('the player-address check shares the always-on PC route, never 0.0.0.0 or loopback', async (t) => {
-  const page = await open(t, relayGroupState({ remote: true }), {
-    relay: remoteStatus(true),
-    alwaysOn: { enabled: true, running: true, name: 'Mini PC', error: null, routes: [{ kind: 'tailscale', host: '100.97.1.2' }], gamePort: 25570, addresses: ['100.97.1.2'] },
-    gatewayCheck: { enabled: true, ready: true, host: '0.0.0.0', port: 25565, detail: 'Player gateway is ready' },
-  });
-  await openWorkspace(page);
-  await page.evaluate(() => window.seedDashboard.selectPage('peers', true));
-  await page.waitForTimeout(200);
-  // The gateway block ships hidden (reported separately); make it visible to exercise the check's own text.
-  await page.evaluate(() => { document.querySelector('#setup-gateway').hidden = false; document.querySelector('#setup-gateway-advanced').open = true; });
-  await page.click('#setup-gateway-check');
-  await page.waitForFunction(() => document.querySelector('#setup-gateway-status').textContent.includes('100.97.1.2:25570'));
-  const text = await page.locator('#setup-gateway-status').textContent();
-  assert.match(text, /Friends can join at|friends can join at/);
-  assert.doesNotMatch(text, /0\.0\.0\.0|127\.0\.0\.1|localhost/);
-});
+// Always-on 2/2 removed the player-address check of the old always-on gateway; the group's address is now shown in
+// full on the PC that keeps the group online (tests/keep-online-ui.test.mjs).

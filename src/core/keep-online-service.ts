@@ -56,6 +56,8 @@ export interface KeepOnlineStatus {
   addressDetail: string | null;
   /** Why "Address + server" can't run the world here right now, if it tried. */
   problem: string | null;
+  /** The setting was turned on by the 0.9 upgrade (the group already stored its world on that PC), not by a person. */
+  migrated: boolean;
 }
 
 export class KeepOnlineService {
@@ -166,6 +168,7 @@ export class KeepOnlineService {
       request: view.request && view.request.device !== this.me ? { device: view.request.device, deviceName: view.request.deviceName, mode: view.request.mode, approved: view.request.approved } : null,
       youOwn: view.youOwn, address: address?.address ?? null, addressState: address?.state ?? null, addressDetail: address?.detail ?? null,
       problem: this.runners.get(fingerprint)?.lastError ?? null,
+      migrated: view.alwaysOn?.migrated === true,
     };
   }
 

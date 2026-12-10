@@ -5,12 +5,12 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { _electron as electron } from 'playwright';
 
-// The temporary "Keep this group online" control (the redesign replaces it): one switch with a mode choice on the
-// Multi-host tab, who keeps the group online, and the owner's Allow / Decline for another member's PC.
-// Real Electron renderer with the TEST-ONLY fixture bridge; no backend, network or live world.
+// "Keep this group online" (Always-on 2/2): one switch on Sharing → Group, the two modes as a clear choice, and a
+// status anyone in the group understands (which PC keeps it online, mode, online/offline, the group's address, who is
+// hosting now, what Start does). Real Electron renderer with the TEST-ONLY fixture bridge; no backend, network or world.
 let app, page;
 const errors = [];
-const pin = 'c'.repeat(64), mini = 'd'.repeat(64);
+const pin = 'c'.repeat(64), mini = 'd'.repeat(64), bob = 'e'.repeat(64);
 before(async () => {
   const root = await mkdtemp(path.join(process.env.TMPDIR, 'seed-keep-online-ui-'));
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
@@ -20,30 +20,41 @@ before(async () => {
 });
 after(async () => { if (app) { app.process().kill(); await app.close().catch(() => {}); } assert.deepEqual(errors, []); });
 const read = () => page.evaluate(() => window.dashboardFixture.read());
-async function open(status) {
+const text = id => page.locator(id).textContent();
+/** Open the group world's Sharing → Group page with `status` as the keep-online answer (or `error`). */
+async function open(status, { error = null, hold = null, hosting = null, legacy = null } = {}) {
   await page.evaluate(() => window.dashboardFixture.reset()); await page.reload();
   await page.waitForFunction(() => document.querySelector('#splash').hidden);
-  await page.evaluate(({ pin, status }) => {
+  await page.evaluate(({ pin, bob, status, error, hold, hosting, legacy }) => {
     const f = window.dashboardFixture.read();
     f.state.relay = { name: 'Group', fingerprint: pin, parkOnStop: true };
     f.state.server.group = { name: 'Group', fingerprint: pin, parkOnStop: true };
+    f.state.servers[0].group = { fingerprint: pin, parkOnStop: true };
     f.state.server.ownership = { state: 'transferred', owner: pin }; f.state.pendingGroups = [];
+    const responses = { keepOnlineStatus: error ? { error } : { value: status }, keepOnlineSet: { value: status }, keepOnlineApprove: { value: { ...status, request: null } },
+      groupHostingOverview: { value: [hosting ? { serverId: 'alpha', hosting: true, holder: bob, holderName: hosting, holderIsThisPc: false } : { serverId: 'alpha', hosting: false, holder: null, holderName: null, holderIsThisPc: false }] } };
+    if (legacy) responses.alwaysOnStatus = { value: legacy };
     window.dashboardFixture.set({ state: f.state, friends: { members: [{ name: 'Angel', fingerprint: f.state.deviceId, you: true }], canManage: true, owner: f.state.deviceId, custody: 'parked', holder: null },
-      responses: { keepOnlineStatus: { value: status }, keepOnlineSet: { value: { ...status, mode: 'server', keptByThisPc: true, keptBy: 'Angel' } }, keepOnlineApprove: { value: { ...status, request: null } } } });
+      responses, ...(hold ? { holdCalls: [hold] } : {}) });
     document.dispatchEvent(new Event('visibilitychange'));
-  }, { pin, status });
+  }, { pin, bob, status, error, hold, hosting, legacy });
   await page.locator('#server-list [data-action="open"][data-id="alpha"]').click(); await page.locator('#sharing-tab').click(); await page.locator('#peers-tab').click();
-  await page.waitForFunction(() => !document.getElementById('keep-online-card').hidden);
+  await page.waitForFunction(() => !document.getElementById('keep-online-card').hidden && !/Checking/.test(document.getElementById('keep-online-status').textContent));
 }
-const base = { fingerprint: pin, mode: 'address', keptBy: 'Mini PC', keptByThisPc: false, waitingForOwner: false, request: null, youOwn: true, address: null, addressState: null, addressDetail: null, problem: null };
+const base = { fingerprint: pin, mode: 'off', keptBy: null, keptByThisPc: false, waitingForOwner: false, request: null, youOwn: true, address: null, addressState: null, addressDetail: null, problem: null, migrated: false };
+const here = { keptBy: 'Angel', keptByThisPc: true, address: 'mossy.tun.ply.gg', addressState: 'reachable', addressDetail: 'Online' };
+const lastSet = async () => (await read()).calls.filter(c => c.method === 'keepOnlineSet').at(-1)?.payload;
 
-test('every member sees which PC keeps the group online, and the owner allows another PC with one click', async () => {
-  await open({ ...base, mode: 'off', keptBy: null, request: { device: mini, deviceName: 'Mini PC', mode: 'address', approved: false } });
-  assert.match(await page.locator('#keep-online-status').textContent(), /Off/);
-  assert.match(await page.locator('#keep-online-request-text').textContent(), /Mini PC wants to keep this group online/);
-  await page.locator('#keep-online-card').scrollIntoViewIfNeeded(); await page.waitForTimeout(400);
-  await page.screenshot({ path: path.join(process.env.TMPDIR, 'keep-online-request.png') });
-  // Once allowed, the group no longer reports a pending request.
+test('off: one switch, the two modes with one-line explanations, and the owner allows another PC with one click', async () => {
+  await open({ ...base, request: { device: mini, deviceName: 'Mini PC', mode: 'address', approved: false } });
+  const sw = page.locator('#keep-online-switch');
+  assert.equal(await sw.getAttribute('role'), 'switch');
+  assert.equal(await sw.isChecked(), false);
+  assert.equal(await sw.isEnabled(), true);
+  assert.equal(await page.locator('#keep-online-mode-address').isChecked(), true, 'Address + hand-offs is the default choice');
+  assert.match(await text('#keep-online-modes'), /Address \+ hand-offs.*stores the world between hosts.*Address \+ server.*runs the world whenever nobody else hosts/s);
+  assert.match(await text('#keep-online-status'), /^Off\./);
+  assert.match(await text('#keep-online-request-text'), /Mini PC wants to keep this group online \(Address \+ hand-offs\)/);
   await page.evaluate(() => { const f = window.dashboardFixture.read(); window.dashboardFixture.set({ responses: { ...f.responses, keepOnlineStatus: { value: { ...f.responses.keepOnlineStatus.value, request: null } } } }); });
   await page.locator('#keep-online-allow').click();
   await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'keepOnlineApprove'));
@@ -51,20 +62,131 @@ test('every member sees which PC keeps the group online, and the owner allows an
   await page.waitForFunction(() => document.getElementById('keep-online-request').hidden);
 });
 
-test('the switch sends the chosen mode; the PC that keeps it online shows the group address', async () => {
-  await open({ ...base, keptBy: 'Angel', keptByThisPc: true, address: 'mossy.tun.ply.gg', addressState: 'reserved', addressDetail: 'ready' });
-  assert.equal(await page.locator('#keep-online-mode').inputValue(), 'address');
-  assert.match(await page.locator('#keep-online-status').textContent(), /This PC keeps the group online.*mossy\.tun\.ply\.gg/s);
-  await page.locator('#keep-online-card').scrollIntoViewIfNeeded(); await page.waitForTimeout(400);
-  await page.screenshot({ path: path.join(process.env.TMPDIR, 'keep-online-here.png') });
-  await page.locator('#keep-online-mode').selectOption('server');
-  await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'keepOnlineSet'));
-  assert.deepEqual((await read()).calls.find(c => c.method === 'keepOnlineSet').payload, { fingerprint: pin, mode: 'server' });
+test('flipping the switch sends the chosen mode, and says it is turning on while it waits', async () => {
+  for (const mode of ['address', 'server']) {
+    await open(base, { hold: 'keepOnlineSet' });
+    await page.locator(`#keep-online-mode-${mode}`).check();
+    assert.equal((await read()).calls.some(c => c.method === 'keepOnlineSet'), false, 'choosing a mode while off changes nothing by itself');
+    await page.locator('#keep-online-switch').click();
+    await page.waitForFunction(() => window.dashboardFixture.read().heldCalls?.keepOnlineSet);
+    assert.deepEqual(await lastSet(), { fingerprint: pin, mode });
+    assert.match(await text('#keep-online-status'), mode === 'server' ? /Turning on \(Address \+ server\)…/ : /Turning on \(Address \+ hand-offs\)…/);
+    assert.equal(await page.locator('#keep-online-switch').isDisabled(), true, 'no second flip while the first is on its way');
+    await page.evaluate(() => window.dashboardFixture.releaseCall('keepOnlineSet'));
+  }
 });
 
-test('a member PC shows who keeps it online and that it waits for the owner after asking', async () => {
-  await open({ ...base, youOwn: false, waitingForOwner: true });
-  assert.equal(await page.locator('#keep-online-mode').inputValue(), 'off');
-  assert.match(await page.locator('#keep-online-status').textContent(), /Mini PC keeps the group online \(address \+ hand-offs\).*Waiting for the group owner to allow this PC/s);
-  assert.doesNotMatch(await page.locator('#keep-online-card').textContent(), /relay|lease|fingerprint|ledger|peer/i);
+test('on here and online: facts in plain words, the address in full with a copy button; mode change and off', async () => {
+  await open({ ...base, mode: 'address', ...here });
+  assert.equal(await page.locator('#keep-online-switch').isChecked(), true);
+  assert.equal(await text('#keep-online-by'), 'This PC');
+  assert.equal(await text('#keep-online-mode-label'), 'Address + hand-offs');
+  assert.match(await text('#keep-online-online'), /^Online/);
+  assert.equal(await page.locator('#keep-online-online').getAttribute('data-state'), 'online');
+  assert.equal(await text('#keep-online-address code'), 'mossy.tun.ply.gg');
+  assert.equal(await page.locator('#keep-online-address code').evaluate(n => n.scrollWidth <= n.clientWidth + 1), true, 'the address is never cut short');
+  assert.equal(await page.locator('#keep-online-address-copy').count(), 1);
+  assert.equal(await text('#keep-online-host'), 'Nobody right now');
+  assert.match(await text('#keep-online-explain'), /even when the last host’s PC is off/);
+  await page.locator('#keep-online-mode-server').click(); // the fixture answers with the saved setting, which puts the radio back
+  await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'keepOnlineSet'));
+  assert.deepEqual(await lastSet(), { fingerprint: pin, mode: 'server' }, 'while on, a mode change applies at once');
+  await page.waitForFunction(() => !document.getElementById('keep-online-switch').disabled);
+  await page.locator('#keep-online-switch').click();
+  await page.waitForFunction(() => window.dashboardFixture.read().calls.filter(c => c.method === 'keepOnlineSet').length === 2);
+  assert.deepEqual(await lastSet(), { fingerprint: pin, mode: 'off' });
+});
+
+test('Sharing → Addresses points at the one group address while a PC keeps the group online', async () => {
+  await open({ ...base, mode: 'address', ...here });
+  await page.locator('#tunnels-tab').click();
+  await page.waitForFunction(() => !document.getElementById('group-address-kept').hidden);
+  assert.match(await text('#group-address-kept-text'), /This PC keeps the group online\. The group’s address, mossy\.tun\.ply\.gg, works whoever hosts\./);
+  assert.equal(await page.locator('#group-address').isVisible(), false, 'the older per-group address (an extra playit agent) steps aside');
+  assert.equal(await page.locator('#player-gateway').count(), 0);
+  assert.doesNotMatch(await page.locator('#tunnels-panel').innerText(), /^null$/m, 'nothing renders a stray "null"');
+  await page.locator('#group-address-kept-open').click();
+  await page.waitForFunction(() => !document.getElementById('peers-panel').hidden);
+  // Off: the note goes away.
+  await open({ ...base });
+  await page.locator('#tunnels-tab').click();
+  assert.equal(await page.locator('#group-address-kept').isHidden(), true);
+});
+
+test('Address + server here says this PC runs the world while nobody else hosts, and a Java problem is shown', async () => {
+  await open({ ...base, mode: 'server', ...here, problem: 'No Java runtime is installed on this PC.' });
+  assert.equal(await text('#keep-online-mode-label'), 'Address + server');
+  assert.equal(await text('#keep-online-host'), 'This PC, while nobody else hosts');
+  assert.match(await text('#keep-online-explain'), /When a friend presses Start, .*hosting moves to their PC/);
+  assert.match(await text('#keep-online-status'), /No Java runtime is installed on this PC\./);
+});
+
+test('on here but offline: the address problem is said plainly and the missing address is muted', async () => {
+  await open({ ...base, mode: 'address', ...here, address: null, addressState: 'error', addressDetail: 'playit switched this agent off: your account is over its agent limit.' });
+  assert.match(await text('#keep-online-online'), /^Offline/);
+  assert.equal(await page.locator('#keep-online-online').getAttribute('data-state'), 'offline');
+  assert.match(await text('#keep-online-status'), /over its agent limit/);
+  assert.equal(await text('#keep-online-address'), 'Not set up yet');
+  assert.equal(await page.locator('#keep-online-address').evaluate(n => n.classList.contains('is-missing')), true);
+});
+
+test('a friend in Address + hand-offs mode sees who keeps it online, who hosts now and what Start does', async () => {
+  await open({ ...base, mode: 'address', keptBy: 'Mini PC', youOwn: false }, { hosting: 'Bob' });
+  assert.equal(await page.locator('#keep-online-switch').isChecked(), false);
+  assert.equal(await text('#keep-online-by'), 'Mini PC');
+  assert.match(await text('#keep-online-online'), /^Online/);
+  await page.waitForFunction(() => document.getElementById('keep-online-host').textContent === 'Bob');
+  assert.match(await text('#keep-online-explain'), /The world stays on Mini PC between hosts, so you can press Start even when the last host’s PC is off\..*Start hosts it on your PC/s);
+  assert.match(await text('#keep-online-switch-help'), /asks the group owner/);
+  assert.equal(await text('#keep-online-address'), 'Shown on Mini PC', 'a member is never shown a made-up address');
+});
+
+test('a friend in Address + server mode is told the world runs on the always-on PC and Start moves it to them', async () => {
+  await open({ ...base, mode: 'server', keptBy: 'Mini PC', youOwn: false });
+  assert.equal(await text('#keep-online-host'), 'Mini PC, while nobody else hosts');
+  assert.match(await text('#keep-online-explain'), /Mini PC runs the world whenever nobody else hosts\..*Pressing Start moves hosting to your PC/s);
+});
+
+test('a friend who can\'t reach the group\'s PC sees it offline, with the last known setting kept', async () => {
+  await open({ ...base, mode: 'address', keptBy: 'Mini PC', youOwn: false });
+  await page.evaluate(() => { const f = window.dashboardFixture.read(); window.dashboardFixture.set({ responses: { ...f.responses, keepOnlineStatus: { error: 'The PC that keeps this group online did not answer.' } } }); });
+  await page.locator('#refresh-friends').click();
+  await page.waitForFunction(() => document.getElementById('keep-online-online').dataset.state === 'offline');
+  assert.equal(await text('#keep-online-by'), 'Mini PC', 'the last answer is kept');
+  assert.match(await text('#keep-online-status'), /Can’t reach Mini PC right now/);
+  // First answer already an error: say so, no invented facts.
+  await open(null, { error: 'Relay refused: did not answer in time' });
+  assert.match(await text('#keep-online-status'), /Couldn’t check: did not answer in time/);
+  assert.equal(await page.locator('#keep-online-facts').isHidden(), true);
+});
+
+test('a member PC that asked waits for the owner; the card has no internal jargon', async () => {
+  await open({ ...base, mode: 'address', keptBy: 'Mini PC', youOwn: false, waitingForOwner: true });
+  assert.match(await text('#keep-online-status'), /Waiting for the group owner to allow this PC/);
+  assert.doesNotMatch(await text('#keep-online-card'), /relay|lease|fingerprint|ledger|peer|park/i);
+});
+
+test('an upgraded group shows the switch already on, in Address + hand-offs, and says why', async () => {
+  await open({ ...base, mode: 'address', ...here, migrated: true });
+  assert.equal(await page.locator('#keep-online-switch').isChecked(), true);
+  assert.equal(await page.locator('#keep-online-mode-address').isChecked(), true);
+  assert.equal(await page.locator('#keep-online-migrated').isVisible(), true);
+  assert.match(await text('#keep-online-migrated'), /Turned on for you when Seed Hosting updated/);
+});
+
+test('the old app-wide always-on setting, if still on, can be turned off from the same card', async () => {
+  await open({ ...base, mode: 'address', ...here }, { legacy: { enabled: true, running: true, name: 'Angel' } });
+  await page.waitForFunction(() => !document.getElementById('keep-online-legacy').hidden);
+  assert.match(await text('#keep-online-legacy'), /older version/);
+  await page.locator('#keep-online-legacy-off').click();
+  await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'alwaysOnDisable'));
+});
+
+test('the old always-on screens are gone: pairing codes, gateway and relay settings, always-on address cards', async () => {
+  await open({ ...base });
+  for (const id of ['#setup-gateway', '#always-on-code', '#always-on-pair-form', '#multi-always-on-enable', '#player-gateway', '#relay-peer', '#gateway-address', '#settings-cat-network', '#setup-gateway-form'])
+    assert.equal(await page.locator(id).count(), 0, `${id} is removed`);
+  const html = await page.evaluate(() => document.body.innerText + [...document.querySelectorAll('button')].map(b => b.textContent).join(' '));
+  assert.doesNotMatch(html, /\bPark\b|Hand off to always-on PC|Always-on relay|pairing code/i);
+  assert.match(await text('#recovery-park'), /^Give the world back to the group$/);
 });

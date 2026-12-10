@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="components.css">
   <link rel="stylesheet" href="worlds.css">
   <link rel="stylesheet" href="tools.css">
+  <link rel="stylesheet" href="keep-online.css">
   <script src="loading.js" defer></script>
   <script src="sounds.js" defer></script>
   <script src="hosting.js" defer></script>
@@ -275,15 +276,16 @@
                 <p class="field-help" id="group-address-status" role="status"></p>
                 <div class="playit-actions"><button id="group-address-setup" type="button" class="button" hidden>Set up the group’s address…</button></div>
               </section>
+              <div id="group-address-kept" class="well keep-online-pointer" hidden><p id="group-address-kept-text" class="field-help"></p><button id="group-address-kept-open" type="button" class="text-button">Open Sharing → Group</button></div>
               <details class="well" id="playit-panel">
                 <summary>Advanced: use your own playit.gg agent</summary>
                 <p>Give friends one Minecraft Java address, without a VPN or router changes.</p>
-                <p class="field-help">First install and approve the free playit agent on your always-on PC, then connect its secret file here. This integration uses an existing agent; it does not install or start one. Configure the always-on player gateway in Setup guide first.</p>
+                <p class="field-help">First install and approve the free playit agent, then connect its secret file here. This integration uses an existing agent; it does not install or start one. For a group, Keep this group online (Sharing → Group) gives one address instead.</p>
                 <div class="playit-actions"><button id="playit-setup" type="button" class="button">Get playit agent</button><button id="playit-connect" type="button" class="button">Connect existing agent…</button><button id="playit-create" type="button" class="button" disabled>Create public address</button><button id="playit-check" type="button" class="button">Check address</button></div>
                 <p id="playit-status" class="field-help" role="status">Not connected.</p>
                 <p id="playit-address"></p>
                 <div class="playit-actions"><button id="playit-copy" type="button" class="button" disabled>Copy address</button><button id="playit-disconnect" type="button" class="button" disabled>Disconnect from app</button></div>
-                <p class="field-help">The address stays reserved while you keep the tunnel. Playing requires the agent, relay and host online. Disconnecting this app does not close the public tunnel; manage that in your playit account. Use a Minecraft whitelist for private play.</p>
+                <p class="field-help">The address stays reserved while you keep the tunnel. Playing requires the agent and the host online. Disconnecting this app does not close the public tunnel; manage that in your playit account. Use a Minecraft whitelist for private play.</p>
               </details>
               <div id="server-toolbar" class="server-toolbar" aria-label="Server actions">
                 <div id="power-switch" class="power-switch" data-mode="start" data-phase="stopped">
@@ -300,26 +302,25 @@
               <p id="group-recovery-status" class="field-help" role="status" hidden></p>
               <div id="group-recovery-actions" class="server-toolbar" hidden>
                 <button id="recovery-stop" type="button" class="button button-stop">Try Stop again</button>
-                <button id="recovery-park" type="button" class="button">Hand off (Park) to always-on PC</button>
+                <button id="recovery-park" type="button" class="button">Give the world back to the group</button>
               </div>
               <p id="server-action-hint" class="action-hint" hidden></p>
               <div id="publish-pending" class="well publish-pending" role="status" hidden><p id="publish-pending-copy" class="field-help"></p><button id="retry-publish" type="button" class="button button-small">Retry hand-off</button></div>
               <div id="console-peek" class="console-peek well" hidden><span class="console-peek-prompt" aria-hidden="true">›_</span><p id="console-peek-line" class="console-peek-line mono">No process output yet.</p><button id="open-console" type="button" class="text-button">Open console</button></div>
-              <div id="player-gateway" class="player-gateway well" hidden><div class="compact-heading"><h3>Always-on PC address</h3><button id="open-gateway-setup" type="button" class="text-button">Set up / check</button></div><p id="player-gateway-status" class="field-help" role="status">Reading tunnel state…</p><p id="player-address" class="field-help"></p></div>
               <div id="relay-card" class="relay-card well" hidden>
-                <div class="compact-heading"><h3>Always-on PC <span id="relay-name" class="section-caption"></span></h3><span id="relay-holder" class="subtle-label">NOT CHECKED</span></div>
-                <p id="relay-help" class="field-help">Your always-on PC stores the world between hosts, so a friend can pick it up even when this PC is off.</p>
+                <div class="compact-heading"><h3>The group’s world <span id="relay-name" class="section-caption"></span></h3><span id="relay-holder" class="subtle-label">NOT CHECKED</span></div>
+                <p id="relay-help" class="field-help">Between hosts the group keeps the latest world, so a friend can pick it up even when this PC is off.</p>
                 <p id="relay-join" class="field-help" hidden>Join at <code id="relay-join-value" class="mono"></code><button id="relay-join-copy" type="button" class="button button-small" hidden>Copy</button></p>
                 <p id="relay-join-note" class="field-help" hidden></p>
                 <div class="relay-actions">
-                  <button id="park-relay" type="button" class="button button-small" disabled>Hand off to always-on PC</button>
+                  <button id="park-relay" type="button" class="button button-small" hidden disabled>Give the world back to the group</button>
 
                   <button id="check-relay" type="button" class="text-button" disabled>Check status</button>
                 </div>
                 <p id="relay-stuck-note" class="field-help" role="status" hidden></p>
                 <button id="recover-stuck" type="button" class="button button-small" hidden disabled>Recover stuck host…</button>
                 <div id="recover-stuck-confirm" class="well" hidden>
-                  <p class="field-help">This gives the world back to the always-on PC from its last save. Anything the lost host changed since then is lost.</p>
+                  <p class="field-help">This gives the world back to the group from its last save. Anything the lost host changed since then is lost.</p>
                   <div class="relay-actions">
                     <button id="recover-stuck-go" type="button" class="button button-small button-stop">Confirm recovery</button>
                     <button id="recover-stuck-cancel" type="button" class="text-button">Cancel</button>
@@ -490,16 +491,31 @@
             <div class="card card-tight members-card">
               <div class="compact-heading friend-list-heading"><h3>Group members <span id="group-status" class="section-caption" role="status">No group</span></h3><button id="refresh-friends" type="button" class="text-button" disabled>Refresh members</button></div>
               <p id="friend-feedback" class="field-help" role="status" aria-live="polite">Not in a group yet.</p>
-              <p id="friend-last-checked" class="field-help"></p><p id="friend-holder" class="holder-line" role="status">Current holder: not checked</p><ul id="friend-list" class="friend-list" aria-label="Relay members"></ul>
+              <p id="friend-last-checked" class="field-help"></p><p id="friend-holder" class="holder-line" role="status">Current holder: not checked</p><ul id="friend-list" class="friend-list" aria-label="Group members"></ul>
             </div>
-            <div id="keep-online-card" class="card card-tight keep-online-card" hidden>
-              <div class="compact-heading"><h3>Keep this group online</h3></div>
-              <p class="field-help">Turn this on, on the PC that stays on. It keeps the group’s address working and stores the world between hosts, so friends can start even when your PC is off.</p>
-              <div class="keep-online-row"><label for="keep-online-mode">On this PC</label>
-                <select id="keep-online-mode"><option value="off">Off</option><option value="address">Address + hand-offs</option><option value="server">Address + server (runs the world when nobody else does)</option></select></div>
-              <p id="keep-online-status" class="field-help" role="status" aria-live="polite">Checking…</p>
+            <section id="keep-online-card" class="card card-tight keep-online-card" aria-labelledby="keep-online-title" hidden>
+              <div class="keep-online-head">
+                <div class="keep-online-heading"><h3 id="keep-online-title">Keep this group online</h3><p id="keep-online-switch-help" class="field-help">Optional. Turn it on, on the PC that stays on (for example a mini PC), and friends can play even when your PC is off.</p></div>
+                <label class="keep-online-toggle" for="keep-online-switch"><span id="keep-online-switch-label">On this PC</span><input id="keep-online-switch" class="switch" type="checkbox" role="switch" aria-describedby="keep-online-switch-help keep-online-status"></label>
+              </div>
+              <fieldset id="keep-online-modes" class="keep-online-modes">
+                <legend id="keep-online-modes-legend">What this PC does</legend>
+                <label class="keep-online-mode" for="keep-online-mode-address"><input id="keep-online-mode-address" type="radio" name="keep-online-mode" value="address" checked><span class="keep-online-mode-copy"><strong>Address + hand-offs</strong><small>Keeps the group’s address up and stores the world between hosts. It never runs Minecraft.</small></span></label>
+                <label class="keep-online-mode" for="keep-online-mode-server"><input id="keep-online-mode-server" type="radio" name="keep-online-mode" value="server"><span class="keep-online-mode-copy"><strong>Address + server</strong><small>Also runs the world whenever nobody else hosts. A friend’s Start moves hosting to their PC.</small></span></label>
+              </fieldset>
+              <p id="keep-online-status" class="keep-online-status" role="status" aria-live="polite">Checking…</p>
+              <dl id="keep-online-facts" class="keep-online-facts" hidden>
+                <div><dt>Kept online by</dt><dd id="keep-online-by"></dd></div>
+                <div><dt>Mode</dt><dd id="keep-online-mode-label"></dd></div>
+                <div><dt>Status</dt><dd id="keep-online-online" data-state="unknown"></dd></div>
+                <div><dt>Group address</dt><dd id="keep-online-address"></dd></div>
+                <div><dt>Hosting now</dt><dd id="keep-online-host"></dd></div>
+              </dl>
+              <p id="keep-online-explain" class="field-help keep-online-explain" hidden></p>
+              <p id="keep-online-migrated" class="keep-online-note" hidden>Turned on for you when Seed Hosting updated, because this PC already stored the group’s world between hosts. Nothing was moved.</p>
               <div id="keep-online-request" class="keep-online-request" hidden><p id="keep-online-request-text" class="field-help"></p><div class="keep-online-actions"><button id="keep-online-allow" type="button" class="button button-small button-primary">Allow</button><button id="keep-online-decline" type="button" class="button button-small">Decline</button></div></div>
-            </div>
+              <div id="keep-online-legacy" class="keep-online-note keep-online-legacy" hidden><p>This PC still has the always-on setting from an older version of Seed Hosting. The switch above replaces it.</p><button id="keep-online-legacy-off" type="button" class="button button-small">Turn off the old setting</button></div>
+            </section>
           </section>
             <div id="hosting-invite-section" class="hosting-invite-section">
             <div class="compact-heading"><h3>Invite a friend to host</h3></div>
@@ -516,7 +532,7 @@
           </section>
           <details id="advanced-peers" class="advanced-peers card"><summary><svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg><span class="summary-title">Advanced: direct PC-to-PC transfers</span><span class="summary-meta">Fingerprints</span></summary>
             <div class="advanced-body">
-              <p class="field-help">For experienced users. The current direct listener is loopback-only: it works on this PC, not between separate PCs. Use hosting invitations and an always-on PC for shared hosting.</p>
+              <p class="field-help">For experienced users. The current direct listener is loopback-only: it works on this PC, not between separate PCs. Use hosting invitations (and Keep this group online) for shared hosting.</p>
               <div class="peers-grid">
                 <div class="peers-col">
                   <div class="identity-block well"><div class="compact-heading"><label for="device-fingerprint">Your device fingerprint</label><button id="copy-fingerprint" type="button" class="text-button" disabled>Copy</button></div><textarea id="device-fingerprint" class="fingerprint mono" readonly rows="2" spellcheck="false" aria-describedby="fingerprint-help"></textarea><p id="fingerprint-help" class="field-help">Share this fingerprint through a separate, trusted channel. Both peers must trust each other.</p></div>
@@ -550,7 +566,6 @@
           </header>
           <div class="category-tabs" role="tablist" aria-label="Settings categories">
             <button id="settings-cat-appearance" type="button" role="tab" aria-selected="true" aria-controls="settings-appearance" tabindex="0" class="is-active"><svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg>Appearance</button>
-            <button id="settings-cat-network" type="button" role="tab" aria-selected="false" aria-controls="settings-network" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>Network</button>
             <button id="settings-cat-app" type="button" role="tab" aria-selected="false" aria-controls="settings-app" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-window"/></svg>App<span id="settings-app-update-dot" class="update-dot" hidden aria-hidden="true"></span></button>
           </div>
 
@@ -591,19 +606,6 @@
           </div>
 
           <form id="settings-form" class="settings-form" novalidate>
-            <div id="settings-network" class="category" role="tabpanel" aria-labelledby="settings-cat-network" hidden>
-              <div class="card settings-card">
-                <div class="settings-card-head"><div><h2>Displayed player address</h2><p class="field-help">What friends type into Minecraft when you use an always-on PC.</p></div><span id="gateway-status" class="badge badge-neutral">Unconnected</span></div>
-                <label class="setting-row switch-row" for="persistent-address"><span class="setting-label">Show a stable player address<small>Display preference only · off by default</small></span><input id="persistent-address" class="switch" type="checkbox" disabled></label>
-                <div class="setting-block"><label for="gateway-address">Gateway address</label><input id="gateway-address" type="text" placeholder="gateway.example:25565" maxlength="253" autocomplete="off" spellcheck="false" disabled aria-describedby="gateway-help"><p id="gateway-help" class="field-help">Enter the reachable third PC’s player hostname:port. Enable actual tunnels separately in Setup → Always-on PC.</p><p class="warning-copy">Saving this preference does not establish a gateway connection. Incoming public availability is not proven.</p></div>
-              </div>
-              <div class="card settings-card">
-                <div class="settings-card-head"><div><h2>Relay</h2><p class="field-help">An always-on PC that stores the world between hosts.</p></div><span class="subtle-label">OPTIONAL</span></div>
-                <div class="setting-block"><label for="relay-peer">Always-on relay</label>
-                  <select id="relay-peer" disabled aria-describedby="relay-settings-help"><option value="">None: hand off directly between PCs</option></select>
-                  <p id="relay-settings-help" class="field-help">Pick a trusted peer that runs <code>seedhost-relay serve</code>. Add it under Friends → Advanced first. Every clean Stop hands the world back to this always-on PC, so any member can pick it up.</p></div>
-              </div>
-            </div>
             <div id="settings-app" class="category" role="tabpanel" aria-labelledby="settings-cat-app" hidden>
               <div class="card settings-card">
                 <div class="settings-card-head"><div><h2>Window &amp; startup</h2><p class="field-help">How Seed Hosting behaves on this PC.</p></div></div>
@@ -785,30 +787,6 @@
           <details class="setup-more"><summary>Using a modpack or custom start command?</summary><p>Modpack start files and arguments are kept as they are. For anything unusual, edit the full command yourself.</p><button id="setup-advanced" type="button" class="text-button">Open advanced launch settings</button></details>
         </section>
         <section id="setup-friends" data-setup-panel="friends" hidden><h3>Friends <span class="optional-tag">optional</span></h3><p class="setup-lead">Add friends by username and answer friend requests right here when signed in. Friendships do not share hosting or world files; hosting invitations live in each server’s Multi-host page.</p><ul class="setup-points"><li><strong>Have a friend request?</strong> Sign in, then accept it below without leaving this guide. Hosting invitations are separate, in Multi-host.</li><li><strong>Starting a group?</strong> Sign in, then create your hosting group in a server’s Multi-host page.</li><li><strong>Just playing on your own Wi-Fi?</strong> Skip this — friends can join your server directly.</li></ul><div id="setup-friends-slot"><form id="setup-friend-add-form" hidden><label for="setup-friend-username">Friend’s username</label><div class="account-input-row"><input id="setup-friend-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="off" spellcheck="false" required><button id="setup-friend-send" type="submit" class="button button-primary">Send friend request</button></div></form><ul id="setup-friend-request-list" aria-label="Friend requests in setup"></ul><p id="setup-friend-feedback" class="field-help" role="status"></p><p id="setup-friends-status" class="field-help" role="status">Open the Friends page to sign in, add friends by username and answer requests.</p><button id="setup-open-friends" type="button" class="button button-primary">Open Friends</button></div></section>
-        <section id="setup-gateway" hidden><h3>Always-on PC <span class="optional-tag">optional</span></h3><p class="setup-lead">A spare computer that stays on — an old laptop, mini PC or home server — keeps your world between play sessions and gives friends one address to join, even when you’re offline. It takes one click.</p>
-          <div id="always-on-choices" class="setup-choices always-on-choices">
-            <button id="always-on-be" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-server"/></svg></span><strong>This PC stays on</strong><span>Make this computer the always-on PC. Seed Hosting runs it for you — nothing to install.</span><span class="choice-go" aria-hidden="true">Make it the always-on PC →</span></button>
-            <button id="always-on-pair" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-friends"/></svg></span><strong>I play on this PC</strong><span>Connect to your always-on PC with the code it shows. Takes a few seconds.</span><span class="choice-go" aria-hidden="true">Enter the code →</span></button>
-          </div>
-          <div id="always-on-host" class="always-on-panel" hidden>
-            <div class="always-on-head"><span id="always-on-led" class="led" aria-hidden="true"></span><div><strong id="always-on-title">This is your always-on PC</strong><p id="always-on-detail" class="field-help">Keep this PC on with Seed Hosting open. It can sit in the tray.</p></div></div>
-            <div class="always-on-code-box"><p class="eyebrow">PAIRING CODE</p><p id="always-on-code" class="always-on-code" aria-live="polite">— — —</p><p id="always-on-code-help" class="field-help">On each gaming PC, open the setup guide → Always-on PC → <strong>I play on this PC</strong> and type this code. Each code works once, for 30 minutes.</p><button id="always-on-new-code" type="button" class="button button-small">New code</button></div>
-            <dl class="always-on-facts"><div><dt>Players on your network join</dt><dd id="always-on-address">—</dd></div><div><dt>Paired PCs</dt><dd id="always-on-members">None yet</dd></div></dl>
-            <button id="always-on-off" type="button" class="text-button">Stop being the always-on PC</button>
-          </div>
-          <form id="always-on-pair-form" class="always-on-panel" novalidate hidden>
-            <label for="always-on-code-input" class="section-title">Code from the always-on PC</label>
-            <p class="field-help">It’s shown on the always-on PC under Always-on PC. Same home network required.</p>
-            <div class="name-row"><input id="always-on-code-input" class="input-large mono always-on-input" type="text" maxlength="20" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX"><button id="always-on-connect" type="submit" class="button button-primary">Connect</button></div>
-            <p id="always-on-pair-status" class="field-help" role="status"></p>
-          </form>
-          <p id="always-on-paired" class="setup-existing always-on-paired" hidden></p>
-          <button id="always-on-back" type="button" class="text-button" hidden>← Choose again</button>
-          <details id="setup-gateway-advanced" class="setup-more"><summary>Advanced: connection check and player port</summary><div class="setup-this-pc">
-            <div class="setup-inline-actions"><button id="setup-storage-check" type="button" class="button button-small">Check always-on PC connection</button></div><p id="setup-storage-status" class="field-help" role="status">Join the always-on PC’s group in Friends first.</p>
-            <form id="setup-gateway-form" novalidate><label class="switch-row" for="setup-gateway-enabled"><span>Let players join through the always-on PC<small>Off by default · only works while this PC is hosting</small></span><input id="setup-gateway-enabled" type="checkbox" class="switch"></label><div class="setup-port-row"><div><label for="setup-gateway-port">Minecraft port on this PC</label><input id="setup-gateway-port" type="number" min="1" max="65535" step="1" value="25565"><p class="field-help">Leave as 25565 unless you changed it.</p></div><button id="setup-gateway-save" type="submit" class="button button-small">Save</button><button id="setup-gateway-check" type="button" class="button button-small">Test player address</button></div></form>
-            <p id="setup-gateway-status" class="field-help" role="status">Not checked yet.</p></div></details>
-        </section>
         <section id="setup-ready" data-setup-panel="ready" hidden><h3 id="setup-ready-title">You’re all set</h3><ul id="setup-ready-list" class="setup-summary"></ul><div class="setup-howto"><h4>How to play</h4><ol><li>Close this guide and press <strong>Start server</strong>.</li><li>Open Minecraft Java Edition → <strong>Multiplayer</strong> → <strong>Add Server</strong>.</li><li>Use the address <code>localhost</code> on this PC. Friends use the addresses shown under your server.</li></ol></div><p id="setup-ready-copy" class="field-help">You can reopen this guide any time from the sidebar.</p></section>
       </div>
       <footer class="setup-footer"><button id="setup-back" type="button" class="button">Back</button><p id="setup-status" class="setup-status" role="status" aria-live="polite"></p><button id="setup-later" type="button" class="text-button">Set up later</button><button id="setup-unskip" type="button" class="text-button" hidden>Undo skip</button><button id="setup-skip" type="button" class="button" hidden>Skip</button><button id="setup-next" type="button" class="button button-primary">Next</button></footer>

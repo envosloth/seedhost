@@ -44,6 +44,44 @@ Seed Hosting device on the home PC. Members read it through the `status`/`friend
   it is (the home still stores it; members still need that PC online), and removes the address and auto-hosting.
 - No pairing codes, LAN discovery, relay/gateway/peer settings or command lines are involved.
 
+## The switch in the app (Always-on 2/2)
+
+Sharing → Group → **Keep this group online** (`#keep-online-card`, renderer `renderKeepOnline`):
+
+- One switch (`#keep-online-switch`, a checkbox with `role=switch`) meaning "this PC keeps the group online", and the two
+  modes as radio cards (`#keep-online-mode-address`, `#keep-online-mode-server`) with one line each. While off, a mode is
+  only a choice; flipping the switch sends `keepOnlineSet { fingerprint, mode }` and the card says "Turning on (…)…"
+  until the answer. While on here, picking the other mode sends it at once; switching off sends `mode: 'off'`.
+- Facts (`#keep-online-facts`), shown once any PC keeps the group online: kept online by (This PC / the PC's name),
+  mode, status (Online / Setting up the address / Offline: from the address state on the keeping PC; for members,
+  whether the group's PC answered), the group's address (copy field, only on the PC that knows it; members see "Shown on
+  <PC>", never a made-up value), and who is hosting now (this PC, the other host from the hosting overview, or in
+  Address + server "<PC>, while nobody else hosts").
+- `#keep-online-explain` tells everyone what Start does in the current mode. An answer that fails after a good one keeps
+  the last facts and marks them Offline ("Can't reach <PC> right now").
+- `migrated: true` in `keepOnlineStatus` (set by the upgrade) shows `#keep-online-migrated`.
+- The owner's Allow / Decline for another PC's request, and the "waiting for the group owner" line, are unchanged.
+- If this PC still runs the old app-wide always-on role (`alwaysOnStatus().enabled`), `#keep-online-legacy` offers
+  "Turn off the old setting" (`alwaysOnDisable`).
+- Sharing → Addresses: while any PC keeps the group online, the older per-group address section (extra playit agent)
+  steps aside and `#group-address-kept` points to the one group address.
+
+Old screens removed, and what covers each job now:
+
+| Old screen | Now |
+| --- | --- |
+| Setup guide always-on step, pairing code, "Test player address", "Check always-on PC connection" | The switch; the move to the PC that stays on is automatic and needs no code; the card shows Online/Offline and the address |
+| Multi-host "Always-on PC" Enable / Disable (app-wide role) | The per-group switch; a PC still running the old role gets "Turn off the old setting" on the card |
+| "Hand off to always-on PC" / "Hand off (Park) to always-on PC" | Stop gives a group world back by itself; when that didn't finish, "Give the world back to the group" (same `parkAtRelay`) appears on the group card and in the stop-recovery actions |
+| "Always-on PC" card on Sharing → Group (holder, hints, check status) | Renamed "The group's world" and shown only when there is something to act on (a problem reaching the group, a stuck host, a world to give back, a hand-over, a friend's live address); the switch card shows who keeps it online and who hosts |
+| "Always-on PC address" card | The group's address on the switch card |
+| App settings → Network: Displayed player address, Relay | The switch card's group address; the group's PC comes from its invitation and moves with the switch. Saved values are kept and sent back unchanged |
+| Friends → Advanced peers wording about the always-on PC | The direct PC-to-PC tools stay; their help text no longer points at the always-on PC |
+| Recover stuck host… | Kept, on the group card |
+
+The IPC methods of the old screens (`alwaysOnEnable`, `pairAlwaysOn`, `saveRelay`, `saveGameGateway`, `checkGameGateway`, …)
+stay in the main process for compatibility; the renderer no longer calls them except `alwaysOnStatus`/`alwaysOnDisable`.
+
 ## Moving the group to the PC that stays on (crash-safe)
 
 The authority moves as one unit; members keep their pin because the identity moves with it.

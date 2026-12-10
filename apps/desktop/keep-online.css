@@ -1,0 +1,67 @@
+/* "Keep this group online" (Always-on 2/2): Sharing → Group. One switch, two modes, plain status facts. */
+.keep-online-card { display: grid; gap: var(--s-5); padding: var(--s-6); border: 1px solid var(--c-border); border-radius: var(--r-lg); background: var(--c-surface-1); }
+.keep-online-card.is-on { border-color: color-mix(in srgb, var(--c-running) 35%, var(--c-border)); }
+.keep-online-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-6); }
+.keep-online-heading { min-width: 0; }
+.keep-online-heading h3 { margin: 0; font: var(--t-heading); color: var(--c-text); }
+.keep-online-heading .field-help { margin: var(--s-2) 0 0; max-width: 62ch; }
+.keep-online-card .keep-online-toggle { display: inline-flex; flex: none; align-items: center; gap: var(--s-4); margin: 0; color: var(--c-text-2); font: var(--t-label); cursor: pointer; }
+.keep-online-toggle input.switch { margin: 0; }
+.keep-online-toggle:has(input:disabled) { cursor: not-allowed; color: var(--c-text-3); }
+
+.keep-online-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); margin: 0; padding: 0; border: 0; min-width: 0; }
+.keep-online-modes[hidden] { display: none; }
+.keep-online-modes legend { grid-column: 1 / -1; margin-bottom: var(--s-3); padding: 0; color: var(--c-text-2); font: var(--t-label); }
+.keep-online-card .keep-online-mode { position: relative; display: flex; align-items: flex-start; gap: var(--s-4); min-width: 0; margin: 0; padding: var(--s-5); border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-inset); cursor: pointer;
+  transition: border-color var(--d-fast) var(--ease-standard), background-color var(--d-fast) var(--ease-standard), transform var(--d-fast) var(--ease-standard); }
+.keep-online-mode:hover { border-color: var(--c-border-strong); }
+.keep-online-mode:active { transform: scale(.99); }
+.keep-online-mode input { flex: none; margin: 2px 0 0; accent-color: var(--accent); }
+.keep-online-mode:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.keep-online-mode:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.keep-online-mode:has(input:disabled) { cursor: not-allowed; }
+.keep-online-mode:has(input:disabled) .keep-online-mode-copy { opacity: .75; }
+.keep-online-mode-copy { display: grid; gap: var(--s-1); min-width: 0; }
+.keep-online-mode-copy strong { color: var(--c-text); font: var(--t-label); font-weight: 600; }
+.keep-online-mode-copy small { color: var(--c-text-2); font: var(--t-small); }
+
+.keep-online-status { margin: 0; color: var(--c-text-2); font: var(--t-body); }
+.keep-online-status[data-tone="problem"] { color: var(--c-danger-text); }
+
+.keep-online-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--s-3) var(--s-6); margin: 0; padding: var(--s-5); border: 1px solid var(--c-border-subtle); border-radius: var(--r-md); background: var(--c-inset); }
+.keep-online-facts[hidden] { display: none; }
+.keep-online-facts > div { display: grid; gap: var(--s-1); min-width: 0; }
+.keep-online-facts dt { color: var(--c-text-3); font: var(--t-micro); }
+.keep-online-facts dd { display: flex; align-items: center; gap: var(--s-3); min-width: 0; margin: 0; color: var(--c-text); font: var(--t-label); overflow-wrap: anywhere; }
+.keep-online-facts dd.is-missing { color: var(--c-text-3); }
+.keep-online-facts dd[data-state="offline"] { color: var(--c-danger-text); }
+.keep-online-facts dd[data-state="setup"] { color: var(--c-attention); }
+.keep-online-facts dd.copy-field { padding: var(--s-1) var(--s-1) var(--s-1) var(--s-4); background: var(--c-surface-1); }
+.keep-online-facts dd.copy-field code { flex: 1; min-width: 0; overflow: visible; overflow-wrap: anywhere; white-space: normal; text-overflow: clip; }
+.keep-online-facts > div:has(#keep-online-address), .keep-online-facts > div:has(#keep-online-host) { grid-column: span 2; }
+
+.keep-online-explain { margin: 0; max-width: 78ch; }
+.keep-online-note { margin: 0; padding: var(--s-4) var(--s-5); border-radius: var(--r-md); background: var(--c-info-soft); color: var(--c-text-2); font: var(--t-small); }
+.keep-online-legacy { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); background: var(--c-attention-soft); }
+.keep-online-legacy p { margin: 0; }
+.keep-online-legacy[hidden], .keep-online-note[hidden], .keep-online-request[hidden] { display: none; }
+.keep-online-request { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); padding: var(--s-4) var(--s-5); border: 1px solid var(--accent); border-radius: var(--r-md); background: var(--accent-soft); }
+.keep-online-request .field-help { margin: 0; color: var(--c-text); }
+.keep-online-actions { display: flex; flex: none; gap: var(--s-3); }
+
+@media (max-width: 1180px) {
+  .keep-online-modes { grid-template-columns: 1fr; }
+  .keep-online-facts > div:has(#keep-online-address) { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .keep-online-mode { transition: none; }
+  .keep-online-mode:active { transform: none; }
+}
+:root[data-motion="reduced"] .keep-online-mode, :root[data-motion="none"] .keep-online-mode { transition: none; }
+:root[data-motion="reduced"] .keep-online-mode:active, :root[data-motion="none"] .keep-online-mode:active { transform: none; }
+
+/* Sharing → Addresses while a PC keeps the group online: the older per-group address steps aside. */
+#group-address.is-kept-online { display: none; }
+.keep-online-pointer { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); margin-top: var(--s-6); padding: var(--s-5) var(--s-6); }
+.keep-online-pointer[hidden] { display: none; }
+.keep-online-pointer p { margin: 0; }

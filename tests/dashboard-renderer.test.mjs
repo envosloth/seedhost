@@ -137,13 +137,20 @@ test('Multi-host disband captures selected group, cancellation retains it, and v
   assert.equal((await fixture()).state.relay,null);const call=(await fixture()).calls.find(c=>c.method==='disbandGroup');assert.deepEqual(call.payload,{id:'alpha',fingerprint:'c'.repeat(64)});
 });
 
-test('Multi-host offers explicit optional always-on enable and disable without opening the wizard', async () => {
-  await reset();await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
-  assert.equal(await page.locator('#multi-always-on-enable').isVisible(),true);assert.equal(await page.locator('#multi-always-on-disable').isVisible(),true);
-  assert.match(await page.locator('#multi-always-on-help').textContent(),/optional|off by default/i);
-  await click('#multi-always-on-enable');await settle();assert.ok((await fixture()).calls.some(c=>c.method==='alwaysOnEnable'));
+// Always-on 2/2: the app-wide Enable/Disable role buttons are replaced by the per-group "Keep this group online" switch
+// (tests/keep-online-ui.test.mjs). What stays from this test: it is optional, it never opens the wizard, and a PC that
+// still has the old role on can turn it off from Multi-host.
+test('Multi-host keeps the always-on choice optional, outside the wizard, and can turn the old role off', async () => {
+  await reset();
+  await page.evaluate(()=>{const f=window.dashboardFixture.read();f.state.relay={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:true};f.state.server.group={name:'Group',fingerprint:'c'.repeat(64),parkOnStop:true};window.dashboardFixture.set({state:f.state,responses:{alwaysOnStatus:{value:{enabled:true,running:true,name:'Angel'}},keepOnlineStatus:{value:{fingerprint:'c'.repeat(64),mode:'off',keptBy:null,keptByThisPc:false,waitingForOwner:false,request:null,youOwn:true,address:null,addressState:null,addressDetail:null,problem:null,migrated:false}}}});document.dispatchEvent(new Event('visibilitychange'));});
+  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
+  assert.equal(await page.locator('#multi-always-on-enable').count(),0);
+  await page.waitForFunction(()=>!document.querySelector('#keep-online-card').hidden);
+  assert.match(await page.locator('#keep-online-switch-help').textContent(),/optional/i);
+  assert.equal(await page.locator('#keep-online-switch').isChecked(),false,'off by default');
+  await page.waitForFunction(()=>!document.querySelector('#keep-online-legacy').hidden);
+  await click('#keep-online-legacy-off');await settle();assert.ok((await fixture()).calls.some(c=>c.method==='alwaysOnDisable'));
   assert.equal(await page.locator('#setup-dialog').isVisible(),false);
-  await click('#multi-always-on-disable');await settle();assert.ok((await fixture()).calls.some(c=>c.method==='alwaysOnDisable'));
 });
 
 test('signed-in guide sends and accepts friends inline while preserving progress and navigation', async () => {
@@ -652,7 +659,8 @@ test('Mods retains Modrinth search and local JAR actions inside its per-server s
 test('Tunnels retains public/playit/gateway controls with per-server Playit addresses', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]');
   assert.equal(await page.locator('#tunnels-tab').count(), 1, 'Tunnels navigation exists'); await click('#sharing-tab'); await click('#tunnels-tab');
-  for (const id of ['public-card', 'playit-panel', 'player-gateway']) assert.equal(await page.locator('#tunnels-panel #' + id).count(), 1, 'relocated ' + id);
+  for (const id of ['public-card', 'playit-panel']) assert.equal(await page.locator('#tunnels-panel #' + id).count(), 1, 'relocated ' + id);
+  assert.equal(await page.locator('#player-gateway').count(), 0, 'the old always-on address card is gone (Always-on 2/2)');
   assert.equal(await page.locator('#home-panel #join-help, #home-panel .marquee').count(), 0, 'the recap and join widgets are gone from Home');
   const tunnelsScope = await page.locator('#tunnels-scope').textContent();
   assert.match(tunnelsScope, /each server has its own playit address/i);
