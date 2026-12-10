@@ -17,7 +17,9 @@
 - **Turning it on from another PC asks the group owner.** When the switch is flipped on a member's PC, the owner sees
   "<PC> wants to keep this group online" with Allow and Decline. Once allowed, the group (members, settings and the
   world) moves to that PC by itself, safely: if either PC goes off in the middle, nothing changes and the group stays
-  where it was. Every member sees which PC keeps the group online.
+  where it was. Every member sees which PC keeps the group online. If the old PC's last answer gets lost, or it
+  switches off right after the move, the new PC finishes the move by itself (within about 10 minutes at most) without
+  restarting Seed Hosting.
 - **The group's address stays the same and doesn't need another playit agent.** It is one tunnel on the always-on
   PC's own playit agent, and that PC forwards players to whoever is hosting over the group's encrypted connection. This
   fixes the group address that never came online because playit refused an extra agent ("over the agent limit").

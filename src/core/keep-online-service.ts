@@ -36,6 +36,8 @@ export interface KeepOnlineDeps {
   /** Why this PC cannot run Minecraft (Address + server), in plain words; null when it can. */
   javaProblem: () => Promise<string | null>;
   log?: (line: string) => void;
+  /** How old a committed move's marker must be before this PC serves the group without the old PC's answer. */
+  giveUpAfterMs?: number;
 }
 export type KeepOnlineSetting = AlwaysOnMode | 'off';
 export interface KeepOnlineStatus {
@@ -83,15 +85,46 @@ export class KeepOnlineService {
     return peer;
   }
 
+  /**
+   * Finish one received move (docs/always-on.md, failure table): ask the old PC again, or, once a committed marker is
+   * `giveUpAfterMs` old, serve without its answer. Serves the group here on 'serving'.
+   */
+  private async finishMove(root: string): Promise<'serving' | 'cancelled' | 'waiting'> {
+    const pending = await readPendingHome(root).catch(() => null);
+    if (!pending) return 'waiting';
+    const age = Date.now() - (await stat(path.join(root, 'home-pending.json')).then(info => info.mtimeMs).catch(() => Date.now()));
+    const result = await finishHomeMove(this.deps.app.identity, root, { markerAgeMs: age, giveUpAfterMs: this.deps.giveUpAfterMs }).catch(() => 'waiting' as const);
+    if (result === 'serving') {
+      await this.deps.helpers.adopt(root);
+      this.asked.delete(pending.from.fingerprint);
+      await this.apply(pending.from.fingerprint).catch(error => this.log('Keeping the group online: ' + String((error as Error)?.message ?? error)));
+      this.log('This PC now keeps the group online.');
+    }
+    return result;
+  }
+
+  /** Every received move still waiting on this PC; returns the groups that are still on their way here. */
+  private async finishPendingMoves(): Promise<{ moved: boolean; waiting: Set<string> }> {
+    const waiting = new Set<string>();
+    let moved = false;
+    for (const name of await readdir(this.deps.helpers.groupsDir).catch(() => [] as string[])) {
+      if (name.endsWith('.staging')) continue;
+      const root = path.join(this.deps.helpers.groupsDir, name);
+      const pending = await readPendingHome(root).catch(() => null);
+      if (!pending) continue;
+      const result = await this.finishMove(root).catch(error => {
+        this.log('Keeping the group online on this PC: ' + String((error as Error)?.message ?? error));
+        return 'waiting' as const;
+      });
+      if (result === 'serving') moved = true;
+      else if (result === 'waiting') waiting.add(pending.from.fingerprint);
+    }
+    return { moved, waiting };
+  }
+
   /** At start-up: finish moves that reached this PC, decide the 0.9 upgrade once per group, and apply every setting. */
   async restore(): Promise<void> {
-    for (const name of await readdir(this.deps.helpers.groupsDir).catch(() => [] as string[])) {
-      const root = path.join(this.deps.helpers.groupsDir, name);
-      if (!await readPendingHome(root).catch(() => null)) continue;
-      const age = Date.now() - (await stat(path.join(root, 'home-pending.json')).then(info => info.mtimeMs).catch(() => Date.now()));
-      const result = await finishHomeMove(this.deps.app.identity, root, { markerAgeMs: age }).catch(() => 'waiting' as const);
-      if (result === 'serving') await this.deps.helpers.adopt(root);
-    }
+    await this.finishPendingMoves();
     for (const [fingerprint, { relay }] of this.localGroups()) {
       if (await migrateAlwaysOn(relay, this.me).catch(() => false)) this.log('This group was already kept online by this PC; it is now “Address + hand-offs” here.');
       await this.apply(fingerprint).catch(error => this.log('Keeping the group online: ' + String((error as Error)?.message ?? error)));
@@ -173,9 +206,13 @@ export class KeepOnlineService {
   }
 
   private async tickOnce(): Promise<string> {
-    let result = 'idle';
+    // A group already on its way here (the old PC's answer was lost, or it went offline after the commit) is finished
+    // first, every tick; it is never fetched a second time.
+    const pending = await this.finishPendingMoves();
+    let result = pending.moved ? 'moved' : 'idle';
     for (const [fingerprint] of this.asked) {
       if (this.localGroups().has(fingerprint)) { this.asked.delete(fingerprint); continue; }
+      if (pending.waiting.has(fingerprint)) continue;
       const peer = await this.peer(fingerprint).catch(() => null);
       if (!peer) { this.asked.delete(fingerprint); continue; }
       const view = await relayAlwaysOnStatus(this.deps.app.identity, peer).catch(() => null);
@@ -184,13 +221,7 @@ export class KeepOnlineService {
       try {
         const root = path.join(this.deps.helpers.groupsDir, randomUUID());
         await receiveGroupHome(this.deps.app.identity, peer, root, this.deps.vault);
-        if (await finishHomeMove(this.deps.app.identity, root) === 'serving') {
-          await this.deps.helpers.adopt(root);
-          this.asked.delete(fingerprint);
-          await this.apply(fingerprint);
-          this.log('This PC now keeps the group online.');
-          result = 'moved';
-        }
+        if (await this.finishMove(root) === 'serving') result = 'moved';
       } catch (error) { this.log('Keeping the group online on this PC: ' + String((error as Error)?.message ?? error)); result = 'failed'; }
     }
     for (const fingerprint of this.localGroups().keys()) await this.apply(fingerprint).catch(() => undefined);

@@ -78,6 +78,13 @@ Failure cases:
 | H is unreachable after the commit | T keeps asking at start-up and every 15 s; after its committed marker is 10 minutes old it serves anyway. H can never serve again after the commit (`movedTo` survives restarts, and H does not even listen once it is done), so two PCs never run the group. |
 | T dies after the commit | On restart T finishes the hand-over from its marker, then serves. |
 
+While a received folder still carries its marker, every background step of T's `KeepOnlineService` (start-up, then
+every 15 s) finishes it first (`finishPendingMoves`) and never fetches the same group a second time. Each row above
+has a test: `tests/keep-online-move.test.mjs` (never commits, lost commit reply, stale confirmation) and
+`tests/keep-online-service.test.mjs` (lost reply and old PC offline after the commit, both recovered in the same run;
+restart after the commit). The service tests put a faulty loopback link between the two PCs that can drop the old
+PC's answer after the request reached it, or make the old PC unreachable.
+
 Members are not told anything: their next connection to H's old address fails (nothing listens there) and falls back
 to the account directory, which reaches T by the group fingerprint. Members on the same LAN/Tailscale as T get T's
 direct address in the next `status` answer (`route`), and remember it.
