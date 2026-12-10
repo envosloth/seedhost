@@ -77,6 +77,11 @@ export class OwnershipLedger {
       throw error;
     }
   }
+  /** A consistent copy of the whole ledger (for moving a group's authority to another PC). */
+  async copyTo(file:string):Promise<void>{
+    const db=this.openReadDatabase();
+    try{db.prepare('VACUUM INTO ?').run(file);}finally{db.close();}
+  }
   async status():Promise<OwnershipState>{
     await access(this.file);
     const db=this.openReadDatabase();

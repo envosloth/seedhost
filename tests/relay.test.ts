@@ -120,6 +120,9 @@ test('a disk-full during the install of a claimed world keeps ownership and lets
   const previous = (await b.getState()).server!;
   await b.parkAtRelay();
   const before = (await b.getState()).server!;
+  // Another PC takes a turn, so b's next claim is a revision its folder doesn't hold and must be installed (b taking back
+  // its own untouched revision reuses its folder instead).
+  await a.claimFromRelay(); await a.parkAtRelay();
   const createWriteStream = fs.createWriteStream;
   let injected = false;
   const fault = t.mock.method(fs, 'createWriteStream', (filename: Parameters<typeof fs.createWriteStream>[0], ...args: any[]) => {

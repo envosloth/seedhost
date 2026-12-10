@@ -1,0 +1,135 @@
+# Keeping a hosting group online (the always-on PC)
+
+This replaces the pairing-code "always-on PC" and the group's extra playit agent with one switch:
+**Keep this group online**, turned on from the PC that stays on.
+
+## Words used here
+
+- **Group home**: the PC whose Seed Hosting runs the group's authority. The authority is the group's own TLS
+  identity (the fingerprint every member pins), its member list, its ownership ledger and the world revisions
+  stored between hosts. Today the home is the PC that created the group (the owner's PC). Members reach it directly
+  (LAN/Tailscale) or through the account directory's encrypted rendezvous, which routes by the group fingerprint and
+  not by address.
+- **Always-on**: an optional setting on the group home: `off`, `address` ("Address + hand-offs") or `server`
+  ("Address + server").
+
+User-facing text never uses "relay", "lease", "fingerprint", "ledger", "home" or "park": it says "the PC that keeps
+this group online", "stores the world", "hosting moves to …".
+
+## States
+
+| Setting | Where the world rests between hosts | Group address | Who runs Minecraft |
+| --- | --- | --- | --- |
+| Off (default for new groups) | the group home (unchanged from 0.8.2) | the hosting PC's own playit address; the older per-group shared address only if the owner set one up and playit allows it | whoever pressed Start |
+| Address + hand-offs | the group home, which is the PC that stays on | one address on the home's own playit agent, forwarded to whoever hosts | whoever pressed Start; the home never runs Minecraft |
+| Address + server | the group home | the same one address | a member who pressed Start; otherwise the home itself |
+
+"Off" is exactly the 0.8.2 behaviour. Note for reviewers: in 0.8.2 a stopped group world already rests on the group
+home (it is never left on the last host's PC), so "the world stays with the last host" was never how groups worked;
+nothing about the off state changes in this build.
+
+The setting is stored in the group's own `relay.json` as `alwaysOn: { mode, device, since }` where `device` is the
+Seed Hosting device on the home PC. Members read it through the `status`/`friends` answers (`alwaysOn` field).
+
+## Who may turn it on, and where
+
+- The switch is on the PC that stays on, in the group's settings.
+- **On the group home itself** (for example the owner's PC that created the group): the owner's device turns it on
+  at once.
+- **On another member's PC** (the user's case: the mini PC): that PC asks the group home to move to it. The owner's
+  device approves the move; when the owner's own device asks, no approval is needed. Until approved the switch shows
+  "Waiting for <owner> to allow this". The owner sees the request next to the group (Allow / Decline) and always sees
+  which PC keeps the group online ("Kept online by <PC name>").
+- Changing the PC: flip the switch on the new PC (same approval). Turning it off on the home keeps the world where
+  it is (the home still stores it; members still need that PC online), and removes the address and auto-hosting.
+- No pairing codes, LAN discovery, relay/gateway/peer settings or command lines are involved.
+
+## Moving the group to the PC that stays on (crash-safe)
+
+The authority moves as one unit; members keep their pin because the identity moves with it.
+
+1. **Request** (`keep-online-request`, from the target PC T): recorded on the home H as
+   `keepOnline: { device: T, mode, at }`. Refused unless T is a member.
+2. **Approve** (`keep-online-approve`, owner device only, or automatic when T is the owner device).
+3. **Freeze** (`home-move-begin`, from T after approval). H checks that nobody holds the world (it rests on H, no
+   pending start, no host session, no pending checkout) and durably writes `moving: { to: T, id }`. From now on H
+   refuses claims, parks, starts, invitations and edits with "This group is moving to <T>'s PC; try again in a
+   minute".
+4. **Copy**: H streams its group folder to T over the pinned group channel: `relay.json`, `contacts.json`,
+   `host-observation.json`, `invites/`, a consistent copy of `ownership.sqlite`, the world store, and the group's
+   private key (decrypted on H only for the stream, re-encrypted on T with T's own OS key store). Every file carries
+   its size and SHA-256; T verifies each one, writes into a staging folder, fsyncs, and renames it to
+   `always-on/groups/<uuid>` with a `home-pending.json` marker. T replies `installed`.
+5. **Commit** (`home-move-commit`): H durably writes `movedTo: { device: T, id }` and stops answering every member
+   operation (it answers only T's move-status questions). This write is the single commit point.
+6. **Activate**: T removes the marker, stops H from registering with the directory (`home-move-done`), and starts
+   serving: its listener, its directory registration, the always-on setting from the request.
+
+Failure cases:
+
+| Crash / loss | Result |
+| --- | --- |
+| H dies before step 5 | On restart H finds `moving` without `movedTo`, cancels the move and serves again. T, asking for the commit, hears "no move in progress" and deletes its staging copy. Nothing changed for members. |
+| T dies before step 5 | H cancels the move after it cannot reach T for two minutes (or on the owner's Cancel) and serves again. T deletes its staging copy on restart. |
+| Lost commit reply | T asks `home-move-status`; H (in its moved state) answers "committed to you". |
+| H dies after step 5 | H never serves the group again (`movedTo` survives restarts); T asks again when H returns, or activates after it has asked for ten minutes and H is still unreachable (H cannot serve after the commit, so two homes can never run). |
+| T dies after step 5 | On restart T finds its committed marker and activates. |
+
+Members are not told anything: their next connection to H's old address fails (nothing listens there) and falls back
+to the account directory, which reaches T by the group fingerprint. Members on the same LAN/Tailscale as T get T's
+direct address in the next `status` answer (`route`), and remember it.
+
+## Address routing (no extra playit agent)
+
+- The group home listens on a player port (the 0.8.2 game gateway, `RelayGameGateway`) and its **own** playit agent
+  (the one the PC already uses for its own worlds) gets one Minecraft tunnel pointed at that port. Nothing creates a
+  new agent, so playit's agent limit (`AgentDisabledOverLimit`) can't be hit by this feature. If the home PC has no
+  approved agent yet, the switch shows "Approve playit on this PC to get the group's address" and the usual one-time
+  approval runs there.
+- The hosting PC (any member, or the home in mode B) keeps two standby tunnels open to the home over the pinned group
+  channel (`game-tunnel`), which goes through the account directory when there is no direct route. The home forwards
+  each player connection to the PC that holds the world, and only after re-checking its ledger. When hosting moves,
+  the home drops the old host's tunnels and the new host's tunnels take over; the address never changes.
+- When nobody hosts, the home answers Minecraft itself: the server list shows "Nobody is hosting <world> right now",
+  and joining shows "Nobody is hosting right now. Ask someone in the group to press Start." (mode A), or "The world is
+  starting on the always-on PC, try again in a minute." (mode B while it starts).
+- playit refusals (agent over the account limit, invalid key, tunnel limit, disabled tunnel) are shown with the
+  plain, actionable messages already used for a PC's own address.
+- With always-on off, nothing about addresses changes from 0.8.2 (the hosting PC's own address, or the legacy shared
+  group address if one exists). A user's personal address is never taken away.
+
+## Mode B: the always-on PC runs the world
+
+- Before saving mode B the home checks that it can run the world: an approved Java runtime (Seed Hosting's managed
+  runtime or one chosen in the world's settings). If none, it says exactly that ("Address + server needs Java on this
+  PC: …") and keeps the previous mode.
+- Whenever the world rests on the home and nobody is starting or hosting it, the home starts it itself, a few seconds
+  after the last stop (so a member's immediate re-start wins).
+- A member's Start while the home runs the world: the member's app sends `always-on-yield`. The home saves and stops
+  its server, the world goes back to the group exactly like any Stop, and the member's Start continues with the
+  ordinary checkout. Players are disconnected for the switch and reconnect to the same address.
+- When that member stops, the world comes back to the home and the home starts it again.
+- If the home can't stop its server within 90 seconds, the member's Start fails with "The always-on PC couldn't hand
+  the world over; try again" and nothing moves.
+
+## Members on older versions
+
+Groups need every PC on 0.9.0 or newer (`GROUP_MIN_VERSION`): an 0.8.2 member hosting would not open its tunnels to
+the address, so friends would see "nobody is hosting" while it hosts. The usual "update Seed Hosting" refusal covers
+it.
+
+## Migration from 0.8.2
+
+- A group whose home already runs on this PC and which already worked as an always-on store (every 0.8.2 group: the
+  world rests on the home between hosts) becomes **Address + hand-offs on this PC** the first time the new build
+  opens it, recorded with `migrated: true`. No world is moved, rebuilt, or deleted; the ledger and store are
+  untouched.
+- The address part starts only when the home's own playit agent is approved; the legacy shared group address (extra
+  agent) is no longer used while always-on is on, and is left in the playit account untouched.
+- The old pairing-code always-on role keeps running if it was turned on; the new UI removes it.
+
+## The "sync the latest world" hint
+
+A member whose copy is already the group's latest revision (for example right after they stopped hosting) is not
+told to sync: the hint appears only when the group's latest revision differs from this PC's copy. Start then claims
+the world without downloading or re-copying it (the claimed revision is the copy already in the folder).
