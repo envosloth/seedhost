@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createIdentity } from '../dist/src/core/peer-transport.js';
@@ -154,7 +155,9 @@ test('a member edit whose hand-back fails is retried in the background until the
   const park = f.member.park.bind(f.member);
   let failures = 1;
   f.member.park = async () => { if (failures-- > 0) throw new Error('simulated network drop'); return park(); };
-  await assert.rejects(f.member.saveModTarget({ loader: 'fabric', gameVersion: '1.21.1' }), (error) => error.code === 'GROUP_PUBLISH_PENDING');
+  // The message says what really happens next: the change goes to the group by itself (no Stop button on a stopped world).
+  await assert.rejects(f.member.saveModTarget({ loader: 'fabric', gameVersion: '1.21.1' }), (error) =>
+    error.code === 'GROUP_PUBLISH_PENDING' && /by itself/.test(error.message) && !/Press Stop|nobody else can/.test(error.message));
   await eventually(parked(f.relay), 'the edit was handed back in the background');
   await f.owner.syncGroupWorld();
   assert.deepEqual((await f.owner.getState()).server.modTarget, { loader: 'fabric', gameVersion: '1.21.1', detected: false });
@@ -281,4 +284,103 @@ test('the old "hosting status is unknown" wording is gone from the app and the a
     assert.equal(text.includes('hosting status is unknown'), false, file);
     assert.equal(text.includes('The server is checked out by'), false, file);
   }
+});
+
+// ---- review round 1: the background check must stay out of the way, and a reused process id must not wedge it ----
+
+/** Leave the member's PC exactly as a 0.8.1 failed start does (ledger uncertain, admission acknowledged), with `journal` extras. */
+async function strandAtMember(f, journal = {}) {
+  await f.member.claimFromRelay();
+  const state = JSON.parse(await readFile(path.join(f.root, 'member', 'state.json'), 'utf8'));
+  const server = state.servers[0];
+  await f.member.close();
+  const ledger = new OwnershipLedger(server.ledgerFile, f.memberIdentity.fingerprint);
+  const held = await ledger.status();
+  const revision = { generation: held.generation, snapshotId: held.snapshotId, lineage: held.lineage, reservation: randomUUID() };
+  await ledger.startHosting();
+  await relayHostState(f.memberIdentity, f.peer, 'host-start', revision);
+  const write = (extra) => saveAdmission(path.join(f.root, 'member'), { version: 1, serverId: server.id, deviceId: f.memberIdentity.fingerprint, relayFingerprint: f.pin,
+    revision, attempted: true, acknowledged: true, stopped: false, recoverySnapshot: null, phase: 'acknowledged', ...extra });
+  await write(journal);
+  await ledger.markUncertain();
+  return { server, ledger, write };
+}
+
+function sampleBusy(app) {
+  const seen = [];
+  const timer = setInterval(() => { if (app.busy) seen.push(app.busy); }, 5);
+  return () => { clearInterval(timer); return seen; };
+}
+
+test('once the group has moved on, the background check stops asking the always-on PC and never shows the app as busy', async (t) => {
+  const f = await fixture(t, { relayOptions: { idleReleaseMs: 1500 } });
+  await strandAtMember(f);
+  assert.equal(await ownerCanHost(f), null, 'the quiet PC was released');
+  await f.owner.stopServer(); await f.relay.settled();
+  const reopened = await f.reopen('member', 'member', f.memberIdentity);
+  await reopened.open();
+  await reopened.reconcileGroupHandbacks();
+  await delay(800);
+  const contactBefore = f.relay.contacts[f.memberIdentity.fingerprint];
+  const stop = sampleBusy(reopened);
+  await delay(2500);
+  const seen = stop();
+  assert.deepEqual([...new Set(seen)], [], `the app looked busy ${seen.length} times with nothing to hand back`);
+  assert.equal(f.relay.contacts[f.memberIdentity.fingerprint], contactBefore, 'the check kept asking the always-on PC about a world the group already moved on with');
+  // Nothing was lost by staying quiet: Start still adopts the group's newer copy.
+  await reopened.startGroup(f.pin, true);
+  assert.equal((await reopened.getState()).server.state, 'running');
+  await reopened.stopServer();
+});
+
+test('while the always-on PC can\'t be reached, the background check backs off and never holds the app busy', async (t) => {
+  const f = await fixture(t, { memberOptions: { groupHandbackCheckMs: 0 } });
+  // A member holds the world without hosting it (a Stop or edit whose hand-back failed), and the always-on PC is off.
+  await f.member.claimFromRelay();
+  await f.member.close();
+  const port = f.relay.endpoint.port;
+  await f.relay.close();
+  let connections = 0;
+  // Something that accepts and then hangs for a while, like a PC that is asleep behind a router: each try is slow.
+  const blackHole = net.createServer((socket) => { connections++; setTimeout(() => socket.destroy(), 300); });
+  await new Promise((resolve, reject) => { blackHole.once('error', reject); blackHole.listen(port, '127.0.0.1', resolve); });
+  t.after(() => new Promise((resolve) => blackHole.close(resolve)));
+  const reopened = await f.reopen('member', 'member', f.memberIdentity, { groupHandbackCheckMs: 200 });
+  const stop = sampleBusy(reopened);
+  await reopened.open();
+  await delay(3000);
+  const seen = stop();
+  assert.deepEqual([...new Set(seen)], [], `the app looked busy ${seen.length} times while it could only wait`);
+  assert.ok(connections >= 1, 'it did try');
+  assert.ok(connections <= 3, `it should back off instead of trying every tick (tried ${connections} times in 3 s)`);
+  // A click isn't held up by the background check.
+  const started = Date.now();
+  await reopened.saveSettings((await reopened.getState()).settings).catch(() => {});
+  assert.ok(Date.now() - started < 1000, 'a click waited on the background check');
+});
+
+test('after a restart, a process id that was reused by another program doesn\'t stop the world going back', async (t) => {
+  const f = await fixture(t, { relayOptions: { idleReleaseMs: 10 * 60_000 } });
+  // The journal names this test's own (alive) process, launched long before this PC last started: after a reboot
+  // Windows hands old ids to new programs.
+  await strandAtMember(f, { pid: process.pid, launchedAt: 1_000, executable: process.execPath });
+  const reopened = await f.reopen('member', 'member', f.memberIdentity);
+  await reopened.open();
+  await eventually(parked(f.relay), 'the reopened app handed the world back despite the reused process id');
+  assert.equal(await ownerCanHost(f), null);
+  await f.owner.stopServer();
+});
+
+test('a live process id that isn\'t the world\'s server doesn\'t stop the world going back; the real server does', async (t) => {
+  const f = await fixture(t, { relayOptions: { idleReleaseMs: 10 * 60_000 } });
+  // First the journal names a live process that IS the program that was launched: the world stays put.
+  const { ledger, write } = await strandAtMember(f, { pid: process.pid, launchedAt: Date.now(), executable: process.execPath });
+  const reopened = await f.reopen('member', 'member', f.memberIdentity);
+  await reopened.open();
+  await delay(1500);
+  assert.equal((await ledger.status()).state, 'uncertain', 'a server that may still be running is left alone');
+  assert.equal((await f.relay.custody()).state, 'transferred');
+  // The same id now belongs to another program than the server that was launched (Java): it goes back.
+  await write({ pid: process.pid, launchedAt: Date.now(), executable: 'C:/Program Files/Java/jdk-21/bin/java.exe' });
+  await eventually(parked(f.relay), 'the world went back once the process id was shown to be another program', 20_000);
 });

@@ -9,6 +9,9 @@ export interface AdmissionJournal {
   recoverySnapshot: string | null; phase: 'attempted' | 'acknowledged' | 'snapshot-retained' | 'stopped' | 'cancelled';
   /** The server process this admission launched, when it got that far. Older journals have none. */
   pid?: number;
+  /** When that process was launched (ms since 1970) and the program it ran: after a restart its id may name another program. */
+  launchedAt?: number;
+  executable?: string;
 }
 export function validRevision(value: unknown): value is HostingRevision {
   const v = value as HostingRevision;
@@ -29,7 +32,9 @@ export async function readAdmission(root: string, serverId: string): Promise<Adm
       typeof j.attempted !== 'boolean' || typeof j.acknowledged !== 'boolean' || typeof j.stopped !== 'boolean' ||
       (j.recoverySnapshot !== null && !fingerprintOK(j.recoverySnapshot)) ||
       !['attempted', 'acknowledged', 'snapshot-retained', 'stopped', 'cancelled'].includes(j.phase) ||
-      (j.pid !== undefined && (!Number.isSafeInteger(j.pid) || j.pid < 1))) throw new Error('Admission journal is invalid; recovery remains blocked');
+      (j.pid !== undefined && (!Number.isSafeInteger(j.pid) || j.pid < 1)) ||
+      (j.launchedAt !== undefined && (!Number.isSafeInteger(j.launchedAt) || j.launchedAt < 1)) ||
+      (j.executable !== undefined && (typeof j.executable !== 'string' || j.executable.length < 1 || j.executable.length > 4096 || /[\x00-\x1f\x7f]/.test(j.executable)))) throw new Error('Admission journal is invalid; recovery remains blocked');
   return j;
 }
 export async function saveAdmission(root: string, journal: AdmissionJournal): Promise<void> {

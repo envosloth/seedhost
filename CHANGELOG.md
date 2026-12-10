@@ -12,7 +12,9 @@
   - A change made by a friend (adding or removing a mod, settings) always hands the world back, and keeps retrying by
     itself if the always-on PC can't be reached right then.
   - When Seed Hosting opens, and every few seconds while it runs, it hands back any group world it has but isn't
-    hosting. This also frees a world an older version left stuck: update Seed Hosting on that PC and open it.
+    hosting. This also frees a world an older version left stuck: update Seed Hosting on that PC and open it. The
+    check runs quietly in the background: it never makes the app look busy, waits longer between tries while the
+    always-on PC is off, and isn't fooled when Windows reuses an old server's process number after a restart.
   - If another PC has the world without hosting it, Start and mod or settings changes get it back from that PC
     first. A PC that never got the world running and has gone quiet for 3 minutes is released by the always-on PC
     (nothing was played on it, and its old copy can never overwrite the group's world later).

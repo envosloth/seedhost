@@ -10,6 +10,7 @@ import { resolveJavaAotArgs } from './java-aot.js';
 import { ServerProcess } from './launcher.js';
 import { preflightMinecraftPort } from './port-preflight.js';
 import { readAdmission, saveAdmission, type AdmissionJournal } from './recovery-journal.js';
+import { launchedBeforeBoot, processImageName, sameProgram } from './process-image.js';
 import { OwnershipLedger, canAcceptOffer, type TransferOffer } from './ownership.js';
 import { receiveSnapshot, requireFreeSpaceFor, sendSnapshotToPeer } from './transfers.js';
 import { listenPeer, connectPeer, type PeerIdentity } from './peer-transport.js';
@@ -134,6 +135,13 @@ interface ApplicationOptions {
 const DEFAULT_GROUP_LEASE_GRACE_MS = 2 * 60_000;
 const DEFAULT_GROUP_HANDBACK_CHECK_MS = 10_000;
 const DEFAULT_GROUP_HANDBACK_WAIT_MS = 45_000;
+/** The longest the background hand-back check waits between tries after failures or no-op results (shorter than the
+ *  always-on PC's 3-minute idle grace, so a PC whose hand-back failed for a while still retries before it is released). */
+const MAX_HANDBACK_BACKOFF_MS = 2 * 60_000;
+/** A local ledger state, as the background hand-back check remembers it: any change (a claim, a Start) means look again. */
+function handbackKey(local: { state: string; generation: number; snapshotId?: string | null; offer?: { target?: string } | null }): string {
+  return `${local.state}:${local.generation}:${local.snapshotId ?? ''}:${local.offer?.target ?? ''}`;
+}
 /** The hosting lease behind the group's running playit agent on this PC (see armGroupLease). */
 interface GroupLease {
   serverId: string; fingerprint: string; confirmedAt: number; probing: boolean;
@@ -282,6 +290,10 @@ export class SeedHostApplication {
   private closing = false;
   /** Last reason a background hand-back could not finish, per server, so the log says it once instead of every check. */
   private readonly handbackNotes = new Map<string, string>();
+  /** Per server: the local ledger state the always-on PC last confirmed has nothing to hand back (the group moved on). */
+  private readonly handbackSettled = new Map<string, string>();
+  /** Per server: consecutive checks that couldn't hand back, and when to look again. Any user action clears it. */
+  private readonly handbackBackoff = new Map<string, { failures: number; until: number }>();
 
   constructor(readonly root: string, readonly identity: PeerIdentity, private readonly options: ApplicationOptions = {}) {
     const grace = options.groupLeaseGraceMs ?? DEFAULT_GROUP_LEASE_GRACE_MS;
@@ -1332,6 +1344,8 @@ export class SeedHostApplication {
     // A background hand-back check takes a few seconds at most: a click made meanwhile waits for it instead of failing.
     if (this.busy && this.handbackRun && name !== 'groupHandback') await this.handbackRun;
     if (this.busy) throw new Error('An operation is already in progress');
+    // Someone is using the app: the background hand-back check looks again at the next tick instead of after a long wait.
+    if (name !== 'groupHandback') this.handbackBackoff.clear();
     this.setBusy(name);
     const token = Symbol(name);
     this.operationToken = token;
@@ -2399,6 +2413,8 @@ export class SeedHostApplication {
           const journal = this.groupHostReservation;
           if (state === 'starting' && launched.pid !== undefined && journal?.serverId === server.id && journal.pid === undefined) {
             journal.pid = launched.pid;
+            journal.launchedAt = Date.now();
+            journal.executable = approval.profile.executable;
             void saveAdmission(this.root, journal).catch(() => undefined);
           }
           if (this.process === launched) this.emitStateEvent();
@@ -3123,7 +3139,7 @@ export class SeedHostApplication {
     catch (error) {
       const reason = String((error as Error)?.message ?? error).slice(0, 400);
       if (!edited) { this.log('The world could not be handed back to the always-on PC after a failed change: ' + reason); throw failure; }
-      throw Object.assign(new Error(`Your change is saved on this PC, but it isn’t shared with the group yet: ${reason} Press Stop to share it; until then nobody else can change or host the world.`), { code: GROUP_PUBLISH_PENDING, cause: error });
+      throw Object.assign(new Error(`Your change is saved on this PC, but it isn’t shared with the group yet: ${reason} It goes to the group by itself as soon as the always-on PC can be reached; you don’t need to do anything.`), { code: GROUP_PUBLISH_PENDING, cause: error });
     }
     if (!edited) throw failure;
     this.log('Shared the change with everyone in the hosting group as its newest revision.');
@@ -4259,19 +4275,72 @@ export class SeedHostApplication {
       const local = await new OwnershipLedger(server.ledgerFile, me).statusOrNull().catch(() => undefined);
       const held = local?.owner === me && (local.state === 'owned' || local.state === 'uncertain' ||
         (local.state === 'offered' && local.offer?.target === server.group.fingerprint));
-      if (!held) { this.handbackNotes.delete(server.id); continue; }
-      if (!this.opened || this.closing || this.busy || this.process?.pid !== undefined) return;
+      if (!held || !local) { this.forgetHandback(server.id); continue; }
+      // Settled: nothing to hand back while this PC's ledger stays exactly as it was when the relay said so.
+      const key = handbackKey(local);
+      if (this.handbackSettled.get(server.id) === key) continue;
+      const wait = this.handbackBackoff.get(server.id);
+      if (wait && Date.now() < wait.until) continue;
+      // The read-only look comes first and holds no lock: the app is never busy (and a click never waits) unless there
+      // really is something to hand back.
+      let verdict: 'hand back' | 'nothing to do';
+      try { verdict = await this.handbackPrecheck(server, local); }
+      catch (error) { this.handbackFailed(server, error); continue; }
+      if (verdict === 'nothing to do') {
+        this.handbackSettled.set(server.id, key);
+        this.handbackBackoff.delete(server.id); this.handbackNotes.delete(server.id);
+        continue;
+      }
+      if (!this.opened || this.closing || this.busy || this.process?.pid !== undefined || this.controlledProcess) return;
       try {
-        if (await this.operation('groupHandback', () => this.onServer(server.id, () => this.handBackGroupWorld()))) this.handbackNotes.delete(server.id);
+        if (await this.operation('groupHandback', () => this.onServer(server.id, () => this.handBackGroupWorld()))) {
+          this.forgetHandback(server.id);
+        } else {
+          // Nothing was handed back after all. When the ledger changed meanwhile (the group moved on while this PC was
+          // away), the next tick takes another read-only look; otherwise look again later, not every tick.
+          const now = await new OwnershipLedger(server.ledgerFile, me).statusOrNull().catch(() => undefined);
+          if (now && handbackKey(now) !== key) this.handbackBackoff.delete(server.id);
+          else this.handbackFailed(server, null);
+        }
       } catch (error) {
         if (/operation is already in progress/.test(String((error as Error)?.message))) return;
-        const reason = String((error as Error)?.message ?? error).slice(0, 400);
-        if (this.handbackNotes.get(server.id) !== reason) {
-          this.handbackNotes.set(server.id, reason);
-          this.log(`This PC has the group’s world without hosting it and couldn’t hand it back yet: ${reason} It keeps trying by itself.`, server.id);
-        }
+        this.handbackFailed(server, error);
       }
     }
+  }
+
+  private forgetHandback(serverId: string): void {
+    this.handbackNotes.delete(serverId); this.handbackSettled.delete(serverId); this.handbackBackoff.delete(serverId);
+  }
+
+  /** A check that couldn't hand back (`error`) or found nothing it could do (null): wait longer before the next one. */
+  private handbackFailed(server: SavedServer, error: unknown): void {
+    const failures = (this.handbackBackoff.get(server.id)?.failures ?? 0) + 1;
+    const delayMs = Math.min(this.groupHandbackCheckMs * 2 ** (failures + 1), Math.max(this.groupHandbackCheckMs, MAX_HANDBACK_BACKOFF_MS));
+    this.handbackBackoff.set(server.id, { failures, until: Date.now() + delayMs });
+    if (error === null) return;
+    const reason = String((error as Error)?.message ?? error).slice(0, 400);
+    if (this.handbackNotes.get(server.id) !== reason) {
+      this.handbackNotes.set(server.id, reason);
+      this.log(`This PC has the group’s world without hosting it and couldn’t hand it back yet: ${reason} It keeps trying by itself.`, server.id);
+    }
+  }
+
+  /**
+   * Without taking the operation lock: is there something to hand back right now? Throws when there is but it can't
+   * be done yet (a server process may still run, or the always-on PC can't be reached).
+   */
+  private async handbackPrecheck(server: SavedServer, local: { state: string; generation: number }): Promise<'hand back' | 'nothing to do'> {
+    const relay = this.saved.peers.find((peer) => peer.fingerprint === server.group?.fingerprint);
+    if (!relay) throw new Error('The group’s always-on PC isn’t in this PC’s list of trusted PCs.');
+    if (local.state === 'uncertain' && !await this.serverProcessGone(server, await readAdmission(this.root, server.id).catch(() => null))) {
+      throw new Error('A server process for this world may still be running on this PC, so it was left alone. Close it (or restart this PC); the world then goes back by itself.');
+    }
+    const status = await this.reachRelay(relay, 'The world stays on this PC for now.');
+    if (local.state !== 'owned') return 'hand back';
+    // A world the group never published stays here until its first Start shares it; a world the group moved on with
+    // (taken back while this PC was away) is adopted by the next Start here. Neither is handed over anything.
+    return status && status.state === 'transferred' && status.owner === this.identity.fingerprint ? 'hand back' : 'nothing to do';
   }
 
   /** Run `work` with another library world selected, inside the current operation; the selection is restored after. */
@@ -4342,14 +4411,21 @@ export class SeedHostApplication {
 
   /**
    * Proof that no server process for this world is running on this PC. A journal that names the process is checked
-   * directly (a live or reused process id counts as running). Older journals name none: then nothing may answer on the
-   * world's Minecraft port and nothing may hold its world lock.
+   * directly: a live id counts as running unless this PC restarted since the launch, or the id now runs another program
+   * than the one launched (ids are reused). Older journals name none: then nothing may answer on the world's Minecraft
+   * port and nothing may hold its world lock.
    */
   private async serverProcessGone(server: SavedServer, reservation: AdmissionJournal | null): Promise<boolean> {
     if (this.process?.pid !== undefined) return false;
     if (reservation?.pid !== undefined) {
-      try { globalThis.process.kill(reservation.pid, 0); return false; }
+      try { globalThis.process.kill(reservation.pid, 0); }
       catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
+      if (reservation.launchedAt !== undefined && launchedBeforeBoot(reservation.launchedAt)) return true;
+      if (reservation.executable !== undefined) {
+        const image = await processImageName(reservation.pid).catch(() => null);
+        if (image !== null && !sameProgram(image, reservation.executable)) return true;
+      }
+      return false;
     }
     try { await preflightMinecraftPort(server.serverDir); } catch { return false; }
     return !await worldLockHeld(server.serverDir);
