@@ -28,7 +28,7 @@
     createServer: 'success', importServer: 'success', createSnapshot: 'success', accountStartGroup: 'success',
     accountAccept: 'success', accountFriendAccept: 'success', recoverStopped: 'success', recoverStuckHosting: 'success',
     saveSettings: 'success', saveProfile: 'success', saveAppHostingPrefs: 'success', saveModTarget: 'success', upgradeServer: 'success',
-    deleteServer: 'confirm', restoreSnapshot: 'confirm', leaveGroup: 'confirm', disbandGroup: 'confirm',
+    deleteServer: 'confirm', restoreSnapshot: 'confirm', undoModChange: 'confirm', leaveGroup: 'confirm', disbandGroup: 'confirm',
     withdrawDirectHandoff: 'confirm', cleanUp: 'confirm', removeMod: 'confirm',
     accountSend: 'confirm', accountFriendSend: 'confirm',
     updateDownload: 'transfer', installMod: 'transfer', updateMod: 'transfer', addMods: 'transfer',

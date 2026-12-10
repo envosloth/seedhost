@@ -44,6 +44,7 @@ function extractSuspectedMods(text: string): string[] {
     /from mod ([a-z0-9_.-]{2,48})/gi,
     /Mixin apply for mod ([a-z0-9_.-]{2,48})/gi,
     /Failed to load mod ([a-z0-9_.-]{2,48})/gi,
+    /provided by '([a-z0-9_.-]{2,48})'/gi,
     /Missing or unsupported mandatory dependencies:[\s\S]{0,400}?Mod ID:\s*'([a-z0-9_.-]{2,48})'/gi,
   ];
   for (const rx of patterns) {
@@ -70,6 +71,8 @@ export function diagnoseCrashText(text: string): CrashDiagnosis {
   const exMatch = /^([a-zA-Z0-9_$.]+(?:Error|Exception)(?::[^\r\n]{0,220})?)$/m.exec(bounded)
     ?? /Caused by:\s*([a-zA-Z0-9_$.]+(?:Error|Exception)(?::[^\r\n]{0,220})?)/m.exec(bounded);
   const exception = exMatch ? exMatch[1]!.trim().slice(0, 240) : null;
+  const resolution = diagnoseFabricResolution(bounded, description, exception);
+  if (resolution) return resolution;
   const suspectedMods = extractSuspectedMods(bounded);
 
   if (/java\.lang\.OutOfMemoryError|GC overhead limit exceeded|Java heap space|Metaspace/i.test(bounded)) {
@@ -187,9 +190,112 @@ export async function readCrashReport(serverDir: string, filename: string): Prom
 }
 
 export function diagnoseConsoleLines(lines: readonly string[]): CrashDiagnosis | null {
-  if (!lines.length) return null;
-  const joined = lines.slice(-120).join('\n');
+  const meaningful = lines.filter(line => !isJvmHousekeepingLine(line));
+  if (!meaningful.length) return null;
+  // Fabric's resolution report can be long (one line per Fabric API module): keep enough of it.
+  const joined = meaningful.slice(-400).join('\n');
   const diag = diagnoseCrashText(joined);
   if (diag.category === 'unknown' && !diag.exception && !diag.description) return null;
   return diag;
+}
+
+/**
+ * Lines the JVM itself prints around a start (AOT/CDS cache housekeeping, picked-up options). They never explain a
+ * failure and, after a failed start, there are hundreds of them; they must not stand in for the server's own lines.
+ */
+export function isJvmHousekeepingLine(line: string): boolean {
+  const text = line.trim();
+  return /^\[\d+(?:\.\d+)?s\]\[(?:warning|info|error|debug|trace)\s*\]\[(?:aot|cds|class|gc|os|startuptime|metaspace)\b/i.test(text)
+    || /^\[(?:warning|info|error|debug|trace)\s*\]\[(?:aot|cds)\b/i.test(text)
+    || /^(?:Temporary AOTConfiguration recorded|Launching child process .* to assemble AOT cache|Reading AOTConfiguration |AOTCache creation is complete|Removed temporary AOT configuration file|Picked up (?:JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS))/.test(text);
+}
+
+interface ResolutionLine { mod: string; modId: string; kind: 'wrong' | 'missing' | 'breaks'; wanted: string; dep: string; depId: string; present: string | null }
+
+/** Fabric API's own modules (fabric-api-base, fabric-*-v1, …) are reported one by one; people only added "Fabric API". */
+const FABRIC_API_PART = /^fabric-(?:api-base|[a-z0-9-]+-v\d+|renderer-indigo)$/;
+const displayMod = (name: string, id: string) => FABRIC_API_PART.test(id) ? 'Fabric API' : name;
+
+function parseResolutionLines(text: string): ResolutionLine[] {
+  const found: ResolutionLine[] = [];
+  const dep = String.raw`(?:mod )?(?:'([^']{1,80})' \(([^)\s]{1,64})\)|'?([A-Za-z0-9_.-]{1,64})'?)`;
+  const wrong = new RegExp(String.raw`Mod '([^']{1,80})' \(([^)\s]{1,64})\) \S+ requires (.{1,120}?) of ${dep}, but only the wrong version is present: ([^!\s]{1,64})!`);
+  const missing = new RegExp(String.raw`Mod '([^']{1,80})' \(([^)\s]{1,64})\) \S+ requires (.{1,120}?) of ${dep}, which is missing!`);
+  const breaks = new RegExp(String.raw`Mod '([^']{1,80})' \(([^)\s]{1,64})\) \S+ is incompatible with (.{1,120}?) of ${dep}, but a matching version is present`);
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.slice(0, 2048);
+    let m = wrong.exec(line);
+    if (m) { found.push({ mod: m[1]!, modId: m[2]!, kind: 'wrong', wanted: m[3]!, dep: m[4] ?? m[6]!, depId: m[5] ?? m[6]!, present: m[7]! }); continue; }
+    m = missing.exec(line);
+    if (m) { found.push({ mod: m[1]!, modId: m[2]!, kind: 'missing', wanted: m[3]!, dep: m[4] ?? m[6]!, depId: m[5] ?? m[6]!, present: null }); continue; }
+    m = breaks.exec(line);
+    if (m) found.push({ mod: m[1]!, modId: m[2]!, kind: 'breaks', wanted: m[3]!, dep: m[4] ?? m[6]!, depId: m[5] ?? m[6]!, present: null });
+  }
+  return found;
+}
+
+const plainWanted = (wanted: string) => {
+  const atLeast = /^version (\S+) or later$/.exec(wanted);
+  if (atLeast) return `${atLeast[1]} or later`;
+  const exact = /^version (\S+)$/.exec(wanted);
+  if (exact) return exact[1]!;
+  return wanted === 'any version' ? '' : wanted.replace(/^version /, '');
+};
+const versionKey = (value: string) => value.split(/[.+-]/).map(part => /^\d+$/.test(part) ? part.padStart(8, '0') : part).join('.');
+const listNames = (names: string[]) => {
+  const unique = [...new Set(names)];
+  if (unique.length <= 1) return unique[0] ?? '';
+  if (unique.length <= 3) return `${unique.slice(0, -1).join(', ')} and ${unique.at(-1)}`;
+  return `${unique.slice(0, 2).join(', ')} and ${unique.length - 2} other mods`;
+};
+
+/** Fabric's "Incompatible mods found!" report, in plain words (headline names the mods and what they need). */
+function diagnoseFabricResolution(text: string, description: string | null, exception: string | null): CrashDiagnosis | null {
+  const lines = parseResolutionLines(text);
+  if (!lines.length) return null;
+  const make = (category: CrashCategory, headline: string, suggestion: string, mods: string[]): CrashDiagnosis =>
+    ({ category, headline, suggestion, description, exception, suspectedMods: [...new Set(mods)].slice(0, 8) });
+  const of = (pick: (line: ResolutionLine) => boolean) => lines.filter(pick);
+  const names = (list: ResolutionLine[]) => [...new Set(list.map(line => displayMod(line.mod, line.modId)))];
+  const verb = (list: string[], one: string, many: string) => list.length === 1 ? one : many;
+  const loader = of(line => line.kind === 'wrong' && line.depId === 'fabricloader');
+  if (loader.length) {
+    const needed = loader.map(line => plainWanted(line.wanted)).sort((a, b) => versionKey(b).localeCompare(versionKey(a)))[0]!;
+    // Mods that need the strictest version first, in Fabric's order otherwise.
+    const ordered = [...loader].sort((a, b) => Number(plainWanted(b.wanted) === needed) - Number(plainWanted(a.wanted) === needed));
+    const mods = names(ordered);
+    return make('mod-conflict', `${listNames(mods)} ${verb(mods, 'needs', 'need')} a newer Fabric Loader (${needed}); this server has ${loader[0]!.present}`,
+      `Press Start again so Seed Hosting can update Fabric Loader by itself, or remove ${listNames(mods)} in the Mods tab.`, mods);
+  }
+  const minecraft = of(line => line.kind === 'wrong' && line.depId === 'minecraft');
+  if (minecraft.length) {
+    const mods = names(minecraft);
+    const present = minecraft[0]!.present!;
+    return make('mod-conflict', `${listNames(mods)} ${verb(mods, 'was', 'were')} made for a different Minecraft version (${plainWanted(minecraft[0]!.wanted)}); this server runs ${present}`,
+      `In the Mods tab, pick a version of ${listNames(mods)} made for Minecraft ${present}, or remove ${verb(mods, 'it', 'them')}.`, mods);
+  }
+  const java = of(line => line.kind === 'wrong' && line.depId === 'java');
+  if (java.length) {
+    const mods = names(java);
+    return make('java-version', `${listNames(mods)} ${verb(mods, 'needs', 'need')} a newer Java (${plainWanted(java[0]!.wanted)}); this server uses Java ${java[0]!.present}`,
+      `Choose a newer Java in Setup guide → Memory → Advanced Java settings, or remove ${listNames(mods)} in the Mods tab.`, mods);
+  }
+  const missing = of(line => line.kind === 'missing');
+  if (missing.length) {
+    const first = missing[0]!;
+    const mods = names(missing.filter(line => line.depId === first.depId));
+    const wanted = plainWanted(first.wanted);
+    return make('mod-conflict', `${listNames(mods)} ${verb(mods, 'needs', 'need')} ${first.dep}${wanted ? ` (${wanted})` : ''}, which isn’t installed`,
+      `Add ${first.dep} in the Mods tab, or remove ${listNames(mods)}.`, [...mods, first.dep]);
+  }
+  const breaks = of(line => line.kind === 'breaks');
+  if (breaks.length) {
+    const first = breaks[0]!;
+    const mod = displayMod(first.mod, first.modId);
+    return make('mod-conflict', `${mod} doesn’t work together with ${first.dep}`, `Remove ${mod} or ${first.dep} in the Mods tab.`, [mod, first.dep]);
+  }
+  const other = lines[0]!;
+  const mods = names(lines.filter(line => line.depId === other.depId));
+  return make('mod-conflict', `${listNames(mods)} ${verb(mods, 'needs', 'need')} ${other.dep} ${plainWanted(other.wanted)}; this server has ${other.present}`,
+    `Update ${other.dep} in the Mods tab, or remove ${listNames(mods)}.`, mods);
 }

@@ -9,9 +9,11 @@
     row.dataset.loadingContext = 'dialog';
     return row;
   }
+  let detailText = null;
   function paint(row, entries) {
     row.hidden = entries.length === 0;
-    const label = entries.at(-1)?.label || '';
+    // The backend can name a long sub-step (updating Fabric Loader): it replaces the generic label while it runs.
+    const label = (row === globalStatus && detailText) || entries.at(-1)?.label || '';
     const text = entries.length > 1 ? `${label} (${entries.length} tasks in progress)` : label;
     const caption = row.querySelector('.loading-label');
     if (caption.textContent !== text) caption.textContent = text;
@@ -44,7 +46,13 @@
     const finish = begin(label);
     try { return await work(); } finally { finish(); }
   }
-  window.seedLoading = Object.freeze({begin, run});
+  function detail(text) {
+    const next = typeof text === 'string' && text ? text : null;
+    if (next === detailText) return;
+    detailText = next;
+    render();
+  }
+  window.seedLoading = Object.freeze({begin, run, detail});
 
   function showToast(message, kind = 'info', durationMs = 3000, sound) {
     const text = typeof message === 'string' ? message.trim() : '';

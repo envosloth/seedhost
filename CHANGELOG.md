@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Mods & Fabric Loader
+
+- **New Fabric servers start on the current stable Fabric Loader.** Instead of a fixed older version that newer mods
+  refused to load on, new Fabric worlds (and exported `.mrpack` client packs) use the latest stable Fabric Loader for
+  your Minecraft version.
+- **Adding, updating or removing a mod checks compatibility right away and fixes what it can.** Before a server starts
+  and after every mod change (including mod updates during a server upgrade), Seed Hosting inspects every mod jar and:
+  - updates Fabric Loader in place when a mod needs a newer one (keeping your world, settings and mods, and sharing the
+    update with everyone in a hosting group);
+  - installs missing required mods from Modrinth automatically;
+  - moves players'-game-only mods (like Sodium) to the players' client pack so they don't break the server;
+  - removes older duplicate copies of the same mod;
+  - refuses incompatible mods (wrong Minecraft version, wrong mod loader, wrong Java version, or conflicting mods)
+    before Java even launches, naming the mod and what to do in plain words.
+- **One-click "Undo the last mod change".** Seed Hosting remembers the last set of mods (and loader) that started your
+  world cleanly. If a mod change ever causes a crash when starting, the error names the real cause from the server log
+  (never Java AOT cache lines) and offers **Undo the last mod change** right in the error banner and on the Mods tab —
+  and for hosting groups, the undo travels with the world to every member.
+- **Cleaner startup diagnostics and AOT cache.** Start failures skip JVM/AOT housekeeping messages, explain Fabric's
+  "Incompatible mods found!" errors in plain English, and never keep or reuse an AOT cache from a failed start or an
+  older Fabric Loader.
+
 - **New worlds start with the whitelist off**, so friends can join as soon as the server is up. This applies to worlds
   made in the setup guide or with New server…, modpacks, and imported folders that have no server settings of their
   own. Worlds you already have keep their settings. The Players page now says whether the whitelist is on or off, and

@@ -6,7 +6,7 @@ import type { TLSSocket } from 'node:tls';
 import { defaultSettings, validateSettings, type Settings } from './settings.js';
 import { importServer, createSnapshot, materializeSnapshot, readSnapshot, assertSafeStore, loadManifest, pruneStore, pruneBackupHistory, syncDirectory, isEphemeralServerFile, guardOversizedServerLog, type SnapshotManifest } from './snapshots.js';
 import { warmWindowsProbe } from './windows-probe.js';
-import { resolveJavaAotArgs } from './java-aot.js';
+import { discardFailedAotRecording, resolveJavaAotArgs, type JavaAotPlan } from './java-aot.js';
 import { ServerProcess } from './launcher.js';
 import { preflightMinecraftPort } from './port-preflight.js';
 import { readAdmission, saveAdmission, type AdmissionJournal } from './recovery-journal.js';
@@ -43,7 +43,11 @@ import {
   CRASH_RESTART_WINDOW_MS, MAX_BACKUP_RETENTION, MAX_CRASH_RESTARTS_WINDOW, MAX_PINNED_BACKUPS, defaultHostingPrefs, defaultServerHostingPrefs, readHostingPrefs, validateServerHostingPrefsPatch, writeHostingPrefs,
   type HostingPrefsFile, type ServerHostingPrefs, type ServerHostingPrefsPatch,
 } from './hosting-prefs.js';
-import { diagnoseConsoleLines, listCrashReports, readCrashReport, type CrashDiagnosis, type CrashReportSummary } from './crash-reports.js';
+import { diagnoseConsoleLines, isJvmHousekeepingLine, listCrashReports, readCrashReport, type CrashDiagnosis, type CrashReportSummary } from './crash-reports.js';
+import { currentModIssues, issueKey, runModPreflight, refusedChangeMessage, type PreflightReport } from './mod-safety.js';
+import { captureModSet, restoreModSet, rememberWorkingMods, workingModsUndo, LAST_WORKING_DIR } from './mod-guard.js';
+import { describeBlockingIssues } from './mod-preflight.js';
+import { readTextTail } from './fabric-loader.js';
 import { mirrorSnapshotToFolder, validateMirrorDir, type MirrorResult } from './backup-mirror.js';
 import { buildOperatorPlayerCommand, buildRoutinePlayerCommand, isOperatorPlayerAction, isRoutinePlayerAction, readServerPlayerLists, requiresPlayerName } from './player-admin.js';
 import { TickHealthTracker, type TickHealthSample } from './tick-health.js';
@@ -425,7 +429,8 @@ export class SeedHostApplication {
         crashAutoRestart: this.crashAutoRestartState(active.id),
         lastCrash: this.lastCrashByServer.get(active.id) ?? null,
         ...(active.group ? { sharedGroupAddress: this.usesSharedGroupAddress(active) } : {}),
-        bedrock: await this.bedrockView(active, target.loader) };
+        bedrock: await this.bedrockView(active, target.loader),
+        modSafety: await this.modSafetyView(active, target.loader) };
     }
     const relay = this.relayReadback();
     const gateway = await readGameGateway(this.root);
@@ -2030,19 +2035,24 @@ export class SeedHostApplication {
           byProject.set(mod.source.projectId, list);
         }
         for (const [projectId, items] of byProject.entries()) {
+          const itemNames = new Set(items.map(i => i.name));
+          const fallbackTitle = prevIndex.mods.find(m => m.source.projectId === projectId)?.source.title ?? items[0]?.name ?? projectId;
           try {
             const latest = await client.compatibleVersion(projectId, { loader: targetLoader, gameVersion: input.targetGameVersion });
-            const freshIdx = await readModIndex(server.serverDir);
-            for (const item of items) {
-              await removeMod(server.serverDir, item.kind, item.name, targetLoader).catch(() => undefined);
-              if (currentTarget.loader && currentTarget.loader !== targetLoader) {
-                await removeMod(server.serverDir, item.kind, item.name, currentTarget.loader).catch(() => undefined);
+            const installed = await this.guardModChange(server, 'update', fallbackTitle, async () => {
+              const freshIdx = await readModIndex(server.serverDir);
+              for (const item of items) {
+                await removeMod(server.serverDir, item.kind, item.name, targetLoader).catch(() => undefined);
+                if (currentTarget.loader && currentTarget.loader !== targetLoader) {
+                  await removeMod(server.serverDir, item.kind, item.name, currentTarget.loader).catch(() => undefined);
+                }
               }
-            }
-            await writeModIndex(server.serverDir, { ...freshIdx, mods: freshIdx.mods.filter(m => m.source.projectId !== projectId) });
-            const installed = await installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, {
-              projectId, targets: [...new Set(items.map(i => i.kind))],
-            });
+              await writeModIndex(server.serverDir, { ...freshIdx, mods: freshIdx.mods.filter(m => m.source.projectId !== projectId) });
+              return installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, {
+                projectId, targets: [...new Set(items.map(i => i.kind))],
+              });
+            }, value => value.installed.find(m => m.projectId === projectId)?.title ?? fallbackTitle,
+            { restoreOnRefusal: true, restoreOnError: true, excludeFromKnownFiles: itemNames });
             modsUpdated.push(`${installed.installed[0]?.title ?? projectId} → ${latest.versionNumber}`);
           } catch (error) {
             modsFailed.push({ name: items[0]?.name ?? projectId, reason: String((error as Error).message).slice(0, 180) });
@@ -2217,7 +2227,20 @@ export class SeedHostApplication {
     this.assertStopped();
     const group = this.activeServer()?.group;
     if (group) return this.startGroupWithApproval(group.fingerprint, confirm);
-    await this.operation('startServer', () => this.launchInsideOperation(confirm));
+    const since = Date.now();
+    await this.operation('startServer', async () => {
+      try { await this.launchInsideOperation(confirm); }
+      catch (error) {
+        const server = this.activeServer();
+        if (!server) throw error;
+        const reason = await this.startFailureReason(server, error, since);
+        if (reason === String((error as Error)?.message ?? error)) throw error;
+        const plain = new Error(reason, { cause: error });
+        const code = (error as { code?: unknown })?.code;
+        if (typeof code === 'string') Object.assign(plain, { code });
+        throw plain;
+      }
+    });
   }
 
   /** Explicit group-targeted execution consent, including membership with no local server. */
@@ -2334,6 +2357,9 @@ export class SeedHostApplication {
         assertServerFileTransactionsComplete(server.serverDir),
         assertModInstallComplete(server.serverDir),
       ]);
+      // Never launch Java into a failure the mods already show: fix what can be fixed (Fabric Loader, players'-game
+      // mods, an older duplicate, a missing required mod), refuse the rest in plain words.
+      await this.checkModsBeforeStart(server);
       const original = JSON.stringify(server);
       const approval: LaunchApproval = Object.freeze({
         root: this.root, serverDir: server.serverDir, snapshotId: server.snapshotId,
@@ -2369,6 +2395,7 @@ export class SeedHostApplication {
       let admissionAttempted = false;
       let admitted = false;
       let spawned = false;
+      let aotPlan: JavaAotPlan | undefined;
       let revision: { generation: number; snapshotId: string; lineage: string; reservation: string } | undefined;
       try {
         revalidate();
@@ -2402,6 +2429,7 @@ export class SeedHostApplication {
         if (logGuard.rotated) {
           this.log(`Trimmed oversized logs/latest.log (${((logGuard.originalBytes ?? 0) / (1024 * 1024)).toFixed(1)} MiB) before launch; tail preserved in ${logGuard.tailFile}.`, server.id);
         }
+        aotPlan = aot;
         if (aot.mode === 'use') {
           this.log('Using Java 25 AOT cache for faster startup.', server.id);
         }
@@ -2458,6 +2486,8 @@ export class SeedHostApplication {
           else afterExit();
         });
         await launched.start();
+        // These mods started: remember them, so a later change that breaks the server can be undone exactly.
+        await this.rememberWorkingModsFor(server);
         if (server.group) {
           const authority = await ledger.status();
           if (!authority.lineage) throw new Error('Group hosting requires verified lineage');
@@ -2471,6 +2501,8 @@ export class SeedHostApplication {
         }
         await this.startGameGateway();
       } catch (error) {
+        // A start that never reached "running" still made the JVM write an AOT cache at exit: drop that training run.
+        if (spawned && this.process?.state !== 'running') await discardFailedAotRecording(aotPlan);
         if (!spawned && (!admissionAttempted || admitted)) {
           try {
             // Only acknowledged exact admission and proven no-spawn permits cancellation.
@@ -2483,6 +2515,10 @@ export class SeedHostApplication {
             await ledger.markUncertain();
             throw new AggregateError([error, cancelError], 'Start failed; exact admission cancellation is unverified. Explicit recovery required.');
           }
+        } else if (!server.group && spawned && this.process?.pid === undefined && this.process?.state === 'failed') {
+          // A solo launch that already exited before reaching "running" hosted nothing: return ownership cleanly so
+          // the user can remove a broken mod or press "Undo the last mod change" right away.
+          await ledger.stopHosting(approval.snapshotId);
         } else await ledger.markUncertain();
         throw error;
       } finally {
@@ -3047,7 +3083,8 @@ export class SeedHostApplication {
       for (const projectId of projectIds) {
         try {
           const targets = chosen.get(projectId);
-          const result = await installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, { projectId, ...(targets ? { targets } : {}) });
+          const result = await this.guardModChange(server, 'add', projectId, () => installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, { projectId, ...(targets ? { targets } : {}) }),
+            value => joinTitles(value.installed.map(mod => mod.title)) || projectId);
           installed.push(...result.installed.map((mod) => mod.title));
         } catch (error) { failed.push({ projectId, reason: String((error as Error).message).slice(0, 240) }); }
       }
@@ -3072,7 +3109,8 @@ export class SeedHostApplication {
     this.assertStopped();
     return this.operation('installMod', token => this.editGroupWorld(token, async () => {
       const server = await this.requireEditableServer();
-      const result = await installMod(server.serverDir, path.join(this.root, 'mod-downloads'), this.options.modrinth ?? new ModrinthClient(), input);
+      const result = await this.guardModChange(server, 'add', input?.projectId ?? 'the mod', () => installMod(server.serverDir, path.join(this.root, 'mod-downloads'), this.options.modrinth ?? new ModrinthClient(), input),
+        value => joinTitles(value.installed.map(mod => mod.title)) || 'the mod');
       if (result.installed.length) this.log(`Installed ${result.installed.length} verified Modrinth mod/plugin(s), including required dependencies. They travel with the next snapshot.`);
       return result;
     }));
@@ -3257,7 +3295,7 @@ export class SeedHostApplication {
     return this.operation('addMods', token => this.editGroupWorld(token, async () => {
       const server = await this.requireEditableServer();
       const target = await modTarget(server.serverDir, await readModIndex(server.serverDir));
-      const added = await addMods(server.serverDir, kind, files, target.loader);
+      const added = await this.guardModChange(server, 'add', 'the mod', () => addMods(server.serverDir, kind, files, target.loader), value => joinTitles(value));
       this.log(`Added ${added.length} ${kind} ${isPluginLoader(target.loader) && kind === 'server' ? 'plugin' : 'mod'}(s): ${added.join(', ')}. ${kind === 'server' ? 'They load on the next start.' : 'Export the client pack to share them with players.'}`);
       return added;
     }));
@@ -3360,18 +3398,138 @@ export class SeedHostApplication {
           await copyFile(path.join(modsDirectory(server.serverDir, mod.kind, target.loader), mod.name), copy);
           kept.push({ kind: mod.kind, source: copy });
         }
-        for (const mod of affected) await removeMod(server.serverDir, mod.kind, mod.name, target.loader);
-        await writeModIndex(server.serverDir, { ...index, mods: index.mods.filter(mod => mod.source.projectId !== projectId) });
+        const affectedNames = new Set(affected.map(mod => mod.name));
+        let restoredByGuard = false;
         try {
-          const result = await installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, { projectId, targets: [...new Set(affected.map(mod => mod.kind))] });
+          const result = await this.guardModChange(server, 'update', record?.source.title ?? input.name, async () => {
+            for (const mod of affected) await removeMod(server.serverDir, mod.kind, mod.name, target.loader);
+            await writeModIndex(server.serverDir, { ...index, mods: index.mods.filter(mod => mod.source.projectId !== projectId) });
+            return installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, { projectId, targets: [...new Set(affected.map(mod => mod.kind))] });
+          }, value => value.installed.find(mod => mod.projectId === projectId)?.title ?? record?.source.title ?? input.name,
+          { restoreOnRefusal: true, restoreOnError: true, excludeFromKnownFiles: affectedNames, onRestored: () => { restoredByGuard = true; } });
           const title = result.installed.find(mod => mod.projectId === projectId)?.title ?? record?.source.title ?? input.name;
           this.log(`Updated ${title} ${from ?? ''} → ${latest.versionNumber}. The previous version stays in earlier snapshots.`);
           return { updated: true, from, to: latest.versionNumber, title };
         } catch (error) {
-          await addModBatch(server.serverDir, kept, () => writeModIndex(server.serverDir, index), target.loader);
+          if (!restoredByGuard) {
+            await this.dropModsNotIn(server, index, target.loader);
+            await addModBatch(server.serverDir, kept, () => writeModIndex(server.serverDir, index), target.loader);
+          }
+          if ((error as { code?: unknown })?.code === 'MOD_CHANGE_REFUSED') throw error;
           throw new Error(`Update failed; the previous version was put back. ${(error as Error).message}`, { cause: error });
         }
       } finally { await rm(stage, { recursive: true, force: true }); }
+    }));
+  }
+
+  /** What Seed Hosting fixed (or refused) at the last mod check, per server: shown in the Mods tab. */
+  private readonly modNotices = new Map<string, { at: number; fixes: string[]; problem: string | null }>();
+
+  private async modSafetyView(server: SavedServer, loader: ModLoader | null) {
+    const undo = await workingModsUndo(server.serverDir, loader).catch(() => ({ available: false, savedAt: null, server: [] as string[] }));
+    return { undo, notice: this.modNotices.get(server.id) ?? null };
+  }
+
+  private preflightDeps(server: SavedServer, allowInstall: boolean, busyPrefix: string | null) {
+    return {
+      serverDir: server.serverDir, executable: server.profile.executable || null,
+      serverSetup: this.options.serverSetup ?? new ServerSetupClient(), modrinth: this.options.modrinth ?? new ModrinthClient(),
+      stagingRoot: path.join(this.root, 'mod-downloads'), allowInstall,
+      onLoaderUpdate: (version: string) => { if (busyPrefix) this.setBusy(`${busyPrefix}: updating Fabric Loader to ${version}`); },
+      log: (line: string) => this.log(line, server.id),
+    };
+  }
+
+  private noteModCheck(server: SavedServer, report: PreflightReport, problem: string | null): void {
+    for (const fix of report.fixes) this.log(`${fix}.`, server.id);
+    if (report.fixes.length || problem) this.modNotices.set(server.id, { at: Date.now(), fixes: [...report.fixes], problem });
+    else this.modNotices.delete(server.id);
+  }
+
+  /** The mod check before Start: fixes what it can; anything left refuses the Start before Java runs. */
+  private async checkModsBeforeStart(server: SavedServer): Promise<void> {
+    const prefix = (this.busy ?? 'startServer').split(':')[0]!;
+    const report = await runModPreflight(this.preflightDeps(server, true, prefix));
+    if (!report) return;
+    const problem = report.blocking.length ? describeBlockingIssues(report.blocking) : null;
+    this.noteModCheck(server, report, problem);
+    if (problem) throw Object.assign(new Error(`${problem}${await this.undoHint(server)}`), { code: 'MOD_CHECK_FAILED' });
+  }
+
+  /**
+   * Run a mod change, then the mod check. Problems the change itself caused are refused: everything is put back
+   * exactly (mods, players' mods, mod list, loader) and the reason is named. Fixes are applied and reported.
+   */
+  private async guardModChange<T>(server: SavedServer, phase: 'add' | 'update' | 'remove', fallbackName: string, change: () => Promise<T>, describe: (value: T) => string, options: { restoreOnRefusal?: boolean; restoreOnError?: boolean; excludeFromKnownFiles?: ReadonlySet<string>; onRestored?: () => void } = {}): Promise<T> {
+    const target = await modTarget(server.serverDir, await readModIndex(server.serverDir)).catch(() => null);
+    if (!target?.loader || !['fabric', 'quilt', 'forge', 'neoforge'].includes(target.loader)) return change();
+    await mkdir(path.join(this.root, 'mod-downloads'), { recursive: true });
+    const stash = await mkdtemp(path.join(this.root, 'mod-downloads', 'before-change-'));
+    const busyPrefix = (this.busy ?? phase).split(':')[0]!;
+    try {
+      await captureModSet(server.serverDir, stash, target.loader);
+      const before = await currentModIssues(server.serverDir, server.profile.executable || null).catch(() => []);
+      const known = new Set(before.filter(issue => !options.excludeFromKnownFiles?.has(issue.file)).map(issueKey));
+      let value: T;
+      try { value = await change(); }
+      catch (error) {
+        if (options.restoreOnError) { await restoreModSet(server.serverDir, stash, target.loader).catch(() => undefined); options.onRestored?.(); }
+        throw error;
+      }
+      const report = await runModPreflight(this.preflightDeps(server, phase !== 'remove', busyPrefix));
+      if (!report) return value;
+      const introduced = report.blocking.filter(issue => !known.has(issueKey(issue)) && !issue.retryAtStart);
+      if (introduced.length) {
+        const message = refusedChangeMessage(phase, describe(value) || fallbackName, introduced);
+        if (options.restoreOnRefusal !== false) { await restoreModSet(server.serverDir, stash, target.loader); options.onRestored?.(); }
+        this.modNotices.set(server.id, { at: Date.now(), fixes: [], problem: message });
+        this.log(message, server.id);
+        throw Object.assign(new Error(message), { code: 'MOD_CHANGE_REFUSED' });
+      }
+      this.noteModCheck(server, report, report.blocking.length ? describeBlockingIssues(report.blocking) : null);
+      return value;
+    } finally { await rm(stash, { recursive: true, force: true }).catch(() => undefined); }
+  }
+
+  /** Remove server/client jars that the given mod list doesn't have and that weren't there (updateMod's rollback). */
+  private async dropModsNotIn(server: SavedServer, index: Awaited<ReturnType<typeof readModIndex>>, loader: ModLoader | null): Promise<void> {
+    const now = await readModIndex(server.serverDir).catch(() => index);
+    for (const mod of now.mods) {
+      if (index.mods.some(old => old.kind === mod.kind && old.name === mod.name)) continue;
+      await rm(path.join(modsDirectory(server.serverDir, mod.kind, loader), mod.name), { force: true }).catch(() => undefined);
+    }
+    await writeModIndex(server.serverDir, index).catch(() => undefined);
+  }
+
+  private async rememberWorkingModsFor(server: SavedServer): Promise<void> {
+    try {
+      const target = await modTarget(server.serverDir, await readModIndex(server.serverDir));
+      if (!target.loader) return;
+      if (await rememberWorkingMods(server.serverDir, target.loader)) this.log('Saved this set of mods as the last one that worked.', server.id);
+    } catch (error) { this.log('Couldn’t save a copy of the mods that work: ' + String((error as Error)?.message ?? error).slice(0, 200), server.id); }
+  }
+
+  /** " … press Undo the last mod change …" when mods changed since the world last started. */
+  private async undoHint(server: SavedServer): Promise<string> {
+    const target = await modTarget(server.serverDir, await readModIndex(server.serverDir).catch(() => undefined)).catch(() => null);
+    const undo = await workingModsUndo(server.serverDir, target?.loader ?? null).catch(() => null);
+    return undo?.available ? ' The mods changed since this world last started: press “Undo the last mod change” in the Mods tab to put back the mods that worked.' : '';
+  }
+
+  /** Put back exactly the mods (and mod loader) this world last started with. A group world shares the undo. */
+  async undoModChange(): Promise<{ restored: string[] }> {
+    this.assertStopped();
+    return this.operation('undoModChange', token => this.editGroupWorld(token, async () => {
+      const server = await this.requireEditableServer();
+      const target = await modTarget(server.serverDir, await readModIndex(server.serverDir));
+      const undo = await workingModsUndo(server.serverDir, target.loader);
+      if (!undo.savedAt) throw new Error('There is no saved set of mods for this world yet: it hasn’t started with mods on this version of Seed Hosting.');
+      if (!undo.available) throw new Error('The mods are already the ones that last worked.');
+      const manifest = await restoreModSet(server.serverDir, path.join(server.serverDir, LAST_WORKING_DIR), target.loader);
+      const message = 'Put back the mods that last worked';
+      this.modNotices.set(server.id, { at: Date.now(), fixes: [message], problem: null });
+      this.log(`${message} (${manifest.server.length} server mod${manifest.server.length === 1 ? '' : 's'}). Press Start.`, server.id);
+      return { restored: manifest.server };
     }));
   }
 
@@ -3381,8 +3539,10 @@ export class SeedHostApplication {
       const server = await this.requireEditableServer();
       const index = await readModIndex(server.serverDir);
       const target = await modTarget(server.serverDir, index);
-      await removeMod(server.serverDir, kind, name, target.loader);
-      if (index.mods.some((mod) => mod.kind === kind && mod.name === name)) await writeModIndex(server.serverDir, { ...index, mods: index.mods.filter((mod) => mod.kind !== kind || mod.name !== name) });
+      await this.guardModChange(server, 'remove', name, async () => {
+        await removeMod(server.serverDir, kind, name, target.loader);
+        if (index.mods.some((mod) => mod.kind === kind && mod.name === name)) await writeModIndex(server.serverDir, { ...index, mods: index.mods.filter((mod) => mod.kind !== kind || mod.name !== name) });
+      }, () => name);
       this.log(`Removed ${kind} ${isPluginLoader(target.loader) && kind === 'server' ? 'plugin' : 'mod'} ${name}. Earlier snapshots still contain it.`);
     }));
   }
@@ -4501,8 +4661,12 @@ export class SeedHostApplication {
     const exited = /Server exited before stdout readiness/.exec(message);
     const timedOut = /Server stdout readiness timed out/.test(message);
     if (!exited && !timedOut) return message;
-    const startup = message.includes('Startup log:\n') ? message.slice(message.indexOf('Startup log:\n') + 13).split('\n').filter(Boolean) : [];
-    let diagnosis: CrashDiagnosis | null = diagnoseConsoleLines(startup);
+    const startup = (message.includes('Startup log:\n') ? message.slice(message.indexOf('Startup log:\n') + 13).split('\n').filter(Boolean) : [])
+      .filter(line => !isJvmHousekeepingLine(line));
+    // The console keeps only the last lines; the server's own log has the whole story (Fabric's mod report included).
+    const latest = await readTextTail(path.join(server.serverDir, 'logs', 'latest.log'));
+    const latestLines = latest && latest.mtimeMs >= since - 2000 ? latest.text.split(/\r?\n/).filter(Boolean) : [];
+    let diagnosis: CrashDiagnosis | null = diagnoseConsoleLines(latestLines) ?? diagnoseConsoleLines(startup);
     let filename: string | null = null;
     try {
       const newest = (await listCrashReports(server.serverDir))[0];
@@ -4513,13 +4677,16 @@ export class SeedHostApplication {
     } catch { /* the console lines are enough */ }
     const code = /\(code (-?\d+), signal/.exec(message)?.[1];
     const what = timedOut ? 'The server didn’t finish starting in time, so it was stopped.' : `The server stopped while it was starting${code ? ` (exit code ${code})` : ''}.`;
+    const undo = await this.undoHint(server);
     if (diagnosis) {
       this.lastCrashByServer.set(server.id, { ...diagnosis, at: Date.now(), filename });
       this.emitEvent({ type: 'crash', serverId: server.id, diagnosis });
-      return `${what} ${diagnosis.headline}. ${diagnosis.suggestion}`;
+      return `${what} ${diagnosis.headline}. ${diagnosis.suggestion}${undo}`;
     }
-    const last = startup.slice(-3).map(line => line.trim()).filter(Boolean).join(' · ').slice(0, 400);
-    return `${what}${last ? ` Last lines from the server: ${last}` : ' Check the Console for the reason.'}`;
+    const errors = latestLines.filter(line => /\/(?:ERROR|FATAL)\]|Exception|Error:/.test(line));
+    const fallback = errors.length ? errors : startup.length ? startup : latestLines;
+    const last = fallback.slice(-3).map(line => line.trim()).filter(Boolean).join(' · ').slice(0, 400);
+    return `${what}${last ? ` Last lines from the server: ${last}` : ' Check the Console for the reason.'}${undo}`;
   }
 
   /**
@@ -4990,4 +5157,11 @@ export class SeedHostApplication {
     if (this.installs.size) await Promise.allSettled([...this.installs.values()]);
     this.opened = false;
   }
+}
+
+/** "Clumps", "Clumps and Fabric API", "Clumps, Fabric API and 3 more". */
+function joinTitles(names: readonly string[]): string {
+  const unique = [...new Set(names.filter(Boolean))];
+  if (unique.length <= 2) return unique.join(' and ');
+  return `${unique.slice(0, 2).join(', ')} and ${unique.length - 2} more`;
 }

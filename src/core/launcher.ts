@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { isJvmHousekeepingLine } from './crash-reports.js';
 
 export type ServerProcessState = 'offline' | 'starting' | 'running' | 'stopping' | 'failed';
 
@@ -178,6 +179,9 @@ export class ServerProcess extends EventEmitter {
       const startupLines: string[] = [];
       const captureStartupLine = (line: string): void => {
         if (ready) return;
+        // The JVM's own AOT/CDS housekeeping (hundreds of lines at exit after a failed start) must not push the
+        // server's real error out of the few lines kept for the failure message.
+        if (isJvmHousekeepingLine(line)) return;
         const bounded = line.slice(0, 512);
         startupLines.push(bounded);
         if (startupLines.length > 16) startupLines.shift();

@@ -27,7 +27,7 @@ async function fixture(t, { tamper = false, delay = 0, holdArtifact = false, cho
     if (req.url === '/mc/game/version_manifest_v2.json') body = JSON.stringify({ latest: { release: '1.21.1' }, versions: [{ id: '1.21.1', type: 'release', url: origin + '/version', sha1: hash(metadata()) }] });
     else if (req.url === '/version') body = metadata();
     else if (req.url === '/server.jar') body = tamper ? 'broken' : jar;
-    else if (req.url === '/v2/versions/loader/1.21.1') body = JSON.stringify([{ loader: { version: '0.19.5' }, launcherMeta: { version: 2, min_java_version: 8 } }]);
+    else if (req.url === '/v2/versions/loader/1.21.1') body = JSON.stringify([{ loader: { version: '0.19.5', stable: true }, launcherMeta: { version: 2, min_java_version: 8 } }]);
     else if (req.url.endsWith('/server/json')) body = JSON.stringify({ id: 'fabric-loader-0.19.5-1.21.1', inheritsFrom: '1.21.1', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotServer', libraries: ['net.fabricmc:fabric-loader:0.19.5', 'net.fabricmc:intermediary:1.21.1'].map(name => ({ name, url: origin + '/', sha256: hash(jar, 'sha256'), size: jar.length })) });
     else if (req.url.endsWith('.jar')) body = jar;
     else { res.statusCode = 404; body = 'missing'; }

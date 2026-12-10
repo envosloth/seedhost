@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { writeZip } from './zip.js';
 import { createHash } from 'node:crypto';
 import { validateLaunchProfile, type LaunchProfile } from './saved-state.js';
+import { compareFabricVersions, isLoaderVersion as isFabricLoaderVersion } from './fabric-loader.js';
 
 export type ServerLoader = 'vanilla' | 'fabric' | 'paper' | 'purpur' | 'neoforge' | 'forge';
 export const SUPPORTED_SERVER_LOADERS: readonly ServerLoader[] = ['vanilla', 'fabric', 'paper', 'purpur', 'neoforge', 'forge'];
@@ -165,17 +166,26 @@ export class ServerSetupClient {
    * in checksum-verified Maven jars. The Meta /server/jar endpoint has no published checksum.
    * https://github.com/FabricMC/fabric-installer/blob/master/src/main/java/net/fabricmc/installer/server/ServerInstaller.java
    */
-  private async prepareFabric(sourceDir: string, gameVersion: string, javaMajor: number, remainingBytes: number, operation: AbortSignal, assertDestination: () => Promise<void>): Promise<void> {
+  private async prepareFabric(sourceDir: string, gameVersion: string, javaMajor: number | null, remainingBytes: number, operation: AbortSignal, assertDestination: () => Promise<void>, choose?: (candidates: Array<{ version: string; stable: boolean }>) => string | null): Promise<string> {
     const meta = this.testOrigin ?? 'https://meta.fabricmc.net';
     const maven = this.testOrigin ?? 'https://maven.fabricmc.net';
-    const loaderVersion = '0.19.5'; // Audited modern launcher layout; fail closed on unsupported upstream changes.
+    // The loader is chosen from Fabric's own list (newest stable, or what the mods need); what is audited and fails
+    // closed is the launcher LAYOUT below: launcherMeta v2, the KnotServer main class, official-Maven libraries
+    // with SHA-256 checksums, and the exact mappings Fabric declares. A pinned version went stale within weeks:
+    // current mods (Fabric API included) refused the old pin, so every modded Fabric server failed to start.
     const loaders: unknown = JSON.parse((await this.bytes(`${meta}/v2/versions/loader/${gameVersion}`, ['meta.fabricmc.net'], this.maxMetadataBytes, operation)).toString('utf8'));
     if (!Array.isArray(loaders) || loaders.length > 1024) throw new Error('Invalid Fabric loader metadata');
-    const selected = loaders.map(object).find(entry => object(entry.loader).version === loaderVersion);
-    if (!selected) throw new Error(`Verified Fabric Loader ${loaderVersion} is not available for this game version`);
+    const entries = loaders.map(object);
+    const candidates = entries
+      .map(entry => ({ version: String(object(entry.loader).version ?? ''), stable: object(entry.loader).stable === true }))
+      .filter(candidate => isFabricLoaderVersion(candidate.version))
+      .sort((a, b) => compareFabricVersions(b.version, a.version));
+    const loaderVersion = choose ? choose(candidates) : candidates.find(candidate => candidate.stable)?.version ?? null;
+    if (!loaderVersion) throw new Error(choose ? `No Fabric Loader for Minecraft ${gameVersion} suits these mods` : `No stable Fabric Loader is published for Minecraft ${gameVersion}`);
+    const selected = entries.find(entry => object(entry.loader).version === loaderVersion)!;
     const launcher = object(selected.launcherMeta);
     if (launcher.version !== 2 || typeof launcher.min_java_version !== 'number' || !Number.isInteger(launcher.min_java_version) || launcher.min_java_version < 8 || launcher.min_java_version > 100) throw new Error('Unsupported Fabric launcher metadata');
-    if (javaMajor < launcher.min_java_version) throw new Error(`Fabric requires Java ${launcher.min_java_version} or newer`);
+    if (javaMajor !== null && javaMajor < launcher.min_java_version) throw new Error(`Fabric requires Java ${launcher.min_java_version} or newer`);
     const profile = object(JSON.parse((await this.bytes(`${meta}/v2/versions/loader/${gameVersion}/${loaderVersion}/server/json`, ['meta.fabricmc.net'], this.maxMetadataBytes, operation)).toString('utf8')));
     if (profile.id !== `fabric-loader-${loaderVersion}-${gameVersion}` || profile.inheritsFrom !== gameVersion || profile.mainClass !== 'net.fabricmc.loader.impl.launch.knot.KnotServer' || !Array.isArray(profile.libraries) || profile.libraries.length < 2 || profile.libraries.length > 64) throw new Error('Unsupported Fabric server profile');
     const names = new Set<string>();
@@ -215,6 +225,31 @@ export class ServerSetupClient {
       { name: 'META-INF/MANIFEST.MF', data: Buffer.from(manifest) },
       { name: 'fabric-server-launch.properties', data: Buffer.from(`launch.mainClass=${profile.mainClass}\n`) },
     ]);
+    return loaderVersion;
+  }
+
+  /**
+   * Download a Fabric Loader for an EXISTING server into a fresh private folder (launcher jar + `libraries/`), the
+   * same verified way a new server gets one. `choose` picks from Fabric's list (newest first); the caller swaps the
+   * files into the server. Nothing in the server folder is touched here.
+   */
+  async prepareFabricLoader(stagingParent: string, input: { gameVersion: string; javaMajor: number | null; choose: (candidates: Array<{ version: string; stable: boolean }>) => string | null }): Promise<{ sourceDir: string; loaderVersion: string }> {
+    if (!versionId(input.gameVersion)) throw new Error('Invalid Minecraft version');
+    if (typeof stagingParent !== 'string' || !path.isAbsolute(stagingParent)) throw new Error('Invalid trusted staging parent');
+    const operation = AbortSignal.timeout(this.operationTimeoutMs);
+    const sourceDir = await mkdtemp(path.join(stagingParent, 'fabric-loader-'));
+    const source = await lstat(sourceDir);
+    const assertSource = async () => {
+      const current = await lstat(sourceDir);
+      if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== source.dev || current.ino !== source.ino) throw new Error('Download source directory changed');
+    };
+    try {
+      const loaderVersion = await this.prepareFabric(sourceDir, input.gameVersion, input.javaMajor, this.maxArtifactBytes, operation, assertSource, input.choose);
+      return { sourceDir, loaderVersion };
+    } catch (error) {
+      await rm(sourceDir, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
   }
 
   private async preparePaper(sourceDir: string, gameVersion: string, operation: AbortSignal, assertDestination: () => Promise<void>): Promise<void> {

@@ -30,6 +30,24 @@ function hasExistingAotOrCdsFlags(args: readonly string[]): boolean {
   );
 }
 
+async function listTree(root: string, limit: number): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    let names: string[];
+    try { names = (await readdir(dir)).sort(); } catch { return; }
+    for (const name of names) {
+      if (out.length >= limit) return;
+      const full = path.join(dir, name);
+      const st = await lstat(full, { bigint: true }).catch(() => null);
+      if (!st || st.isSymbolicLink()) continue;
+      if (st.isDirectory()) await walk(full, `${prefix}${name}/`);
+      else if (st.isFile()) out.push(`${prefix}${name}:${st.size}:${st.mtimeNs}`);
+    }
+  };
+  await walk(root, '');
+  return out;
+}
+
 async function fingerprintServerInputs(
   runtime: JavaRuntime,
   serverDir: string,
@@ -38,7 +56,7 @@ async function fingerprintServerInputs(
 ): Promise<string> {
   const hash = createHash('sha256');
   hash.update(JSON.stringify({
-    v: 1,
+    v: 2,
     exe: process.platform === 'win32' ? runtime.executable.toLowerCase() : runtime.executable,
     javaVersion: runtime.version,
     args,
@@ -51,6 +69,9 @@ async function fingerprintServerInputs(
   const jarPath = path.isAbsolute(jarArg) ? jarArg : path.join(serverDir, jarArg);
   const jarStat = await stat(jarPath, { bigint: true });
   hash.update(`|jar:${jarStat.size}:${jarStat.mtimeNs}`);
+  // The launcher's libraries (Fabric Loader, Mixin, ASM, and the bundled game libraries): a loader update must
+  // never reuse a cache made for the previous loader.
+  for (const entry of await listTree(path.join(serverDir, 'libraries'), 4096)) hash.update(`|lib:${entry}`);
   const modsDir = path.join(serverDir, 'mods');
   try {
     const names = (await readdir(modsDir)).sort();
@@ -132,4 +153,14 @@ export async function resolveJavaAotArgs(options: {
   } catch {
     return { mode: 'none', args: baseArgs };
   }
+}
+
+/**
+ * A start that never reached "running" still makes the JVM write its AOT cache at exit: a training run of a failed
+ * launch. Reusing it would pin the next starts to that useless cache, so it is removed (with its leftover config).
+ */
+export async function discardFailedAotRecording(plan: JavaAotPlan | undefined): Promise<void> {
+  if (plan?.mode !== 'record' || !plan.aotPath) return;
+  await rm(plan.aotPath, { force: true }).catch(() => undefined);
+  await rm(`${plan.aotPath}.config`, { force: true }).catch(() => undefined);
 }

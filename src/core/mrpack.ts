@@ -8,6 +8,16 @@ import { CLIENT_PACK_DIR, isModName, listMods, modsDirectory } from './mods.js';
 import { indexedMods, modTarget, readModIndex } from './mod-index.js';
 import { isGameVersion, isPluginLoader, ModrinthClient, type ModLoader } from './modrinth.js';
 import type { ServerLoader } from './server-setup.js';
+import { minimumFabricLoader, readFabricModRequirements, readInstalledFabricLoader } from './fabric-loader.js';
+
+/** Used only when nothing better is known (no readable loader, no mod naming a minimum). */
+const FALLBACK_FABRIC_LOADER = '0.20.1';
+/** The loader a client pack asks Modrinth App / Prism for: the one the server really runs, else what its mods need. */
+async function clientPackFabricLoader(serverDir: string): Promise<string> {
+  const installed = await readInstalledFabricLoader(serverDir).catch(() => null);
+  if (installed?.version) return installed.version;
+  return minimumFabricLoader(await readFabricModRequirements(serverDir).catch(() => [])) ?? FALLBACK_FABRIC_LOADER;
+}
 
 const ALLOWED_MRPACK_HOSTS = new Set([
   'cdn.modrinth.com',
@@ -377,7 +387,7 @@ export async function exportClientMrpack(
   }
 
   const dependencies: Record<string, string> = { minecraft: gameVersion };
-  if (loader === 'fabric') dependencies['fabric-loader'] = '0.19.5';
+  if (loader === 'fabric') dependencies['fabric-loader'] = await clientPackFabricLoader(serverDir);
   else if (loader === 'quilt') dependencies['quilt-loader'] = '0.26.4';
   else if (loader === 'neoforge') dependencies['neoforge'] = gameVersion.startsWith('1.') ? `${gameVersion.slice(2)}.0` : `${gameVersion}.0`;
   else if (loader === 'forge') dependencies['forge'] = gameVersion;

@@ -1,0 +1,518 @@
+Unpacking 26.4/server-26.4.jar (versions:26.4) to versions\26.4\server-26.4.jar
+Starting net.fabricmc.loader.impl.game.minecraft.BundlerClassPathCapture
+[21:11:47] [main/INFO]: Loading Minecraft 26.4 with Fabric Loader 0.19.5
+[21:11:47] [main/INFO]: Mappings not present!
+[21:11:47] [main/WARN]: Mod resolution failed
+[21:11:47] [main/INFO]: Immediate reason: [HARD_DEP_NO_CANDIDATE clumps 26.4.1 {depends fabricloader @ [>=0.20.1]}, ROOT_FORCELOAD_SINGLE clumps 26.4.1]
+[21:11:47] [main/INFO]: Reason: [HARD_DEP clumps 26.4.1 {depends fabricloader @ [>=0.20.1]}, HARD_DEP fabric-api 0.169.3+26.4 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-advancement-api-v1 1.0.11+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-api-base 2.1.2+59cb0b3b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-resource-loader-v1 3.1.8+3a27814372 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-api-lookup-api-v1 2.0.31+24b2efa972 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-lifecycle-events-v1 4.1.15+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-biome-api-v1 20.2.8+2519ef3672 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-registry-sync-v0 8.1.13+e21f894972 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-block-api-v1 3.2.0+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-block-getter-api-v2 2.0.15+42ae23a172 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-command-api-v2 4.0.4+0d7d78ed72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-content-registries-v0 16.0.1+10acde1b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-item-api-v1 15.0.6+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-convention-tags-v2 4.12.4+f30078ad72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-crash-report-info-v1 1.0.11+24b2efa972 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-creative-tab-api-v1 5.0.32+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-data-attachment-api-v1 2.2.52+69b0445972 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-entity-events-v1 6.0.11+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-object-builder-api-v1 25.0.17+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-networking-api-v1 6.4.9+baf6b6fc72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-data-generation-api-v1 28.0.14+a287670172 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-recipe-api-v1 10.0.24+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-resource-conditions-api-v1 7.0.3+a287670172 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-tag-api-v1 2.1.20+24b2efa972 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-debug-api-v1 1.0.12+dc58e40672 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-dimensions-v1 5.1.29+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-events-interaction-v0 5.3.22+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-game-rule-api-v1 5.0.4+a287670172 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-loot-api-v3 4.0.19+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-menu-api-v1 2.0.47+a287670172 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-message-api-v1 7.1.4+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-mod-protocol-api-v1 1.0.5+7459749272 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-transitive-access-wideners-v1 9.0.8+fae1020b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-particles-v1 5.0.41+766e951b72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-permission-api-v1 2.0.6+25a25de172 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-rendering-fluids-v1 7.0.2+9745379772 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-resource-loader-v0 3.3.36+4fc5413f72 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-serialization-api-v1 2.0.13+c31dc04672 {depends fabricloader @ [>=0.20.0]}, HARD_DEP fabric-transfer-api-v1 8.0.40+e9f5732772 {depends fabricloader @ [>=0.20.0]}]
+[21:11:47] [main/INFO]: SERVER environment disabled: [fabric-model-loading-api-v1, fabric-renderer-api-v1, fabric-key-mapping-api-v1, fabric-sound-api-v1, fabric-screen-api-v1, fabric-rendering-v1, fabric-renderer-indigo]
+[21:11:47] [main/INFO]: Fix: add [], remove [], replace [[fabricloader 0.19.5] -> add:fabricloader 0.20.1 ([[0.20.1,∞)])]
+[21:11:47] [main/ERROR]: Incompatible mods found!
+net.fabricmc.loader.impl.FormattedException: Some of your mods are incompatible with the game or each other!
+A potential solution has been determined, this may resolve your problem:
+	 - Replace mod 'Fabric Loader' (fabricloader) 0.19.5 with version 0.20.1 or later.
+More details:
+	 - Mod 'Clumps' (clumps) 26.4.1 requires version 0.20.1 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric API' (fabric-api) 0.169.3+26.4 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Advancement API (v1)' (fabric-advancement-api-v1) 1.0.11+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric API Base' (fabric-api-base) 2.1.2+59cb0b3b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Resource Loader (v1)' (fabric-resource-loader-v1) 3.1.8+3a27814372 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric API Lookup API (v1)' (fabric-api-lookup-api-v1) 2.0.31+24b2efa972 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Lifecycle Events (v1)' (fabric-lifecycle-events-v1) 4.1.15+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Biome API (v1)' (fabric-biome-api-v1) 20.2.8+2519ef3672 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Registry Sync (v0)' (fabric-registry-sync-v0) 8.1.13+e21f894972 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Block API (v1)' (fabric-block-api-v1) 3.2.0+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric BlockGetter API (v2)' (fabric-block-getter-api-v2) 2.0.15+42ae23a172 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Command API (v2)' (fabric-command-api-v2) 4.0.4+0d7d78ed72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Content Registries (v0)' (fabric-content-registries-v0) 16.0.1+10acde1b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Item API (v1)' (fabric-item-api-v1) 15.0.6+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Convention Tags (v2)' (fabric-convention-tags-v2) 4.12.4+f30078ad72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Crash Report Info (v1)' (fabric-crash-report-info-v1) 1.0.11+24b2efa972 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Creative Tab API (v1)' (fabric-creative-tab-api-v1) 5.0.32+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Data Attachment API (v1)' (fabric-data-attachment-api-v1) 2.2.52+69b0445972 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Entity Events (v1)' (fabric-entity-events-v1) 6.0.11+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Object Builder API (v1)' (fabric-object-builder-api-v1) 25.0.17+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Networking API (v1)' (fabric-networking-api-v1) 6.4.9+baf6b6fc72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Data Generation API (v1)' (fabric-data-generation-api-v1) 28.0.14+a287670172 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Recipe API (v1)' (fabric-recipe-api-v1) 10.0.24+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Resource Conditions API (v1)' (fabric-resource-conditions-api-v1) 7.0.3+a287670172 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Tag API (v1)' (fabric-tag-api-v1) 2.1.20+24b2efa972 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Debug API (v1)' (fabric-debug-api-v1) 1.0.12+dc58e40672 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Dimensions API (v1)' (fabric-dimensions-v1) 5.1.29+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Events Interaction (v0)' (fabric-events-interaction-v0) 5.3.22+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Game Rule API (v1)' (fabric-game-rule-api-v1) 5.0.4+a287670172 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Loot API (v3)' (fabric-loot-api-v3) 4.0.19+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Menu API (v1)' (fabric-menu-api-v1) 2.0.47+a287670172 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Message API (v1)' (fabric-message-api-v1) 7.1.4+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Mod Protocol API (v1)' (fabric-mod-protocol-api-v1) 1.0.5+7459749272 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Transitive Access Wideners (v1)' (fabric-transitive-access-wideners-v1) 9.0.8+fae1020b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Particles (v1)' (fabric-particles-v1) 5.0.41+766e951b72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Permission API (v1)' (fabric-permission-api-v1) 2.0.6+25a25de172 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Rendering Fluids (v1)' (fabric-rendering-fluids-v1) 7.0.2+9745379772 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Resource Loader (v0)' (fabric-resource-loader-v0) 3.3.36+4fc5413f72 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Serialization API (v1)' (fabric-serialization-api-v1) 2.0.13+c31dc04672 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	 - Mod 'Fabric Transfer API (v1)' (fabric-transfer-api-v1) 8.0.40+e9f5732772 requires version 0.20.0 or later of mod 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.19.5!
+	at net.fabricmc.loader.impl.FormattedException.ofLocalized(FormattedException.java:51)
+	at net.fabricmc.loader.impl.FabricLoaderImpl.load(FabricLoaderImpl.java:202)
+	at net.fabricmc.loader.impl.launch.knot.Knot.init(Knot.java:142)
+	at net.fabricmc.loader.impl.launch.knot.Knot.launch(Knot.java:66)
+	at net.fabricmc.loader.impl.launch.knot.KnotServer.main(KnotServer.java:23)
+	at net.fabricmc.loader.impl.launch.server.FabricServerLauncher.main(FabricServerLauncher.java:69)
+[1.479s][warning][aot] Preload Warning: Verification failed for org.apache.logging.log4j.core.async.AsyncLoggerContext
+[1.562s][warning][aot] Skipping jdk/internal/event/Event: JFR event class
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTree$1: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTree$ElementMapping: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTree$MemberMapping: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTree$FieldMapping: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTree$MethodVarMapping: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTree$MethodArgMapping: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTree$MethodMapping: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTreeView$FieldMappingView: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTreeView: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTreeView$ClassMappingView: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTreeView$MethodMappingView: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/patch/BrandingPatch: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/MinecraftGameProvider$1: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/McVersionLookup: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/McVersion: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/McLibrary: Signed JAR
+[1.562s][warning][aot] Skipping org/objectweb/asm/Context: Old class has been linked
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/BundlerProcessor: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/game/LibClassifier: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/game/GameProvider$BuiltinTransform: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/game/GameProviderHelper: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/api/metadata/ModDependency$Kind: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/game/GameProvider$BuiltinMod: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/api/VersionParsingException: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/api/metadata/ModDependency: Signed JAR
+[1.562s][warning][aot] Skipping net/fabricmc/loader/api/ObjectShare: Signed JAR
+[1.562s][warning][aot] Skipping org/objectweb/asm/ModuleVisitor: Unlinked class not supported by AOTConfiguration
+[1.562s][warning][aot] Skipping org/objectweb/asm/FieldVisitor: Old class has been linked
+[1.562s][warning][aot] Skipping org/objectweb/asm/RecordComponentVisitor: Unlinked class not supported by AOTConfiguration
+[1.562s][warning][aot] Skipping org/objectweb/asm/AnnotationVisitor: Old class has been linked
+[1.562s][warning][aot] Skipping org/objectweb/asm/tree/IincInsnNode: Old class has been linked
+[1.562s][warning][aot] Skipping org/objectweb/asm/tree/JumpInsnNode: Old class has been linked
+[1.562s][warning][aot] Skipping net/fabricmc/loader/impl/gui/FabricStatusTree: Signed JAR
+[1.562s][warning][aot] Skipping org/objectweb/asm/tree/LookupSwitchInsnNode: Unlinked class not supported by AOTConfiguration
+[1.562s][warning][aot] Skipping org/objectweb/asm/tree/TableSwitchInsnNode: Unlinked class not supported by AOTConfiguration
+[1.563s][warning][aot] Skipping org/objectweb/asm/Opcodes: Old class has been linked
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/util/SimpleClassPath$CpEntry: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/util/SimpleClassPath: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/classtweaker/api/AccessWidener: Signed JAR
+[1.563s][warning][aot] Skipping org/objectweb/asm/tree/ClassNode: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/ClassWriter: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/ClassReader: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/TypePath: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/tree/TryCatchBlockNode: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/ClassVisitor: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/SymbolTable: Old class has been linked
+[1.563s][warning][aot] Skipping net/fabricmc/loader/api/EntrypointException: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/V1ModMetadata$IconEntry: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/V1ModMetadata$$Lambda+0x80000011c: interface net/fabricmc/loader/impl/metadata/V1ModMetadata$IconEntry is excluded
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/classtweaker/api/visitor/AccessWidenerVisitor: Signed JAR
+[1.563s][warning][aot] Skipping org/objectweb/asm/Attribute: Old class has been linked
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/orders/AbstractPhaserecordingSelectionStrategy: Signed JAR
+[1.563s][warning][aot] Skipping org/objectweb/asm/MethodWriter: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/FieldWriter: Old class has been linked
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/classtweaker/classvisitor/EnumExtensionClassVisitor: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/classtweaker/classvisitor/AccessWidenerClassVisitor: Signed JAR
+[1.563s][warning][aot] Skipping org/objectweb/asm/RecordComponentWriter: Unlinked class not supported by AOTConfiguration
+[1.563s][warning][aot] Skipping org/objectweb/asm/AnnotationWriter: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/ModuleWriter: Unlinked class not supported by AOTConfiguration
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/classtweaker/classvisitor/InterfaceInjectionClassVisitor: Signed JAR
+[1.563s][warning][aot] Skipping org/objectweb/asm/MethodTooLargeException: Unlinked class not supported by AOTConfiguration
+[1.563s][warning][aot] Skipping org/objectweb/asm/Symbol: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/ByteVector: Old class has been linked
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/patch/EntrypointPatch: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/patch/EntrypointPatchFML125: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/patch/TinyFDPatch: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/patch/GamePatch: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/patch/GameTransformer: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/BuiltinModMetadata: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/BuiltinModMetadata$Builder: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/ModDependencyImpl: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/util/Arguments: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/util/log/LogHandler: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/gson/MalformedJsonException: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/LibClassifier$LibraryType: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/orders/VarOrderHeap: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Heap: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/DomainObject: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/BuiltinMetadataWrapper: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModCandidateImpl$1: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/api/metadata/ModMetadata: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/DomainObject$Mod: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModLoadCondition: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/util/version/VersionParsingException: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/orders/VariableComparator: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/orders/ActivityBasedVariableComparator: Signed JAR
+[1.563s][warning][aot] Skipping org/objectweb/asm/SymbolTable$Entry: Old class has been linked
+[1.563s][warning][aot] Skipping net/fabricmc/loader/api/metadata/CustomValue$CvArray: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/CustomValueImpl$StringImpl: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/CustomValueImpl$ObjectImpl: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/metadata/EntrypointMetadata: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/CustomValueImpl$1: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/api/metadata/CustomValue$CvObject: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/CustomValueImpl$NullImpl: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/CustomValueImpl$ArrayImpl: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/CustomValueImpl$BooleanImpl: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/util/StringUtil: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/gson/JsonReader: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/lib/gson/JsonToken: Signed JAR
+[1.563s][warning][aot] Skipping jdk/proxy1/$Proxy16: Unsupported location
+[1.563s][warning][aot] Skipping org/objectweb/asm/MethodVisitor: Old class has been linked
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/util/Localization$1: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/McVersionLookup$Analyzer: Signed JAR
+[1.563s][warning][aot] Skipping org/objectweb/asm/tree/VarInsnNode: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/tree/MethodInsnNode: Old class has been linked
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/McVersion$Builder: Signed JAR
+[1.563s][warning][aot] Skipping org/objectweb/asm/Type: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/tree/FieldInsnNode: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/tree/LdcInsnNode: Old class has been linked
+[1.563s][warning][aot] Skipping org/objectweb/asm/tree/InsnNode: Old class has been linked
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/McVersionLookup$MethodStringConstantContainsVisitor: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/Hooks: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/McVersionLookup$MethodConstantVisitor: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/util/version/VersionPredicateParser: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/McVersionLookup$MethodConstantRetVisitor: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/McVersionLookup$FieldTypeCaptureVisitor: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/McVersionLookup$FieldStringConstantVisitor: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionPredicate: Signed JAR
+[1.563s][warning][aot] Skipping net/fabricmc/loader/api/Version: Signed JAR
+[1.563s][warning][aot] Skipping jdk/proxy1/$Proxy6: Unsupported location
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModPrioSorter$1: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ResultAnalyzer: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/TimeoutException: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModSolver$InactiveReason: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModSolver$Result: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModPrioSorter: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModSolver$Fix: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModSolver: Signed JAR
+[1.564s][warning][aot] Skipping jdk/proxy1/$Proxy7: Unsupported location
+[1.564s][warning][aot] Skipping org/objectweb/asm/ClassTooLargeException: Unlinked class not supported by AOTConfiguration
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/util/log/BuiltinLogHandler$ShutdownHook: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/util/log/BuiltinLogHandler$ReplayEntry: Signed JAR
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/InsnList: Old class has been linked
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/AbstractInsnNode: Old class has been linked
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/util/log/BuiltinLogHandler: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/util/log/LogLevel: Signed JAR
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/RecordComponentNode: Unlinked class not supported by AOTConfiguration
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/FieldNode: Old class has been linked
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/MethodNode: Old class has been linked
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/Util: Old class has been linked
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/ModuleNode: Unlinked class not supported by AOTConfiguration
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/AnnotationNode: Old class has been linked
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/TypeAnnotationNode: Old class has been linked
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/InnerClassNode: Old class has been linked
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/UnsupportedClassVersionException: Unlinked class not supported by AOTConfiguration
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/util/log/ConsoleLogHandler: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/ParseMetadataException: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/BundlerClassPathCapture: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/ParseMetadataException$MissingField: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/BundlerProcessor$1: Signed JAR
+[1.564s][warning][aot] Skipping org/objectweb/asm/Handle: Old class has been linked
+[1.564s][warning][aot] Skipping org/objectweb/asm/commons/Remapper: Unlinked class not supported by AOTConfiguration
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/patch/ModClassLoader_125_FML: Signed JAR
+[1.564s][warning][aot] Skipping org/objectweb/asm/commons/ClassRemapper: Unlinked class not supported by AOTConfiguration
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModDiscoverer$RewindableInputStream: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModDiscoverer$NestedModInitData: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModDiscoverer$ModScanTask: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/patch/EntrypointPatchFML125$1: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/MetadataVerifier: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModDiscoverer$ZipEntrySource: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/util/version/SemanticVersionImpl: Signed JAR
+[1.564s][warning][aot] Skipping jdk/internal/event/SecurityProviderServiceEvent: JFR event class
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/DirectoryModCandidateFinder$1: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/util/version/VersionIntervalImpl: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionInterval: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModCandidateFinder$ModCandidateConsumer: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModDiscoverer$$Lambda+0x80000011a: interface net/fabricmc/loader/impl/discovery/ModCandidateFinder$ModCandidateConsumer is excluded
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionPredicate$PredicateTerm: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModDiscoverer: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModResolutionException: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModCandidateImpl: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ClasspathModCandidateFinder: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/DirectoryModCandidateFinder: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/ObjectShareImpl: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ArgumentModCandidateFinder: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/LoaderModMetadata: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/EntrypointMetadata: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/DependencyOverrides: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/entrypoint/EntrypointStorage: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModResolver: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/FabricLoader: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/FabricLoaderImpl$InitHelper: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionComparisonOperator$7: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/PrimeImplicantStrategy: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionComparisonOperator$4: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/core/Vec: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionComparisonOperator$5: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionComparisonOperator$6: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionComparisonOperator$1: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionComparisonOperator$2: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionComparisonOperator$3: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/ModMetadataParser: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModDiscoverer$ModScanTask$1: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/NestedJarEntry: Signed JAR
+[1.564s][warning][aot] Skipping org/objectweb/asm/tree/LabelNode: Old class has been linked
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/SizeComparator: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/ConflictTimer: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/core/PBSolver$1$1: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/core/PBSolver: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/ISimplifier: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/CircularBuffer: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/VarActivityListener: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/SolutionFoundListener$1: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/SemanticVersion: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModCandidateFinder: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/api/metadata/version/VersionComparisonOperator: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/util/version/VersionPredicateParser$SingleVersionPredicate: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/VersionOverrides: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/util/version/VersionPredicateParser$AnyVersionPredicate: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/util/version/VersionParser: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/util/version/SemanticVersionImpl: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/DataStructureFactory: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/tinyremapper/TinyRemapper: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/LearningStrategy: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/IPhaseSelectionStrategy: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/RestartStrategy: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/tools/DependencyHelper$2: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/IOrder: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/tools/XplainPB: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/GateTranslator: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/tools/DependencyHelper$1: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/V1ModMetadataParser: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/xplain/Xplain: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/xplain/MinimizationStrategy: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/FullClauseSelectorSolver: Signed JAR
+[1.564s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/xplain/DeletionStrategy: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/AbstractClauseSelectorSolver$SelectorState: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/AbstractClauseSelectorSolver$1: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/AbstractClauseSelectorSolver$2: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/game/LoaderLibrary: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/RandomAccessModel: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/AbstractClauseSelectorSolver: Signed JAR
+[1.565s][warning][aot] Skipping jdk/internal/event/X509CertificateEvent: JFR event class
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Learner: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/ISolver: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/ActivityListener: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/V1ModMetadata$JarEntry: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/V1ModMetadata$MixinEntry: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/V1ModMetadataParser$1: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/UnitPropagationListener: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/V1ModMetadata$Single: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/ContactInformationImpl: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/IProblem: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/CustomValueImpl: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/SimplePerson: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/V1ModMetadata: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/IPBSolverService: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/V1ModMetadata$EntrypointMetadataImpl: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/ObjectiveFunction: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/core/IPBCDCLSolver: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/core/PBSolver$1: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/core/PBSolverStats: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/api/FabricLoader: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/orders/IOrderObjective: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/api/MappingResolver: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/IVec: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/IVecInt: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/ICDCL: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/ISolverService: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/api/metadata/ModEnvironment: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/api/metadata/ContactInformation: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/constraints/cnf/BinaryClause: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/launch/server/FabricServerLauncher: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/constraints/cnf/WLClause: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/pb/WatchPbLong$1: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/api/metadata/ContactInformation$1: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/core/ReadOnlyVecInt: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/core/ReadOnlyVec: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/api/metadata/Person: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/pb/WatchPbLong: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModSolver$2: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModSolver$1: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/tinyremapper/api/TrEnvironment: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/Explanation$ErrorKind: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/Explanation: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/core/PBDataStructureFactory: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/tools/INegator: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/tools/WeightedObject: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/metadata/LoaderModMetadata: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/tools/ImplicationNamer: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/tools/ImplicationRHS: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModSolver$RemoveModVar: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/IPBSolver: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/tools/DependencyHelper: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModSolver$AddModVar: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModSolver$DisableDepVar: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/discovery/ModSolver$NegatedDomainObject: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/KnotServer: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/util/SystemProperties: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/util/LoaderUtil: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/Knot: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/api/EnvType: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/tinyremapper/IMappingProvider$MappingAcceptor: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/tinyremapper/TinyRemapper$3: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/tinyremapper/TinyRemapper$5: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/core/Vec$1: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/pb/MaxWatchPbLong: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/tinyremapper/AsmClassRemapper: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/constraints/cnf/OriginalWLClause: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/pb/IDataStructurePB: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/classtweaker/api/visitor/ClassTweakerVisitor: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/classtweaker/impl/ClassTweakerImpl: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/api/metadata/CustomValue: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/UnitClauseConsumer$1: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/learning/AbstractLearning: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/tinyremapper/api/TrLogger: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/constraints/cnf/Clauses: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/ICardConstructor: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/IPBConstructor: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/IClauseConstructor: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/ContradictionException: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/SolverFactory: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/classtweaker/api/ClassTweaker: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/metadata/AbstractModMetadata: Signed JAR
+[1.565s][warning][aot] Skipping org/objectweb/asm/tree/analysis/Analyzer: Unlinked class not supported by AOTConfiguration
+[1.565s][warning][aot] Skipping org/objectweb/asm/util/CheckClassAdapter: Unlinked class not supported by AOTConfiguration
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/UnitBinaryWLClauseConstructor: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/Constr$1: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/pb/Pseudos: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/Log4jLogHandler: interface net/fabricmc/loader/impl/util/log/LogHandler is excluded
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/adapter/ForwardingMappingVisitor: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/constraints/AbstractDataStructureFactory: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/constraints/cnf/OriginalBinaryClause: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/constraints/cnf/Lits: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MemoryMappingTree$FieldEntry: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MemoryMappingTree$MemberEntry: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/AbstractPBDataStructureFactory$1: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MemoryMappingTree$Entry: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MemoryMappingTree$ClassEntry: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/PBContainer: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MemoryMappingTree$MethodVarEntry: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MemoryMappingTree$MethodArgEntry: Signed JAR
+[1.565s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MemoryMappingTree$MethodEntry: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/AbstractPBDataStructureFactory$2: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/Constr: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/IConstr: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/AssignmentOrigin: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/Lbool: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/Propagatable: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/ILogAble: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/IteratorInt: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/UnitClauseProvider: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/UnitClauseConsumer: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/SearchListener: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/VisitableMappingTree: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Pair: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/SearchParams: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/SizeLCDS: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Solver$1: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Solver$2: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Solver$3: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Solver$4: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Solver$6: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/SolverStats: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Solver$8: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/VoidTracing: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Undoable: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/IOptimizationProblem: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/tinyremapper/VisitTrackingClassRemapper: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/SolverDecorator: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/PBSolverDecorator: Signed JAR
+[1.566s][warning][aot] Skipping jdk/proxy1/$Proxy0: Unsupported location
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/tools/SolutionFoundListener: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/util/log/LogCategory: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/util/log/Log: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/util/UrlUtil: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/KnotClassLoaderInterface: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/MinCardConstructor: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/FabricLauncherBase: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/MaxLongWatchPBConstructor: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/FormattedException: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/game/GameProvider: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/AbstractPBClauseCardConstrDataStructure: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/FabricLoaderImpl: Signed JAR
+[1.566s][warning][aot] Skipping org/objectweb/asm/TypeReference: Old class has been linked
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/tinyremapper/api/TrClass: Signed JAR
+[1.566s][warning][aot] Skipping org/objectweb/asm/Handler: Old class has been linked
+[1.566s][warning][aot] Skipping org/apache/logging/log4j/core/async/AsyncLoggerContext: Failed verification
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTree: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/MappingConfiguration$MappingSource: Signed JAR
+[1.566s][warning][aot] Skipping org/objectweb/asm/CurrentFrame: Unlinked class not supported by AOTConfiguration
+[1.566s][warning][aot] Skipping org/objectweb/asm/Frame: Unlinked class not supported by AOTConfiguration
+[1.566s][warning][aot] Skipping org/objectweb/asm/tree/InsnList$InsnListIterator: Old class has been linked
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MemoryMappingTree: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/util/ManifestUtil: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/util/mappings/FilteringMappingVisitor: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/MemoryBasedConflictTimer: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/LearnedConstraintsDeletionStrategy: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/LBDConflictTimer: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/ILits: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Glucose2LCDS: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/ConflictTimerContainer: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Counter: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/AgeLCDS: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/ActivityComparator: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/core/PBSolverResolution: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/KnotClassLoader: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/ActivityLCDS: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/core/LiteralsUtils: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/core/VecInt: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/orders/VarOrderHeapObjective: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/AbstractPBDataStructureFactory$INormalizer: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/KnotClassDelegate: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/CompetResolutionPBLongMixedWLClauseCardConstrDataStructure: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/restarts/Glucose21Restarts: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/OptToPBSATAdapter: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/PseudoOptDecorator: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/pb/constraints/AbstractPBDataStructureFactory: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/Solver: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/core/ASolverFactory: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/restarts/ArminRestarts: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/KnotClassDelegate$ClassLoaderAccess: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/util/Localization: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/orders/RSATPhaseSelectionStrategy: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/learning/MiniSATLearning: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/GlucoseLCDS: Signed JAR
+[1.566s][warning][aot] Skipping org/objectweb/asm/tree/LocalVariableNode: Old class has been linked
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/KnotClassLoader$DynamicURLClassLoader: Signed JAR
+[1.566s][warning][aot] Skipping org/objectweb/asm/tree/MultiANewArrayInsnNode: Unlinked class not supported by AOTConfiguration
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/mrj/AbstractSecureClassLoader: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/gui/FabricGuiEntry: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/FabricLauncher: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/DummyClassLoader$1: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/FabricLauncherBase$1: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/MappingConfiguration: Signed JAR
+[1.566s][warning][aot] Skipping org/objectweb/asm/tree/FrameNode: Old class has been linked
+[1.566s][warning][aot] Skipping org/objectweb/asm/tree/IntInsnNode: Old class has been linked
+[1.566s][warning][aot] Skipping org/objectweb/asm/tree/TypeInsnNode: Old class has been linked
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/DummyClassLoader: Signed JAR
+[1.566s][warning][aot] Skipping org/objectweb/asm/tree/InvokeDynamicInsnNode: Old class has been linked
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/minisat/core/ConflictTimerAdapter: Signed JAR
+[1.566s][warning][aot] Skipping org/objectweb/asm/tree/LineNumberNode: Old class has been linked
+[1.566s][warning][aot] Skipping org/objectweb/asm/tree/LocalVariableAnnotationNode: Unlinked class not supported by AOTConfiguration
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/game/minecraft/MinecraftGameProvider: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/util/UrlConversionException: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/SearchListenerAdapter: Signed JAR
+[1.566s][warning][aot] Skipping org/objectweb/asm/tree/ParameterNode: Old class has been linked
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/UnitClauseProvider$1: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/MappingVisitor: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/specs/ILogAble$1: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/KnotClassDelegate$Metadata: Signed JAR
+[1.566s][warning][aot] Skipping org/objectweb/asm/Label: Old class has been linked
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/launch/knot/KnotClassDelegate$1: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/core/VecInt$1: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/sat4j/core/EmptyVecInt: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTreeView$ElementMappingView: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTreeView$1: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTreeView$MethodVarMappingView: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTreeView$MethodArgMappingView: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTreeView$MemberMappingView: Signed JAR
+[1.566s][warning][aot] Skipping net/fabricmc/loader/impl/lib/mappingio/tree/MappingTree$ClassMapping: Signed JAR
+Temporary AOTConfiguration recorded: C:\Users\player\AppData\Roaming\SeedHost\aot-cache\mc-e949153932759d16bed755cc.aot.config
+Launching child process C:\Users\player\AppData\Roaming\SeedHost\runtimes\java-runtime-epsilon\bin\java to assemble AOT cache C:\Users\player\AppData\Roaming\SeedHost\aot-cache\mc-e949153932759d16bed755cc.aot using configuration C:\Users\player\AppData\Roaming\SeedHost\aot-cache\mc-e949153932759d16bed755cc.aot.config
+Reading AOTConfiguration C:\Users\player\AppData\Roaming\SeedHost\aot-cache\mc-e949153932759d16bed755cc.aot.config and writing AOTCache C:\Users\player\AppData\Roaming\SeedHost\aot-cache\mc-e949153932759d16bed755cc.aot
+AOTCache creation is complete: C:\Users\player\AppData\Roaming\SeedHost\aot-cache\mc-e949153932759d16bed755cc.aot 25165824 bytes
+Removed temporary AOT configuration file C:\Users\player\AppData\Roaming\SeedHost\aot-cache\mc-e949153932759d16bed755cc.aot.config

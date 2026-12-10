@@ -136,6 +136,31 @@ test('Fabric on an unobfuscated release (no intermediary mappings) prepares; mis
   await assert.rejects(missing.client.prepare(missing.staging, { ...missing.input, loader: 'fabric' }), /intermediary/);
   assert.deepEqual(await readdir(missing.staging), []);
 });
+test('new Fabric servers get the newest STABLE Fabric Loader from meta.fabricmc.net, not a fixed old one', async t => {
+  // The real list on 2026-12-09 for 26.4: 0.20.1 stable, then older builds flagged unstable once superseded.
+  const loaders = ['0.20.2-beta.1', '0.20.1', '0.20.0', '0.19.5'].map(version => ({ loader: { version, stable: version === '0.20.1' }, launcherMeta: { version: 2, min_java_version: 8 } }));
+  const serve = (req, res, origin) => {
+    const match = /^\/v2\/versions\/loader\/1\.21\.1\/([^/]+)\/server\/json$/.exec(req.url);
+    if (!match) return false;
+    const fabricJar = Buffer.from('PK fixture Fabric library bytes, NOT executable code');
+    res.end(JSON.stringify({ id: `fabric-loader-${match[1]}-1.21.1`, inheritsFrom: '1.21.1', mainClass: 'net.fabricmc.loader.impl.launch.knot.KnotServer', libraries: [
+      { name: 'org.ow2.asm:asm:9.10.1', url: origin + '/', sha256: hash(fabricJar, 'sha256'), size: fabricJar.length },
+      { name: 'net.fabricmc:intermediary:1.21.1', url: origin + '/' },
+      { name: `net.fabricmc:fabric-loader:${match[1]}`, url: origin + '/' },
+    ] }));
+    return true;
+  };
+  const f = await fixture(t, { loaders, handle: serve });
+  const prepared = await f.client.prepare(f.staging, { ...f.input, loader: 'fabric' });
+  assert.ok(f.requests.includes('/v2/versions/loader/1.21.1/0.20.1/server/json'), f.requests.join(' '));
+  assert.ok(f.requests.includes('/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar'));
+  assert.equal(f.requests.some(url => url.includes('0.19.5') || url.includes('0.20.2')), false, 'neither the old pin nor a beta is downloaded');
+  assert.deepEqual(prepared.profile.args.slice(-3), ['-jar', 'fabric-server-launch.jar', 'nogui']);
+  // Fail closed: no stable loader at all is refused rather than guessed.
+  const none = await fixture(t, { loaders: loaders.map(entry => ({ ...entry, loader: { ...entry.loader, stable: false } })), handle: serve });
+  await assert.rejects(none.client.prepare(none.staging, { ...none.input, loader: 'fabric' }), /stable Fabric Loader/);
+  assert.deepEqual(await readdir(none.staging), []);
+});
 function zipEntries(bytes) {
   const entries = {}; let offset = 0;
   while (bytes.readUInt32LE(offset) === 0x04034b50) {

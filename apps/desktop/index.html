@@ -15,6 +15,7 @@
   <script src="bedrock.js" defer></script>
   <script src="dashboard.js" defer></script>
   <script src="mod-picker.js" defer></script>
+  <script src="mod-safety.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="playit.js" defer></script>
   <link rel="stylesheet" href="accounts.css">
@@ -202,7 +203,7 @@
         </div>
       </div>
       <div id="error-banner" class="notice notice-error" role="alert" hidden>
-        <span id="error-text"></span><button id="dismiss-error" type="button" class="text-button" aria-label="Dismiss error">Dismiss</button>
+        <span id="error-text"></span><button id="error-undo-mods" type="button" class="button button-small" hidden>Undo the last mod change</button><button id="dismiss-error" type="button" class="text-button" aria-label="Dismiss error">Dismiss</button>
       </div>
 
       <!-- ===== My server ===== -->
@@ -325,6 +326,10 @@
                 <div class="installed-mods-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="installed-mod-query" type="search" maxlength="200" placeholder="Filter installed mods" autocomplete="off"></div>
               </div>
               <p id="group-edit-hint" class="field-help" role="status" hidden></p>
+              <div id="mod-safety" class="mod-safety" role="status" aria-live="polite" hidden>
+                <div class="mod-safety-copy"><h3 id="mod-safety-title">Seed Hosting fixed this by itself</h3><p id="mod-safety-text" class="field-help"></p><ul id="mod-safety-fixes" class="mod-safety-fixes"></ul></div>
+                <button id="mod-undo" type="button" class="button button-small" hidden>Undo the last mod change</button>
+              </div>
               <div class="mods-panel">
                 <div class="mods-column" data-kind="server">
                   <div class="compact-heading mods-section-head">

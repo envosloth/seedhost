@@ -47,7 +47,7 @@
     'startGroup: handing back': 'The server didn’t start, so the world is going back to the group…',
     'startGroup: waiting for hand-back': 'Another PC has the world without hosting it. Getting it back from that PC…',
     'groupEdit: waiting for hand-back': 'Another PC has the world without hosting it. Getting it back from that PC before making your change…',
-    addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', exportClientPack: 'Exporting the client pack…',
+    addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', undoModChange: 'Putting back the mods that last worked…', exportClientPack: 'Exporting the client pack…',
     parkAtRelay: 'Handing the world to your always-on PC…', claimFromRelay: 'Taking over hosting…', checkRelay: 'Checking the always-on PC…',
     saveModTarget: 'Saving mod compatibility…', installMod: 'Reviewing / installing mod and dependencies…',
     createInvite: 'Creating an invitation code…', joinWithInvite: 'Joining the group…',
@@ -164,7 +164,7 @@
     saveSettings: 'Couldn’t save your settings', saveRelay: 'Couldn’t save the relay', addPeer: 'Couldn’t save the trusted peer',
     sendSnapshot: 'Couldn’t send the snapshot', handoff: 'Couldn’t hand off hosting', sendCommand: 'Couldn’t send the command',
     startPeerListener: 'Couldn’t start the listener', cleanUp: 'Couldn’t free up space', addMods: 'Couldn’t add the mods',
-    removeMod: 'Couldn’t remove the mod', updateMod: 'Couldn’t update the mod', exportClientPack: 'Couldn’t export the client pack', installMod: 'Couldn’t install the mod',
+    removeMod: 'Couldn’t remove the mod', updateMod: 'Couldn’t update the mod', undoModChange: 'Couldn’t undo the mod change', exportClientPack: 'Couldn’t export the client pack', installMod: 'Couldn’t install the mod',
     saveModTarget: 'Couldn’t save mod compatibility', createInvite: 'Couldn’t create an invitation', joinWithInvite: 'Couldn’t join the group',
     parkAtRelay: 'Couldn’t hand off to the always-on PC', claimFromRelay: 'Couldn’t take over hosting', saveOnboarding: 'Couldn’t save your setup progress',
     saveGameGateway: 'Couldn’t save the player address', checkGameGateway: 'Couldn’t test the player address', recoverStopped: 'Couldn’t recover ownership',
@@ -217,6 +217,7 @@
     $('error-banner').hidden = false;
     if ($('setup-dialog').open) { $('setup-error').textContent = message; $('setup-error').hidden = false; }
     if (kind !== 'state' && !repeated) window.seedSounds?.action('errorShown');
+    window.seedModSafety?.render(state, typeof modsEditable === 'function' ? !modsEditable() : isBusy());
   }
 
   const setupSteps = ['server', 'address', 'runtime', 'friends', 'ready'];
@@ -1811,12 +1812,16 @@
     $('open-gateway-setup').disabled = blocked;
     $('settings-feedback').textContent = settingsDirty ? 'Unsaved preferences.' : 'Preferences loaded from this PC.';
     const busy = pendingMethod || state?.busy;
-    $('activity-message').textContent = !bridgeReady ? 'App connection unavailable · actions blocked.' : busy ? busyLabels[busy] || `Working: ${busy}` : 'Ready';
+    // A long sub-step the backend names (e.g. updating Fabric Loader) replaces the generic progress text.
+    const busyDetail = window.seedModSafety?.busyText(state?.busy) ?? null;
+    window.seedLoading?.detail?.(busyDetail);
+    $('activity-message').textContent = !bridgeReady ? 'App connection unavailable · actions blocked.' : busyDetail ?? (busy ? busyLabels[busy] || `Working: ${busy}` : 'Ready');
     $('activity-message').classList.toggle('is-busy', Boolean(busy));
     $('activity-message').classList.toggle('is-offline', !bridgeReady);
 
     $('settings-savebar').hidden = settingsCategory === 'appearance' && !settingsDirty;
     window.seedDashboard.update(state, blocked);
+    window.seedModSafety?.render(state, typeof modsEditable === 'function' ? !modsEditable() : blocked);
   }
 
   // The stopped-but-not-published state: the world is saved on this PC, only the hand-off is outstanding. Show the
@@ -1832,6 +1837,14 @@
     card.hidden = false;
     $('retry-publish').disabled = Boolean(blocked);
   }
+  // "Undo the last mod change": puts back exactly the mods (and loader) this world last started with.
+  for (const id of ['mod-undo', 'error-undo-mods']) $(id)?.addEventListener('click', () => {
+    if ($(id).disabled) return;
+    void runAction('undoModChange', undefined, () => {
+      $('error-banner').hidden = true;
+      window.seedToast?.('Put back the mods that last worked. Press Start.', 'success', 4000, null);
+    });
+  });
   $('retry-publish').addEventListener('click', async () => {
     if ($('retry-publish').disabled) return;
     // Same method the Stop button uses: with no process running the core retries publication only.
