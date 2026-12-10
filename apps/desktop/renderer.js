@@ -1544,7 +1544,7 @@
     $('incoming-handoff').hidden = !valid;
     if (valid) {
       const remaining = handoffDeadline(offer) - now;
-      $('incoming-handoff-copy').textContent = `${offer.source} offers world revision ${offer.snapshotId}. Choose Accept or Decline here; no response is sent until you choose, and an unanswered offer is declined automatically after 2 minutes.`;
+      $('incoming-handoff-copy').textContent = `${offer.source} wants to hand a world over to this PC (backup “${offer.snapshotId}”). Nothing is answered until you choose, and an unanswered offer is declined automatically after 2 minutes.`;
       $('incoming-handoff-expiry').textContent = remaining > 0
         ? `Declined automatically in ${handoffCountdown(remaining)} · nothing is transferred until you accept.`
         : 'Expiring now…';

@@ -62,7 +62,7 @@
       })();
     $('players-help').textContent = p?.error || 'Minecraft lists up to 12 online players, so a busy server may not show everyone. Kick, ban and the actions below work while this PC runs the world; the whitelist button also works while it is stopped.';
     const canManage = canManagePlayers();
-    const signature = JSON.stringify([p?.sample, canManage]);
+    const signature = JSON.stringify([p?.sample, canManage, state?.server?.state ?? null]);
     if ($('players-list').dataset.signature !== signature) {
       $('players-list').dataset.signature = signature;
       const list = Array.isArray(p?.sample) ? p.sample : [];
@@ -72,7 +72,7 @@
         const kick = button('Kick'); kick.dataset.player = player.name; kick.disabled = !canManage;
         const ban = button('Ban', 'button button-small button-danger'); ban.dataset.banPlayer = player.name; ban.disabled = !canManage;
         acts.append(kick, ban); item.append(acts); return item;
-      }) : [el('li', 'field-help', p?.online === 0 ? 'No players online.' : 'No player names reported.')]));
+      }) : [el('li', 'field-help', state?.server?.state !== 'running' ? 'Start the server to see who’s online.' : p?.online === 0 ? 'No players online.' : 'No player names reported.')]));
     }
     for (const id of ['player-name', 'player-action', 'player-submit', 'operator-name', 'operator-action', 'operator-submit']) $(id).disabled = !canManage;
     renderWhitelistState(canManage);

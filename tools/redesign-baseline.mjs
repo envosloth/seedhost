@@ -239,7 +239,7 @@ export const STATES = [
     await q.page.locator(`[data-hosting-group="${PIN}"] .card-menu > summary`).first().click(); await settle(q, 400);
   } },
   { name: 'dialog-storage-location', mutate: solo, go: async q => {
-    await q.page.evaluate(() => { void window.seedLocationDialog.chooseForShared({ groupName: 'Friends SMP', worldBytes: 1.8 * 1024 ** 3, defaultFolder: 'C:\\Users\\you\\AppData\\Roaming\\SeedHost\\managed\\servers', defaultFreeBytes: 120 * 1024 ** 3 }); // the shape sharedInstallLocation returns }); await settle(q, 600);
+    await q.page.evaluate(() => { void window.seedLocationDialog.chooseForShared({ groupName: 'Friends SMP', worldBytes: 1.8 * 1024 ** 3, defaultFolder: 'C:\\Users\\you\\AppData\\Roaming\\SeedHost\\managed\\servers', defaultFreeBytes: 120 * 1024 ** 3 }); /* the shape sharedInstallLocation returns */ }); await settle(q, 600);
   } },
   { name: 'setup-1-create-form', mutate: empty, go: q => setup(q, 'server'), scroll: true },
   { name: 'setup-1-choose', mutate: empty, go: async q => { await setup(q, 'server'); if (await q.page.locator('#setup-create-form').isVisible()) { await q.page.locator('#setup-back').click(); await settle(q, 500); } }, scroll: true },

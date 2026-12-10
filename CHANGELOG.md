@@ -122,6 +122,10 @@
 - **Sharing → Group agrees with the banner.** When a friend is hosting, the group's world card says so ("Bob is hosting
   the world right now") instead of "Press Start server to host it here", drops the "has not published a join address"
   note when the banner already shows the address, and writes names as they are ("With Bob · hosting", not "With bob").
+- **Incoming hand-off offers sit under the title bar.** The offer to receive a world from another PC used to appear
+  above the window buttons, unstyled; it is now a card under the title bar with the other notices, and says "Bob's PC
+  wants to hand a world over to this PC" instead of "offers world revision".
+- **Players on a stopped world** says "Start the server to see who's online." instead of "No player names reported."
 
 ### Keep a hosting group online
 

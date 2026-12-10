@@ -127,3 +127,16 @@ test('toasts carry an icon for their tone and keep their text', async () => {
   assert.deepEqual(icons, [['Saved', '#i-check'], ['Couldn’t save', '#i-alert'], ['Heads up', '#i-info'], ['Removed a modUndo', '#i-info']]);
   assert.deepEqual(errors, []);
 });
+
+// Redesign 7/7: the incoming hand-off offer is a notice under the title bar (never above the window buttons) and speaks
+// plainly: no "world revision" or "authorize".
+test('an incoming hand-off sits under the title bar and explains itself plainly', async () => {
+  await reset(f => { f.state.incomingHandoff = { id: 'offer-1', source: 'Bob’s PC', snapshotId: 'bravo-backup', expiresAt: Date.now() + 110_000 }; });
+  await page.waitForFunction(() => !document.querySelector('#incoming-handoff').hidden);
+  const box = await page.evaluate(() => ({ bar: document.querySelector('.topbar').getBoundingClientRect().bottom, offer: document.querySelector('#incoming-handoff').getBoundingClientRect().top }));
+  assert.ok(box.offer >= box.bar, 'the offer starts below the title bar: ' + JSON.stringify(box));
+  const text = await page.locator('#incoming-handoff').textContent();
+  assert.match(text, /Bob’s PC/);
+  assert.doesNotMatch(text, /revision|authorize/i);
+  assert.deepEqual(errors, []);
+});

@@ -201,7 +201,6 @@
     </aside>
 
     <main class="workspace" id="workspace" tabindex="-1">
-      <div id="app-notices" class="app-notices"><p id="app-notice" class="warning-copy" role="status" aria-live="polite" hidden></p><section id="incoming-handoff" class="well" aria-label="Incoming world handoff" hidden><h2>Incoming world handoff</h2><p id="incoming-handoff-copy" class="field-help"></p><p id="incoming-handoff-expiry" class="field-help" role="status" aria-live="polite"></p><p class="warning-copy">Accept only a world you trust. Receiving files does not authorize running them; nothing starts automatically.</p><div class="page-actions"><button id="incoming-handoff-decline" type="button" class="button">Decline</button><button id="incoming-handoff-accept" type="button" class="button button-primary">Accept world files</button></div><p id="incoming-handoff-feedback" class="field-help" role="status"></p></section></div>
       <!-- No title strip: a borderless drag row on the page carries the live status and the window buttons. -->
       <div class="topbar">
         <p id="activity-message" class="activity" role="status" aria-live="polite">Reading app state…</p>
@@ -213,6 +212,8 @@
           <button id="window-close" type="button" class="window-button window-close" aria-label="Close to tray" title="Close to tray"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
         </div>
       </div>
+      <!-- App-wide notices sit under the title bar, with the update and error banners. -->
+      <div id="app-notices" class="app-notices"><p id="app-notice" class="warning-copy" role="status" aria-live="polite" hidden></p><section id="incoming-handoff" class="well" aria-label="Incoming world handoff" hidden><h2>Incoming world hand-off</h2><p id="incoming-handoff-copy" class="field-help"></p><p id="incoming-handoff-expiry" class="field-help" role="status" aria-live="polite"></p><p class="warning-copy">Accept only a world from someone you trust. Accepting copies the world to this PC; nothing starts until you press Start server.</p><div class="page-actions"><button id="incoming-handoff-decline" type="button" class="button">Decline</button><button id="incoming-handoff-accept" type="button" class="button button-primary">Accept world files</button></div><p id="incoming-handoff-feedback" class="field-help" role="status"></p></section></div>
       <div id="update-banner" class="notice update-banner" role="status" aria-live="polite" hidden>
         <div class="update-banner-main">
           <span id="update-banner-pill" class="update-pill">Update available</span>

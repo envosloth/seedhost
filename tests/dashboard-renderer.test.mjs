@@ -536,6 +536,7 @@ test('Players shows sampled names and sends guarded kick/whitelist actions to th
   assert.equal(await page.locator('#players-tab').count(), 1, 'Players navigation exists'); await click('#players-tab');
   // Redesign 7/7: a stopped world says so plainly instead of "Unavailable / Unavailable online".
   assert.equal(await page.locator('#players-count').textContent(), 'Server offline');
+  assert.equal(await page.locator('#players-list').textContent(), 'Start the server to see who’s online.');
   assert.equal(await page.locator('#player-submit').isDisabled(), true, 'stopped server cannot manage players');
   const f = await fixture(); f.state.server.state = 'running'; f.state.server.ownership.state = 'hosting'; f.dashboard.alpha.players = { online: 1, max: 20, sample: [{ name: 'Alex' }], error: null };
   await set({ state: f.state, dashboard: f.dashboard }); await click('#dashboard-refresh');

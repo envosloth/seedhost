@@ -235,6 +235,15 @@ body.in-workspace .page-header h1 { font: var(--t-title); letter-spacing: -.01em
 /* The header uses the same centred column as the page below it, so titles and content share one left edge. */
 .server-workspace-header { --column-pad: max(var(--content-pad), calc((100% - var(--content-max)) / 2)); padding: var(--s-6) var(--column-pad) 0; border-bottom: 1px solid var(--c-border-subtle); }
 .workspace > .notice { margin-inline: max(var(--content-pad), calc((100% - var(--content-max)) / 2)); }
+/* App-wide notices (a quit/hand-off line, an incoming hand-off offer) share the banners' column under the title bar. */
+.workspace > .app-notices { display: grid; gap: var(--s-3); padding: 0; margin: 0 max(var(--content-pad), calc((100% - var(--content-max)) / 2)) var(--s-3); }
+.app-notices #app-notice { margin: 0; padding: var(--s-4) var(--s-6); border: 1px solid color-mix(in srgb, var(--c-attention) 40%, transparent); border-radius: var(--r-md); background: color-mix(in srgb, var(--c-attention) 7%, var(--c-surface-1)); color: var(--c-attention); font: var(--t-body); }
+.app-notices #incoming-handoff { display: grid; gap: var(--s-2); margin: 0; padding: var(--s-6); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: var(--r-md); background: color-mix(in srgb, var(--accent) 6%, var(--c-surface-1)); box-shadow: var(--e-1); animation: seed-toast-in var(--d-base) var(--ease-out); }
+.app-notices #incoming-handoff h2 { margin: 0; color: var(--c-text); font: var(--t-label); font-weight: 600; }
+.app-notices #incoming-handoff .field-help { margin: 0; color: var(--c-text-2); font: var(--t-small); }
+.app-notices #incoming-handoff .warning-copy { margin: var(--s-2) 0 0; color: var(--c-attention); font: var(--t-small); }
+.app-notices #incoming-handoff .page-actions { margin-top: var(--s-3); }
+.app-notices #incoming-handoff-feedback:empty { display: none; }
 .server-tabs { position: relative; gap: var(--s-1); }
 .server-tabs .nav-tab { height: 40px; padding: 0 var(--s-5); border-bottom: 2px solid transparent; color: var(--c-text-2); transition: color var(--d-fast) var(--ease-standard); }
 .server-tabs .nav-tab.is-active { border-bottom-color: transparent; color: var(--c-text); }
