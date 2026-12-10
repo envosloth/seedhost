@@ -44,6 +44,14 @@ test('setup step 2: too many playit agents is named, with the agents page one cl
   await click('#setup-address-agents');
   await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'openSetupLink'));
   assert.deepEqual((await calls('openSetupLink')).at(-1).payload, { page: 'playit-agents' });
+  // Redesign 7/7: while the app is busy every step 2 button waits, the agents link included.
+  const busy = value => page.evaluate(v => { const s = window.dashboardFixture.read().state; s.busy = v; window.dashboardFixture.set({ state: s }); document.dispatchEvent(new Event('visibilitychange')); }, value);
+  await busy('createSnapshot');
+  await page.waitForFunction(() => document.querySelector('#setup-address-connect').disabled);
+  assert.equal(await page.locator('#setup-address-agents').isDisabled(), true, 'the agents link waits while the app is busy');
+  await busy(null);
+  await page.waitForFunction(() => !document.querySelector('#setup-address-connect').disabled);
+  assert.equal(await page.locator('#setup-address-agents').isDisabled(), false);
   // Any other failure keeps a plain title and no agents link.
   await page.evaluate(() => window.dashboardFixture.set({ playitAgent: { approved: false, state: 'error', detail: 'playit.gg could not be reached.', approveUrl: null } }));
   await page.waitForFunction(() => document.querySelector('#setup-address-title').textContent === 'Couldn’t connect playit.gg', undefined, { timeout: 6000 });
@@ -80,6 +88,8 @@ test('App settings: direct PC-to-PC transfers live in their own Advanced categor
   assert.equal(await page.locator('#advanced-peers').isVisible(), false, 'not under Appearance any more');
   await click('#settings-cat-advanced');
   assert.equal(await page.locator('#settings-advanced #advanced-peers').isVisible(), true);
+  // Redesign 7/7: the collapsed summary says what the section is for in plain words, not "Fingerprints".
+  assert.doesNotMatch(await page.locator('#advanced-peers > summary').textContent(), /fingerprint|peer|listener/i);
   assert.equal(await page.locator('#settings-appearance').isVisible(), false);
   // Arrow keys still move along the category row.
   await page.locator('#settings-cat-advanced').focus(); await page.keyboard.press('Home');

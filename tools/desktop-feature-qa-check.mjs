@@ -28,9 +28,9 @@ export async function openTab(page, id) {
   await sub.click();
 }
 
-export async function launch(root) {
+export async function launch(root, extraArgs = []) {
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: [path.join(project, 'tools/dashboard-fixture-main.cjs'), '--profile-root=' + path.join(root, 'profile')], env, cwd: project });
+  const app = await electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: [...extraArgs, path.join(project, 'tools/dashboard-fixture-main.cjs'), '--profile-root=' + path.join(root, 'profile')], env, cwd: project });
   const page = await app.firstWindow(); page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -194,6 +194,8 @@ const profileAccount = f => {
 const PROFILE_CLIP = ['#profile-card-name', '#profile-card-bio', '#profile-look-note', '#profile-dialog .field-help', '#profile-dialog .button', '#profile-dialog .text-button', '#profile-dialog label', '#profile-dialog .profile-field-label', '#profile-colors'];
 const PROFILE_READ = { '#profile-card-name': 4.5, '#profile-card-bio': 4.5, '#profile-dialog .profile-field-label': 4.5, '#profile-dialog h2': 4.5, '#profile-dialog .field-help': 3.5, '#profile-bio': 4.5, '#profile-look-note': 4.5 };
 const profileFits = async qa => {
+  // The sheet slides in (translateX 24px → 0): measure where it comes to rest, not a frame of its entrance.
+  await qa.page.locator('#profile-dialog').evaluate(d => Promise.all(d.getAnimations().map(a => a.finished.catch(() => null))));
   const fit = await qa.page.locator('#profile-dialog').evaluate(d => { const r = d.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, sideways: d.scrollWidth > d.clientWidth + 1 }; });
   assert.ok(fit.left >= 0 && fit.right <= qa.size[0] && fit.top >= 0 && fit.bottom <= qa.size[1], 'the Profile page fits in the window: ' + JSON.stringify(fit));
   assert.equal(fit.sideways, false, 'no sideways scrolling in Profile');
@@ -844,8 +846,8 @@ export const SCENARIOS = [
     await page.waitForFunction(() => [...document.querySelectorAll('#friend-list li')].filter(li => li.dataset.profilePhoto === 'true').length === 2, null, { timeout: 10000 });
     assert.equal(await page.locator('#friend-list li').first().getAttribute('data-profile-user'), 'pugsy', '“You” wears your own look');
     await qa.show('#friend-list');
-    // The Multi-host tab tells the same story as the header: Bob holds the world he is hosting.
-    assert.equal(await qa.text('#friend-holder'), 'World held by Bob · hosting not observed');
+    // The members list tells the same story as the header: Bob is hosting it right now (Always-on 2/2 wording).
+    assert.equal(await qa.text('#friend-holder'), 'Hosting: Bob · live now');
     await qa.audit({ clip: ['#friend-list .friend-name', '#friend-list .subtle-label'], contrast: { '#friend-list .friend-name': 4.5 } });
     await qa.shot('faces-group-members');
   } },

@@ -5,6 +5,7 @@
 // Usage: node tools/redesign-baseline.mjs --profile-root=<absolute disposable dir> --out=<absolute dir>
 //        [--only=<substring>[,<substring>…]] [--sizes=1000x700,1440x900] [--themes=dark,light] [--inventory]
 //        [--reduced-motion]  (emulates the OS preference; file names get a "-reduced" suffix)
+//        [--scale=1.5]  (Windows display scaling: Chromium's device scale factor; file names get a "-x1.5" suffix)
 // --inventory also writes <out>/inventory.json: every element id in the live DOM with its screen and label.
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -307,7 +308,7 @@ const scrollInfo = page => page.evaluate(() => {
 });
 
 async function capture(qa, out, state, log) {
-  const [w, h] = qa.size, base = `${state.name}--${qa.theme}-${w}x${h}${qa.reduced ? '-reduced' : ''}`;
+  const [w, h] = qa.size, base = `${state.name}--${qa.theme}-${w}x${h}${qa.reduced ? '-reduced' : ''}${qa.scale ? '-x' + qa.scale : ''}`;
   const files = [];
   const seen = new Set();
   const shot = async suffix => {
@@ -357,7 +358,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const sizes = (option('sizes') ?? '1000x700,1440x900').split(',').map(s => s.split('x').map(Number));
   const themes = (option('themes') ?? 'dark,light').split(',');
   await mkdir(root, { recursive: true }); await mkdir(out, { recursive: true });
-  const { app, page, errors } = await launch(await mkdtemp(path.join(root, 'app-')));
+  const scale = option('scale');
+  if (scale && !/^\d(\.\d+)?$/.test(scale)) throw new Error('--scale must be a number such as 1.5');
+  const { app, page, errors } = await launch(await mkdtemp(path.join(root, 'app-')), scale ? ['--force-device-scale-factor=' + scale] : []);
   const failures = [], index = [];
   try {
     if (process.argv.includes('--inventory')) {
@@ -369,7 +372,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.log('INVENTORY ' + path.join(out, 'inventory.json'));
     }
     for (const size of sizes) for (const theme of themes) {
-      const qa = context({ app, page, root, size, theme }); qa.reduced = reduced;
+      const qa = context({ app, page, root, size, theme }); qa.reduced = reduced; qa.scale = scale;
       for (const state of STATES) {
         if (only && !only.some(o => state.name.includes(o))) continue;
         try {

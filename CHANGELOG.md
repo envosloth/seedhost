@@ -104,6 +104,16 @@
 - **Notifications have an icon** for their kind (done, problem, information) so they don't rely on colour alone.
 - Labels next to addresses ("Bedrock address", "Your world's address") are written normally instead of in capitals.
 
+### Final polish (redesign, part 6)
+
+- **No more dead ends to a removed setting.** A world stored with another group (and the matching Start and New
+  group errors) used to say "Choose that group in Settings → Relay", a control that no longer exists. They now say what
+  really fixes it: make sure the PC that keeps that group online is on, then quit and reopen Seed Hosting, which moves
+  the world back to that group by itself.
+- **Setup step 2:** the "Manage agents on playit.gg" button now waits like the other buttons while the app is busy.
+- **App settings → Advanced:** the direct PC-to-PC transfers section is labelled "This PC only" instead of
+  "Fingerprints".
+
 ### Keep a hosting group online
 
 - **The switch, in the new design (Sharing → Group).** "Keep this group online" is one switch with the two modes side by

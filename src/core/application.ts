@@ -3433,7 +3433,7 @@ export class SeedHostApplication {
         (admission.phase === 'stopped' || admission.phase === 'cancelled')) admission = null;
     if (admission && (admission.deviceId !== this.identity.fingerprint || admission.relayFingerprint !== server.group.fingerprint)) {
       const other = this.saved.peers.find((peer) => peer.fingerprint === admission!.relayFingerprint);
-      throw new Error(`This world’s last hosting session belongs to a different hosting group${other ? ` (${other.name} · ${other.host}:${other.port})` : ''} and isn’t finished. Choose that group in Settings → Relay to finish it.`);
+      throw new Error(`This world’s last hosting session belongs to a different hosting group${other ? ` (${other.name} · ${other.host}:${other.port})` : ''} and isn’t finished. Make sure the PC that keeps that group online is on with Seed Hosting open, then quit and reopen Seed Hosting here to finish it.`);
     }
     // Nothing to recover on this PC: it never hosted this world in this group, or its last session here ended and the
     // world has since moved on (parked on the always-on PC). The relay only answers its current holder, so asking it
@@ -4558,7 +4558,7 @@ export class SeedHostApplication {
     if (!custody || custody.state !== 'transferred' || custody.owner === this.identity.fingerprint || custody.owner === next) return;
     const holder = this.saved.peers.find((peer) => peer.fingerprint === custody.owner);
     const where = holder ? `the always-on PC of another hosting group (${holder.name} · ${holder.host}:${holder.port})` : `another PC (${this.nameOf(custody.owner)})`;
-    throw new Error(`${server.name} is stored on ${where}, so it stays with that group. ${holder ? 'Choose that group for it in Settings → Relay' : 'Take the world back first'}; nothing was changed.`);
+    throw new Error(`${server.name} is stored on ${where}, so it stays with that group. ${holder ? 'Seed Hosting moves it back to that group by itself when it opens while that PC is on' : 'Take the world back first'}; nothing was changed.`);
   }
 
   /**
@@ -4620,7 +4620,7 @@ export class SeedHostApplication {
     if (custody.state === 'transferred' && custody.owner !== this.identity.fingerprint) {
       if (custody.owner === server.group?.fingerprint) return `${server.name} is resting on its group’s always-on PC, not on this PC. Press Start server to take it back first. Nothing was changed.`;
       const holder = this.saved.peers.find((peer) => peer.fingerprint === custody.owner);
-      if (holder) return `${server.name} isn’t on this PC: it is stored on another PC (${holder.name} · ${holder.host}:${holder.port}), not in the group it is in now. Make sure that PC is on and Seed Hosting is open there, then press Start server again, or choose that group in Settings → Relay (marked “stores this world”). Nothing was changed.`;
+      if (holder) return `${server.name} isn’t on this PC: it is stored on another PC (${holder.name} · ${holder.host}:${holder.port}), not in the group it is in now. Make sure that PC is on and Seed Hosting is open there, then press Start server again. If it still refuses, quit and reopen Seed Hosting here while that PC is on: it moves the world back to that group by itself. Nothing was changed.`;
       return `${server.name} isn’t on this PC: another PC${this.nameOf(custody.owner) ? ` (${this.nameOf(custody.owner)})` : ''} has it. Ask that PC to hand it back first. Nothing was changed.`;
     }
     if (custody.state === 'offered') return `A hand-off of ${server.name} is still waiting for an answer, so this PC keeps it locked. Retry or withdraw that hand-off first. Nothing was changed.`;

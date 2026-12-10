@@ -618,7 +618,7 @@
     $('setup-address-reopen').hidden = !waiting;
     $('setup-address-agents').hidden = !overLimit;
     $('setup-address-enable').hidden = !(approved && server && !readyAddress && ['off', 'error'].includes(serverState) && setupServerPublic !== null);
-    for (const id of ['setup-address-connect', 'setup-address-reopen', 'setup-address-enable']) $(id).disabled = blocked || playitAgentBusy;
+    for (const id of ['setup-address-connect', 'setup-address-reopen', 'setup-address-enable', 'setup-address-agents']) $(id).disabled = blocked || playitAgentBusy;
     schedulePlayitAgent();
   }
   $('setup-address-connect').addEventListener('click', async () => {
@@ -1307,7 +1307,7 @@
       : st === 'error' ? plainDetail(status?.detail) || 'Something went wrong while setting up the address.'
       : hostedBy && !shownAddress ? `${hostedBy} is hosting this shared world right now, so friends join through their PC. You can host it after they stop.`
       : parked && !shownAddress ? 'Nobody is hosting this shared world right now. Press Start server to host it from this PC; its address is set up automatically when it starts.'
-      : strandedWith && !shownAddress ? `This world is stored with another hosting group (${strandedWith.name} · ${formatEndpoint(strandedWith.host, strandedWith.port)}), not the group it is in now. Choose that group in Settings → Relay, then press Start server to host it again.`
+      : strandedWith && !shownAddress ? `This world is stored with another hosting group (${strandedWith.name} · ${formatEndpoint(strandedWith.host, strandedWith.port)}), not the group it is in now. Make sure the PC that keeps that group online is on with Seed Hosting open, then quit and reopen Seed Hosting here: it moves the world back to that group by itself.`
       : remote && !shownAddress ? 'Someone else in your group is hosting this world from their PC, and this PC doesn’t know their address yet. Ask whoever is hosting for it.'
       : READINESS_DETAIL[status?.readiness] ?? (plainDetail(status?.detail) || 'Get a free address your friends can type into Minecraft. It belongs to this world and stays the same every time.');
     $('public-steps').hidden = !working || Boolean(own);

@@ -98,7 +98,9 @@ test('when the group that stores the world can’t confirm it, nothing is re-att
   assert.ok(failure, 'Start must refuse: the world is not on this PC');
   assert.doesNotMatch(failure.message, /Handoff requires safely held ownership/);
   assert.match(failure.message, /stored on another PC \([^)]+ · 127\.0\.0\.1:\d+\), not in the group it is in now/);
-  assert.match(failure.message, /Settings → Relay/);
+  // Redesign 7/7: Settings → Relay no longer exists; the message names the step that reconnects the world.
+  assert.match(failure.message, /quit and reopen Seed Hosting here/);
+  assert.doesNotMatch(failure.message, /Settings → Relay/);
   assert.match(failure.message, /Nothing was changed/);
   assert.equal((await app.getState()).server.group.fingerprint, relays.empty.identity.fingerprint, 'the binding is untouched');
 });

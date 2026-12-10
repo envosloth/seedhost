@@ -437,7 +437,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           if(state.relay)throw new Error('This PC already belongs to a group');
           // A world handed on to another PC lives there: a brand-new group would have no copy of it (and would strand it).
           const custody=state.server?.ownership;
-          if(state.server&&custody&&custody.state==='transferred'&&custody.owner!==state.deviceId)throw new Error(state.server.name+' is stored on another PC, so a new group can’t take it. Choose its group in Settings → Relay, or take the world back first.');
+          if(state.server&&custody&&custody.state==='transferred'&&custody.owner!==state.deviceId)throw new Error(state.server.name+' is stored on another PC, so a new group can’t take it. Take the world back to this PC first.');
 
           const helper=await helpers.create();
           const role=await helper.host.startGroup(a.username+'’s group',true);

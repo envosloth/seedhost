@@ -82,3 +82,11 @@ test('the playit.gg agents page is an allowed link, and only that exact page', a
   assert.throws(() => call('openSetupLink', { page: 'https://playit.gg/account/agents' }), /Invalid/);
   assert.match(policy, /'playit-agents'/);
 });
+
+// Redesign 7/7: Always-on 2/2 removed Settings → Relay, so no message may send people there any more.
+test('no message points at the removed Settings → Relay control', async () => {
+  for (const file of ['../apps/desktop/renderer.js', '../apps/desktop/main.ts', '../src/core/application.ts']) {
+    const source = await readFile(new URL(file, import.meta.url), 'utf8');
+    assert.equal(source.includes('Settings → Relay'), false, file + ' still points at Settings → Relay');
+  }
+});

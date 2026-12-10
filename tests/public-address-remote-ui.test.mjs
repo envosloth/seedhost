@@ -40,7 +40,10 @@ test('a world stored on another group’s always-on PC says so and how to get it
   const OLD = 'o'.repeat(64);
   const get = await card(world({state: 'transferred', owner: OLD}), undefined, {peers: [{name: 'envo_sloth’s group', fingerprint: OLD, host: '127.0.0.1', port: 47627}]});
   assert.equal(get('public-title').textContent, 'Stored with another group');
-  assert.match(get('public-detail').textContent, /another hosting group \(envo_sloth’s group · 127\.0\.0\.1:47627\).*Settings → Relay/);
+  assert.match(get('public-detail').textContent, /another hosting group \(envo_sloth’s group · 127\.0\.0\.1:47627\)/);
+  // Redesign 7/7: Settings → Relay is gone, so the card names the step that really reconnects the world.
+  assert.match(get('public-detail').textContent, /PC that keeps that group online is on.*quit and reopen Seed Hosting here/);
+  assert.doesNotMatch(get('public-detail').textContent, /Settings → Relay|relay/i);
   assert.equal(get('public-go').hidden, true);
 });
 
