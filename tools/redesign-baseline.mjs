@@ -1,0 +1,271 @@
+// Redesign visual baseline: screenshots of every screen and major state of the CURRENT renderer, for the
+// before/after comparison the redesign needs. Real renderer (index.html + every renderer script) in a real Electron
+// window, driven through the TEST-ONLY bridge tools/dashboard-fixture-preload.cjs: no backend, network, playit or
+// Minecraft. Nothing is asserted except that each state could be reached; a person looks at the pictures.
+// Usage: node tools/redesign-baseline.mjs --profile-root=<absolute disposable dir> --out=<absolute dir>
+//        [--only=<substring>] [--sizes=1000x700,1440x900] [--themes=dark,light] [--inventory]
+// --inventory also writes <out>/inventory.json: every element id in the live DOM with its screen and label.
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launch, context } from './desktop-feature-qa-check.mjs';
+
+const PIN = 'c'.repeat(64), BOB = 'e'.repeat(64), OWNER = 'd'.repeat(64), HOUR = 3600_000;
+
+// ------------------------------------------------------------------ fixture states
+const solo = f => { f.state.server.bedrock = { supported: true, enabled: false }; return f; };
+const running = (f, state = 'running') => {
+  solo(f);
+  f.state.server.state = state; f.state.server.processAlive = state !== 'offline'; f.state.servers[0].state = state;
+  const d = f.dashboard.alpha; d.state = state;
+  if (state === 'running') {
+    d.performance = { pid: 4242, cpuPercent: 37.5, memoryMiB: 2860, uptimeSeconds: 5400, sampledAt: Date.now(), error: null };
+    d.players = { online: 3, max: 20, sample: [{ name: 'pugsy', id: '1' }, { name: 'envo_sloth', id: '2' }, { name: 'dave_digs', id: '3' }], error: null };
+    d.tickHealth = { status: 'healthy', tps: 19.8, mspt: 22.4, lastSampledAt: Date.now(), overloadCount: 0, lastOverloadMs: null, source: 'log' };
+  }
+  d.logs = [
+    '[12:00:01] [Server thread/INFO]: Starting minecraft server version 1.21.1',
+    '[12:00:02] [Server thread/INFO]: Loading properties',
+    '[12:00:04] [Server thread/INFO]: Preparing level "world"',
+    '[12:00:09] [Server thread/INFO]: Done (7.912s)! For help, type "help"',
+    '[12:03:15] [Server thread/INFO]: pugsy joined the game',
+    '[12:04:40] [Server thread/WARN]: Can\'t keep up! Is the server overloaded? Running 2050ms or 41 ticks behind',
+    '[12:05:02] [Server thread/INFO]: <pugsy> anyone up for the nether?',
+  ];
+  f.state.logs = d.logs;
+  return f;
+};
+const crashed = f => {
+  running(f, 'failed');
+  f.dashboard.alpha.lastCrash = { at: Date.now() - 120_000, category: 'mod-conflict', headline: 'A mod failed to load', suggestion: 'Remove or update the suspected mod, then start again.', suspectedMods: ['sodium-extra-0.5.jar'], filename: 'crash-2026-12-10_12.05.02-server.txt' };
+  f.dashboard.alpha.crashAutoRestart = { paused: true, recentAttempts: 3, maxAttempts: 3, pendingAt: null, enabled: true };
+  f.crashReports = { alpha: [{ filename: 'crash-2026-12-10_12.05.02-server.txt', at: Date.now() - 120_000, bytes: 4096 }] };
+  return f;
+};
+const groupWorld = (f, { role = 'member', hosting = null } = {}) => {
+  f.state.relay = { name: 'Friends SMP', fingerprint: PIN, parkOnStop: true };
+  f.state.server.group = { name: 'Friends SMP', fingerprint: PIN, parkOnStop: true, endpoint: { host: '192.168.1.5', port: 8443 } };
+  f.state.servers[0].group = { fingerprint: PIN, parkOnStop: true };
+  f.state.servers[0].publicJoinAddress = null;
+  f.state.server.bedrock = { supported: true, enabled: false };
+  f.responses = { ...(f.responses ?? {}), groupRecoveryStatus: { value: { serverId: 'alpha', groupFingerprint: PIN, admission: null, remote: null } } };
+  if (role === 'owner') f.friends = { members: [{ name: 'You', fingerprint: f.state.deviceId, you: true }, { name: 'Bob', fingerprint: BOB }], canManage: true, owner: f.state.deviceId, custody: 'parked', holder: null };
+  else {
+    f.state.server.ownership = { state: 'transferred', owner: PIN };
+    f.friends = { members: [{ name: 'You', fingerprint: f.state.deviceId, you: true }, { name: 'Bob', fingerprint: BOB }], canManage: false, owner: OWNER, custody: 'parked', holder: null };
+  }
+  f.relayStatus = { owner: PIN, state: 'owned', generation: 4, snapshotId: 'alpha-backup', pendingTarget: null, ownerName: null, pendingName: null, hosting: null, pendingStart: false, holderEndpoint: null, stuckHosting: null };
+  if (hosting === 'bob') {
+    f.relayStatus = { ...f.relayStatus, owner: BOB, state: 'transferred', ownerName: 'Bob', hosting: true };
+    f.friends = { ...f.friends, custody: 'held', holder: 'Bob' };
+    f.responses.groupHostingOverview = { value: [{ serverId: 'alpha', hosting: true, holder: BOB, holderName: 'Bob', holderIsThisPc: false }] };
+    f.responses.groupHostStats = { value: { serverId: 'alpha', hosting: true, holderName: 'Bob', holderIsThisPc: false, hostingForMs: 65 * 60_000, endpoint: { address: 'friends-smp.joinmc.link' }, statsAgeMs: 1000,
+      stats: { cpuPercent: 23.4, memoryUsedMiB: 9011, memoryTotalMiB: 16_000, serverMemoryMiB: 3020, playersOnline: 3, playersMax: 20, uptimeSeconds: 3700 } } };
+  } else f.responses.groupHostingOverview = { value: [{ serverId: 'alpha', hosting: false, holder: null, holderName: null, holderIsThisPc: false }] };
+  return f;
+};
+const account = f => {
+  f.accountStatus = { configured: true, signedIn: true, online: true, username: 'pugsy', detail: 'Signed in · accounts.seedhost.example' };
+  f.accountFriends = [{ username: 'envo_sloth', since: 1720000000000 }, { username: 'bob_builder', since: 1720000000000 }];
+  f.accountFriendRequests = [{ id: '11111111-2222-4333-8444-555555555555', from: 'dave_digs', expiresAt: Date.now() + 100 * HOUR }];
+  f.accountRequests = [{ id: '66666666-7777-4888-9999-000000000000', from: 'envo_sloth', group: 'envo_sloth’s group', sentAt: Date.now() - HOUR, expiresAt: Date.now() + 23 * HOUR, controlEndpoint: { host: '100.64.0.7', port: 47625, privateRoute: true } }];
+  f.accountProfiles = { pugsy: { username: 'pugsy', color: 'ocean', bio: 'Redstone tinkerer · hosting Fridays', photo: null }, envo_sloth: { username: 'envo_sloth', color: 'teal', bio: 'Builds castles', photo: null } };
+  f.presence = { supported: true, online: ['envo_sloth'] };
+  return f;
+};
+const ownerGroups = f => {
+  account(f); groupWorld(f, { role: 'owner' });
+  f.groups = [{ fingerprint: PIN, name: 'Friends SMP', serverId: 'alpha', serverName: 'Mossy Hollow', pending: false, localAuthority: true, owner: true },
+    { fingerprint: OWNER, name: 'envo_sloth’s group', serverId: null, serverName: null, pending: true, localAuthority: false }];
+  f.responses.getHostingControlRoute = { value: { fingerprint: PIN, listener: { host: '127.0.0.1', port: 47627 }, advertised: { host: '127.0.0.1', port: 47627 }, reachability: 'unverified' } };
+  return f;
+};
+const empty = f => { f.state.servers = []; f.state.server = null; f.serverMap = {}; f.state.onboarding = { ...f.state.onboarding, step: 'server', dismissed: true }; return f; };
+const update = f => { f.updateState = { checkedAt: new Date().toISOString(), upToDate: false, latest: { version: '0.9.0-alpha', tag: 'v0.9.0-alpha', notes: 'Friends tab redesign, faster performance tab and safer mod installs.', publishedAt: new Date().toISOString() } }; return f; };
+// The public card re-reads its status only when the world or its port changes, so each address state moves the port.
+const publicLive = f => { running(f); f.state.server.playerPort = 25570; f.publicStatus = { state: 'reachable', address: 'mossy-hollow.joinmc.link', reservedAddress: 'mossy-hollow.joinmc.link', joinAddress: 'mossy-hollow.joinmc.link', detail: '', approveUrl: null, readiness: 'verified' }; return f; };
+const publicApprove = f => { solo(f); f.state.server.playerPort = 25571; f.publicStatus = { state: 'approve', address: null, detail: 'Waiting for approval', approveUrl: 'https://playit.gg/claim/0123456789' }; return f; };
+const mods = f => {
+  solo(f);
+  f.state.server.mods = { server: [{ name: 'lithium-fabric-0.13.0.jar', size: 712_000 }, { name: 'fabric-api-0.102.0.jar', size: 2_100_000 }], client: [{ name: 'sodium-fabric-0.6.0.jar', size: 1_200_000 }] };
+  f.serverMap.alpha.mods = f.state.server.mods;
+  return f;
+};
+
+// ------------------------------------------------------------------ navigation helpers
+const settle = (qa, ms = 300) => qa.page.waitForTimeout(ms);
+const tab = async (qa, id) => { await qa.page.locator('#' + id).click(); await settle(qa, 400); };
+const openServer = async qa => { await qa.open('alpha'); };
+const setup = async (qa, step) => {
+  await qa.page.locator('#nav-setup').click(); await settle(qa, 400);
+  if (step) { await qa.page.locator(`[data-setup-step="${step}"]`).click(); await settle(qa, 400); }
+};
+
+/** Each state: a name, the fixture change, how to get there, and whether its page scrolls (captured in parts). */
+export const STATES = [
+  { name: 'shell-splash', go: async qa => { await qa.page.evaluate(() => { document.body.classList.add('is-splashing'); document.getElementById('splash').hidden = false; }); await settle(qa, 900); } },
+  { name: 'home-library', mutate: solo, scroll: true },
+  { name: 'home-empty-first-run', mutate: empty, scroll: true },
+  { name: 'home-server-running', mutate: f => running(f), scroll: true },
+  { name: 'home-update-banner', mutate: f => { solo(f); update(f); }, go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-app'); await q.page.locator('#update-check').click(); await settle(q, 700); await tab(q, 'home-tab'); await settle(q, 400); } },
+  { name: 'home-error-banner', mutate: f => { solo(f); f.fail = 'selectServer'; }, go: async qa => { await qa.page.locator('#server-list [data-action="open"][data-id="bravo"]').first().click().catch(() => {}); await settle(qa, 700); } },
+  { name: 'home-group-hosted-elsewhere', mutate: f => groupWorld(f, { role: 'member', hosting: 'bob' }), go: async qa => settle(qa, 1200) },
+  { name: 'friends-signed-out', go: q => tab(q, 'friends-tab'), scroll: true },
+  { name: 'friends-signed-in', mutate: ownerGroups, go: async qa => { await tab(qa, 'friends-tab'); await settle(qa, 800); }, scroll: true },
+  { name: 'settings-appearance', go: q => tab(q, 'settings-tab'), scroll: true },
+  { name: 'settings-network', go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-network'); }, scroll: true },
+  { name: 'settings-app', go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-app'); }, scroll: true },
+  { name: 'settings-app-update-available', mutate: update, go: async q => { await tab(q, 'settings-tab'); await tab(q, 'settings-cat-app'); await q.page.locator('#update-check').click().catch(() => {}); await settle(q, 700); }, scroll: true },
+  { name: 'dialog-account-sign-in', mutate: f => { f.accountStatus = { configured: true, signedIn: false, online: true, username: null, detail: 'Not signed in' }; }, go: async q => { await settle(q, 800); await q.page.evaluate(() => { const d = document.getElementById('account-dialog'); if (!d.open) d.showModal(); }); await settle(q, 500); } },
+  { name: 'dialog-profile-signed-out', go: async q => { await q.page.locator('#profile-open').click(); await settle(q, 500); } },
+  { name: 'dialog-profile-signed-in', mutate: account, go: async q => { await settle(q, 600); await q.page.locator('#profile-open').click(); await settle(q, 700); }, scroll: true },
+  { name: 'dialog-notifications', mutate: account, go: async q => { await settle(q, 900); await q.page.locator('#notifications-open').click(); await settle(q, 500); } },
+  { name: 'dialog-group-settings', mutate: ownerGroups, go: async q => {
+    await tab(q, 'friends-tab'); await settle(q, 800);
+    await q.page.locator(`[data-hosting-group="${PIN}"] .card-menu > summary`).first().click(); await settle(q, 300);
+    await q.page.locator(`[data-hosting-group="${PIN}"] [data-control-route]`).first().click(); await settle(q, 600);
+  } },
+  { name: 'dialog-group-row-menu', mutate: ownerGroups, go: async q => {
+    await tab(q, 'friends-tab'); await settle(q, 800);
+    await q.page.locator(`[data-hosting-group="${PIN}"] .card-menu > summary`).first().click(); await settle(q, 400);
+  } },
+  { name: 'dialog-storage-location', mutate: solo, go: async q => {
+    await q.page.evaluate(() => { void window.seedLocationDialog.chooseForShared({ groupName: 'Friends SMP', worldBytes: 1.8 * 1024 ** 3, defaultPath: 'C:\\Users\\you\\AppData\\Roaming\\SeedHost\\managed\\servers', freeBytes: 120 * 1024 ** 3 }); }); await settle(q, 600);
+  } },
+  { name: 'setup-1-create-form', mutate: empty, go: q => setup(q, 'server'), scroll: true },
+  { name: 'setup-1-choose', mutate: empty, go: async q => { await setup(q, 'server'); if (await q.page.locator('#setup-create-form').isVisible()) { await q.page.locator('#setup-back').click(); await settle(q, 500); } }, scroll: true },
+  { name: 'setup-1-modpack', mutate: empty, go: async q => { await setup(q, 'server'); if (await q.page.locator('#setup-create-form').isVisible()) { await q.page.locator('#setup-back').click(); await settle(q, 500); } await q.page.locator('#setup-choose-modpack').click(); await settle(q, 600); }, scroll: true },
+  { name: 'setup-1-existing-server', mutate: solo, go: q => setup(q, 'server'), scroll: true },
+  { name: 'setup-2-address', mutate: solo, go: q => setup(q, 'address'), scroll: true },
+  { name: 'setup-3-memory', mutate: solo, go: q => setup(q, 'runtime'), scroll: true },
+  { name: 'setup-4-friends', mutate: solo, go: q => setup(q, 'friends'), scroll: true },
+  { name: 'setup-5-done', mutate: solo, go: q => setup(q, 'ready'), scroll: true },
+  { name: 'setup-first-run-empty', mutate: f => { empty(f); f.state.onboarding = { ...f.state.onboarding, dismissed: false, step: 'server' }; }, go: async q => settle(q, 800), scroll: true },
+  // ---- one server, every tab, stopped
+  ...[['overview', 'operate-tab'], ['console', 'console-tab'], ['players', 'players-tab'], ['mods', 'mods-tab'], ['backups', 'backups-tab'], ['multi-host', 'peers-tab'],
+    ['tunnels', 'tunnels-tab'], ['scheduler', 'scheduler-tab'], ['settings', 'server-settings-tab'], ['files', 'server-files-tab']]
+    .map(([name, id]) => ({ name: 'server-' + name + '-stopped', mutate: name === 'mods' ? mods : solo, go: async q => { await openServer(q); await tab(q, id); }, scroll: true })),
+  // ---- lifecycle and status states
+  { name: 'server-overview-starting', mutate: f => running(f, 'starting'), go: openServer, scroll: true },
+  { name: 'server-overview-running', mutate: f => running(f), go: openServer, scroll: true },
+  { name: 'server-overview-stopping', mutate: f => running(f, 'stopping'), go: openServer },
+  { name: 'server-overview-crashed', mutate: crashed, go: openServer, scroll: true },
+  { name: 'server-overview-public-live', mutate: publicLive, go: openServer, scroll: true },
+  { name: 'server-overview-public-approve', mutate: publicApprove, go: openServer, scroll: true },
+  { name: 'server-console-running', mutate: f => running(f), go: async q => { await openServer(q); await tab(q, 'console-tab'); } },
+  { name: 'server-players-running', mutate: f => running(f), go: async q => { await openServer(q); await tab(q, 'players-tab'); }, scroll: true },
+  { name: 'server-tunnels-public-live', mutate: publicLive, go: async q => { await openServer(q); await tab(q, 'tunnels-tab'); }, scroll: true },
+  { name: 'server-overview-group-owner', mutate: f => groupWorld(f, { role: 'owner' }), go: openServer, scroll: true },
+  { name: 'server-overview-group-hosted-by-friend', mutate: f => groupWorld(f, { role: 'member', hosting: 'bob' }), go: async q => { await openServer(q); await settle(q, 900); }, scroll: true },
+  { name: 'server-multi-host-group-owner', mutate: ownerGroups, go: async q => { await openServer(q); await tab(q, 'peers-tab'); await settle(q, 600); }, scroll: true },
+  { name: 'server-multi-host-group-member', mutate: f => { account(f); groupWorld(f, { role: 'member', hosting: 'bob' }); }, go: async q => { await openServer(q); await tab(q, 'peers-tab'); await settle(q, 600); }, scroll: true },
+  { name: 'server-tunnels-group-owner', mutate: ownerGroups, go: async q => { await openServer(q); await tab(q, 'tunnels-tab'); await settle(q, 600); }, scroll: true },
+  { name: 'settings-advanced-direct-transfers-open', mutate: solo, go: async q => { await tab(q, 'settings-tab'); await q.page.evaluate(() => { for (const id of ['advanced-peers', 'add-peer-details']) document.getElementById(id).open = true; document.getElementById('advanced-peers').scrollIntoView({ block: 'start' }); }); await settle(q, 400); }, scroll: true },
+  { name: 'home-incoming-handoff', mutate: f => { solo(f); f.state.incomingHandoff = { id: 'offer-1', source: 'Bob’s PC', sourceName: 'Bob', snapshotId: 'bravo-backup', serverName: 'Sky Islands', expiresAt: Date.now() + 110_000 }; }, go: async q => settle(q, 700) },
+  // Not reachable in 0.8.2 (kept hidden in Multi-host); forced visible so the old always-on screen is on record.
+  { name: 'legacy-multi-host-always-on-forced', mutate: solo, go: async q => { await openServer(q); await tab(q, 'peers-tab'); await q.page.evaluate(() => { const g = document.getElementById('setup-gateway'); g.hidden = false; document.getElementById('setup-gateway-advanced').open = true; g.scrollIntoView({ block: 'start' }); }); await settle(q, 400); }, scroll: true },
+  { name: 'server-overview-rename', mutate: solo, go: async q => { await openServer(q); await q.page.locator('#rename-server').click(); await settle(q); } },
+];
+
+/** The scroll box that holds the current page (the largest element that scrolls vertically). */
+const scrollInfo = page => page.evaluate(() => {
+  const open = document.querySelector('dialog[open]');
+  const scope = open ?? document;
+  const boxes = [...scope.querySelectorAll('*')].filter(n => { const s = getComputedStyle(n); return /(auto|scroll)/.test(s.overflowY) && n.scrollHeight > n.clientHeight + 4 && n.clientHeight > 200; });
+  if (open && open.scrollHeight > open.clientHeight + 4) boxes.push(open);
+  boxes.sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth);
+  const box = boxes[0]; if (!box) return null;
+  box.dataset.baselineScroll = '1';
+  return { height: box.scrollHeight, view: box.clientHeight };
+});
+
+async function capture(qa, out, state, log) {
+  const [w, h] = qa.size, base = `${state.name}--${qa.theme}-${w}x${h}`;
+  const files = [];
+  const seen = new Set();
+  const shot = async suffix => {
+    const file = path.join(out, base + suffix + '.png'); await qa.page.screenshot({ path: file }); files.push(file); log('SCREENSHOT ' + file);
+    // Which sections (static <section>/<dialog>/<details> and the panels built at run time) are actually on screen.
+    for (const id of await qa.page.evaluate(() => [...document.querySelectorAll('section[id], dialog[id], details[id], [role=tabpanel][id], form[id], aside, .sidebar')].filter(n => {
+      const r = n.getBoundingClientRect(); const s = getComputedStyle(n);
+      return n.getClientRects().length && s.visibility !== 'hidden' && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && r.width > 4 && r.height > 4;
+    }).map(n => n.id || n.className))) seen.add(id);
+  };
+  await shot('');
+  if (!state.scroll) return { files, seen: [...seen] };
+  const info = await scrollInfo(qa.page);
+  if (!info) return { files, seen: [...seen] };
+  let part = 2;
+  for (let top = info.view * 0.85; top < info.height - 8 && part <= 6; top += info.view * 0.85, part++) {
+    await qa.page.evaluate(y => { const box = document.querySelector('[data-baseline-scroll]'); box.scrollTop = y; }, top); await settle(qa, 200);
+    await shot('-part' + part);
+  }
+  return { files, seen: [...seen] };
+}
+
+async function inventory(page) {
+  return page.evaluate(() => {
+    const where = n => {
+      const dialog = n.closest('dialog'); if (dialog) return 'dialog:' + dialog.id;
+      const panel = n.closest('[role=tabpanel]:not(.category)') ?? n.closest('.page'); if (panel) return 'page:' + panel.id;
+      if (n.closest('.sidebar')) return 'sidebar';
+      if (n.closest('.topbar')) return 'topbar';
+      if (n.closest('#app-notices, #update-banner, #error-banner')) return 'notices';
+      if (n.closest('#splash')) return 'splash';
+      if (n.closest('svg.sprite')) return 'sprite';
+      return 'other';
+    };
+    const label = n => (n.getAttribute('aria-label') || n.getAttribute('title') || (n.labels?.[0]?.textContent) || n.textContent || n.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    return [...document.querySelectorAll('[id]')].map(n => ({ id: n.id, tag: n.tagName.toLowerCase(), type: n.getAttribute('type') || n.getAttribute('role') || '', where: where(n), label: label(n) }));
+  });
+}
+
+// ------------------------------------------------------------------ CLI
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const option = name => process.argv.find(a => a.startsWith('--' + name + '='))?.slice(name.length + 3);
+  const root = option('profile-root'), out = option('out');
+  if (!root || !path.isAbsolute(root) || !out || !path.isAbsolute(out)) throw new Error('Explicit absolute --profile-root and --out are required');
+  const only = option('only');
+  const sizes = (option('sizes') ?? '1000x700,1440x900').split(',').map(s => s.split('x').map(Number));
+  const themes = (option('themes') ?? 'dark,light').split(',');
+  await mkdir(root, { recursive: true }); await mkdir(out, { recursive: true });
+  const { app, page, errors } = await launch(await mkdtemp(path.join(root, 'app-')));
+  const failures = [], index = [];
+  try {
+    if (process.argv.includes('--inventory')) {
+      // Reach every page once so lazily built sections exist, then record every id.
+      const qa = context({ app, page, root, size: [1440, 900], theme: 'dark' });
+      await qa.reset(ownerGroups); await openServer(qa);
+      for (const id of ['operate-tab', 'console-tab', 'players-tab', 'mods-tab', 'backups-tab', 'peers-tab', 'tunnels-tab', 'scheduler-tab', 'server-settings-tab', 'server-files-tab', 'friends-tab', 'settings-tab', 'home-tab']) await tab(qa, id);
+      await writeFile(path.join(out, 'inventory.json'), JSON.stringify(await inventory(page), null, 1));
+      console.log('INVENTORY ' + path.join(out, 'inventory.json'));
+    }
+    for (const size of sizes) for (const theme of themes) {
+      const qa = context({ app, page, root, size, theme });
+      for (const state of STATES) {
+        if (only && !state.name.includes(only)) continue;
+        try {
+          await qa.reset(state.mutate);
+          if (state.go) await state.go(qa);
+          const { files, seen } = await capture(qa, out, state, console.log);
+          index.push({ state: state.name, theme, size: size.join('x'), files: files.map(f => path.basename(f)), sections: seen });
+          await page.keyboard.press('Escape').catch(() => {});
+          await page.evaluate(() => { for (const d of document.querySelectorAll('dialog[open]')) d.close(); });
+        } catch (error) {
+          failures.push(`${state.name} ${theme} ${size.join('x')}: ${error.message.split('\n')[0]}`);
+          console.log(`FAIL ${state.name} ${theme} ${size.join('x')}: ${error.message.split('\n')[0]}`);
+          await page.evaluate(() => { for (const d of document.querySelectorAll('dialog[open]')) d.close(); }).catch(() => {});
+        }
+      }
+    }
+    // A partial (--only) run updates its states in an existing index instead of replacing the whole record.
+    const indexFile = path.join(out, `index-${sizes.map(s => s.join('x')).join('_')}-${themes.join('_')}.json`);
+    const previous = await readFile(indexFile, 'utf8').then(JSON.parse).catch(() => ({ shots: [] }));
+    const fresh = new Set(index.map(e => e.state));
+    await writeFile(indexFile, JSON.stringify({ errors, failures, shots: [...previous.shots.filter(e => !fresh.has(e.state)), ...index] }, null, 1));
+  } finally { app.process().kill(); await app.close().catch(() => {}); }
+  console.log(`DONE ${index.length} states captured, ${failures.length} failed, ${errors.length} page errors`);
+  if (failures.length) console.log(failures.join('\n'));
+  if (errors.length) console.log('PAGE ERRORS\n' + errors.join('\n'));
+  process.exit(0);
+}
