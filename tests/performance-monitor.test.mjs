@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import * as hostStats from '../dist/src/core/host-stats.js';
 import * as metrics from '../dist/src/core/server-metrics.js';
 import * as tickHealth from '../dist/src/core/tick-health.js';
+import { readFile } from 'node:fs/promises';
+import { validateCall } from '../dist/src/core/ipc-policy.js';
 const { TickHealthTracker } = tickHealth;
 const isTickProbeLine = line => { assert.equal(typeof tickHealth.isTickProbeLine, 'function', 'isTickProbeLine is exported'); return tickHealth.isTickProbeLine(line); };
 
@@ -156,4 +158,15 @@ test('TPS / MSPT: vanilla tick query, Forge and NeoForge tps are parsed; their l
   for (const line of ['[12:00:00] [Server thread/INFO]: Steve joined the game', '[12:00:00] [Server thread/WARN]: Can\'t keep up! Is the server overloaded? Running 2500ms or 50 ticks behind', '<Steve> tick query please']) {
     assert.equal(isTickProbeLine(line), false, line);
   }
+});
+
+test('IPC: the Performance tab’s one-second reading takes exactly one server id and is forwarded by preload and main', async () => {
+  const url = 'file:///seedhost/index.html', ctx = { senderId: 1, expectedSenderId: 1, isMainFrame: true };
+  const call = (method, payload) => validateCall(method, payload, url, url, ctx);
+  assert.deepEqual(call('getServerPerformance', { id: 'a'.repeat(32) }), { id: 'a'.repeat(32) });
+  for (const bad of [undefined, {}, { id: '../x' }, { id: 'a'.repeat(32), extra: 1 }]) assert.throws(() => call('getServerPerformance', bad));
+  const preload = await readFile(new URL('../apps/desktop/preload.cts', import.meta.url), 'utf8');
+  const main = await readFile(new URL('../apps/desktop/main.ts', import.meta.url), 'utf8');
+  assert.match(preload, /'getServerPerformance'/);
+  assert.match(main, /case 'getServerPerformance':return backend\.getServerPerformance\(p\.id\);/);
 });

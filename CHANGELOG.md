@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Accurate, faster Performance monitor — on your PC and when a friend is hosting.** The Performance card on Overview
+  now shows the same live numbers whether this PC or a group member is hosting, clearly labelled with whose PC it is
+  (`On this PC` or `On <name>’s PC`). Server CPU is measured as the Minecraft process tree’s share of the whole PC with
+  whole-PC CPU beside it, server memory is measured against the configured `-Xmx` limit alongside host PC memory, and
+  TPS/MSPT, players online, and uptime update about once a second while you’re watching (backing off when you switch
+  away or minimise the app, and stopping on remote hosts soon after nobody is watching). Readings older than five
+  seconds dim and show `Waiting for <name>’s PC…`, values clear as soon as the server stops, quiet TPS checks stay out
+  of the Console, and the rolling 3-minute charts keep their history across refreshes and tab switches.
+
 - **New worlds start with the whitelist off**, so friends can join as soon as the server is up. This applies to worlds
   made in the setup guide or with New server…, modpacks, and imported folders that have no server settings of their
   own. Worlds you already have keep their settings. The Players page now says whether the whitelist is on or off, and

@@ -843,6 +843,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'listCrashReports':return backend.listCrashReports(p.id);
         case 'readCrashReport':return backend.readCrashReport(p.id,p.filename);
         case 'probeTickHealth':return backend.probeTickHealth(p.id);
+        case 'getServerPerformance':return backend.getServerPerformance(p.id);
         case 'manageOperator':{
           // OP is still its own privileged channel (managePlayer can never grant it); the renderer asks for an
           // explicit in-app confirmation before calling this, so no native popup is shown here.

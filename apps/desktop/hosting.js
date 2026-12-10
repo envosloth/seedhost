@@ -3,8 +3,9 @@
  * the Home overview while Home is open, the host stats while that server's page is open. No Node access. */
 'use strict';
 (() => {
-  const POLL_MS = 5000;        // both polls: about every five seconds while viewed
-  const STALE_MS = 15000;      // three missed refreshes
+  const POLL_MS = 5000;        // Home overview poll: about every five seconds while Home is viewed
+  const STATS_POLL_MS = 1000;  // host stats poll: about once a second while this server's page is open
+  const STALE_MS = 5000;       // readings older than 5 seconds are shown as stale
   const WAIT_MS = 12000;       // how long to wait for a host's first sample before calling it unavailable
   const clean = (value, max = 60) => String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
   const nameOf = value => clean(value) || 'another PC';
@@ -86,6 +87,12 @@
   const serverOpen = () => Boolean(document.body?.classList.contains('in-workspace')) && Boolean(state?.server?.group) && visible();
 
   function remoteFor(id) { return overview.get(id) ?? null; }
+  function currentStats(id) { return typeof id === 'string' && id && statsFor === id && snapshot ? { ...snapshot } : null; }
+  function notifyStats(id) {
+    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('seedhost-host-stats', { detail: { serverId: id, snapshot: snapshot && statsFor === id ? { ...snapshot } : null } }));
+    }
+  }
   /** The name of the other PC that is live-hosting this group server right now, or null. The server page's own stats
    * reply wins once it has one (it is fresher); until then Home's overview answers. Unknown is never "hosted". */
   function hostedElsewhere(id) {
@@ -131,10 +138,10 @@
     } catch (error) { if (statsFor === id) snapshot.error = reason(error); }
     finally {
       statsInFlight = false;
-      if (statsFor === id) { renderBanner(); announce(); statsTimer = setTimeout(() => { statsTimer = null; sync(); }, POLL_MS); }
+      if (statsFor === id) { renderBanner(); announce(); notifyStats(id); statsTimer = setTimeout(() => { statsTimer = null; sync(); }, STATS_POLL_MS); }
     }
   }
-  function stopStats() { statsFor = null; snapshot = null; clearTimeout(statsTimer); statsTimer = null; }
+  function stopStats() { const prev = statsFor; statsFor = null; snapshot = null; clearTimeout(statsTimer); statsTimer = null; if (prev) notifyStats(prev); }
 
   function sync() {
     if (homeOpen() && groupServers().length) { if (!overviewTimer && !overviewInFlight) void fetchOverview(); }
@@ -164,7 +171,7 @@
     const updated = element('span', 'hosted-elsewhere-updated', ''); updated.id = 'hosted-elsewhere-updated'; updated.setAttribute('role', 'status');
     head.append(dot, copy, updated);
     const grid = element('dl', 'hosted-elsewhere-stats'); grid.id = 'hosted-elsewhere-stats'; grid.setAttribute('aria-label', 'Host PC live stats');
-    for (const [id, label] of [['cpu', 'CPU'], ['ram', 'RAM'], ['server', 'Server memory'], ['players', 'Players online'], ['uptime', 'Uptime']]) {
+    for (const [id, label] of [['cpu', 'PC CPU'], ['ram', 'PC RAM'], ['server', 'Server memory'], ['players', 'Players online'], ['uptime', 'Uptime']]) {
       const cell = element('div', 'metric well'); const value = element('dd', '', '—'); value.id = 'hosted-elsewhere-' + id;
       cell.append(element('dt', '', label), value); grid.append(cell);
     }
@@ -212,7 +219,7 @@
     document.addEventListener('visibilitychange', sync);
   }
 
-  window.seedHosting = Object.freeze({ homeState, statsView, noteStatsReply, remoteFor, hostedElsewhere, POLL_MS, STALE_MS });
+  window.seedHosting = Object.freeze({ homeState, statsView, noteStatsReply, remoteFor, hostedElsewhere, currentStats, POLL_MS, STATS_POLL_MS, STALE_MS });
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     // Deferred scripts run while readyState is 'interactive', before dashboard.js has built the server header.
     if (document.readyState === 'complete') start(); else document.addEventListener('DOMContentLoaded', start, { once: true });

@@ -683,12 +683,23 @@
  const backupsBody = addPage('backups', 'Backups', 'Local world revisions', 'i-backup');
  const backupActions = el('div', 'page-actions'); backupActions.append($('create-snapshot'), $('clean-up')); backupsBody.append(backupActions, $('snapshot-history'));
  $('operate-tab').querySelector('.nav-text').textContent = 'Overview'; $('operate-tab').querySelector('.nav-sub').textContent = 'Status & performance';
-  const performance = el('section', 'card performance-card'); performance.setAttribute('aria-labelledby', 'performance-title');
-  const performanceTitle = el('h2', '', 'Performance'); performanceTitle.id = 'performance-title'; performance.append(performanceTitle, el('p', 'field-help', 'Live process samples from this PC. Unavailable means no measurement, not zero usage.'));
+  const performance = el('section', 'card performance-card'); performance.id = 'performance-card'; performance.dataset.state = 'offline'; performance.setAttribute('aria-labelledby', 'performance-title');
+  const perfHead = el('div', 'performance-head');
+  const perfHeadMain = el('div', 'performance-head-main');
+  const performanceTitle = el('h2', '', 'Performance'); performanceTitle.id = 'performance-title';
+  const performanceHost = el('span', 'badge performance-host-pill', 'On this PC'); performanceHost.id = 'performance-host';
+  perfHeadMain.append(performanceTitle, performanceHost);
+  const performanceUpdated = el('span', 'performance-updated', 'Not running'); performanceUpdated.id = 'performance-updated'; performanceUpdated.setAttribute('role', 'status');
+  perfHead.append(perfHeadMain, performanceUpdated);
+  const performanceHelp = el('p', 'field-help performance-help', 'Live process samples from this PC. Unavailable means no measurement, not zero usage.'); performanceHelp.id = 'performance-help';
   const textNode = s => typeof document.createTextNode === 'function' ? document.createTextNode(s) : el('span', '', s);
   const metrics = el('dl', 'performance-grid');
-  for (const [id, label, hasSpark] of [['cpu', 'CPU', true], ['memory', 'Memory', true], ['uptime', 'Uptime', false], ['pid', 'Process ID', false]]) {
-    const group = el('div', 'metric well'); const value = el('dd', '', 'Unavailable'); value.id = 'performance-' + id; group.append(el('dt', '', label), value);
+  for (const [id, label, hasSpark, hasDetail] of [['cpu', 'Server CPU', true, true], ['memory', 'Server memory', true, true], ['pc', 'Host PC memory', false, false], ['uptime', 'Uptime', false, false]]) {
+    const group = el('div', 'metric well'); const value = el('dd', 'is-missing', 'Unavailable'); value.id = 'performance-' + id; group.append(el('dt', '', label), value);
+    if (hasDetail) {
+      const detail = el('span', 'metric-detail', ''); detail.id = 'performance-' + id + '-detail';
+      group.append(detail);
+    }
     if (hasSpark) {
       const svg = typeof document.createElementNS === 'function' ? document.createElementNS('http://www.w3.org/2000/svg', 'svg') : el('svg');
       svg.setAttribute('class', 'metric-spark'); svg.setAttribute('viewBox', '0 0 120 28'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('aria-hidden', 'true'); svg.id = 'performance-' + id + '-spark';
@@ -697,10 +708,15 @@
     }
     metrics.append(group);
   }
+  const performanceFooter = el('div', 'performance-footer');
   const performanceNotice = el('p', 'field-help'); performanceNotice.id = 'performance-notice';
+  const performancePidWrap = el('span', 'performance-pid-meta'); performancePidWrap.id = 'performance-pid-wrap'; performancePidWrap.hidden = true;
+  const performancePid = el('code', '', 'Unavailable'); performancePid.id = 'performance-pid';
+  performancePidWrap.append(textNode('Process ID '), performancePid);
+  performanceFooter.append(performanceNotice, performancePidWrap);
   const tickRow = el('div', 'tick-health-bar'); tickRow.id = 'tick-health-bar';
   tickRow.innerHTML = '<div class="tick-health-copy"><span class="subtle-label">TICK HEALTH</span><div class="tick-health-values"><span id="tick-health-badge" class="badge">Offline</span><span id="tick-health-detail" class="field-help">Start the server to measure TPS and tick time.</span></div></div><button id="probe-tps" type="button" class="button button-small" disabled>Check TPS</button>';
-  performance.append(metrics, tickRow, performanceNotice);
+  performance.append(perfHead, performanceHelp, metrics, tickRow, performanceFooter);
   $('operate-panel').querySelector('.page-inner').prepend(performance);
   // At a glance: the four facts people actually look for before starting or sharing a world.
   const facts = el('dl', 'overview-facts'); facts.id = 'overview-facts';
@@ -742,6 +758,7 @@
     if (det) { det.open = true; void loadCrashReports(); det.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }
   });
   function renderTickHealth() {
+    if (window.seedPerformance?.renderTickHealth?.(dashboard?.tickHealth, { canProbe: !tickProbeBusy && canManagePlayers() })) return;
     const t = dashboard?.tickHealth;
     const status = t?.status || (state?.server?.state === 'running' ? 'healthy' : 'offline');
     const badge = $('tick-health-badge');
@@ -769,6 +786,7 @@
       if (selectedId() !== id || generation !== selectionGeneration) return;
       if (dashboard && dashboard.serverId === id) dashboard.tickHealth = sample;
       else dashboard = { ...(dashboard || { serverId: id }), tickHealth: sample };
+      window.seedPerformance?.setTickHealth?.(id, sample);
       renderTickHealth();
     } catch (error) {
       window.seedToast?.(`Tick check failed: ${reason(error)}`, 'error');
@@ -840,7 +858,8 @@
     // this PC's "Offline" would contradict it.
     let elsewhere = null;
     try { elsewhere = server?.group && server.state === 'offline' ? window.seedHosting?.hostedElsewhere?.(server.id) ?? null : null; } catch { elsewhere = null; }
-    $('overview-players').textContent = sampled(players?.online) ? `${players.online}${sampled(players?.max) ? ' / ' + players.max : ''}` : server?.state === 'running' || elsewhere ? '—' : 'Offline';
+    const livePlayers = window.seedPerformance?.playersFor?.(server?.id) ?? null;
+    $('overview-players').textContent = livePlayers !== null ? livePlayers : sampled(players?.online) ? `${players.online}${sampled(players?.max) ? ' / ' + players.max : ''}` : server?.state === 'running' || elsewhere ? '—' : 'Offline';
     $('overview-players').title = elsewhere ? `${elsewhere} is hosting: their live player count is in the banner above.` : '';
     const record = entry ? joinAddressRecord(entry) : null, address = $('overview-address');
     if (record) { address.replaceChildren(el('code', 'mono', record.address)); address.title = record.reachability === 'verified' ? 'Reachability verified' : 'Reachability unverified'; }
@@ -988,6 +1007,8 @@
   }
   function renderDashboard() {
     renderFacts(); renderConsole(); renderPlayers(); renderSchedules(); renderProperties(); renderBedrock(); renderMemoryCard(); renderHostingPrefs(); renderUpgradeCard(); renderTickHealth(); renderCrashCard(); renderLifecycleStepper();
+    renderTunnelsScope();
+    if (window.seedPerformance?.setDashboard) { window.seedPerformance.setDashboard(dashboard); return; }
     const p = dashboard?.performance;
     const id = selectedId();
     $('performance-cpu').textContent = sampled(p?.cpuPercent) ? `${Number(p.cpuPercent.toFixed(2))}%` : 'Unavailable';
@@ -995,9 +1016,9 @@
     $('performance-memory').textContent = !sampled(p?.memoryMiB) ? 'Unavailable' : p.memoryMiB >= 1024 ? `${Number((p.memoryMiB / 1024).toFixed(1))} GiB` : `${Number(p.memoryMiB.toFixed(2))} MiB`;
     $('performance-uptime').textContent = sampled(p?.uptimeSeconds) ? formatUptime(p.uptimeSeconds) : 'Unavailable';
     $('performance-pid').textContent = sampled(p?.pid) ? String(p.pid) : 'Unavailable';
+    if ($('performance-pid-wrap')) $('performance-pid-wrap').hidden = !sampled(p?.pid);
     // No measurement is not a good value: shown muted and small, never in the big success-green numbers.
-    for (const id of ['cpu', 'memory', 'uptime', 'pid']) $('performance-' + id).classList.toggle('is-missing', $('performance-' + id).textContent === 'Unavailable');
-    renderTunnelsScope();
+    for (const key of ['cpu', 'memory', 'pc', 'uptime']) if ($('performance-' + key)) $('performance-' + key).classList.toggle('is-missing', $('performance-' + key).textContent === 'Unavailable');
     performanceNotice.textContent = p?.error || (p?.sampledAt ? `Sampled ${new Date(p.sampledAt).toLocaleString()}` : 'No process sample is available.');
     if (id) {
       let hist = perfHistory.get(id);
