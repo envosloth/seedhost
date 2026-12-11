@@ -68,6 +68,7 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
   // TEST-ONLY: the directory refuses an invitation from a closed group and drops it from the inbox.
   if (method === 'accountAccept' && fixture.refuseAccept?.includes(payload.id)) { fixture.accountRequests = (fixture.accountRequests ?? []).filter(r => r.id !== payload.id); throw new Error(fixture.refuseMessage ?? 'That invitation was for a group that has since closed, so it was removed.'); }
   if (method === 'renameServer') { const target = fixture.serverMap[payload.id]; if (target) target.name = payload.name; for (const e of fixture.state.servers) if (e.id === payload.id) e.name = payload.name; if (fixture.state.server?.id === payload.id) fixture.state.server.name = payload.name; return { serverId: payload.id, name: payload.name }; }
+  if (method === 'setServerIcon') { const icon = payload.data ? 'data:image/png;base64,' + payload.data : null; const target = fixture.serverMap[payload.id]; if (target) target.icon = icon; for (const e of fixture.state.servers) if (e.id === payload.id) e.icon = icon; if (fixture.state.server?.id === payload.id) fixture.state.server.icon = icon; return { serverId: payload.id, icon }; }
   if (method === 'accountAccept') {
     const request = (fixture.accountRequests ?? []).find(r => r.id === payload.id);
     fixture.accountRequests = (fixture.accountRequests ?? []).filter(r => r.id !== payload.id);

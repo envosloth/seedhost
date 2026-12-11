@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Cleaner world header and server photo
+
+- **Click the server name to rename it.** The separate Rename button and the Stopped/Online pill next to it are gone;
+  click the server name to edit it inline (Enter or clicking away saves, Esc cancels; group worlds remain owner-only).
+- **Start server sits right next to the name**, adjusting with the name's length, and a new **public address bubble**
+  in the top-right corner shows the world's address and its status (`Online`, `Offline`, `Starting`, or `Not set up`).
+  Click the bubble to copy the address (or open **Sharing → Addresses** when none is set up).
+- **Server photo.** Click the world icon in the header to upload a PNG, JPEG or WebP picture, drag a square to pick the
+  crop, and save it as Minecraft's 64×64 `server-icon.png` so it appears in both Seed Hosting (header, Home cards and
+  sidebar) and Minecraft's multiplayer list. Group worlds sync the photo to every member.
+- **Less clutter in Sharing → Group.** The "Address + hand-offs" and "Address + server" choices stay hidden while
+  **Keep this group online** is turned off.
+
 ## 0.9.0-beta
 
 Unsigned portable Windows beta. A redesigned app that is easier to find your way around, one switch to keep a hosting

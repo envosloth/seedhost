@@ -27,6 +27,7 @@
   <script src="hosting.js" defer></script>
   <script src="bedrock.js" defer></script>
   <script src="location-dialog.js" defer></script>
+  <script src="server-header.js" defer></script>
   <script src="dashboard.js" defer></script>
   <script src="performance.js" defer></script>
   <script src="mod-picker.js" defer></script>
@@ -235,10 +236,17 @@
           <section class="server-section" aria-labelledby="server-heading">
             <div class="server-card card">
               <div class="server-identity">
-                <div class="server-title"><p class="server-kind" id="server-heading">Java server</p><h2 id="server-name">No server yet</h2>
-                  <form id="rename-server-form" class="rename-server-form" hidden novalidate><label for="rename-server-input">Server name</label><p id="rename-server-hint" class="field-help" hidden></p><div class="rename-server-row"><input id="rename-server-input" type="text" maxlength="100" autocomplete="off" spellcheck="false" required aria-describedby="rename-server-hint rename-server-count rename-server-error"><span class="rename-server-actions"><button id="rename-server-save" type="submit" class="button button-small button-primary">Save name</button><button id="rename-server-cancel" type="button" class="button button-small">Cancel</button></span></div><div class="rename-server-meta"><p id="rename-server-error" class="rename-server-error" role="alert" hidden></p><p id="rename-server-count" class="field-help" aria-live="polite"></p></div></form></div>
-                <div class="server-identity-actions"><span id="server-status" class="badge">Not configured</span><button id="rename-server" type="button" class="button button-small" aria-controls="rename-server-form" aria-expanded="false" hidden>Rename…</button><button id="import-server" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import a server…</button></div>
+                <button id="server-photo-trigger" type="button" class="server-photo-trigger" aria-label="Set server photo" data-hint="Click to set server photo"><span class="server-photo-slot" aria-hidden="true"><svg class="icon"><use href="#i-cube"/></svg></span></button>
+                <div class="server-title">
+                  <p class="server-kind" id="server-heading">Java server</p>
+                  <div class="server-name-row">
+                    <h2 id="server-name" data-hint="Click to rename">No server yet</h2>
+                    <form id="rename-server-form" class="rename-server-form" hidden novalidate><label for="rename-server-input">Server name</label><p id="rename-server-hint" class="field-help" hidden></p><div class="rename-server-row"><input id="rename-server-input" type="text" maxlength="100" autocomplete="off" spellcheck="false" required aria-describedby="rename-server-hint rename-server-count rename-server-error"><span class="rename-server-actions"><button id="rename-server-save" type="submit" class="button button-small button-primary">Save</button><button id="rename-server-cancel" type="button" class="button button-small">Cancel</button></span></div><div class="rename-server-meta"><p id="rename-server-error" class="rename-server-error" role="alert" hidden></p><p id="rename-server-count" class="field-help" aria-live="polite"></p></div></form>
+                  </div>
+                </div>
+                <div class="server-identity-actions"><span id="server-status" class="sr-only" role="status" aria-live="polite">Not configured</span><button id="import-server" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import a server…</button></div>
               </div>
+              <button id="header-address-bubble" type="button" class="header-address-bubble" data-state="not-set" data-hint="Click to set up a public address" hidden><span class="address-bubble-dot" aria-hidden="true"></span><span class="address-bubble-copy"><code id="header-address-value" class="mono is-missing">No public address</code><span id="header-address-status" class="address-bubble-status">Not set up</span></span><svg class="icon address-bubble-icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon address-bubble-check" aria-hidden="true"><use href="#i-check"/></svg></button>
               <div id="server-library" class="server-library" hidden>
                 <div class="server-library-head">
                   <h2 id="server-library-title" class="section-title">Your worlds</h2>
@@ -880,6 +888,33 @@
       <button id="location-cancel" type="button" class="button">Cancel</button>
       <button id="location-confirm" type="button" class="button button-primary">Download &amp; start</button>
     </footer>
+  </dialog>
+  <dialog id="server-photo-dialog" class="account-dialog server-photo-dialog" aria-labelledby="server-photo-title">
+    <div class="compact-heading">
+      <h2 id="server-photo-title">Server photo</h2>
+      <button id="server-photo-close" type="button" class="icon-button" aria-label="Close server photo" title="Close">✕</button>
+    </div>
+    <p class="field-help">Shown in Seed Hosting and Minecraft.</p>
+    <div class="server-photo-current">
+      <span id="server-photo-preview" class="server-photo-preview" aria-hidden="true"><svg class="icon"><use href="#i-cube"/></svg></span>
+      <div class="server-photo-actions">
+        <button id="server-photo-choose" type="button" class="button button-small" data-hint="PNG, JPEG or WebP">Upload photo</button>
+        <button id="server-photo-remove" type="button" class="text-button" hidden>Remove photo</button>
+        <input id="server-photo-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+      </div>
+    </div>
+    <div id="server-photo-cropper" class="server-photo-cropper" hidden>
+      <canvas id="server-photo-canvas" class="server-photo-canvas" width="260" height="260" tabindex="0" aria-label="Drag the square to pick what is shown"></canvas>
+      <div class="server-photo-crop-controls">
+        <label for="server-photo-crop-size">Square size</label>
+        <input id="server-photo-crop-size" type="range" min="25" max="100" value="100" data-hint="Resize the crop square">
+        <div class="server-photo-crop-actions">
+          <button id="server-photo-save" type="button" class="button button-small button-primary">Save photo</button>
+          <button id="server-photo-cancel" type="button" class="button button-small">Cancel</button>
+        </div>
+      </div>
+    </div>
+    <p id="server-photo-feedback" class="field-help" role="status" aria-live="polite"></p>
   </dialog>
   <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
 </body>

@@ -578,6 +578,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }
         case 'selectServer':++publicSelectionEpoch;return backend.selectServer(p.id);
         case 'renameServer':return backend.renameServer(p.id,p.name);
+        case 'setServerIcon':return backend.setServerIcon(p.id,p.data);
         case 'setBedrock':{
           const result=await backend.setBedrock(p.id,p.enabled);
           // Off removes the server's Bedrock tunnel too (a group's is removed by its next host); Java is untouched.
