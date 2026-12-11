@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.1-beta
+
+Unsigned portable Windows beta. Much faster server Stop, a flicker-free and calmer interface with hover descriptions instead of long paragraphs, click-to-rename and server photos in the world header, importing a server directly from a .zip, safe Minecraft version switching with a version dropdown and narrower memory recommendations, and automatic playit.gg clean-up and recovery. Keep independent world backups.
 
 ### Cleaner, quieter interface with hover descriptions
 

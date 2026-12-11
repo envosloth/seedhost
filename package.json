@@ -1,6 +1,6 @@
 {
   "name": "seedhost",
-  "version": "0.9.1-test.1",
+  "version": "0.9.1-beta",
   "private": true,
   "type": "module",
   "main": "dist/apps/desktop/main.js",
