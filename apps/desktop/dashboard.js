@@ -1213,12 +1213,13 @@
       else if (serverState === 'starting') activeIdx = 1;
       else activeIdx = 0;
     } else {
-      steps = ['Saving world', 'Stopping JVM', 'Snapshotting', 'Saved'];
-      if (busy.startsWith('stopServer') && ['offline', 'failed'].includes(serverState)) activeIdx = 2;
-      else if (/Closing Server|ThreadedAnvilChunkStorage|All dimensions are saved/i.test(tail)) activeIdx = 1;
+      // The backend names the step Stop is on; a group world's Stop also sends the world to the group.
+      steps = server.group ? ['Saving the world', 'Safety copy', 'Sending to the group', 'Stopped'] : ['Saving the world', 'Safety copy', 'Stopped'];
+      if (busy === 'stopServer: saving') activeIdx = 1;
+      else if (server.group && (busy === 'stopServer: publishing' || busy === 'stopServer: retrying publication')) activeIdx = 2;
       else activeIdx = 0;
     }
-    const sig = JSON.stringify([isStarting ? 's' : 'x', activeIdx]);
+    const sig = JSON.stringify([isStarting ? 's' : 'x', steps.length, activeIdx]);
     if (lifecycleStepper.dataset.signature !== sig) {
       lifecycleStepper.dataset.signature = sig;
       const nodes = [];
