@@ -57,7 +57,7 @@ import { describeBlockingIssues } from './mod-preflight.js';
 import { readTextTail } from './fabric-loader.js';
 import { detectServer, extractZip, findServerRoot, type DetectedServer, type ZipLimits } from './server-zip.js';
 import { mirrorSnapshotToFolder, validateMirrorDir, type MirrorResult } from './backup-mirror.js';
-import { buildOperatorPlayerCommand, buildRoutinePlayerCommand, isOperatorPlayerAction, isRoutinePlayerAction, readServerPlayerLists, requiresPlayerName } from './player-admin.js';
+import { buildOperatorPlayerCommand, buildRoutinePlayerCommand, editOfflineOperatorList, editOfflinePlayerList, isOperatorPlayerAction, isRoutinePlayerAction, parsePlayerLogLine, readServerPlayerLists, requiresPlayerName, sanitizePlayerReason } from './player-admin.js';
 import { TICK_PROBE_COMMANDS, TickHealthTracker, isTickProbeLine, type TickHealthSample } from './tick-health.js';
 import { exportClientMrpack, inspectMrpack, parseMrpackArchive, populateServerDirFromMrpack, type MrpackInspection } from './mrpack.js';
 import { annotateVersions, applyPreparedServerUpgrade, compareGameVersions, previewServerUpgrade, switchBackupName, type ServerUpgradePreview } from './server-upgrade.js';
@@ -242,6 +242,7 @@ export const GROUP_PUBLISH_PENDING = 'GROUP_PUBLISH_PENDING';
 export type AppPushEvent =
   | { type: 'log'; serverId: string; line: string }
   | { type: 'log-clear'; serverId: string }
+  | { type: 'players'; serverId: string; online: Array<{ name: string; id?: string }> }
   | { type: 'state'; serverId: string | null; serverState: string; busy: string | null }
   | { type: 'crash'; serverId: string; diagnosis: CrashDiagnosis };
 
@@ -348,6 +349,9 @@ export class SeedHostApplication {
   private readonly metrics = new ServerMetrics();
   private hostingPrefs: HostingPrefsFile = defaultHostingPrefs();
   private readonly tickHealth = new TickHealthTracker();
+  private readonly livePlayersByServer = new Map<string, Map<string, { name: string; id?: string }>>();
+  private readonly recentUuidByServer = new Map<string, Map<string, string>>();
+  private readonly overviewCache = new Map<string, { at: number; worldBytes: number | null; loaderVersion: string | null }>();
   private readonly crashRestartTimes = new Map<string, number[]>();
   private readonly crashRestartPaused = new Set<string>();
   private readonly lastCrashByServer = new Map<string, CrashDiagnosis & { at: number; filename: string | null }>();
@@ -1647,11 +1651,12 @@ export class SeedHostApplication {
     let settingsError: string | null = null;
     try { settings = readServerProperties((await readManagedText(this.root, server.serverDir, 'server.properties', false)).text); }
     catch (error) { settingsError = String((error as Error).message).slice(0, 300); }
-    const playerLists = await readServerPlayerLists(server.serverDir).catch(() => ({ whitelist: [], ops: [], banned: [] }));
+    const playerLists = await readServerPlayerLists(server.serverDir).catch(() => ({ whitelist: [], ops: [], banned: [], known: [] }));
     const hostingPrefs = this.serverHostingPrefs(id);
     const crashAutoRestart = this.crashAutoRestartState(id);
     const lastCrash = this.lastCrashByServer.get(id) ?? null;
     const memoryAdvice = await this.memoryAdviceFor(server, settings).catch(() => null);
+    const overview = await this.overviewFor(server, settings).catch(() => null);
     assertCurrent();
     if (sampledState === 'running' && sampledPid !== undefined) {
       const performancePending = this.metrics.sample(sampledPid);
@@ -1663,19 +1668,158 @@ export class SeedHostApplication {
       }
       catch { players = { online: null, max: null, sample: [], error: 'Minecraft server status unavailable' }; }
       if (players.online === 0 && players.max === null && players.error === null) players = { online: null, max: null, sample: [], error: 'Minecraft status is unavailable: the running process is not accepting loopback status requests.' };
+      const liveMap = this.livePlayersByServer.get(server.id);
+      if (liveMap && liveMap.size > 0) {
+        const merged = new Map<string, { name: string; id?: string }>();
+        for (const p of players.sample) merged.set(p.name.toLowerCase(), { ...p });
+        for (const [k, lp] of liveMap) {
+          const prev = merged.get(k);
+          if (!prev) merged.set(k, { ...lp });
+          else if (!prev.id && lp.id) prev.id = lp.id;
+        }
+        players = {
+          online: Math.max(players.online ?? 0, merged.size),
+          max: players.max ?? (typeof (settings as Record<string, unknown>)['max-players'] === 'number' ? (settings as Record<string, unknown>)['max-players'] as number : null),
+          sample: [...merged.values()],
+          error: null,
+        };
+      }
       const raw = await performancePending;
       assertCurrent();
       // CPU as the server's share of the whole PC (0..100), the same number the Performance tab and group viewers get.
       const performance = { ...raw, cpuPercent: serverCpuShare(raw.cpuPercent, this.machineCores()), memoryMaxMiB: this.launchHeapOf(sampledProcess) };
-      return { serverId: id, state: sampledState, performance, players, playerLists,
+      return { serverId: id, state: sampledState, performance, players, playerLists, overview,
         tickHealth: this.tickHealth.snapshot(true), hostingPrefs, crashAutoRestart, lastCrash, memoryAdvice,
         settings, settingsError, schedules: this.schedules.filter(job => job.serverId === id).map(job => ({ ...job })), scheduleError: this.scheduleError, logs: this.serverLogs(id) };
     }
     return { serverId: id, state: this.process?.state ?? 'offline',
       performance: { pid: null, cpuPercent: null, memoryMiB: null, uptimeSeconds: null, sampledAt: Date.now(), error: 'Server is not running' },
       players: { online: null, max: null, sample: [], error: 'Server is not running' },
-      playerLists, tickHealth: this.tickHealth.snapshot(false), hostingPrefs, crashAutoRestart, lastCrash, memoryAdvice,
+      playerLists, overview, tickHealth: this.tickHealth.snapshot(false), hostingPrefs, crashAutoRestart, lastCrash, memoryAdvice,
       settings, settingsError, schedules: this.schedules.filter(job => job.serverId === id).map(job => ({ ...job })), scheduleError: this.scheduleError, logs: this.serverLogs(id) };
+  }
+
+  private clearLivePlayers(serverId: string): void {
+    const had = (this.livePlayersByServer.get(serverId)?.size ?? 0) > 0;
+    this.livePlayersByServer.delete(serverId);
+    this.recentUuidByServer.delete(serverId);
+    if (had) this.emitEvent({ type: 'players', serverId, online: [] });
+  }
+
+  private ingestPlayerLog(serverId: string, line: string): void {
+    const ev = parsePlayerLogLine(line);
+    if (!ev) return;
+    if (ev.kind === 'uuid') {
+      let uuids = this.recentUuidByServer.get(serverId);
+      if (!uuids) { uuids = new Map(); this.recentUuidByServer.set(serverId, uuids); }
+      uuids.set(ev.name.toLowerCase(), ev.uuid);
+      if (uuids.size > 200) { const first = uuids.keys().next().value; if (first) uuids.delete(first); }
+      return;
+    }
+    let live = this.livePlayersByServer.get(serverId);
+    if (!live) { live = new Map(); this.livePlayersByServer.set(serverId, live); }
+    const key = ev.name.toLowerCase();
+    if (ev.kind === 'join') {
+      const uuid = this.recentUuidByServer.get(serverId)?.get(key);
+      live.set(key, uuid ? { name: ev.name, id: uuid } : { name: ev.name });
+      this.emitEvent({ type: 'players', serverId, online: [...live.values()] });
+    } else if (ev.kind === 'leave') {
+      if (live.delete(key)) {
+        this.emitEvent({ type: 'players', serverId, online: [...live.values()] });
+      }
+    }
+  }
+
+  private async dirBytes(dir: string, budget = { left: 4000 }): Promise<number> {
+    if (budget.left <= 0) return 0;
+    let total = 0;
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return 0; }
+    for (const entry of entries) {
+      if (budget.left <= 0) break;
+      budget.left--;
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) total += await this.dirBytes(full, budget);
+      else if (entry.isFile()) {
+        try { total += (await lstat(full)).size; } catch { /* skip unreadable */ }
+      }
+    }
+    return total;
+  }
+
+  private async overviewFor(server: SavedServer, settings: Record<string, unknown>) {
+    let lastBackupAt: number | null = null;
+    let lastBackupBytes: number | null = null;
+    if (server.snapshotId) {
+      try {
+        const snapFile = path.join(server.storeDir, 'snapshots', `${server.snapshotId}.json`);
+        const info = await lstat(snapFile);
+        if (info.isFile() && !info.isSymbolicLink()) {
+          lastBackupAt = Math.round(info.mtimeMs);
+          const manifest = await loadManifest(server.storeDir, server.snapshotId);
+          lastBackupBytes = manifest.files.reduce((sum, f) => sum + f.size, 0);
+        }
+      } catch { /* no snapshot manifest readable */ }
+    }
+    const target = await modTarget(server.serverDir, await readModIndex(server.serverDir).catch(() => undefined)).catch(() => ({ loader: null, gameVersion: null, detected: false }));
+    const cached = this.overviewCache.get(server.id);
+    let worldBytes: number | null;
+    let loaderVersion: string | null;
+    if (cached && Date.now() - cached.at < 15_000) {
+      worldBytes = cached.worldBytes;
+      loaderVersion = cached.loaderVersion;
+    } else {
+      const levelName = typeof settings['level-name'] === 'string' && /^[A-Za-z0-9._ -]{1,64}$/.test(settings['level-name']) ? settings['level-name'] : 'world';
+      const worldDirs = [levelName, `${levelName}_nether`, `${levelName}_the_end`];
+      let bytes = 0;
+      const budget = { left: 4000 };
+      for (const wd of worldDirs) bytes += await this.dirBytes(path.join(server.serverDir, wd), budget);
+      worldBytes = bytes > 0 ? bytes : lastBackupBytes;
+      loaderVersion = await this.detectLoaderVersion(server.serverDir, target.loader);
+      this.overviewCache.set(server.id, { at: Date.now(), worldBytes, loaderVersion });
+    }
+    return {
+      lastBackupAt,
+      lastBackupBytes,
+      worldBytes,
+      loader: target.loader,
+      loaderVersion,
+      gameVersion: target.gameVersion,
+    };
+  }
+
+  private async detectLoaderVersion(serverDir: string, loader: string | null): Promise<string | null> {
+    try {
+      if (loader === 'fabric') {
+        const libs = await readdir(path.join(serverDir, 'libraries', 'net', 'fabricmc', 'fabric-loader')).catch(() => []);
+        const ver = libs.find((name) => /^\d+\.\d+(?:\.\d+)?/.test(name));
+        if (ver) return ver;
+      } else if (loader === 'quilt') {
+        const libs = await readdir(path.join(serverDir, 'libraries', 'org', 'quiltmc', 'quilt-loader')).catch(() => []);
+        const ver = libs.find((name) => /^\d+\.\d+(?:\.\d+)?/.test(name));
+        if (ver) return ver;
+      } else if (loader === 'neoforge') {
+        const libs = await readdir(path.join(serverDir, 'libraries', 'net', 'neoforged', 'neoforge')).catch(() => []);
+        const ver = libs.find((name) => /^\d+\.\d+(?:\.\d+)?/.test(name));
+        if (ver) return ver;
+      } else if (loader === 'forge') {
+        const libs = await readdir(path.join(serverDir, 'libraries', 'net', 'minecraftforge', 'forge')).catch(() => []);
+        const ver = libs.find((name) => /^\d+\.\d+/.test(name));
+        if (ver) return ver.split('-')[1] ?? ver;
+      }
+    } catch { /* best-effort only */ }
+    return null;
+  }
+
+  async isOnlineMode(id: string): Promise<boolean> {
+    const server = this.selectedServer(id);
+    try {
+      const { text } = await readManagedText(this.root, server.serverDir, 'server.properties', false);
+      return !/^\s*online-mode\s*=\s*false\s*$/im.test(text);
+    } catch {
+      return true;
+    }
   }
 
   async resolveServerFolder(id: string): Promise<string> {
@@ -2204,20 +2348,30 @@ export class SeedHostApplication {
     });
   }
 
-  async managePlayer(id: string, action: string, name: string) {
+  async managePlayer(id: string, action: string, name: string, reason?: string) {
     if (!isRoutinePlayerAction(action)) throw new Error('Invalid player action or Minecraft name');
     const cleanName = typeof name === 'string' ? name : '';
     if (requiresPlayerName(action) ? !/^[A-Za-z0-9_]{1,16}$/.test(cleanName) : cleanName !== '') {
       throw new Error('Invalid player action or Minecraft name');
     }
+    const cleanReason = sanitizePlayerReason(reason);
     this.selectedServer(id);
     return this.operation('managePlayer', async () => {
       const server = this.selectedServer(id);
       const ownership = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).status();
-      if (this.process?.state !== 'running' || ownership.state !== 'hosting' || ownership.owner !== this.identity.fingerprint) throw new Error('Player actions require this owned server running on this PC');
-      const command = buildRoutinePlayerCommand(action, cleanName);
-      this.process.sendCommand(command);
-      return { serverId: id, sent: true, command };
+      const command = buildRoutinePlayerCommand(action, cleanName, cleanReason);
+      if (this.process?.state === 'running' && ownership.state === 'hosting' && ownership.owner === this.identity.fingerprint) {
+        this.process.sendCommand(command);
+        return { serverId: id, sent: true, command };
+      }
+      const stoppedHere = (!this.process || ['offline', 'failed'].includes(this.process.state)) && ownership.state === 'owned' && ownership.owner === this.identity.fingerprint;
+      if (stoppedHere && ['ban', 'pardon', 'whitelist-add', 'whitelist-remove'].includes(action)) {
+        await editOfflinePlayerList(server.serverDir, action, cleanName, cleanReason);
+        this.log(`Updated player list offline: ${command}`, server.id);
+        return { serverId: id, sent: true, offlineEdit: true, command };
+      }
+      if (stoppedHere) throw new Error('That player action only works while the server is running on this PC.');
+      throw new Error('Player actions require this owned server running or held stopped on this PC');
     });
   }
 
@@ -2230,11 +2384,19 @@ export class SeedHostApplication {
     return this.operation('manageOperator', async () => {
       const server = this.selectedServer(id);
       const ownership = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).status();
-      if (this.process?.state !== 'running' || ownership.state !== 'hosting' || ownership.owner !== this.identity.fingerprint) throw new Error('Operator actions require this owned server running on this PC');
       const command = buildOperatorPlayerCommand(action, name);
-      this.process.sendCommand(command);
-      this.log(`Operator command sent: ${command}`, server.id);
-      return { serverId: id, sent: true, command };
+      if (this.process?.state === 'running' && ownership.state === 'hosting' && ownership.owner === this.identity.fingerprint) {
+        this.process.sendCommand(command);
+        this.log(`Operator command sent: ${command}`, server.id);
+        return { serverId: id, sent: true, command };
+      }
+      const stoppedHere = (!this.process || ['offline', 'failed'].includes(this.process.state)) && ownership.state === 'owned' && ownership.owner === this.identity.fingerprint;
+      if (stoppedHere) {
+        await editOfflineOperatorList(server.serverDir, action, name);
+        this.log(`Updated ops.json offline: ${command}`, server.id);
+        return { serverId: id, sent: true, offlineEdit: true, command };
+      }
+      throw new Error('Operator actions require this owned server running or held stopped on this PC');
     });
   }
 
@@ -3455,6 +3617,7 @@ export class SeedHostApplication {
         const launchArgs = withBedrockPort(aot.args, bedrockPort, approval.profile.executable);
         revalidate();
         this.tickHealth.reset();
+        this.clearLivePlayers(server.id);
         this.cancelPendingCrashRestart();
         this.crashRestartPaused.delete(server.id);
         const launched = new ServerProcess({
@@ -3468,10 +3631,12 @@ export class SeedHostApplication {
         if (bedrockPort !== null) this.log(`Bedrock players can join on UDP port ${bedrockPort}${bedrockPort === wantedBedrockPort ? '' : ` (${wantedBedrockPort} is in use on this PC)`}.`, server.id);
         launched.on('line', (line: string) => {
           this.tickHealth.ingestLine(line);
+          this.ingestPlayerLog(server.id, line);
           if (this.hideTickProbeReply(launched, line)) return;
           this.log(line, server.id);
         });
         launched.on('state', (state: string) => {
+          if (state === 'offline' || state === 'failed') this.clearLivePlayers(server.id);
           // 'starting' is emitted synchronously after spawn; even a child that immediately exits
           // counts as launched. ENOENT with no child PID is provably pre-spawn.
           if (launched.pid !== undefined) spawned = true;

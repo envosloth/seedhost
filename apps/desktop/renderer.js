@@ -26,7 +26,7 @@
     listSnapshots: 'Loading backups…', updateCheck: 'Checking for updates…', updateDownload: 'Downloading and verifying the update…', updateInstall: 'Preparing to restart and install the update…',
     importServer: 'Choosing / copying your server…', createSnapshot: 'Saving a backup…',
     chooseServerZip: 'Opening the server .zip…', importServerZip: 'Importing the server .zip…',
-    chooseServerFolder: 'Opening the server folder…', importServerFolder: 'Importing the server folder…', clearConsole: 'Clearing the console…',
+    chooseServerFolder: 'Opening the server folder…', importServerFolder: 'Importing the server folder…', clearConsole: 'Clearing the console…', getPlayerHead: 'Loading player skin…',
     saveProfile: 'Saving launch settings…', startGroup: 'Syncing the latest stopped server, acquiring exclusive hosting and starting…', startServer: 'Syncing / acquiring / starting server…', stopServer: 'Stopping server, saving and publishing the latest world…',
     createServer: 'Setting up your world — downloading and checking the official files (and Java, if needed)… this can take a few minutes.', saveOnboarding: 'Saving…',
     configureSimpleProfile: 'Saving Java and memory…', pickJava: 'Checking the Java you chose…', restoreSnapshot: 'Restoring backup…',
@@ -3638,6 +3638,8 @@
             window.seedDashboard?.appendLogLine?.(ev.serverId, ev.line);
           } else if (ev.type === 'log-clear' && typeof ev.serverId === 'string') {
             window.seedDashboard?.clearLogs?.(ev.serverId);
+          } else if (ev.type === 'players' && typeof ev.serverId === 'string' && Array.isArray(ev.online)) {
+            window.seedDashboard?.updateLivePlayers?.(ev.serverId, ev.online);
           } else if (ev.type === 'crash' && typeof ev.serverId === 'string' && ev.diagnosis) {
             window.seedDashboard?.notifyCrash?.(ev.serverId, ev.diagnosis);
             window.seedNotifications?.crash?.(ev.serverId, ev.diagnosis);

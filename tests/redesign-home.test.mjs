@@ -145,8 +145,8 @@ test('hosted on another PC: no floating disabled Start, and Overview shows the a
   await page.locator('#server-status').filter({ hasText: 'Hosted by Bob' }).waitFor({ timeout: 8000 });
   await page.locator('#power-switch[data-mode="elsewhere"]').waitFor({ state: 'attached', timeout: 8000 });
   assert.equal(await page.locator('#start-server').isVisible(), false, 'Start is not offered while Bob hosts');
-  await page.locator('#overview-address').filter({ hasText: 'friends-smp.joinmc.link' }).waitFor({ timeout: 8000 });
-  assert.doesNotMatch(await page.locator('#overview-address').textContent(), /No group address yet/);
+  await page.locator('#header-address-value').filter({ hasText: 'friends-smp.joinmc.link' }).waitFor({ timeout: 8000 });
+  assert.doesNotMatch(await page.locator('#header-address-value').textContent(), /No public address/);
   // One set of numbers per screen: on Overview the Performance card has the host's numbers, so the strip shows only
   // who, since when and the address; on the other tabs it keeps its quick stats.
   await page.locator('#hosted-elsewhere').waitFor({ state: 'visible', timeout: 8000 });
@@ -155,14 +155,14 @@ test('hosted on another PC: no floating disabled Start, and Overview shows the a
   await page.locator('#hosted-elsewhere-stats').waitFor({ state: 'visible', timeout: 8000 });
 });
 
-test('Overview: the join address is a copy field that is never cut off, and missing values are muted', async () => {
+test('Overview: the header address bubble copies in full, Overview shows version & backup tiles, and missing values are muted', async () => {
   await reset(f => { delete f.dashboard.alpha.settings['server-port']; });
   await openWorld();
-  const address = page.locator('#overview-address code');
+  const address = page.locator('#header-address-value');
   assert.equal(await address.textContent(), 'mossy-hollow.playit.gg:25565');
   assert.equal(await address.evaluate(n => n.scrollWidth <= n.clientWidth + 1), true, 'the address is never cut by an ellipsis');
-  assert.equal(await colour('#overview-address-label', 'textTransform'), 'none', 'labels are sentence case, not tracked caps');
-  await click('#overview-address-copy');
+  assert.equal(await colour('#overview-version-label', 'textTransform'), 'none', 'labels are sentence case, not tracked caps');
+  await click('#header-address-bubble');
   await page.waitForFunction(async () => (await window.dashboardFixture.clipboardText()) === 'mossy-hollow.playit.gg:25565');
   await page.locator('#toast-stack .toast').filter({ hasText: /copied/i }).waitFor();
   // No port recorded: a muted dash, never the accent.

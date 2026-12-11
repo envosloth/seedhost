@@ -544,12 +544,14 @@ test('Players shows sampled names and sends guarded kick/whitelist actions to th
   // Redesign 7/7: a stopped world says so plainly instead of "Unavailable / Unavailable online".
   assert.equal(await page.locator('#players-count').textContent(), 'Server offline');
   assert.equal(await page.locator('#players-list').textContent(), 'Start the server to see who’s online.');
-  assert.equal(await page.locator('#player-submit').isDisabled(), true, 'stopped server cannot manage players');
+  assert.equal(await page.locator('#player-submit').isDisabled(), false, 'stopped owned server allows offline whitelist management');
   const f = await fixture(); f.state.server.state = 'running'; f.state.server.ownership.state = 'hosting'; f.dashboard.alpha.players = { online: 1, max: 20, sample: [{ name: 'Alex' }], error: null };
   await set({ state: f.state, dashboard: f.dashboard }); await click('#dashboard-refresh');
   await page.waitForFunction(() => document.querySelector('#players-list').textContent.includes('Alex'));
   assert.match(await page.locator('#players-count').textContent(), /1.*20/);
-  await click('#players-list button[data-player="Alex"]'); await settle();
+  await click('#players-list button[data-player="Alex"]');
+  await page.locator('#player-confirm').waitFor({ state: 'visible' });
+  await click('#player-confirm-yes'); await settle();
   await page.waitForFunction(() => !document.querySelector('#players-list').textContent.includes('Alex'));
   await page.bringToFront(); await page.locator('#player-name').fill('Steve'); await click('#player-submit'); await settle();
   const calls = (await fixture()).calls.filter(c => c.method === 'managePlayer');
@@ -559,23 +561,23 @@ test('Players shows sampled names and sends guarded kick/whitelist actions to th
 test('Granting or removing OP asks inside the app first: Cancel/Escape send nothing, the confirm button sends exactly one operator call', async () => {
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#players-tab');
   const f = await fixture(); f.state.server.state = 'running'; f.state.server.ownership.state = 'hosting';
-  f.dashboard.alpha.playerLists = { whitelist: [], ops: [{ name: 'OldAdmin', level: 4 }], banned: [] };
+  f.dashboard.alpha.playerLists = { whitelist: [], ops: [{ name: 'OldAdmin', level: 4 }], banned: [], known: [{ name: 'OldAdmin', uuid: '' }] };
   await set({ state: f.state, dashboard: f.dashboard }); await click('#dashboard-refresh');
-  await page.waitForFunction(() => document.querySelector('#ops-entries').textContent.includes('OldAdmin'));
+  await page.waitForFunction(() => document.querySelector('#players-previous-list').textContent.includes('OldAdmin'));
   const opCalls = async () => (await fixture()).calls.filter(c => c.method === 'manageOperator').map(c => c.payload);
   assert.equal(await page.locator('#operator-confirm').isVisible(), false);
-  await page.bringToFront(); await page.locator('#operator-name').fill('Steve'); await page.locator('#operator-action').selectOption('op');
-  await click('#operator-submit');
+  await page.bringToFront(); await page.locator('#player-name').fill('Steve');
+  await click('#player-add-op');
   assert.equal(await page.locator('#operator-confirm').isVisible(), true, 'OP needs an explicit in-app confirmation');
   assert.match(await page.locator('#operator-confirm').textContent(), /Steve.*operator/is);
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'operator-confirm-yes', 'confirmation takes keyboard focus');
   await click('#operator-confirm-cancel'); await settle();
   assert.equal(await page.locator('#operator-confirm').isVisible(), false);
   assert.deepEqual(await opCalls(), [], 'Cancel sends nothing');
-  await click('#operator-submit'); await page.keyboard.press('Escape'); await settle();
+  await page.locator('#player-name').fill('Steve'); await click('#player-add-op'); await page.keyboard.press('Escape'); await settle();
   assert.deepEqual(await opCalls(), [], 'Escape sends nothing');
-  await click('#operator-submit'); await click('#operator-confirm-yes'); await settle();
-  await click('#ops-entries button[data-op-action="deop"][data-list-name="OldAdmin"]');
+  await page.locator('#player-name').fill('Steve'); await click('#player-add-op'); await click('#operator-confirm-yes'); await settle();
+  await click('#players-previous-list button[data-op-action="deop"][data-list-name="OldAdmin"]');
   assert.match(await page.locator('#operator-confirm-yes').textContent(), /Remove OP from OldAdmin/);
   await click('#operator-confirm-yes'); await settle();
   assert.deepEqual(await opCalls(), [{ id: 'alpha', action: 'op', name: 'Steve' }, { id: 'alpha', action: 'deop', name: 'OldAdmin' }]);

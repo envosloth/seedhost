@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Cleaner Overview tiles and redesigned Players tab
+
+- **Useful world info on Overview.** The redundant Join address tile (now in the top-right header bubble) is replaced
+  with **Version** (loader, loader version, and Minecraft version) and **Last backup** (relative time and world size).
+- **Redesigned Players tab.** Online players now appear at the top with their Minecraft skin head and one-click **OP /
+  De-op**, **Kick**, and **Ban** buttons (with inline confirmations and an optional ban reason). A **Played before**
+  list below shows everyone from `usercache.json` and the server's player lists so you can OP, De-op, Ban, Unban, or
+  whitelist offline players even while the server is stopped. A compact single-line bar at the bottom lets you add a
+  player by username without the old dropdown form.
+
 ### Console, importing and world names
 
 - **The console starts fresh every time the server starts.** Output from earlier runs no longer piles up. An automatic

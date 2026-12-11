@@ -182,6 +182,7 @@ contextBridge.exposeInMainWorld('seedhost', { pathForFile: file => fixture.dropP
   }
   if (method === 'listCrashReports') return clone(fixture.crashReports?.[payload.id] ?? []);
   if (method === 'readCrashReport') return clone(fixture.crashReportDetail?.[payload.filename] ?? { filename: payload.filename, text: '---- Minecraft Crash Report ----', diagnosis: { category: 'unknown', headline: 'Unknown crash', suggestion: 'Inspect logs', description: '', exception: null, suspectedMods: [] } });
+  if (method === 'getPlayerHead') return { dataUrl: null, source: 'fallback' };
   if (method === 'manageOperator') {
     const d = fixture.dashboard[payload.id];
     if (d?.playerLists) {
@@ -216,7 +217,23 @@ contextBridge.exposeInMainWorld('seedhost', { pathForFile: file => fixture.dropP
     if (fixture.updateDone) return { ...base, checkedAt: new Date().toISOString(), upToDate: true };
     return base;
   }
-  if (method === 'managePlayer') { const d = fixture.dashboard[payload.id]; if (payload.action === 'kick') { d.players.sample = d.players.sample.filter(p => p.name !== payload.name); d.players.online = d.players.sample.length; } if (payload.action === 'whitelist-on' || payload.action === 'whitelist-off') d.settings['white-list'] = payload.action === 'whitelist-on'; }
+  if (method === 'managePlayer') {
+    const d = fixture.dashboard[payload.id];
+    if (d) {
+      if (payload.action === 'kick') { d.players.sample = d.players.sample.filter(p => p.name !== payload.name); d.players.online = d.players.sample.length; }
+      if (payload.action === 'ban') {
+        d.players.sample = d.players.sample.filter(p => p.name !== payload.name); d.players.online = d.players.sample.length;
+        if (d.playerLists) {
+          d.playerLists.banned = d.playerLists.banned.filter(b => b.name.toLowerCase() !== payload.name.toLowerCase());
+          d.playerLists.banned.push({ name: payload.name, uuid: '', reason: payload.reason || 'Banned by an operator.' });
+        }
+      }
+      if (payload.action === 'pardon' && d.playerLists) d.playerLists.banned = d.playerLists.banned.filter(b => b.name.toLowerCase() !== payload.name.toLowerCase());
+      if (payload.action === 'whitelist-add' && d.playerLists && !d.playerLists.whitelist.some(w => w.name.toLowerCase() === payload.name.toLowerCase())) d.playerLists.whitelist.push({ name: payload.name, uuid: '' });
+      if (payload.action === 'whitelist-remove' && d.playerLists) d.playerLists.whitelist = d.playerLists.whitelist.filter(w => w.name.toLowerCase() !== payload.name.toLowerCase());
+      if (payload.action === 'whitelist-on' || payload.action === 'whitelist-off') d.settings['white-list'] = payload.action === 'whitelist-on';
+    }
+  }
   if (method === 'leaveGroup') {
     const deleted = fixture.state.server?.id === payload.id && fixture.state.server?.ownership?.state === 'transferred';
     if (!fixture.leaveReadbackMismatch) {

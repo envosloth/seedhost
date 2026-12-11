@@ -31,6 +31,7 @@ import { playitCleanupNotice } from '../../src/core/playit-cleanup.js';
 import { sharedJoinRecord, type SharedAddressStatus } from '../../src/core/group-address.js';
 import { closeWindowsProbe } from '../../src/core/windows-probe.js';
 import { inspectMrpack } from '../../src/core/mrpack.js';
+import { PlayerHeadCache } from '../../src/core/player-heads.js';
 import type { ServerHostingPrefsPatch } from '../../src/core/hosting-prefs.js';
 const setupLinks: Record<string,string> = Object.freeze({
   eula:'https://www.minecraft.net/en-us/eula',
@@ -678,7 +679,13 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           if(method==='saveServerSchedule')return backend.saveServerSchedule(p.id,p.schedule);
           if(method==='deleteServerSchedule')return backend.deleteServerSchedule(p.id,p.scheduleId);
           if(method==='runServerSchedule')return backend.runServerSchedule(p.id,p.scheduleId);
-          return backend.managePlayer(p.id,p.action,p.name);
+          return backend.managePlayer(p.id,p.action,p.name,p.reason);
+        }
+        case 'getPlayerHead':{
+          if(typeof PlayerHeadCache!=='function')return {dataUrl:null,source:'fallback'};
+          const onlineMode=await backend.isOnlineMode(p.id).catch(()=>true);
+          const cache=(globalThis as any).__seedPlayerHeads??=((globalThis as any).__seedPlayerHeads=new PlayerHeadCache(path.join(root,'player-heads')));
+          return cache.getHead({name:p.name,uuid:p.uuid??null,onlineMode});
         }
         case 'getState':{
           const state=await backend.getState();
