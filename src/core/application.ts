@@ -4,9 +4,10 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { TLSSocket } from 'node:tls';
 import { defaultSettings, validateSettings, type Settings } from './settings.js';
+import { PhaseTimer } from './phase-timer.js';
 import { importServer, createSnapshot, folderMatchesSnapshot, materializeSnapshot, readSnapshot, assertSafeStore, loadManifest, pruneStore, pruneBackupHistory, syncDirectory, isEphemeralServerFile, guardOversizedServerLog, type SnapshotManifest } from './snapshots.js';
 import { warmWindowsProbe } from './windows-probe.js';
-import { discardFailedAotRecording, resolveJavaAotArgs, type JavaAotPlan } from './java-aot.js';
+import { resolveJavaAotArgs } from './java-aot.js';
 import { ServerProcess } from './launcher.js';
 import { preflightMinecraftPort } from './port-preflight.js';
 import { readAdmission, saveAdmission, type AdmissionJournal } from './recovery-journal.js';
@@ -158,6 +159,8 @@ interface ApplicationOptions {
   zipLimits?: Partial<ZipLimits>;
   /** Free space a server-files move must leave on the destination drive. Default 1 GiB. */
   serverMoveReserveBytes?: number;
+  /** Gets the file-safety checker ready ahead of a copy (tests count the calls). Default: start the Windows probe. */
+  warmFileChecks?: () => void;
 }
 
 /** A server .zip import in progress, for the import dialog's progress bar. */
@@ -3116,7 +3119,7 @@ export class SeedHostApplication {
     if (group) return this.startGroupWithApproval(group.fingerprint, confirm);
     const since = Date.now();
     await this.operation('startServer', async () => {
-      try { await this.launchInsideOperation(confirm); }
+      try { await this.withStepTimer('Started', 'Start failed', () => this.launchInsideOperation(confirm)); }
       catch (error) {
         const server = this.activeServer();
         if (!server) throw error;
@@ -3144,7 +3147,8 @@ export class SeedHostApplication {
   async startGroupWithApproval(fingerprint: string, confirm: (approval: LaunchApproval) => Promise<boolean>, options: SharedInstallOptions = {}): Promise<void> {
     if (!fingerprintOK(fingerprint)) throw new Error('Invalid hosting group');
     this.assertStopped();
-    await this.operation('startGroup: syncing', async token => {
+    await this.operation('startGroup: syncing', token => this.withStepTimer('Started', 'Start failed', async () => {
+      const endSync = this.stepTimer?.begin('group sync');
       // A world stranded in a group that doesn't store it goes back to the group that does, before anything else.
       const strandedWorld = this.saved.servers.find(server => server.group?.fingerprint === fingerprint);
       if (strandedWorld) fingerprint = (await this.repairBindingInside(strandedWorld))?.fingerprint ?? fingerprint;
@@ -3204,6 +3208,7 @@ export class SeedHostApplication {
           await this.claimBoundServer(this.requireRelay(), token);
         }
       }
+      endSync?.();
       const server = this.requireActive();
       // From here on this PC holds the group's world. If it doesn't end up hosting it — Java or a mod crashes while
       // starting, the port is taken, the launch settings are wrong, or the trust prompt is cancelled — the world goes
@@ -3234,11 +3239,17 @@ export class SeedHostApplication {
         return;
       }
       // The lease is ours and Minecraft is up: publish the group's own address from this PC.
-      await this.startGroupSharedAddress(server);
-    });
+      await this.timed('group address', () => this.startGroupSharedAddress(server));
+    }));
   }
 
   private async launchInsideOperation(confirm: (approval: LaunchApproval) => Promise<boolean>): Promise<void> {
+      let endChecks = this.stepTimer?.begin('checks');
+      try { await this.launchTimed(confirm, () => { endChecks?.(); }, () => { endChecks = this.stepTimer?.begin('checks'); }); }
+      finally { endChecks?.(); }
+  }
+
+  private async launchTimed(confirm: (approval: LaunchApproval) => Promise<boolean>, pauseChecks: () => void, resumeChecks: () => void): Promise<void> {
       this.playerSamples.clear();
       const server = this.activeServer();
       // A claim's folder install may still be unfinished (crash during the copy). Finish it from the local store
@@ -3258,7 +3269,10 @@ export class SeedHostApplication {
         root: this.root, serverDir: server.serverDir, snapshotId: server.snapshotId,
         profile: Object.freeze({ executable: server.profile.executable, args: Object.freeze([...server.profile.args]) }),
       });
-      if (!await confirm(approval)) return;
+      pauseChecks();
+      const confirmed = await confirm(approval);
+      resumeChecks();
+      if (!confirmed) return;
       // Everything launched below comes from `approval` or from metadata proven identical to what was approved.
       const revalidate = () => {
         this.assertStopped();
@@ -3288,7 +3302,6 @@ export class SeedHostApplication {
       let admissionAttempted = false;
       let admitted = false;
       let spawned = false;
-      let aotPlan: JavaAotPlan | undefined;
       let revision: { generation: number; snapshotId: string; lineage: string; reservation: string } | undefined;
       try {
         revalidate();
@@ -3325,7 +3338,6 @@ export class SeedHostApplication {
         if (logGuard.rotated) {
           this.log(`Trimmed oversized logs/latest.log (${((logGuard.originalBytes ?? 0) / (1024 * 1024)).toFixed(1)} MiB) before launch; tail preserved in ${logGuard.tailFile}.`, server.id);
         }
-        aotPlan = aot;
         if (aot.mode === 'use') {
           this.log('Using Java 25 AOT cache for faster startup.', server.id);
         }
@@ -3383,7 +3395,8 @@ export class SeedHostApplication {
           if (!this.busy) void this.operation('processExit', async () => {}).then(afterExit, (error) => { this.log('Ownership recovery error: ' + String(error)); afterExit(); });
           else afterExit();
         });
-        await launched.start();
+        pauseChecks();
+        await this.timed('Minecraft loaded in', () => launched.start());
         // These mods started: remember them, so a later change that breaks the server can be undone exactly.
         await this.rememberWorkingModsFor(server);
         if (server.group) {
@@ -3397,10 +3410,8 @@ export class SeedHostApplication {
             this.log('Hosting is running locally, but the group could not observe it: ' + String(error));
           }
         }
-        await this.startGameGateway();
+        await this.timed('public address', () => this.startGameGateway());
       } catch (error) {
-        // A start that never reached "running" still made the JVM write an AOT cache at exit: drop that training run.
-        if (spawned && this.process?.state !== 'running') await discardFailedAotRecording(aotPlan);
         if (!spawned && (!admissionAttempted || admitted)) {
           try {
             // Only acknowledged exact admission and proven no-spawn permits cancellation.
@@ -3599,17 +3610,52 @@ export class SeedHostApplication {
    * already stopped and saved here, so the failure is reported with a stable code the UI can turn into a retry —
    * never as "nothing was changed".
    */
-  private async publishStoppedGroupWorld(server: SavedServer): Promise<void> {
+  private async publishStoppedGroupWorld(server: SavedServer, verifiedSnapshotId?: string): Promise<void> {
     try {
-      await this.finishGroupHostReservation(server.id);
-      await this.park();
+      await this.timed('group records', () => this.finishGroupHostReservation(server.id));
+      await this.park(verifiedSnapshotId);
     } catch (error) {
       const reason = String((error as Error)?.message ?? error).slice(0, 300);
       throw Object.assign(new Error(`The server stopped and the world is saved on this PC, but the hand-off to the always-on PC did not finish: ${reason} Press Stop again to retry the hand-off.`), { code: GROUP_PUBLISH_PENDING, cause: error });
     }
   }
 
+  private warmFileChecks(): void {
+    if (this.options.warmFileChecks) this.options.warmFileChecks();
+    else warmWindowsProbe();
+  }
+
+  /** The Start or Stop being timed right now (steps deeper in the call chain add their own timings to it). */
+  private stepTimer?: PhaseTimer;
+
+  /** Time `work` as one step of the current Start/Stop; just runs it when nothing is being timed. */
+  private timed<T>(label: string, work: () => Promise<T>): Promise<T> {
+    return this.stepTimer ? this.stepTimer.phase(label, work) : work();
+  }
+
+  /** Run a Start or Stop with a fresh step timer, then log how long it took and where the time went. */
+  private async withStepTimer<T>(done: string, failed: string, work: () => Promise<T>): Promise<T> {
+    const outer = this.stepTimer;
+    if (outer) return work();
+    const timer = new PhaseTimer();
+    this.stepTimer = timer;
+    try {
+      const result = await work();
+      this.log(timer.summary(done));
+      return result;
+    } catch (error) {
+      this.log(timer.summary(failed));
+      throw error;
+    } finally {
+      if (this.stepTimer === timer) this.stepTimer = undefined;
+    }
+  }
+
   private async stopServerInsideOperation(): Promise<void> {
+    await this.withStepTimer('Stopped', 'Stop failed', () => this.stopServerTimed());
+  }
+
+  private async stopServerTimed(): Promise<void> {
       this.cancelPendingCrashRestart();
       this.playerSamples.clear();
       const server = this.activeServer();
@@ -3618,18 +3664,23 @@ export class SeedHostApplication {
         this.assertStopped();
         if (!server.group) throw new Error('No owned process is running');
         this.setBusy('stopServer: retrying publication');
-        await this.stopGroupSharedAddress();
+        this.warmFileChecks();
+        await this.timed('group address', () => this.stopGroupSharedAddress());
         await this.publishStoppedGroupWorld(server);
-        await this.retainCompletedBackup(server);
+        await this.timed('tidying old backups', () => this.retainCompletedBackup(server));
         return;
       }
       if (this.stopRecovery(server.id)) throw new Error('Graceful shutdown did not finish. Wait for Java to exit or use the explicit Force stop action.');
-      await this.closeGameGateway();
+      await this.timed('public address', () => this.closeGameGateway());
       const process = this.process;
       this.controlledProcess = process;
+      let stoppedSnapshotId: string | undefined;
       try {
         this.setBusy('stopServer: stopping');
-        try { await process.stop(); }
+        // The safety copy checks every folder with the Windows file checker, which takes about half a second to start
+        // when it has gone idle. Start it now, while Minecraft is still saving, so the copy never waits for it.
+        this.warmFileChecks();
+        try { await this.timed('Minecraft saved in', () => process.stop()); }
         catch (error) {
           if (process.pid !== undefined) this.failedStop = { serverId: server.id, attemptId: randomUUID(), process };
           throw error;
@@ -3638,15 +3689,20 @@ export class SeedHostApplication {
         // createSnapshot returns only after objects, the manifest and their directories are flushed,
         // so the ledger never points at a revision that a power cut could lose.
         this.setBusy('stopServer: saving');
-        await assertServerFileTransactionsComplete(server.serverDir);
-        const snapshot = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+        const snapshot = await this.timed('safety copy', async () => {
+          await assertServerFileTransactionsComplete(server.serverDir);
+          return createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+        });
+        const endRecords = this.stepTimer?.begin('records');
         if (this.groupHostReservation?.serverId === server.id) {
           this.groupHostReservation.stopped = true; this.groupHostReservation.recoverySnapshot = snapshot.id; this.groupHostReservation.phase = 'snapshot-retained';
           await saveAdmission(this.root, this.groupHostReservation);
         }
         await this.ledger().stopHosting(snapshot.id);
         server.snapshotId = snapshot.id;
+        stoppedSnapshotId = snapshot.id;
         await this.persist();
+        endRecords?.();
         this.log('Stopped cleanly and committed final snapshot ' + snapshot.id);
       } catch (error) {
         await this.ledger().markUncertain();
@@ -3658,11 +3714,11 @@ export class SeedHostApplication {
         // A captured group Stop includes publication. Failure leaves custody unavailable and is not success.
         this.setBusy('stopServer: publishing');
         // The group agent stops here, before the world is published, so two PCs never run it at once.
-        await this.stopGroupSharedAddress();
-        await this.publishStoppedGroupWorld(server);
+        await this.timed('group address', () => this.stopGroupSharedAddress());
+        await this.publishStoppedGroupWorld(server, stoppedSnapshotId);
       }
-      await this.retainCompletedBackup(server);
-      await this.maybeMirrorSnapshot(server);
+      await this.timed('tidying old backups', () => this.retainCompletedBackup(server));
+      if (this.serverHostingPrefs(server.id).backupMirrorDir) await this.timed('backup mirror', () => this.maybeMirrorSnapshot(server));
   }
 
   async createSnapshot(): Promise<void> {
@@ -5276,8 +5332,8 @@ export class SeedHostApplication {
     try { return await run; } finally { if (this.hostingOverviewInFlight === run) this.hostingOverviewInFlight = undefined; }
   }
 
-  private async park(): Promise<void> {
-    await this.transferOwnership(this.requireRelay());
+  private async park(verifiedSnapshotId?: string): Promise<void> {
+    await this.transferOwnership(this.requireRelay(), verifiedSnapshotId);
   }
 
   private isRelay(peer: SavedPeer): boolean {
@@ -5310,7 +5366,7 @@ export class SeedHostApplication {
     }
   }
 
-  private async transferOwnership(peer: SavedPeer): Promise<void> {
+  private async transferOwnership(peer: SavedPeer, verifiedSnapshotId?: string): Promise<void> {
     const server = this.activeServer();
     if (!server) throw new Error('Missing peer or imported server');
     // A world this PC doesn't safely hold can't be handed anywhere: say where it is before anything is touched.
@@ -5344,18 +5400,24 @@ export class SeedHostApplication {
         const members = await relayFriends(this.identity, peer);
         if (members.owner === this.identity.fingerprint) await relaySetServerName(this.identity, peer, canonicalName);
       }
-      await assertServerFileTransactionsComplete(server.serverDir);
-      const snapshot = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
-      await ledger.updateSnapshot(snapshot.id);
-      server.snapshotId = snapshot.id;
-      await this.persist();
-      offer = await ledger.prepareTransfer(peer.fingerprint, snapshot.id);
+      let snapshotId = verifiedSnapshotId;
+      if (!snapshotId || snapshotId !== server.snapshotId || state.snapshotId !== snapshotId) {
+        const snapshot = await this.timed('group copy check', async () => {
+          await assertServerFileTransactionsComplete(server.serverDir);
+          return createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+        });
+        await ledger.updateSnapshot(snapshot.id);
+        server.snapshotId = snapshot.id;
+        await this.persist();
+        snapshotId = snapshot.id;
+      }
+      offer = await ledger.prepareTransfer(peer.fingerprint, snapshotId);
       this.log(`Source fenced before offering ownership to ${target}. A failed or unanswered attempt keeps it fenced until a retry succeeds or ${target} declines.`);
     }
     let result: Awaited<ReturnType<typeof sendSnapshotToPeer>>;
     try {
-      result = await sendSnapshotToPeer(this.identity, peer, server.storeDir, offer.snapshotId, offer,
-        relay ? { preface: relayRequest('park') } : {});
+      result = await this.timed('group copy', () => sendSnapshotToPeer(this.identity, peer, server.storeDir, offer.snapshotId, offer,
+        relay ? { preface: relayRequest('park') } : {}));
     } catch (error) {
       const message = String((error as Error)?.message ?? error);
       // A relay that cannot store the world because its own volume is full needs a different next step than a

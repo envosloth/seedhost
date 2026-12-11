@@ -63,6 +63,8 @@ async function open(t, state, extra = {}) {
           throw new Error('Error invoking remote method \'seedhost:call\': Error: ' + (f.failMessage || 'fixture refusal'));
         }
         if (method === 'getState') return f.state;
+        // Stop stays in progress until the test releases it, so each step's progress text can be read.
+        if (method === 'stopServer' && f.holdStop) return new Promise((resolve) => { f.releaseStop = resolve; });
         if (method === 'checkRelay') return f.relay ?? null;
         if (method === 'listFriends') return f.friends ?? null;
         if (method === 'alwaysOnStatus') return { enabled: false, running: false, name: 'Always-on PC', error: null };
@@ -122,6 +124,42 @@ test('a stopped-and-saved world with a pending hand-off is a notice with a Retry
   await page.click('#retry-publish');
   await page.waitForFunction(() => document.querySelector('#publish-pending').hidden);
   assert.equal(await stopCalls(page), 2);
+});
+
+test('while Stop runs, the progress line says which step it is on in plain words', async (t) => {
+  const page = await open(t, state0({ server: { state: 'running', processAlive: true } }), { holdStop: true });
+  await workspace(page);
+  await page.click('#stop-server');
+  const shows = async (busy, text, step) => {
+    await page.evaluate((busy) => { window.fixture.state.busy = busy; window.fixture.state.server.state = 'stopping'; }, busy);
+    await page.waitForFunction((text) => document.querySelector('#activity-message').textContent === text
+      && document.querySelector('#action-loading .loading-label').textContent === text, text, { timeout: 5000 })
+      .catch(async () => assert.fail(`expected "${text}" for ${busy}, saw "${await page.locator('#activity-message').textContent()}" / "${await page.locator('#action-loading .loading-label').textContent()}"`));
+    // The step row under the name follows the same real step (not a guess from the console).
+    const steps = await page.evaluate(() => [...document.querySelectorAll('.lifecycle-step')].map((node) => (node.classList.contains('is-active') ? '*' : '') + node.textContent));
+    assert.deepEqual(steps, step, `steps for ${busy}`);
+  };
+  await shows('stopServer: stopping', 'Minecraft is saving the world…', ['*Saving the world', 'Safety copy', 'Sending to the group', 'Stopped']);
+  await shows('stopServer: saving', 'Making a safety copy of the world…', ['Saving the world', '*Safety copy', 'Sending to the group', 'Stopped']);
+  await page.screenshot({ path: path.join(process.env.TMPDIR, 'seedhost-stop-progress-safety-copy.png') });
+  await shows('stopServer: publishing', 'Sending the world to the group…', ['Saving the world', 'Safety copy', '*Sending to the group', 'Stopped']);
+  await page.evaluate(() => {
+    const f = window.fixture; f.state.busy = false;
+    for (const entry of [f.state.server, f.state.servers[0]]) { entry.state = 'offline'; entry.processAlive = false; entry.ownership = { state: 'transferred', owner: 'c'.repeat(64) }; }
+    f.releaseStop();
+  });
+  await page.waitForFunction(() => document.querySelector('#activity-message').textContent.startsWith('Ready'));
+});
+
+test('a world without a group shows no group step while it stops', async (t) => {
+  const page = await open(t, state0({ server: { state: 'running', processAlive: true, group: null } }), { holdStop: true });
+  await workspace(page);
+  await page.click('#stop-server');
+  await page.evaluate(() => { window.fixture.state.busy = 'stopServer: saving'; window.fixture.state.server.state = 'stopping'; });
+  await page.waitForFunction(() => document.querySelector('#activity-message').textContent === 'Making a safety copy of the world…');
+  const steps = await page.evaluate(() => [...document.querySelectorAll('.lifecycle-step')].map((node) => (node.classList.contains('is-active') ? '*' : '') + node.textContent));
+  assert.deepEqual(steps, ['Saving the world', '*Safety copy', 'Stopped']);
+  await page.evaluate(() => { const f = window.fixture; f.state.busy = false; f.state.server.state = 'offline'; f.state.server.processAlive = false; f.releaseStop(); });
 });
 
 test('a failed group Start says the always-on PC was unreachable instead of blaming Java', async (t) => {

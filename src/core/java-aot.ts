@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { probeJava, type JavaRuntime } from './server-setup.js';
 
-const MAX_CACHED_ARCHIVES = 8;
 const javaProbeCache = new Map<string, { sig: string; runtime: JavaRuntime | null }>();
 
 async function cachedProbeJava(executable: string): Promise<JavaRuntime | null> {
@@ -85,32 +84,18 @@ async function fingerprintServerInputs(
   return hash.digest('hex');
 }
 
-async function pruneOldArchives(cacheRoot: string, keepName: string): Promise<void> {
-  try {
-    const names = (await readdir(cacheRoot)).filter((name) => name.endsWith('.aot') && name !== keepName);
-    if (names.length < MAX_CACHED_ARCHIVES) return;
-    const entries = await Promise.all(names.map(async (name) => {
-      const full = path.join(cacheRoot, name);
-      const st = await lstat(full).catch(() => null);
-      return st?.isFile() ? { full, mtimeMs: st.mtimeMs } : null;
-    }));
-    const valid = entries.filter((e): e is { full: string; mtimeMs: number } => e !== null)
-      .sort((a, b) => b.mtimeMs - a.mtimeMs);
-    for (const stale of valid.slice(MAX_CACHED_ARCHIVES - 1)) {
-      await rm(stale.full, { force: true }).catch(() => undefined);
-    }
-  } catch { /* Best-effort cache cleanup only. */ }
-}
-
 export interface JavaAotPlan {
-  mode: 'none' | 'record' | 'use';
+  mode: 'none' | 'use';
+  /** Where a cache for exactly these launch inputs lives (it may not exist). */
   aotPath?: string;
   args: string[];
 }
 
 /**
- * On Java 25+ (JEP 483/514), transparently enables Ahead-of-Time class/linking caching stored
- * OUTSIDE the managed server folder so snapshots stay clean and subsequent launches start faster.
+ * On Java 25+ (JEP 483/514), uses an Ahead-of-Time class/linking cache that already exists for exactly these launch
+ * inputs (stored OUTSIDE the managed server folder, so snapshots stay clean). It never asks Java to record a new one:
+ * Java writes a recorded cache while it exits, which made that Stop 5–19 s slower (measured on Fabric, vanilla and
+ * Paper), while a Fabric start was no faster with the cache and vanilla/Paper starts only 0.5–1.5 s faster.
  * Never modifies saved launch profiles and fails open to the plain launch args on any mismatch.
  */
 export async function resolveJavaAotArgs(options: {
@@ -130,7 +115,6 @@ export async function resolveJavaAotArgs(options: {
     if (!runtime || runtime.major < 25) return { mode: 'none', args: baseArgs };
 
     const key = await fingerprintServerInputs(runtime, options.serverDir, jarArg, baseArgs);
-    await mkdir(options.cacheRoot, { recursive: true });
     const filename = `mc-${key.slice(0, 24)}.aot`;
     const aotPath = path.join(options.cacheRoot, filename);
     const existing = await lstat(aotPath).catch(() => null);
@@ -144,23 +128,8 @@ export async function resolveJavaAotArgs(options: {
         args: [...prefix, '-XX:AOTMode=auto', `-XX:AOTCache=${aotPath}`, ...suffix],
       };
     }
-    void pruneOldArchives(options.cacheRoot, filename);
-    return {
-      mode: 'record',
-      aotPath,
-      args: [...prefix, `-XX:AOTCacheOutput=${aotPath}`, ...suffix],
-    };
+    return { mode: 'none', aotPath, args: baseArgs };
   } catch {
     return { mode: 'none', args: baseArgs };
   }
-}
-
-/**
- * A start that never reached "running" still makes the JVM write its AOT cache at exit: a training run of a failed
- * launch. Reusing it would pin the next starts to that useless cache, so it is removed (with its leftover config).
- */
-export async function discardFailedAotRecording(plan: JavaAotPlan | undefined): Promise<void> {
-  if (plan?.mode !== 'record' || !plan.aotPath) return;
-  await rm(plan.aotPath, { force: true }).catch(() => undefined);
-  await rm(`${plan.aotPath}.config`, { force: true }).catch(() => undefined);
 }

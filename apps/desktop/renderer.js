@@ -69,6 +69,13 @@
     serverMoveInfo: 'Checking server size and drive space…',
     pickServerLocation: 'Checking the chosen folder…',
   };
+  // Stop's own steps, named while the user waits (the backend reports the step it is on).
+  const stopStepLabels = {
+    'stopServer: stopping': 'Minecraft is saving the world…',
+    'stopServer: saving': 'Making a safety copy of the world…',
+    'stopServer: publishing': 'Sending the world to the group…',
+    'stopServer: retrying publication': 'Sending the world to the group…',
+  };
   let relayStatus = null;
   let renameServerId = null; // the world the open rename form belongs to; switching worlds closes the form
   let renameAllowed = false, renameOwnerDenied = false, renameCancelPending = false;
@@ -1874,7 +1881,7 @@
     $('settings-feedback').textContent = settingsDirty ? 'Unsaved preferences.' : 'Preferences loaded from this PC.';
     const busy = pendingMethod || state?.busy;
     // A long sub-step the backend names (e.g. updating Fabric Loader) replaces the generic progress text.
-    const busyDetail = window.seedModSafety?.busyText(state?.busy) ?? null;
+    const busyDetail = window.seedModSafety?.busyText(state?.busy) ?? stopStepLabels[state?.busy] ?? null;
     window.seedLoading?.detail?.(busyDetail);
     $('activity-message').textContent = !bridgeReady ? 'App connection unavailable · actions blocked.' : busyDetail ?? (busy ? busyLabels[busy] || `Working: ${busy}` : 'Ready');
     $('activity-message').classList.toggle('is-busy', Boolean(busy));
