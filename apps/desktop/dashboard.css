@@ -122,8 +122,34 @@
 .prefs-stack .inline-check input { margin-top: 2px; }
 .inline-note { display: inline; font-size: var(--fs-small); }
 .upgrade-preview { margin-top: 14px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--a1) 35%, var(--line)); border-radius: var(--radius-sm); background: var(--well); }
-.upgrade-preview > .field-help { margin: 0 0 8px; color: var(--text); font-weight: 600; }
+.upgrade-preview > .field-help { margin: 0 0 8px; color: var(--text); font-weight: 600; font-size: var(--fs-body); }
 .upgrade-preview .inline-check { margin: 10px 0 12px; color: var(--text); }
+/* Settings → Minecraft version: list tools, the switch plan, the older-version warning and the result. */
+.upgrade-form select { width: 100%; }
+.upgrade-list-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; min-height: 28px; }
+.upgrade-list-tools .inline-check { color: var(--muted); font-size: var(--fs-small); }
+.upgrade-list-tools [hidden] { display: none; }
+.upgrade-list-tools .field-help { margin: 0; }
+.upgrade-plan, .upgrade-result ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.upgrade-plan li, .upgrade-result li { position: relative; padding-left: 16px; color: var(--text); font-size: var(--fs-body); line-height: 1.45; overflow-wrap: anywhere; }
+.upgrade-plan li::before, .upgrade-result li::before { content: ""; position: absolute; left: 3px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
+.upgrade-result li.is-ok::before { background: var(--success); }
+.upgrade-result li.is-warn::before { background: var(--warning); }
+.upgrade-warning { margin-top: 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--c-attention) 55%, var(--line)); border-radius: var(--radius-sm); background: var(--c-attention-soft); }
+.upgrade-warning[hidden] { display: none; }
+.upgrade-warning p { margin: 0 0 6px; color: var(--text); font-weight: 600; font-size: var(--fs-body); }
+.upgrade-preview .upgrade-warning .inline-check { margin: 0; }
+.upgrade-details { margin-top: 10px; }
+.upgrade-details[hidden] { display: none; }
+.upgrade-details > summary { display: inline-flex; gap: 6px; padding: 4px 0; color: var(--muted); font-size: var(--fs-small); }
+.upgrade-details > summary:hover { color: var(--text); }
+.upgrade-details > .dashboard-list { margin-top: 8px; }
+.upgrade-result { margin-top: 14px; padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--success) 40%, var(--line)); border-radius: var(--radius-sm); background: var(--well); }
+.upgrade-result[hidden] { display: none; }
+.upgrade-result h3 { margin: 0 0 8px; font-size: var(--fs-body); color: var(--text); }
+#settings-memory-value[data-zone="low"] { color: var(--warning); }
+#settings-memory-value[data-zone="high"] { color: var(--danger); }
+#upgrade-feedback.is-error { margin-top: 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--c-danger) 50%, var(--line)); border-radius: var(--radius-sm); background: var(--c-danger-soft); color: var(--text); font-size: var(--fs-body); }
 /* Players: the whitelist state in words (new worlds start with it off). */
 .whitelist-state { margin: 2px 0 10px; color: var(--text); font-size: var(--fs-body); font-weight: 600; }
 .whitelist-state[data-state="unknown"] { color: var(--muted); font-weight: 500; }

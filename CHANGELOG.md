@@ -24,6 +24,27 @@
   aren't a whole server, or that are unsafe (paths outside the folder, links, zip bombs), are refused with a short
   reason and leave nothing behind. The .zip itself isn't changed.
 
+### Switching Minecraft versions safely
+
+- **Pick the version from a list.** World Settings → Server → **Minecraft version** now lists the versions that exist
+  for this world's server type (Vanilla, Fabric, Paper, Purpur, NeoForge or Forge), newest first, with the current one
+  marked and newer and older versions in separate groups. Snapshots and pre-releases appear only after ticking
+  **Show test versions**. No more typing a version number.
+- **A switch can't leave you with a broken server.** Before switching, Seed Hosting saves a pinned backup with a name
+  you can find in Backups ("Before switching to Fabric 26.4"). It then updates each mod to its build for the new
+  version, turns off mods that have none (they are moved to a `mods-turned-off` folder and listed by name), and
+  **test-starts the server** until it is fully up, then stops it. If that test start fails, the previous version, mods,
+  settings and world are put back automatically and the card says why.
+- **Going back to an older version** is allowed after a warning that it can damage your world, naming the backup.
+- A summary after the switch says the test start worked, which mods were updated and which were turned off.
+
+### Memory recommendation
+
+- **A narrow recommended memory range** (about 1.5 GB wide) for each world, from this PC's memory, the server type, how
+  many mods it has and how big they are, max players and view distance, with the reason in a few words ("Recommended:
+  2.5–4 GB for Fabric with 24 mods, 10 players, view distance 12"). It warns when this PC can't spare the ideal amount
+  or when little memory is free right now. Amounts above the range are shown as more than the world needs.
+
 ## 0.9.0-beta
 
 Unsigned portable Windows beta. A redesigned app that is easier to find your way around, one switch to keep a hosting

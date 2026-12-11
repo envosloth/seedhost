@@ -7,6 +7,7 @@ import { SeedHostApplication } from '../dist/src/core/application.js';
 import { ServerSetupClient } from '../dist/src/core/server-setup.js';
 import { RelayNode } from '../dist/src/core/relay.js';
 import { FAKE_FABRIC_SERVER, clumps, fabricApi, fabricServerDir, fakeFabricMeta, fakeModrinth, jarBytes, modJar } from './fabric-fixtures.mjs';
+import { javaProbeFixture } from './java-probe-fixture.mjs';
 
 // "Adding a mod must never leave the user with a server that won't start." The server process is a node script that
 // stands in for Java + Fabric (NOT Java, NOT Minecraft); the mod jars, the mod check and the Modrinth/Fabric
@@ -306,7 +307,8 @@ test('server upgrade bulk mod updates refuse a mod version whose jar disagrees w
     { id: 'GOODid01', slug: 'goodmod', title: 'Good Mod', versions: [{ id: 'GOODv2', number: '2.0.0', game_versions: ['26.4'], bytes: goodMod264 }] },
     { id: 'BADid001', slug: 'badmod', title: 'Bad Mod', versions: [{ id: 'BADv02', number: '2.0.0', game_versions: ['26.4'], bytes: badMod265 }] },
   ]);
-  const javaExe = 'C:/Users/angel/AppData/Roaming/SeedHost/runtimes/java-runtime-epsilon/bin/java.exe';
+  // The switch test-starts the server afterwards: a native stand-in that prints Done and stops (NOT Java, NOT Minecraft).
+  const javaExe = await javaProbeFixture(root, { version: '25.0.1' });
   const source = await fabricServerDir(root, path.join(root, 'source'), { mods: [], loader: '0.19.5', gameVersion: '26.3' });
   await writeFile(path.join(source, 'mods', 'goodmod-1.0.0.jar'), oldGood);
   await writeFile(path.join(source, 'mods', 'badmod-1.0.0.jar'), oldBad);
@@ -326,6 +328,7 @@ test('server upgrade bulk mod updates refuse a mod version whose jar disagrees w
   assert.equal(result.modsUpdated.length, 1, 'only the compatible mod updated: ' + JSON.stringify(result));
   assert.equal(result.modsFailed.length, 1, 'the incompatible mod update was refused');
   assert.match(result.modsFailed[0].reason, /Bad Mod 2\.0\.0 needs Minecraft 26\.5; this server runs 26\.4/);
+  assert.deepEqual(result.modsTurnedOff, ['Bad Mod'], 'the refused mod is turned off, so the switched server still starts');
   const serverDir = (await app.getState()).server.serverDir;
   const jars = (await readdir(path.join(serverDir, 'mods'))).sort();
   assert.ok(jars.includes('goodmod-2.0.0.jar'), jars.join(', '));

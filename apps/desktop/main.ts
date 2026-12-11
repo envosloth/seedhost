@@ -803,8 +803,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'upgradeServer':{
           const state=await backend.getState();
           if(!state.server||state.server.id!==p.id)throw new Error('The selected server changed. Refresh before continuing.');
-          return backend.upgradeServer(p.id,{targetGameVersion:p.targetGameVersion,updateMods:p.updateMods,...(p.targetLoader?{targetLoader:p.targetLoader as ServerLoader}:{})});
+          return backend.upgradeServer(p.id,{targetGameVersion:p.targetGameVersion,updateMods:p.updateMods,...(p.targetLoader?{targetLoader:p.targetLoader as ServerLoader}:{}),...(p.allowOlder===true?{allowOlder:true}:{})});
         }
+        case 'listUpgradeVersions':return backend.listUpgradeVersions(p.id,p.loader?{loader:p.loader as ServerLoader}:{});
         case 'listServerVersions':return new ServerSetupClient().listVersions();
         case 'discoverJava':return discoverJava(path.join(root,'runtimes'));
         case 'pickJava':{

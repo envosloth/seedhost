@@ -14,7 +14,7 @@ import { launchedBeforeBoot, processImageName, sameProgram } from './process-ima
 import { OwnershipLedger, canAcceptOffer, type TransferOffer } from './ownership.js';
 import { receiveSnapshot, requireFreeSpaceFor, sendSnapshotToPeer } from './transfers.js';
 import { listenPeer, connectPeer, wrongPeerAnswered, type PeerIdentity } from './peer-transport.js';
-import { addMods, addModBatch, exportClientPack, isModKind, isModName, modsDirectory, ordinaryDirectory, removeMod, type ModKind } from './mods.js';
+import { addMods, addModBatch, exportClientPack, isModKind, isModName, listMods, modsDirectory, ordinaryDirectory, removeMod, type ModKind } from './mods.js';
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSearchFilters, type ModSide, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
@@ -33,7 +33,9 @@ import { privateLanAddresses, readServerPort } from './network-info.js';
 import { GroupSharedAddress, groupAddressDir, groupMembershipRefused, type SharedAddressDeps, type SharedAddressStatus } from './group-address.js';
 import { GeyserDownloads, bedrockSupport, chooseBedrockPort, preferredBedrockPort, disableBedrock, enableBedrock, readBedrock, saveBedrockGroupAddress, withBedrockPort, type BedrockState } from './bedrock.js';
 import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
-import { hostname, totalmem } from 'node:os';
+import { freemem, hostname, totalmem } from 'node:os';
+import { adviseMemory, type MemoryAdvice } from './memory-advice.js';
+import { readBackupNotes, saveBackupNote } from './backup-notes.js';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
 import { assertServerFileTransactionsComplete } from './server-file-recovery.js';
 import { PATH_TOO_LONG, SERVER_BACKUPS_FOLDER, SERVER_LOCATION_FOLDER, STORE_LONGEST_RELATIVE, ServerLocationError, checkServerLocation, chosenFolderOf, claimServerContainer, ownsContainer, chosenStoreFolderOf, clearMoveJournal, copyServerFolder, copyServerStore, defaultServerContainer, formatBytes, freeBytesAt, isDedicatedStoreDir, isServerFolderName, isStoreFolderName, newStoreFolderId, pathTooLong, readLastLocation, readMoveJournal, removeMovedFromSharedStore, samePath, scanServerFolder, scanServerStore, serverContainerFor, sharedDefaultStore, storeContainerFor, tidyEmptyContainer, tidyEmptyStoreContainer, within, writeLastLocation, writeMoveJournal } from './server-location.js';
@@ -56,7 +58,7 @@ import { mirrorSnapshotToFolder, validateMirrorDir, type MirrorResult } from './
 import { buildOperatorPlayerCommand, buildRoutinePlayerCommand, isOperatorPlayerAction, isRoutinePlayerAction, readServerPlayerLists, requiresPlayerName } from './player-admin.js';
 import { TICK_PROBE_COMMANDS, TickHealthTracker, isTickProbeLine, type TickHealthSample } from './tick-health.js';
 import { exportClientMrpack, inspectMrpack, parseMrpackArchive, populateServerDirFromMrpack, type MrpackInspection } from './mrpack.js';
-import { applyPreparedServerUpgrade, previewServerUpgrade, type ServerUpgradePreview } from './server-upgrade.js';
+import { annotateVersions, applyPreparedServerUpgrade, compareGameVersions, previewServerUpgrade, switchBackupName, type ServerUpgradePreview } from './server-upgrade.js';
 import {
   parseSavedState, validateLaunchProfile, validatePeer, validateRelayConfig, newServerId, isServerId,
   MAX_LIBRARY_SERVERS, MAX_PENDING_GROUPS,
@@ -1530,6 +1532,15 @@ export class SeedHostApplication {
     return entry.pending;
   }
 
+  /** A narrow memory range for this world on this PC: its server type, mods, max players and view distance. */
+  private async memoryAdviceFor(server: SavedServer, settings: Record<string, unknown>): Promise<MemoryAdvice | null> {
+    const target = await modTarget(server.serverDir, await readModIndex(server.serverDir));
+    const mods = target.loader ? await listMods(server.serverDir, 'server', target.loader).catch(() => []) : [];
+    const number = (value: unknown) => typeof value === 'number' ? value : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : null;
+    return adviseMemory({ totalMiB: systemMemoryMiB(), freeMiB: Math.floor(freemem() / 1048576), loader: target.loader ?? 'vanilla',
+      modCount: mods.length, modBytes: mods.reduce((sum, mod) => sum + mod.size, 0), maxPlayers: number(settings['max-players']), viewDistance: number(settings['view-distance']) });
+  }
+
   async getServerDashboard(id: string) {
     const server = this.selectedServer(id);
     const sampledProcess = this.process;
@@ -1547,6 +1558,7 @@ export class SeedHostApplication {
     const hostingPrefs = this.serverHostingPrefs(id);
     const crashAutoRestart = this.crashAutoRestartState(id);
     const lastCrash = this.lastCrashByServer.get(id) ?? null;
+    const memoryAdvice = await this.memoryAdviceFor(server, settings).catch(() => null);
     assertCurrent();
     if (sampledState === 'running' && sampledPid !== undefined) {
       const performancePending = this.metrics.sample(sampledPid);
@@ -1563,13 +1575,13 @@ export class SeedHostApplication {
       // CPU as the server's share of the whole PC (0..100), the same number the Performance tab and group viewers get.
       const performance = { ...raw, cpuPercent: serverCpuShare(raw.cpuPercent, this.machineCores()), memoryMaxMiB: this.launchHeapOf(sampledProcess) };
       return { serverId: id, state: sampledState, performance, players, playerLists,
-        tickHealth: this.tickHealth.snapshot(true), hostingPrefs, crashAutoRestart, lastCrash,
+        tickHealth: this.tickHealth.snapshot(true), hostingPrefs, crashAutoRestart, lastCrash, memoryAdvice,
         settings, settingsError, schedules: this.schedules.filter(job => job.serverId === id).map(job => ({ ...job })), scheduleError: this.scheduleError, logs: this.serverLogs(id) };
     }
     return { serverId: id, state: this.process?.state ?? 'offline',
       performance: { pid: null, cpuPercent: null, memoryMiB: null, uptimeSeconds: null, sampledAt: Date.now(), error: 'Server is not running' },
       players: { online: null, max: null, sample: [], error: 'Server is not running' },
-      playerLists, tickHealth: this.tickHealth.snapshot(false), hostingPrefs, crashAutoRestart, lastCrash,
+      playerLists, tickHealth: this.tickHealth.snapshot(false), hostingPrefs, crashAutoRestart, lastCrash, memoryAdvice,
       settings, settingsError, schedules: this.schedules.filter(job => job.serverId === id).map(job => ({ ...job })), scheduleError: this.scheduleError, logs: this.serverLogs(id) };
   }
 
@@ -2540,8 +2552,25 @@ export class SeedHostApplication {
     return previewServerUpgrade(server.serverDir, this.options.modrinth ?? new ModrinthClient(), input);
   }
 
-  /** Guided version upgrade: saves a safety backup first, swaps server binaries/libraries, and optionally updates mods/plugins. */
-  async upgradeServer(id: string, input: { targetGameVersion: string; targetLoader?: ServerLoader; updateMods: boolean }) {
+  /** The Minecraft versions this world can switch to (for its own server type, or `loader`), newest first, each marked
+   * newer / current / older than the version it runs now. Read-only. */
+  async listUpgradeVersions(id: string, input: { loader?: ServerLoader } = {}) {
+    const server = this.selectedServer(id);
+    const target = await modTarget(server.serverDir, await readModIndex(server.serverDir)).catch(() => null);
+    const currentLoader: ServerLoader = target?.loader === 'quilt' ? 'fabric' : target?.loader ?? 'vanilla';
+    const loader = input.loader ?? currentLoader;
+    const versions = await (this.options.serverSetup ?? new ServerSetupClient()).listLoaderVersions(loader);
+    const current = target?.gameVersion ?? null;
+    return { loader, current, versions: annotateVersions(versions, current) };
+  }
+
+  /**
+   * Switch Minecraft version (and/or loader) safely: a pinned, named backup first; then the new server files; each
+   * mod updated to a build for the new version, and the ones with none turned off (moved to `mods-turned-off/`); then
+   * the server is test-started until it is fully up and stopped again. If anything fails, the world, mods and launch
+   * settings are put back exactly as the backup holds them and the error says why.
+   */
+  async upgradeServer(id: string, input: { targetGameVersion: string; targetLoader?: ServerLoader; updateMods: boolean; allowOlder?: boolean }) {
     this.assertStopped();
     if (!isGameVersion(input.targetGameVersion)) throw new Error('Choose a valid target Minecraft version');
     if (input.targetLoader !== undefined && !(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(input.targetLoader)) {
@@ -2553,7 +2582,20 @@ export class SeedHostApplication {
       if (!server.profile.executable) throw new Error('Configure a Java runtime before upgrading this server');
       const ledger = this.ledger();
       await Promise.all([assertModInstallComplete(server.serverDir), assertServerFileTransactionsComplete(server.serverDir)]);
-      // Always capture a durable pre-upgrade safety backup first.
+      const index = await readModIndex(server.serverDir);
+      const currentTarget = await modTarget(server.serverDir, index);
+      const fallbackLoader: ServerLoader = currentTarget.loader && currentTarget.loader !== 'quilt' ? currentTarget.loader : 'vanilla';
+      const targetLoader: ServerLoader = input.targetLoader ?? fallbackLoader;
+      const backupName = switchBackupName(targetLoader, input.targetGameVersion);
+      const previousGameVersion = currentTarget.gameVersion ?? null;
+      // Going back can damage a world: refuse until the person confirmed the warning, before anything is touched.
+      if (previousGameVersion && compareGameVersions(input.targetGameVersion, previousGameVersion) < 0 && input.allowOlder !== true) {
+        throw new Error(`Going back to Minecraft ${input.targetGameVersion} can damage your world. Confirm the warning first.`);
+      }
+      const previousProfile = validateLaunchProfile({ ...server.profile, args: [...server.profile.args] });
+
+      // Always capture a durable, named pre-switch backup first.
+      this.setBusy('upgradeServer: backing up the world');
       const safety = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
       await ledger.updateSnapshot(safety.id);
       server.snapshotId = safety.id;
@@ -2567,69 +2609,105 @@ export class SeedHostApplication {
         releasedSnapshots: [...new Set([...currentPrefs.releasedSnapshots, ...droppedPins])].slice(-50),
       };
       await writeHostingPrefs(this.root, this.hostingPrefs).catch(() => undefined);
-      this.log(`Saved pinned pre-upgrade safety backup ${safety.id}.${droppedPins.length ? ` Unpinned the oldest pinned backup to stay within the ${MAX_BACKUP_RETENTION}-backup limit.` : ''}`, server.id);
+      await saveBackupNote(this.root, server.id, safety.id, backupName).catch(() => undefined);
+      this.log(`Saved pinned backup “${backupName}” (${safety.id}).${droppedPins.length ? ` Unpinned the oldest pinned backup to stay within the ${MAX_BACKUP_RETENTION}-backup limit.` : ''}`, server.id);
 
-      const index = await readModIndex(server.serverDir);
-      const currentTarget = await modTarget(server.serverDir, index);
-      const fallbackLoader: ServerLoader = currentTarget.loader && currentTarget.loader !== 'quilt' ? currentTarget.loader : 'vanilla';
-      const targetLoader: ServerLoader = input.targetLoader ?? fallbackLoader;
       const xmxMatch = server.profile.args.find((a) => /^-Xmx(\d+)([mMgG])$/.exec(a));
       const parsedXmx = xmxMatch ? /^-Xmx(\d+)([mMgG])$/.exec(xmxMatch) : null;
       const memoryMiB = parsedXmx ? (parsedXmx[2]!.toLowerCase() === 'g' ? Number(parsedXmx[1]) * 1024 : Number(parsedXmx[1])) : 2048;
       const clampedMem = Math.max(512, Math.min(65536, Math.round(memoryMiB)));
-
-      const staging = await mkdtemp(path.join(this.root, 'server-upgrade-'));
-      let nextProfile: LaunchProfile;
-      try {
-        const prepared = await (this.options.serverSetup ?? new ServerSetupClient()).prepare(staging, {
-          name: server.name,
-          loader: targetLoader,
-          gameVersion: input.targetGameVersion,
-          javaExecutable: server.profile.executable,
-          memoryMiB: clampedMem,
-          eulaAccepted: true,
-        }, { runtimeRoot: path.join(this.root, 'runtimes') });
-        nextProfile = await applyPreparedServerUpgrade(server.serverDir, server.profile, prepared);
-      } finally {
-        await rm(staging, { recursive: true, force: true }).catch(() => undefined);
-      }
-
-      server.profile = nextProfile;
       const modsUpdated: string[] = [];
+      const modsTurnedOff: string[] = [];
       const modsFailed: Array<{ name: string; reason: string }> = [];
-      if (input.updateMods && targetLoader !== 'vanilla' && isModLoader(targetLoader)) {
-        const client = this.options.modrinth ?? new ModrinthClient();
-        const prevIndex = await readModIndex(server.serverDir);
-        const byProject = new Map<string, Array<{ kind: ModKind; name: string }>>();
-        for (const mod of prevIndex.mods) {
-          const list = byProject.get(mod.source.projectId) ?? [];
-          list.push({ kind: mod.kind, name: mod.name });
-          byProject.set(mod.source.projectId, list);
+      let touched = false;
+      let startFailed = false;
+      let testStart: { ok: boolean; seconds?: number; skipped?: string } = { ok: false };
+      try {
+        this.setBusy(`upgradeServer: downloading Minecraft ${input.targetGameVersion}`);
+        const staging = await mkdtemp(path.join(this.root, 'server-upgrade-'));
+        try {
+          const prepared = await (this.options.serverSetup ?? new ServerSetupClient()).prepare(staging, {
+            name: server.name,
+            loader: targetLoader,
+            gameVersion: input.targetGameVersion,
+            javaExecutable: server.profile.executable,
+            memoryMiB: clampedMem,
+            eulaAccepted: true,
+          }, { runtimeRoot: path.join(this.root, 'runtimes') });
+          touched = true;
+          server.profile = await applyPreparedServerUpgrade(server.serverDir, server.profile, prepared);
+        } finally {
+          await rm(staging, { recursive: true, force: true }).catch(() => undefined);
         }
-        for (const [projectId, items] of byProject.entries()) {
-          const itemNames = new Set(items.map(i => i.name));
-          const fallbackTitle = prevIndex.mods.find(m => m.source.projectId === projectId)?.source.title ?? items[0]?.name ?? projectId;
-          try {
-            const latest = await client.compatibleVersion(projectId, { loader: targetLoader, gameVersion: input.targetGameVersion });
-            const installed = await this.guardModChange(server, 'update', fallbackTitle, async () => {
-              const freshIdx = await readModIndex(server.serverDir);
-              for (const item of items) {
-                await removeMod(server.serverDir, item.kind, item.name, targetLoader).catch(() => undefined);
-                if (currentTarget.loader && currentTarget.loader !== targetLoader) {
-                  await removeMod(server.serverDir, item.kind, item.name, currentTarget.loader).catch(() => undefined);
-                }
+
+        if (input.updateMods) {
+          this.setBusy('upgradeServer: updating mods');
+          const client = this.options.modrinth ?? new ModrinthClient();
+          const prevIndex = await readModIndex(server.serverDir);
+          const byProject = new Map<string, Array<{ kind: ModKind; name: string }>>();
+          for (const mod of prevIndex.mods) {
+            const list = byProject.get(mod.source.projectId) ?? [];
+            list.push({ kind: mod.kind, name: mod.name });
+            byProject.set(mod.source.projectId, list);
+          }
+          const canUpdate = targetLoader !== 'vanilla' && isModLoader(targetLoader);
+          for (const [projectId, items] of byProject.entries()) {
+            const itemNames = new Set(items.map(i => i.name));
+            const fallbackTitle = prevIndex.mods.find(m => m.source.projectId === projectId)?.source.title ?? items[0]?.name ?? projectId;
+            let latest: Awaited<ReturnType<ModrinthClient['compatibleVersion']>> | null = null;
+            if (canUpdate) {
+              try { latest = await client.compatibleVersion(projectId, { loader: targetLoader as ModLoader, gameVersion: input.targetGameVersion }, fallbackTitle); }
+              catch (error) {
+                const reason = String((error as Error).message);
+                // No build for the new version: turn it off. Anything else (Modrinth unreachable) stops the switch.
+                if (!/has no version for/.test(reason)) throw new Error(`Couldn’t update ${fallbackTitle}: ${reason.slice(0, 180)}`, { cause: error });
               }
-              await writeModIndex(server.serverDir, { ...freshIdx, mods: freshIdx.mods.filter(m => m.source.projectId !== projectId) });
-              return installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, {
-                projectId, targets: [...new Set(items.map(i => i.kind))],
-              });
-            }, value => value.installed.find(m => m.projectId === projectId)?.title ?? fallbackTitle,
-            { restoreOnRefusal: true, restoreOnError: true, excludeFromKnownFiles: itemNames });
-            modsUpdated.push(`${installed.installed[0]?.title ?? projectId} → ${latest.versionNumber}`);
-          } catch (error) {
-            modsFailed.push({ name: items[0]?.name ?? projectId, reason: String((error as Error).message).slice(0, 180) });
+            }
+            if (latest) {
+              try {
+                const installed = await this.guardModChange(server, 'update', fallbackTitle, async () => {
+                  const freshIdx = await readModIndex(server.serverDir);
+                  for (const item of items) {
+                    await removeMod(server.serverDir, item.kind, item.name, targetLoader as ModLoader).catch(() => undefined);
+                    if (currentTarget.loader && currentTarget.loader !== targetLoader) {
+                      await removeMod(server.serverDir, item.kind, item.name, currentTarget.loader).catch(() => undefined);
+                    }
+                  }
+                  await writeModIndex(server.serverDir, { ...freshIdx, mods: freshIdx.mods.filter(m => m.source.projectId !== projectId) });
+                  return installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, {
+                    projectId, targets: [...new Set(items.map(i => i.kind))],
+                  });
+                }, value => value.installed.find(m => m.projectId === projectId)?.title ?? fallbackTitle,
+                { restoreOnRefusal: true, restoreOnError: true, excludeFromKnownFiles: itemNames });
+                modsUpdated.push(`${installed.installed[0]?.title ?? fallbackTitle} → ${latest.versionNumber}`);
+                continue;
+              } catch (error) {
+                // The new build was refused (its jar disagrees with the server) and the old one is back: turn it off.
+                modsFailed.push({ name: items[0]?.name ?? projectId, reason: String((error as Error).message).slice(0, 180) });
+              }
+            }
+            await this.turnOffMods(server, projectId, items, [currentTarget.loader, targetLoader]);
+            modsTurnedOff.push(fallbackTitle);
           }
         }
+
+        this.setBusy('upgradeServer: test-starting the server');
+        const check = await this.testStartServer(server);
+        if ('reason' in check) { startFailed = true; throw new Error(check.reason); }
+        testStart = check;
+        this.log(check.ok ? `Test start on Minecraft ${input.targetGameVersion} worked: the server started and stopped normally in ${check.seconds} s.` : `The switched server wasn’t test-started: ${check.skipped}`, server.id);
+      } catch (error) {
+        const reason = String((error as Error)?.message ?? error).slice(0, 700).replace(/\s*$/, '');
+        const back = previousGameVersion ? `Minecraft ${previousGameVersion}` : 'the previous version';
+        try { await this.rollBackSwitch(server, safety.id, previousProfile, touched); }
+        catch (rollback) {
+          throw new Error(`The switch to Minecraft ${input.targetGameVersion} failed (${reason}), and the previous version couldn’t be put back automatically: ${String((rollback as Error)?.message ?? rollback).slice(0, 200)} Restore the backup “${backupName}” from Backups.`, { cause: error });
+        }
+        this.log(`Switch to ${targetLoader} ${input.targetGameVersion} undone: ${reason}`, server.id);
+        const why = /[.!?]$/.test(reason) ? reason : reason + '.';
+        throw new Error(startFailed
+          ? `Switched back to ${back}: the server didn’t start on ${input.targetGameVersion}. ${why} Your world, mods and settings are back as they were.`
+          : `Couldn’t switch to Minecraft ${input.targetGameVersion}: ${why} Your world, mods and settings are back as they were.`, { cause: error });
       }
 
       const upgradedSnap = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
@@ -2638,14 +2716,18 @@ export class SeedHostApplication {
       await this.persist();
       this.modDetailsCache = null;
       this.modVerificationCache.clear();
-      this.log(`Upgraded ${server.name} to ${targetLoader} ${input.targetGameVersion}. Safety backup ${safety.id} is pinned for rollback.`, server.id);
+      this.log(`Switched ${server.name} to ${targetLoader} ${input.targetGameVersion}. Backup “${backupName}” is pinned in Backups.`, server.id);
       return {
         backupSnapshotId: safety.id,
+        backupName,
         newSnapshotId: upgradedSnap.id,
         targetLoader,
         targetGameVersion: input.targetGameVersion,
+        previousGameVersion,
         modsUpdated,
+        modsTurnedOff,
         modsFailed,
+        testStart,
       };
     }));
   }
@@ -2745,6 +2827,65 @@ export class SeedHostApplication {
         this.emitStateEvent();
       }
     });
+  }
+
+  /** Move a mod's files out of the folder the server loads (into `mods-turned-off/`) and out of the mod list. */
+  private async turnOffMods(server: SavedServer, projectId: string, items: Array<{ kind: ModKind; name: string }>, loaders: Array<string | null | undefined>): Promise<void> {
+    const parked = path.join(server.serverDir, 'mods-turned-off');
+    for (const item of items) {
+      const destination = item.kind === 'client' ? path.join(parked, 'client') : parked;
+      await mkdir(destination, { recursive: true });
+      for (const loader of new Set(loaders)) {
+        const from = path.join(modsDirectory(server.serverDir, item.kind, (loader ?? null) as ModLoader | null), item.name);
+        const found = await lstat(from).catch(() => null);
+        if (!found?.isFile()) continue;
+        await rename(from, path.join(destination, item.name));
+        break;
+      }
+    }
+    const fresh = await readModIndex(server.serverDir);
+    await writeModIndex(server.serverDir, { ...fresh, mods: fresh.mods.filter(m => m.source.projectId !== projectId) });
+  }
+
+  /**
+   * Start this (stopped, held-here) world's server until it reports it is fully up, then stop it. Nothing about
+   * hosting changes: no address, group or crash handling. Returns why it failed, or why it couldn't be tried.
+   */
+  private async testStartServer(server: SavedServer): Promise<{ ok: true; seconds: number } | { ok: false; skipped: string } | { ok: false; reason: string }> {
+    const eula = await readFile(path.join(server.serverDir, 'eula.txt'), 'utf8').catch(() => '');
+    if (!/^\s*eula\s*=\s*true\s*$/m.test(eula)) return { ok: false, skipped: 'the Minecraft EULA isn’t accepted for this world yet.' };
+    try { await preflightMinecraftPort(server.serverDir); }
+    catch (error) { return { ok: false, skipped: String((error as Error)?.message ?? error).slice(0, 300) }; }
+    const since = Date.now();
+    const launched = new ServerProcess({
+      executable: server.profile.executable, args: [...server.profile.args], cwd: server.serverDir,
+      startTimeoutMs: server.profile.startTimeoutSeconds * 1000, stopTimeoutMs: server.profile.stopTimeoutSeconds * 1000,
+    });
+    launched.on('line', (line: string) => this.log(line, server.id));
+    try { await launched.start(); }
+    catch (error) {
+      await launched.stop().catch(() => undefined);
+      return { ok: false, reason: await this.startFailureReason(server, error, since, true) };
+    }
+    await launched.stop();
+    return { ok: true, seconds: Math.max(1, Math.round((Date.now() - since) / 1000)) };
+  }
+
+  /** Put a switched world back exactly as its pre-switch backup holds it, with its previous launch settings. */
+  private async rollBackSwitch(server: SavedServer, backupId: string, previousProfile: LaunchProfile, touched: boolean): Promise<void> {
+    if (!touched) {
+      server.profile = previousProfile;
+      await this.persist();
+      return;
+    }
+    const restoredDir = this.newServerDirBeside(server);
+    await materializeSnapshot(server.storeDir, backupId, restoredDir);
+    const broken = server.serverDir;
+    this.replaceActive({ ...server, serverDir: restoredDir, snapshotId: backupId, profile: previousProfile });
+    await this.persist();
+    this.modDetailsCache = null;
+    this.modVerificationCache.clear();
+    await rm(broken, { recursive: true, force: true }).catch(() => undefined);
   }
 
   async importExisting(source: string, confirmedStopped: boolean): Promise<void> {
@@ -3472,15 +3613,16 @@ export class SeedHostApplication {
     });
   }
 
-  async listSnapshots(): Promise<Array<{ id: string; parentId: string | null; fileCount: number; bytes: number; current: boolean; pinned: boolean; manual: boolean }>> {
+  async listSnapshots(): Promise<Array<{ id: string; parentId: string | null; fileCount: number; bytes: number; current: boolean; pinned: boolean; manual: boolean; note: string | null }>> {
     const server = this.activeServer();
     if (!server) return [];
+    const notes = (await readBackupNotes(this.root))[server.id] ?? {};
     const prefs = this.serverHostingPrefs(server.id);
     const pinnedSet = new Set(prefs.pinnedSnapshots);
     const manualSet = new Set(prefs.manualSnapshots);
     // Validate the store once instead of walking it on every revision in the chain.
     await assertSafeStore(server.storeDir);
-    const rows: Array<{ id: string; parentId: string | null; fileCount: number; bytes: number; current: boolean; pinned: boolean; manual: boolean }> = [];
+    const rows: Array<{ id: string; parentId: string | null; fileCount: number; bytes: number; current: boolean; pinned: boolean; manual: boolean; note: string | null }> = [];
     const seen = new Set<string>();
     let id: string | null = server.snapshotId;
     while (id && rows.length < 1000) {
@@ -3491,7 +3633,7 @@ export class SeedHostApplication {
       catch (error) { if (rows.length && (error as NodeJS.ErrnoException).code === 'ENOENT') break; throw error; }
       rows.push({ id, parentId: manifest.parentId, fileCount: manifest.files.length,
         bytes: manifest.files.reduce((sum, file) => sum + file.size, 0), current: id === server.snapshotId,
-        pinned: pinnedSet.has(id), manual: manualSet.has(id) });
+        pinned: pinnedSet.has(id), manual: manualSet.has(id), note: notes[id] ?? null });
       id = manifest.parentId;
     }
     // Retention may remove an intermediate revision, which ends the parent walk early. Pinned backups are still
@@ -3504,7 +3646,7 @@ export class SeedHostApplication {
       seen.add(pinnedId);
       rows.push({ id: pinnedId, parentId: manifest.parentId, fileCount: manifest.files.length,
         bytes: manifest.files.reduce((sum, file) => sum + file.size, 0), current: pinnedId === server.snapshotId,
-        pinned: true, manual: manualSet.has(pinnedId) });
+        pinned: true, manual: manualSet.has(pinnedId), note: notes[pinnedId] ?? null });
     }
     return rows;
   }
@@ -5526,7 +5668,7 @@ export class SeedHostApplication {
   }
 
   /** The real reason a Start failed, in plain words: the crash diagnosis (naming a suspected mod) when the server died while starting. */
-  private async startFailureReason(server: SavedServer, error: unknown, since: number): Promise<string> {
+  private async startFailureReason(server: SavedServer, error: unknown, since: number, quiet = false): Promise<string> {
     const message = String((error as Error)?.message ?? error);
     const exited = /Server exited before stdout readiness/.exec(message);
     const timedOut = /Server stdout readiness timed out/.test(message);
@@ -5547,10 +5689,12 @@ export class SeedHostApplication {
     } catch { /* the console lines are enough */ }
     const code = /\(code (-?\d+), signal/.exec(message)?.[1];
     const what = timedOut ? 'The server didn’t finish starting in time, so it was stopped.' : `The server stopped while it was starting${code ? ` (exit code ${code})` : ''}.`;
-    const undo = await this.undoHint(server);
+    const undo = quiet ? '' : await this.undoHint(server);
     if (diagnosis) {
-      this.lastCrashByServer.set(server.id, { ...diagnosis, at: Date.now(), filename });
-      this.emitEvent({ type: 'crash', serverId: server.id, diagnosis });
+      if (!quiet) {
+        this.lastCrashByServer.set(server.id, { ...diagnosis, at: Date.now(), filename });
+        this.emitEvent({ type: 'crash', serverId: server.id, diagnosis });
+      }
       return `${what} ${diagnosis.headline}. ${diagnosis.suggestion}${undo}`;
     }
     const errors = latestLines.filter(line => /\/(?:ERROR|FATAL)\]|Exception|Error:/.test(line));
