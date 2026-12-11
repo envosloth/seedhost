@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-### Linux in-app updates & packaged Linux builds
+### Linux in-app updates, packaged Linux builds & Keep this group online Linux fixes
 
+- **Keep this group online fixes on Linux mini PCs.** Fixed two Linux bugs that prevented a non-owner group home PC from turning **Keep this group online** back on and running its group address: (1) the group's own home PC is no longer rejected when turning its switch back on while no PC is marked as keeper (owner approval still guards taking the role from another PC), and (2) playit's Linux UNIX control socket now lives under `$XDG_RUNTIME_DIR` (falling back to `/tmp`) with a short hashed filename so deep `keep-online/` profile paths never exceed Linux's 108-byte `sun_path` limit and crash `playitd` with exit code 1.
 - **In-app updates on Linux source checkouts.** Linux installs set up via `tools/install-linux-launcher.sh` (such as on Omarchy Linux) now check official GitHub releases instead of falsely reporting *"Up to date"*, verify the release tag's authoritative commit SHA against the GitHub API, refuse dirty working trees, fetch and verify the tag, rebuild automatically (running `npm ci` only when `package-lock.json` changed and rolling back automatically on build failure), and relaunch cleanly with `--password-store=gnome-libsecret`.
 - **Packaged Linux x64 releases (`.tar.gz`) and self-updater.** Added `tools/package-linux.mjs` and a POSIX USTAR/PAX `.tar.gz` builder (`tools/posix-targz.mjs`) that writes explicit `0755`/`0644` Unix permissions even when cross-packaging from Windows, bundles `seedhost-launch.sh` and `install-launcher.sh`, and updates `tools/package-release.mjs` and `tools/publish-release.mjs` to build, verify, and publish both Windows `.zip` and Linux `.tar.gz` assets with a shared `SHA256SUMS.txt`. Packaged Linux installs verify SHA-256 and archive paths before extracting, swap files safely after exit, and relaunch automatically.
 

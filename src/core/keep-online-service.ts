@@ -426,7 +426,9 @@ export class KeepOnlineService {
     if (local) {
       await local.relay.reload();
       const on = local.relay.alwaysOn;
-      if (local.relay.owner !== this.me && on?.device !== this.me) throw new Error('Only the group owner, or the PC that keeps the group online, can change this');
+      // Owner approval guards taking the role away from another PC; once this PC already runs the group's
+      // authority, it can turn its own switch back on when nobody else is keeping the group online.
+      if (local.relay.owner !== this.me && on && on.device !== this.me) throw new Error('Only the group owner, or the PC that keeps the group online, can change this');
       const wasOff = !on || on.device !== this.me;
       const turningOff = setting === 'off';
       if (wasOff !== turningOff && !(turningOff && this.runners.get(fingerprint)?.startedByRunner)) {

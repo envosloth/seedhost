@@ -239,3 +239,17 @@ test('failure table: the mini PC restarts after the commit; start-up finishes th
   assert.deepEqual({ mode: status.mode, here: status.keptByThisPc }, { mode: 'address', here: true });
   assert.equal(pendingMarker(f), null);
 });
+
+test('the group home PC can turn Keep this group online back on when the owner is another PC', async (t) => {
+  const f = await pcs(t);
+  await allowMini(f);
+  assert.equal(await f.mini.service.tick(), 'moved');
+  const turnedOff = await f.mini.service.set(f.pin, 'off');
+  assert.deepEqual({ mode: turnedOff.mode, here: turnedOff.keptByThisPc, keptBy: turnedOff.keptBy }, { mode: 'off', here: false, keptBy: null });
+  const turnedBackOn = await f.mini.service.set(f.pin, 'address');
+  assert.deepEqual(
+    { mode: turnedBackOn.mode, here: turnedBackOn.keptByThisPc, waiting: turnedBackOn.waitingForOwner, youOwn: turnedBackOn.youOwn },
+    { mode: 'address', here: true, waiting: false, youOwn: false },
+  );
+  assert.ok(f.mini.publicAddress.enabled.get(f.pin) > 0, 'the group home PC re-enables its own gateway address');
+});

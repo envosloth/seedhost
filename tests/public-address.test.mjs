@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdtemp, rm, readFile, readdir, stat } from 'node:fs/promises';
 import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { PublicAddress } from '../dist/src/core/public-address.js';
+import { PublicAddress, playitSocketPath } from '../dist/src/core/public-address.js';
 
 // One-click public address with a fake playit (API, approval and agent binary). No real account or network.
 const scratch = process.env.TMPDIR;
@@ -129,4 +129,29 @@ test('reserved but not answering is reported honestly', async t => {
 test('needs something to point at first', async t => {
   const { pa } = await setup(t, { deps: { target: () => null } });
   await assert.rejects(pa.enable(), /world first/);
+});
+
+test('Linux playit control socket stays well below the 108-byte sun_path limit for deep keep-online directories', () => {
+  const deepA = '/home/angel/.config/SeedHost/keep-online/' + 'a'.repeat(64) + '/public-address';
+  const deepB = '/home/angel/.config/SeedHost/keep-online/' + 'b'.repeat(64) + '/public-address';
+  const sockA = playitSocketPath(deepA, { platform: 'linux', xdgRuntimeDir: '/run/user/1000', uid: 1000 });
+  const sockB = playitSocketPath(deepB, { platform: 'linux', xdgRuntimeDir: '/run/user/1000', uid: 1000 });
+  assert.ok(sockA.startsWith('/run/user/1000/seedhost-playit-'), `uses XDG_RUNTIME_DIR: ${sockA}`);
+  assert.ok(sockA.endsWith('.sock'));
+  assert.ok(Buffer.byteLength(sockA) <= 100, `socket path must stay well under Linux 108-byte sun_path limit: ${sockA.length}`);
+  assert.notEqual(sockA, sockB, 'distinct group directories get distinct socket paths');
+  assert.equal(sockA, playitSocketPath(deepA, { platform: 'linux', xdgRuntimeDir: '/run/user/1000', uid: 1000 }), 'deterministic for the same directory');
+
+  // Falls back cleanly to /tmp when XDG_RUNTIME_DIR is unset or excessively long.
+  const fallbackNoXdg = playitSocketPath(deepA, { platform: 'linux', xdgRuntimeDir: '', tmpDir: '/tmp', uid: 1000 });
+  assert.ok(fallbackNoXdg.startsWith('/tmp/seedhost-playit-1000-'), `falls back to /tmp with uid: ${fallbackNoXdg}`);
+  assert.ok(Buffer.byteLength(fallbackNoXdg) <= 100);
+
+  const fallbackLongXdg = playitSocketPath(deepA, { platform: 'linux', xdgRuntimeDir: '/' + 'x'.repeat(95), tmpDir: '/tmp', uid: 1000 });
+  assert.ok(fallbackLongXdg.startsWith('/tmp/seedhost-playit-'), `falls back when XDG_RUNTIME_DIR is too long: ${fallbackLongXdg}`);
+  assert.ok(Buffer.byteLength(fallbackLongXdg) <= 100);
+
+  // Windows continues using a short named pipe.
+  const winPipe = playitSocketPath('C:\\Users\\angel\\AppData\\Roaming\\SeedHost\\keep-online\\' + 'a'.repeat(64), { platform: 'win32' });
+  assert.match(winPipe, /^\\\\\.\\pipe\\seedhost-playit-[a-f0-9]{12}$/);
 });

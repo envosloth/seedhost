@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { chmod, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type { IdentityVault } from './identity-store.js';
 import { PlayitApiRefusal, safeDirectEndpoint, type DirectEndpoint } from './playit-network.js';
@@ -192,6 +193,34 @@ export async function playitClaim(route: '/claim/setup' | '/claim/exchange', pay
 
 /** How many more times playit is asked about an approval after its window closed, before the flow gives up. */
 const APPROVAL_CHECKS_AFTER_CLOSE = 8;
+
+/**
+ * IPC control socket path for playit-agent.
+ * Linux UNIX domain sockets cap `sun_path` at 108 bytes (107 bytes + NUL); group addresses under keep-online/
+ * exceed that cap when placed inside the profile directory, causing playitd to exit immediately with code 1.
+ * On POSIX, prefer `$XDG_RUNTIME_DIR` (private per-user tmpfs) and fall back to `os.tmpdir()` / `/tmp`.
+ */
+export function playitSocketPath(
+  dir: string,
+  options: { platform?: NodeJS.Platform; xdgRuntimeDir?: string; tmpDir?: string; uid?: number | null } = {},
+): string {
+  const platform = options.platform ?? process.platform;
+  const tag = createHash('sha256').update(dir).digest('hex').slice(0, 12);
+  if (platform === 'win32') return `\\\\.\\pipe\\seedhost-playit-${tag}`;
+  const xdg = (options.xdgRuntimeDir ?? process.env.XDG_RUNTIME_DIR ?? '').trim();
+  const uid = options.uid !== undefined ? options.uid : (typeof process.getuid === 'function' ? process.getuid() : null);
+  if (xdg && path.posix.isAbsolute(xdg) && (options.xdgRuntimeDir !== undefined || existsSync(xdg))) {
+    const candidate = path.posix.join(xdg, `seedhost-playit-${tag}.sock`);
+    if (Buffer.byteLength(candidate) <= 100) return candidate;
+  }
+  const sharedName = `seedhost-playit-${uid !== null ? `${uid}-` : ''}${tag}.sock`;
+  for (const base of [options.tmpDir ?? os.tmpdir(), '/tmp']) {
+    if (!base || !path.posix.isAbsolute(base)) continue;
+    const candidate = path.posix.join(base, sharedName);
+    if (Buffer.byteLength(candidate) <= 100) return candidate;
+  }
+  return `/tmp/sh-p-${tag}.sock`;
+}
 
 export class PublicAddress {
   private readonly dir: string;
@@ -460,7 +489,8 @@ export class PublicAddress {
     const handle = await open(secretFile, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
     try { await handle.writeFile(key); await handle.sync(); } finally { await handle.close(); }
     try { this.guard(epoch); } catch (error) { await rm(secretFile, { force: true }); throw error; }
-    const socket = process.platform === 'win32' ? `\\\\.\\pipe\\seedhost-playit-${createHash('sha256').update(this.dir).digest('hex').slice(0, 12)}` : path.join(this.dir, 'agent.sock');
+    const socket = playitSocketPath(this.dir);
+    if (process.platform !== 'win32') await rm(socket, { force: true }).catch(() => undefined);
     const child = spawn(executable, ['--secret-path', secretFile, '--socket-path', socket, '-l', path.join(this.dir, 'agent.log')], { stdio: 'ignore', windowsHide: true, detached: false });
     this.agent = child;
     child.once('exit', () => {
@@ -485,7 +515,8 @@ export class PublicAddress {
 
   private async stopAgent(): Promise<void> {
     const child = this.agent; this.agent = undefined;
-    if (!child || child.exitCode !== null) { await rm(path.join(this.dir, 'agent-key.txt'), { force: true }); return; }
+    const cleanupSocket = () => (process.platform !== 'win32' ? rm(playitSocketPath(this.dir), { force: true }).catch(() => undefined) : Promise.resolve());
+    if (!child || child.exitCode !== null) { await rm(path.join(this.dir, 'agent-key.txt'), { force: true }); await cleanupSocket(); return; }
     this.stopping = true;
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 4000);
@@ -493,6 +524,7 @@ export class PublicAddress {
       child.kill('SIGTERM');
     });
     await rm(path.join(this.dir, 'agent-key.txt'), { force: true });
+    await cleanupSocket();
   }
 
   private matches(tunnel: any, agentId: string, target: { host: string; port: number }): boolean {
