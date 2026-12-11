@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.9.2-beta
 
-### Polish & reliability fixes (0.9.2-test.1 feedback)
+Unsigned portable Windows beta. One-button hardware-aware server optimization (with an optional Vanilla → Fabric switch and byte-exact Undo), manual backup deletion and a full Free up space cleanup scan, reliable Keep this group online alerts and group-address fixes, a redesigned Players tab with offline OP/Ban even on group worlds, cleaner Overview tiles, automatic Console reset with a Clear button, unified folder/.zip Import, smarter and much larger random server names, and a single Maximize/Restore titlebar button. Keep independent world backups.
 
-- **Larger, smarter random server names.** Expanded the "Surprise me" generator to 9,000+ coherent, funny combinations plus 75+ hand-crafted Minecraft and meme server names, with session recent-history deduplication so rolls rarely repeat.
+### Window controls, offline player management & group-address fixes
+
 - **Single maximize/restore window button.** Removed the duplicate fullscreen button next to Maximize in the window titlebar, leaving the standard Minimize, Maximize/Restore, and Close controls (F11 and Escape still toggle fullscreen).
 - **Offline OP and Ban on group worlds.** OP, De-op, Ban, Unban, and Whitelist now work while a server is stopped even for parked hosting-group worlds (syncing changes back to the group) and look up online-mode Mojang UUIDs for new usernames; only Kick requires the server to be running.
 - **Group address & Keep this group online fixes.** Fixed pending keep-online gateways getting stuck in *"Setting up the address"* by actively refreshing them; properly disabled keep-online gateways when turned off or moved; published the live keep-online address and real status to every group member (in **Sharing → Group**, **Sharing → Addresses**, and the top-right address bubble); prevented moved-away group folders from shadowing a group moved back to the same PC; opened the playit approval window reliably from **Set up the group's address**; avoided creating duplicate personal tunnels when Keep this group online manages the group's address; eliminated 2-second Windows loopback fallback stalls on moved groups; and added live polling while setting up or waiting for owner approval.
@@ -31,8 +32,9 @@
 - **Importing a folder now asks for the server's name**, prefilled from the folder name, just like a .zip. Folders go
   through the same checks as a .zip: the loader, Minecraft version and Java are found for you, a port another world
   uses is moved, progress is shown, and a failed import leaves nothing behind. Your own folder is never changed.
-- **"Surprise me" names are brain rot now.** The world-name dice suggest things like "Skibidi Pirate Token" or
-  "Gordon Ramsay Mewing Academy" instead of "Mossy Hollow", and never a name one of your worlds already has.
+- **Clever, funny "Surprise me" world names.** Replaced the old generic presets with 9,000+ coherent, funny combinations
+  plus 75+ hand-crafted Minecraft and meme server names, skipping names your worlds already use and keeping a 120-entry
+  session history so rolls rarely repeat.
 
 ### Backups & storage cleanup
 
