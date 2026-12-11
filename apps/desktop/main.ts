@@ -330,7 +330,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     const bootReady=(async()=>{
       identity=await loadIdentity(root,{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)});
       traceRoot=root;
-      backend=new SeedHostApplication(root,identity,{resolveGroupLaunchProfile:async(serverDir,local)=>{
+      backend=new SeedHostApplication(root,identity,{appVersion:app.getVersion(),resolveGroupLaunchProfile:async(serverDir,local)=>{
         // Discover LOCAL Java only. Shared files choose a bounded relative JAR plan, never an OS executable.
         const args=await groupJavaLaunchArgs(serverDir,local.args);
         const runtimes=local.executable?[await probeJava(local.executable)]:await discoverJava(path.join(root,'runtimes'));
@@ -1018,6 +1018,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }
         case 'mirrorLatestBackup':return backend.mirrorLatestBackup(p.id);
         case 'pinSnapshot':return backend.pinSnapshot(p.id,p.snapshotId,p.pinned);
+        case 'deleteSnapshot':return backend.deleteSnapshot(p.id,p.snapshotId);
+        case 'scanStorage':return backend.scanStorage({scope:p.scope});
+        case 'freeUpSpace':return backend.freeUpSpace({scope:p.scope,categories:p.categories});
         case 'listCrashReports':return backend.listCrashReports(p.id);
         case 'readCrashReport':return backend.readCrashReport(p.id,p.filename);
         case 'probeTickHealth':return backend.probeTickHealth(p.id);

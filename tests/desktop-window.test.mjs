@@ -230,7 +230,7 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'home-tab', 'arrow keys skip every hidden server tab on app settings');
     assert.equal(await page.locator('#home-panel').isHidden(), false);
 
-    const categories = ['appearance', 'app', 'advanced']; // Always-on 2/2 removed Network; redesign 6/7 added Advanced
+    const categories = ['appearance', 'app', 'advanced', 'storage']; // Always-on 2/2 removed Network; redesign 6/7 added Advanced; 0.9.2 added Storage (Free up space)
     for (const theme of ['dark', 'light']) {
       await page.locator('#settings-tab').click();
       await page.locator('#settings-cat-appearance').click();

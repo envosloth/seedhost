@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Backups & storage cleanup
+
+- **Delete individual backups by hand.** Every backup row on the **Backups** tab now has a **Delete** button with an inline confirmation. Backups the world is currently on, pinned backups (unpin first), and backups the group or another world still needs cannot be deleted and explain why on hover/focus. Deleting prunes unreferenced backup data and reports the actual space freed, noting when other backups share the remaining files.
+- **Free up space scans and previews before deleting.** Pressing **Free up space** on a world's **Backups** tab — or in **App settings → Storage** for every world at once — now scans disk usage by category (old backups beyond retention, unused backup data, old server copies, unfinished downloads, mod download leftovers, unused Java runtimes, old app updates, old logs and crash reports, and Java startup cache), lets you tick what to clear with safe defaults, and reports the exact bytes freed (or why nothing needs clearing). Active worlds, pinned backups, group-needed backups, and running servers are never touched.
+
 ## 0.9.1-beta
 
 Unsigned portable Windows beta. Much faster server Stop, a flicker-free and calmer interface with hover descriptions instead of long paragraphs, click-to-rename and server photos in the world header, importing a server directly from a .zip, safe Minecraft version switching with a version dropdown and narrower memory recommendations, and automatic playit.gg clean-up and recovery. Keep independent world backups.

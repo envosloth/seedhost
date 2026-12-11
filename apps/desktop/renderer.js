@@ -33,6 +33,7 @@
     sendCommand: 'Sending command…', saveSettings: 'Saving preferences…', startPeerListener: 'Starting peer listener…',
     addPeer: 'Saving trusted peer…', sendSnapshot: 'Sending snapshot…', handoff: 'Transferring hosting ownership…',
     cleanUp: 'Freeing up space…', saveRelay: 'Saving…',
+    deleteSnapshot: 'Deleting the backup…', scanStorage: 'Checking what can be freed…', freeUpSpace: 'Freeing up space…',
     setUpGroupAddress: 'Setting up the group’s address: sign in to playit.gg and press Approve in the window that opened…',
     syncGroupWorld: 'Getting the group’s latest mods and settings…', joinHostingGroup: 'Joining the group…', claimPendingGroup: 'Setting up the group’s world on this PC…',
     createInviteFor: 'Creating an invitation…', createInviteForGroup: 'Creating an invitation…', disbandGroup: 'Disbanding the group…', removeFriend: 'Removing friend…',
@@ -179,6 +180,7 @@
     saveSettings: 'Couldn’t save your settings', saveRelay: 'Couldn’t save the relay', addPeer: 'Couldn’t save the trusted peer',
     sendSnapshot: 'Couldn’t send the snapshot', handoff: 'Couldn’t hand off hosting', sendCommand: 'Couldn’t send the command',
     startPeerListener: 'Couldn’t start the listener', cleanUp: 'Couldn’t free up space', addMods: 'Couldn’t add the mods',
+    deleteSnapshot: 'Couldn’t delete the backup', scanStorage: 'Couldn’t check what can be freed', freeUpSpace: 'Couldn’t free up space',
     removeMod: 'Couldn’t remove the mod', updateMod: 'Couldn’t update the mod', undoModChange: 'Couldn’t undo the mod change', exportClientPack: 'Couldn’t export the client pack', installMod: 'Couldn’t install the mod',
     saveModTarget: 'Couldn’t save mod compatibility', createInvite: 'Couldn’t create an invitation', joinWithInvite: 'Couldn’t join the group',
     parkAtRelay: 'Couldn’t give the world back to the group', claimFromRelay: 'Couldn’t take over hosting', saveOnboarding: 'Couldn’t save your setup progress',
@@ -1544,10 +1546,20 @@
   let snapshots = null;
   let snapshotNotice = '';
   let backupPolicyBusy = false;
+  let storagePanels = null;
+  // Why a backup can't be deleted by hand (from listSnapshots' deleteBlock), said on hover/focus of its Delete button.
+  const DELETE_BLOCK_HINTS = { current: 'The world’s current backup can’t be deleted.', pinned: 'Pinned. Unpin it to delete.', group: 'The group still needs this backup.', 'other-world': 'Another world still uses this backup.' };
   const MAX_PINNED_BACKUPS = 2; // mirrors src/core/hosting-prefs.ts (latest + 2 pins = 3-backup cap)
+  function runningWorld() { return (state?.servers ?? []).some(entry => ['running', 'starting', 'stopping'].includes(entry.state)) || Boolean(state?.server && !isStopped()); }
+  function renderStorage() {
+    const blocker = runningWorld() ? 'Stop the running server first.' : null;
+    if ($('settings-free-space')) $('settings-free-space').disabled = !bridgeReady || isBusy() || Boolean(blocker);
+    if ($('settings-free-space-note')) { $('settings-free-space-note').textContent = blocker ?? ''; $('settings-free-space-note').hidden = !blocker; }
+    window.seedStorage?.render();
+  }
   function renderHistory() {
     const context = JSON.stringify([state?.server?.serverDir, state?.server?.storeDir, state?.server?.snapshotId]);
-    if (context !== snapshotContext) { snapshotContext = context; snapshotRequest++; snapshotLoading = false; snapshots = null; snapshotNotice = ''; $('snapshot-list').replaceChildren(); $('backup-policy-feedback').textContent = ''; }
+    if (context !== snapshotContext) { snapshotContext = context; snapshotRequest++; snapshotLoading = false; snapshots = null; snapshotNotice = ''; $('snapshot-list').replaceChildren(); $('backup-policy-feedback').textContent = ''; storagePanels?.world.reset(); }
     const server = state?.server;
     $('snapshot-history').hidden = !server;
     const prefs = server?.hostingPrefs || {};
@@ -1567,6 +1579,9 @@
     $('snapshot-history-status').textContent = snapshotLoading ? 'Loading backups…' : snapshotNotice || (!server ? '' : !isStopped() ? 'Stop the server to restore.' : !ownsServer() ? 'Only the current host can restore.' : server.modInstallError ? 'Repair the mod install before restoring.' : snapshots?.length ? `${snapshots.length} backup${snapshots.length === 1 ? '' : 's'} · auto-saved on stop.` : 'No backups yet · saved on stop.');
     $('snapshot-history-status').dataset.hint = 'A backup is saved automatically each time you stop the server.';
     for (const button of $('snapshot-list').querySelectorAll('button[data-snapshot]')) button.disabled = !canSnapshot() || snapshotLoading || button.dataset.current === 'true';
+    const canDelete = bridgeReady && !isBusy() && Boolean(server) && isStopped() && !snapshotLoading;
+    for (const button of $('snapshot-list').querySelectorAll('button[data-delete-snapshot], button[data-confirm-delete]')) button.disabled = !canDelete;
+    renderStorage();
     const pinsFull = (prefs.pinnedSnapshots?.length ?? 0) >= MAX_PINNED_BACKUPS;
     for (const button of $('snapshot-list').querySelectorAll('button[data-pin-snapshot]')) {
       const blockedByCap = pinsFull && button.dataset.pinned !== 'true';
@@ -1588,7 +1603,7 @@
         const title = snapshot.current ? 'Latest backup' : `Backup ${result.length - idx}`;
         return {
           key: snapshot.id,
-          sig: JSON.stringify([snapshot.id, title, snapshot.current, snapshot.bytes, snapshot.fileCount, Boolean(snapshot.pinned), Boolean(snapshot.manual)]),
+          sig: JSON.stringify([snapshot.id, title, snapshot.current, snapshot.bytes, snapshot.fileCount, Boolean(snapshot.pinned), Boolean(snapshot.manual), snapshot.deleteBlock ?? null]),
           build: () => {
             const item = element('li', 'snapshot-item' + (snapshot.pinned ? ' is-pinned' : ''));
             const content = element('div');
@@ -1604,7 +1619,13 @@
             pinBtn.type = 'button'; pinBtn.dataset.pinSnapshot = snapshot.id; pinBtn.dataset.pinned = String(Boolean(snapshot.pinned));
             const button = element('button', 'button button-small', snapshot.current ? 'Current' : 'Restore…');
             button.type = 'button'; button.dataset.snapshot = snapshot.id; button.dataset.current = String(snapshot.current); button.setAttribute('aria-label', snapshot.current ? 'Current backup' : `Restore backup ${snapshot.id}`);
-            actions.append(pinBtn, button);
+            const deleteBtn = element('button', 'button button-small button-quiet snapshot-delete', 'Delete');
+            deleteBtn.type = 'button'; deleteBtn.dataset.deleteSnapshot = snapshot.id; deleteBtn.setAttribute('aria-label', `Delete ${title.toLowerCase()}`);
+            const block = DELETE_BLOCK_HINTS[snapshot.deleteBlock] ? snapshot.deleteBlock : null;
+            // Blocked rows keep a focusable button, so the reason is reachable on hover and by keyboard.
+            if (block) deleteBtn.setAttribute('aria-disabled', 'true');
+            deleteBtn.dataset.hint = block ? DELETE_BLOCK_HINTS[block] : 'Delete this backup to free space.';
+            actions.append(pinBtn, button, deleteBtn);
             item.append(content, actions); return item;
           },
         };
@@ -1643,7 +1664,45 @@
     });
     if (!ok) $('backup-policy-feedback').textContent = 'Could not mirror backup. Check the error above.';
   });
+  function closeDeleteConfirm(item, focus) {
+    const confirm = item?.querySelector('.snapshot-delete-confirm');
+    if (!confirm) return;
+    confirm.remove();
+    const actions = item.querySelector('.snapshot-actions'); if (actions) actions.hidden = false;
+    if (focus) item.querySelector('button[data-delete-snapshot]')?.focus();
+  }
+  function openDeleteConfirm(button) {
+    const item = button.closest('li'); if (!item || item.querySelector('.snapshot-delete-confirm')) return;
+    for (const other of $('snapshot-list').querySelectorAll('li')) if (other !== item) closeDeleteConfirm(other, false);
+    const confirm = element('div', 'snapshot-delete-confirm inline-confirm');
+    confirm.setAttribute('role', 'group'); confirm.setAttribute('aria-label', 'Confirm delete');
+    const yes = element('button', 'button button-small button-danger', 'Delete'); yes.type = 'button'; yes.dataset.confirmDelete = button.dataset.deleteSnapshot;
+    const no = element('button', 'button button-small button-quiet', 'Keep'); no.type = 'button'; no.dataset.cancelDelete = 'true';
+    confirm.append(element('span', 'snapshot-delete-question', 'Delete this backup?'), yes, no);
+    confirm.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); closeDeleteConfirm(item, true); } });
+    item.querySelector('.snapshot-actions').hidden = true;
+    item.append(confirm);
+    yes.focus();
+  }
+  async function deleteBackup(snapshotId) {
+    const id = state?.server?.id; if (!id) return;
+    let freed = null;
+    const ok = await runAction('deleteSnapshot', { id, snapshotId }, result => { freed = result; });
+    if (ok && freed) {
+      const bytes = Number(freed.freedBytes) || 0, total = Number(freed.backupBytes) || 0;
+      // Backups share unchanged files, so deleting one frees only what no other backup uses: say so plainly.
+      $('backup-policy-feedback').textContent = bytes <= 0 ? 'Deleted. Other backups share all of its files.'
+        : bytes < total * 0.95 ? `Freed ${formatBytes(bytes)} (other backups share the rest).` : `Freed ${formatBytes(bytes)}.`;
+    }
+    for (const item of $('snapshot-list').querySelectorAll('li')) closeDeleteConfirm(item, false);
+    await loadSnapshots(false);
+  }
   $('snapshot-list').addEventListener('click', async event => {
+    const deleteBtn = event.target.closest('button[data-delete-snapshot]');
+    if (deleteBtn) { if (!deleteBtn.disabled && deleteBtn.getAttribute('aria-disabled') !== 'true') openDeleteConfirm(deleteBtn); return; }
+    const confirmBtn = event.target.closest('button[data-confirm-delete]');
+    if (confirmBtn) { if (!confirmBtn.disabled) await deleteBackup(confirmBtn.dataset.confirmDelete); return; }
+    if (event.target.closest('button[data-cancel-delete]')) { closeDeleteConfirm(event.target.closest('li'), true); return; }
     const pinBtn = event.target.closest('button[data-pin-snapshot]');
     if (pinBtn && !pinBtn.disabled && state?.server?.id) {
       const pinned = pinBtn.dataset.pinned !== 'true';
@@ -1808,8 +1867,8 @@
     $('force-stop-server').disabled = blocked || !stopRecovery;
     $('stop-recovery-reminder').hidden = !stopRecovery;
     $('create-snapshot').disabled = !canSnapshot();
-    const cleanable = Boolean(server) && isStopped() && ['owned', 'offered', 'transferred'].includes(ownership?.state);
-    $('clean-up').disabled = blocked || !cleanable;
+    $('clean-up').disabled = blocked || !server || !isStopped();
+    $('clean-up').setAttribute('aria-expanded', String(Boolean(storagePanels?.world.isOpen())));
     const recoverable = ownership?.owner === state?.deviceId && ownership?.state === 'uncertain' && !ownership?.offer && isStopped();
     $('recover-ownership').hidden = !recoverable;
     $('server-recovery-reminder').hidden = !recoverable;
@@ -1887,7 +1946,7 @@
     $('activity-message').classList.toggle('is-busy', Boolean(busy));
     $('activity-message').classList.toggle('is-offline', !bridgeReady);
 
-    $('settings-savebar').hidden = ['appearance', 'advanced'].includes(settingsCategory) && !settingsDirty;
+    $('settings-savebar').hidden = ['appearance', 'advanced', 'storage'].includes(settingsCategory) && !settingsDirty;
     window.seedDashboard.update(state, blocked);
     window.seedModSafety?.render(state, typeof modsEditable === 'function' ? !modsEditable() : blocked);
   }
@@ -2917,7 +2976,7 @@
     const actionToasts = {
       startServer: 'Server started', stopServer: 'Server stopped and saved', createSnapshot: 'Backup saved',
       restoreSnapshot: 'Backup restored', saveProfile: 'Launch settings saved', saveSettings: 'Preferences saved',
-      cleanUp: 'Old backups cleaned up', addMods: 'Mods updated', removeMod: 'Mod removed',
+      cleanUp: 'Old backups cleaned up', addMods: 'Mods updated', removeMod: 'Mod removed', deleteSnapshot: 'Backup deleted',
       exportClientPack: 'Client pack exported', exportClientMrpack: 'Modrinth .mrpack exported', saveModTarget: 'Mod compatibility saved',
       mirrorLatestBackup: 'Latest backup mirrored', saveAppHostingPrefs: 'Startup preferences saved',
     };
@@ -3158,9 +3217,10 @@
     if ($('export-client-mrpack').disabled) return;
     return runAction('exportClientMrpack');
   });
+  // Free up space scans first and shows what can be cleared; nothing is deleted until its own button is pressed.
   $('clean-up').addEventListener('click', () => {
-    if ($('clean-up').disabled) return;
-    return runAction('cleanUp');
+    if ($('clean-up').disabled || !storagePanels) return;
+    if (storagePanels.world.isOpen()) storagePanels.world.close(); else void storagePanels.world.open();
   });
   for (const id of ['java-executable', 'java-args', 'start-timeout', 'stop-timeout']) {
     $(id).addEventListener('input', () => {
@@ -3455,9 +3515,15 @@
   // Re-check status shortly after boot so the launch check's result surfaces even without push events.
   setTimeout(() => { if (!updateInfo?.checkedAt && !updateInfo?.busy) void refreshUpdates(); }, 4500);
   selectPage = window.seedDashboard.bind({ runAction, refresh, showError, groupEditBlocker });
-  selectCategory = tabGroup(['appearance', 'app', 'advanced'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
+  storagePanels = window.seedStorage?.bind({
+    runAction, isBusy,
+    blocker: scope => scope === 'world' ? (!isStopped() ? 'Stop the server first.' : null) : runningWorld() ? 'Stop the running server first.' : null,
+    afterFree: () => { if (state?.server && isStopped()) void loadSnapshots(false); },
+    focusAfterClose: scope => (scope === 'world' ? $('clean-up') : $('settings-free-space'))?.focus(),
+  }) ?? null;
+  selectCategory = tabGroup(['appearance', 'app', 'advanced', 'storage'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
     settingsCategory = name;
-    $('settings-savebar').hidden = ['appearance', 'advanced'].includes(name) && !settingsDirty;
+    $('settings-savebar').hidden = ['appearance', 'advanced', 'storage'].includes(name) && !settingsDirty;
     if (name === 'app') void refreshUpdates();
     else if (!updateInfo?.downloading && !updateInfo?.busy) stopUpdatePoll();
   });

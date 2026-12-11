@@ -516,38 +516,33 @@ export async function pruneStore(storeDir: string, { keep, ancestors = 0, remove
   return pruneStoreVerified(store, manifests, { keep, ancestors, remove });
 }
 
-/** Rolling history only: keep every unrelated revision, every ancestor of a conflict branch, and up to `keepCount` linear revisions (including `latest`).
- * `pinned` revisions on the completed revision's own line are always retained and count toward `keepCount`; unlike `keep`, they do not
- * freeze everything older, so pins can never grow history past max(keepCount, 1 + pins).
- * Caller owns the application operation lock and has verified all custody/journal references. */
-export async function pruneBackupHistory(storeDir: string, latest: string, keep: string[], keepCount = 1, pinned: string[] = [], released: string[] = []): Promise<PruneResult> {
-  if (!Number.isInteger(keepCount) || keepCount < 1 || keepCount > 1000) {
-    throw new RangeError('keepCount must be an integer between 1 and 1000');
-  }
-  // Run store reparse-point & symlink safety validation ONCE for the entire retention pass.
+/** Every manifest in a store, each fully validated. Anything unexpected in the manifest folder aborts. */
+export async function loadStoreManifests(storeDir: string): Promise<Map<string, SnapshotManifest>> {
   await assertSafeStore(storeDir);
   const store = path.resolve(storeDir);
-  const snapshotsDir = path.join(store, 'snapshots');
   const manifests = new Map<string, SnapshotManifest>();
-  const names = await readdir(snapshotsDir);
+  let names: string[];
+  try { names = await readdir(path.join(store, 'snapshots')); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return manifests; throw error; }
   await mapLimit(names, WALK_CONCURRENCY, async (name) => {
     const id = /^([a-f0-9]{64})\.json$/u.exec(name)?.[1];
     if (!id) throw new Error('Unexpected backup manifest entry');
     manifests.set(id, await loadManifest(store, id));
   });
+  return manifests;
+}
+
+/**
+ * Which revisions automatic retention would replace (see pruneBackupHistory). Pure: reads nothing and deletes nothing.
+ * Returns the removal set and the complete protected closure the removal is checked against.
+ */
+export function planBackupHistory(manifests: ReadonlyMap<string, SnapshotManifest>, latest: string, keep: string[], keepCount = 1, pinned: string[] = [], released: string[] = []): { remove: string[]; protectedIds: string[] } {
+  if (!Number.isInteger(keepCount) || keepCount < 1 || keepCount > 1000) {
+    throw new RangeError('keepCount must be an integer between 1 and 1000');
+  }
   validateId(latest);
   const current = manifests.get(latest);
   if (!current) throw Object.assign(new Error(`Latest snapshot is missing: ${latest}`), { code: 'ENOENT' });
-  // Re-read immutable bytes (deduplicated by hash, in parallel), including stat-cache hits, before discarding old copies.
-  const uniqueObjects = new Map<string, number>();
-  for (const file of current.files) uniqueObjects.set(file.hash, file.size);
-  await mapLimit([...uniqueObjects.entries()], IO_CONCURRENCY, async ([hash, expectedSize]) => {
-    const filename = path.join(store, 'objects', hash);
-    const stat = await lstat(filename);
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Unsafe backup object');
-    const actual = await hashFile(filename);
-    if (actual.hash !== hash || actual.size !== expectedSize) throw new Error('Completed backup object integrity mismatch');
-  });
   // Candidate replaceable segment: walk the completed revision's own ordinary lineage (its predecessors).
   // Pinned predecessors are retained and use slots first; the newest unpinned predecessors fill what is left of
   // (keepCount - 1). Anything else on the line is eligible for pruning unless kept or referenced by another branch.
@@ -598,8 +593,114 @@ export async function pruneBackupHistory(storeDir: string, latest: string, keep:
     // A surviving tip outside the replaceable segment keeps its whole line, including shared fork points.
     protectedIds.add(id); protectLine(id);
   }
-  const removal = [...chain].filter((candidate) => !protectedIds.has(candidate));
-  return pruneStoreVerified(store, manifests, { keep: [...protectedIds], remove: removal });
+  return { remove: [...chain].filter((candidate) => !protectedIds.has(candidate)), protectedIds: [...protectedIds] };
+}
+
+/** Rolling history only: keep every unrelated revision, every ancestor of a conflict branch, and up to `keepCount` linear revisions (including `latest`).
+ * `pinned` revisions on the completed revision's own line are always retained and count toward `keepCount`; unlike `keep`, they do not
+ * freeze everything older, so pins can never grow history past max(keepCount, 1 + pins).
+ * Caller owns the application operation lock and has verified all custody/journal references. */
+export async function pruneBackupHistory(storeDir: string, latest: string, keep: string[], keepCount = 1, pinned: string[] = [], released: string[] = []): Promise<PruneResult> {
+  if (!Number.isInteger(keepCount) || keepCount < 1 || keepCount > 1000) {
+    throw new RangeError('keepCount must be an integer between 1 and 1000');
+  }
+  // Run store reparse-point & symlink safety validation ONCE for the entire retention pass.
+  const manifests = await loadStoreManifests(storeDir);
+  const store = path.resolve(storeDir);
+  validateId(latest);
+  const current = manifests.get(latest);
+  if (!current) throw Object.assign(new Error(`Latest snapshot is missing: ${latest}`), { code: 'ENOENT' });
+  // Re-read immutable bytes (deduplicated by hash, in parallel), including stat-cache hits, before discarding old copies.
+  const uniqueObjects = new Map<string, number>();
+  for (const file of current.files) uniqueObjects.set(file.hash, file.size);
+  await mapLimit([...uniqueObjects.entries()], IO_CONCURRENCY, async ([hash, expectedSize]) => {
+    const filename = path.join(store, 'objects', hash);
+    const stat = await lstat(filename);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Unsafe backup object');
+    const actual = await hashFile(filename);
+    if (actual.hash !== hash || actual.size !== expectedSize) throw new Error('Completed backup object integrity mismatch');
+  });
+  const plan = planBackupHistory(manifests, latest, keep, keepCount, pinned, released);
+  return pruneStoreVerified(store, manifests, { keep: plan.protectedIds, remove: plan.remove });
+}
+
+export interface StoreUsage {
+  manifests: Map<string, SnapshotManifest>;
+  /** Every object file: its size and when it was last written. */
+  objects: Map<string, { size: number; mtimeMs: number }>;
+}
+
+/** Read-only view of a store for sizing what deleting revisions would free. A missing store is empty. */
+export async function readStoreUsage(storeDir: string): Promise<StoreUsage> {
+  const manifests = await loadStoreManifests(storeDir);
+  const objectsDir = path.join(path.resolve(storeDir), 'objects');
+  const objects = new Map<string, { size: number; mtimeMs: number }>();
+  let names: string[];
+  try { names = await readdir(objectsDir); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { manifests, objects }; throw error; }
+  await mapLimit(names, WALK_CONCURRENCY, async (name) => {
+    if (!/^[a-f0-9]{64}$/u.test(name)) throw new Error(`Unexpected entry in object store: ${name}`);
+    const stat = await lstat(path.join(objectsDir, name));
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Unsafe object entry: ${name}`);
+    objects.set(name, { size: stat.size, mtimeMs: stat.mtimeMs });
+  });
+  return { manifests, objects };
+}
+
+/** Objects only the `removed` revisions use (present on disk), i.e. what deleting exactly those revisions frees. */
+export function objectsFreedBy(usage: StoreUsage, removed: Iterable<string>): { names: string[]; bytes: number } {
+  const gone = new Set(removed);
+  const survivors = new Set<string>();
+  for (const [id, manifest] of usage.manifests) if (!gone.has(id)) for (const file of manifest.files) survivors.add(file.hash);
+  const names = new Set<string>();
+  for (const id of gone) for (const file of usage.manifests.get(id)?.files ?? []) if (!survivors.has(file.hash) && usage.objects.has(file.hash)) names.add(file.hash);
+  let bytes = 0;
+  for (const name of names) bytes += usage.objects.get(name)!.size;
+  return { names: [...names], bytes };
+}
+
+/** Objects no revision references that have not been written for `minAgeMs` (a transfer may be writing newer ones). */
+export function unreferencedObjects(usage: StoreUsage, minAgeMs: number, now = Date.now()): { names: string[]; bytes: number } {
+  const referenced = new Set<string>();
+  for (const manifest of usage.manifests.values()) for (const file of manifest.files) referenced.add(file.hash);
+  const names: string[] = [];
+  let bytes = 0;
+  for (const [name, info] of usage.objects) {
+    if (referenced.has(name) || now - info.mtimeMs < minAgeMs) continue;
+    names.push(name); bytes += info.size;
+  }
+  return { names, bytes };
+}
+
+/**
+ * Delete exactly these revisions and the objects only they used; with `unreferencedMinAgeMs`, also objects no revision
+ * references that are at least that old. Every manifest is validated first; manifests go before objects, so no
+ * surviving revision ever references a deleted object. Callers hold the store exclusively and have checked that no
+ * world, ownership record or pin needs any of `remove`.
+ */
+export async function deleteSnapshots(storeDir: string, remove: string[], { unreferencedMinAgeMs }: { unreferencedMinAgeMs?: number } = {}): Promise<PruneResult> {
+  for (const id of remove) validateId(id);
+  const usage = await readStoreUsage(storeDir);
+  const store = path.resolve(storeDir);
+  const gone = remove.filter((id) => usage.manifests.has(id));
+  const freed = new Set(objectsFreedBy(usage, gone).names);
+  if (unreferencedMinAgeMs !== undefined) {
+    // Recomputed against the survivors only: objects the removed revisions shared with nobody are already in `freed`.
+    for (const name of unreferencedObjects(usage, unreferencedMinAgeMs).names) freed.add(name);
+  }
+  const snapshotsDir = path.join(store, 'snapshots'), objectsDir = path.join(store, 'objects');
+  await mapLimit(gone, WALK_CONCURRENCY, (id) => rm(path.join(snapshotsDir, `${id}.json`)));
+  if (gone.length) await syncDirectory(snapshotsDir);
+  let bytesFreed = 0, objectsRemoved = 0;
+  await mapLimit([...freed], WALK_CONCURRENCY, async (name) => {
+    const filename = path.join(objectsDir, name);
+    const stat = await lstat(filename);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Unsafe object entry; refusing to prune: ${name}`);
+    await rm(filename);
+    bytesFreed += stat.size; objectsRemoved++;
+  });
+  if (objectsRemoved) await syncDirectory(objectsDir);
+  return { snapshotsRemoved: gone.length, objectsRemoved, bytesFreed };
 }
 
 export async function materializeSnapshot(storeDir: string, id: string, destinationDir: string): Promise<void> {
