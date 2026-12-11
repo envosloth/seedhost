@@ -103,3 +103,40 @@ test('an available update surfaces prominently on Home, sidebar, and Settings, a
   assert.ok(calls.includes('updateInstall'), 'banner triggered updateInstall');
   assert.deepEqual(errors, []);
 });
+
+test('Linux source-checkout installs show source install status, preparing state, and install in one click', async () => {
+  await reset();
+  const latest = { version: '0.9.3-beta', tag: 'v0.9.3-beta', notes: 'Linux in-app updater support.', publishedAt: '2026-12-11T00:00:00Z', asset: null, checksum: null, mode: 'source' };
+  await page.evaluate((u) => window.dashboardFixture.set({
+    updateState: { current: '0.9.2-beta', packaged: false, platform: 'linux', installMode: 'source', canInstall: true, checkedAt: '2026-12-11T00:00:00Z', latest: u, upToDate: false },
+  }), latest);
+  await openAppSettings();
+  await page.waitForFunction(() => document.querySelector('#update-version').textContent.includes('source install'));
+  assert.match(await page.locator('#update-version').textContent(), /Current version: 0\.9\.2-beta · source install/);
+  assert.equal(await page.locator('#update-badge').textContent(), 'Update available');
+  assert.equal(await page.locator('#update-download').isVisible(), true);
+
+  // While fetching git tag (busy === 'downloading' with no byte counter), badge and banner show Preparing…
+  await page.evaluate((u) => window.dashboardFixture.set({
+    updateState: { current: '0.9.2-beta', packaged: false, platform: 'linux', installMode: 'source', canInstall: true, checkedAt: '2026-12-11T00:00:00Z', latest: u, upToDate: false, busy: 'downloading', downloading: null },
+  }), latest);
+  await openAppSettings();
+  await page.waitForFunction(() => document.querySelector('#update-badge').textContent === 'Preparing…');
+  assert.match(await page.locator('#update-feedback').textContent(), /Fetching and verifying 0\.9\.3-beta/);
+  assert.equal(await page.locator('#update-banner-pill').textContent(), 'Preparing');
+
+  // Once busy clears, polling settles the badge back to Update available on its own, then Download -> Restart & update works.
+  await page.evaluate((u) => window.dashboardFixture.set({
+    updateState: { current: '0.9.2-beta', packaged: false, platform: 'linux', installMode: 'source', canInstall: true, checkedAt: '2026-12-11T00:00:00Z', latest: u, upToDate: false, busy: null, downloading: null },
+  }), latest);
+  await page.waitForFunction(() => document.querySelector('#update-badge').textContent === 'Update available', { timeout: 6000 });
+  await page.locator('#update-download').click();
+  await page.waitForFunction(() => document.querySelector('#update-badge').textContent === 'Ready to install');
+  assert.match(await page.locator('#update-feedback').textContent(), /updates this installation, rebuilds/);
+  await page.locator('#update-restart').click();
+  await page.waitForFunction(() => document.querySelector('#update-restart').textContent === 'Restarting…');
+  const calls = await page.evaluate(() => window.dashboardFixture.read().calls.map((c) => c.method));
+  assert.ok(calls.includes('updateDownload'));
+  assert.ok(calls.includes('updateInstall'));
+  assert.deepEqual(errors, []);
+});

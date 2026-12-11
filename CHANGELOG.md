@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Linux in-app updates & packaged Linux builds
+
+- **In-app updates on Linux source checkouts.** Linux installs set up via `tools/install-linux-launcher.sh` (such as on Omarchy Linux) now check official GitHub releases instead of falsely reporting *"Up to date"*, verify the release tag's authoritative commit SHA against the GitHub API, refuse dirty working trees, fetch and verify the tag, rebuild automatically (running `npm ci` only when `package-lock.json` changed and rolling back automatically on build failure), and relaunch cleanly with `--password-store=gnome-libsecret`.
+- **Packaged Linux x64 releases (`.tar.gz`) and self-updater.** Added `tools/package-linux.mjs` and a POSIX USTAR/PAX `.tar.gz` builder (`tools/posix-targz.mjs`) that writes explicit `0755`/`0644` Unix permissions even when cross-packaging from Windows, bundles `seedhost-launch.sh` and `install-launcher.sh`, and updates `tools/package-release.mjs` and `tools/publish-release.mjs` to build, verify, and publish both Windows `.zip` and Linux `.tar.gz` assets with a shared `SHA256SUMS.txt`. Packaged Linux installs verify SHA-256 and archive paths before extracting, swap files safely after exit, and relaunch automatically.
+
 ## 0.9.2-beta
 
 Unsigned portable Windows beta. One-button hardware-aware server optimization (with an optional Vanilla → Fabric switch and byte-exact Undo), manual backup deletion and a full Free up space cleanup scan, reliable Keep this group online alerts and group-address fixes, a redesigned Players tab with offline OP/Ban even on group worlds, cleaner Overview tiles, automatic Console reset with a Clear button, unified folder/.zip Import, smarter and much larger random server names, and a single Maximize/Restore titlebar button. Keep independent world backups.

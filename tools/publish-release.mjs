@@ -1,14 +1,15 @@
 // Publishes the current version's GitHub release: creates (or updates) the release for v<package.json version> and
-// uploads the two updater assets built by tools/package-release.mjs.
+// uploads every verified platform archive listed in release/SHA256SUMS.txt (Windows .zip and/or Linux .tar.gz)
+// along with SHA256SUMS.txt.
 //
-// Order matters: the release is prepared as a DRAFT, both assets are uploaded and read back, and only then is it
+// Order matters: the release is prepared as a DRAFT, all assets are uploaded and read back, and only then is it
 // published. A failed upload therefore leaves a private draft instead of a public release with missing or stale files.
 // An already-published release is refused unless --allow-published-replace is passed, so a retry can never silently
 // unpublish or half-replace a live asset.
 //
 // Auth comes from the local git credential helper for github.com (never printed). No secrets in-repo.
 //
-// Usage: node tools/publish-release.mjs --notes=release/notes-v0.6.9-alpha.md
+// Usage: node tools/publish-release.mjs --notes=docs/release-notes-0.9.3-beta.md
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -21,8 +22,8 @@ const notesPath = process.argv.find((a) => a.startsWith('--notes='))?.slice('--n
 const notes = notesPath ? await readFile(path.resolve(notesPath), 'utf8') : `Release ${tag}`;
 const allowPublishedReplace = process.argv.includes('--allow-published-replace');
 const repo = 'envosloth/seedhost';
-const zipPath = path.join(root, 'release', `SeedHost-${p.version}-win32-x64.zip`);
-const sumsPath = path.join(root, 'release', 'SHA256SUMS.txt');
+const releaseDir = path.join(root, 'release');
+const sumsPath = path.join(releaseDir, 'SHA256SUMS.txt');
 
 const credential = execFileSync('git', ['credential', 'fill'], { input: 'protocol=https\nhost=github.com\n\n' }).toString();
 const password = /^password=(.+)$/m.exec(credential)?.[1]?.trim();
@@ -37,13 +38,33 @@ async function api(route, init = {}) {
   return body;
 }
 
-// The published SHA-256 must describe the exact local archive before anything is uploaded.
-const localHash = createHash('sha256').update(await readFile(zipPath)).digest('hex');
-const sums = (await readFile(sumsPath, 'utf8')).trim();
-if (!sums.split(/\r?\n/).some((line) => line.startsWith(localHash))) {
-  throw new Error('SHA256SUMS.txt does not describe the local release zip; refusing to upload');
+const allowedAssets = new Map([
+  [`SeedHost-${p.version}-win32-x64.zip`, 'application/zip'],
+  [`SeedHost-${p.version}-linux-x64.tar.gz`, 'application/gzip'],
+]);
+
+// Parse and verify every archive described by SHA256SUMS.txt before uploading anything.
+const sumsText = (await readFile(sumsPath, 'utf8')).trim();
+const uploadQueue = [];
+for (const rawLine of sumsText.split(/\r?\n/)) {
+  const line = rawLine.trim();
+  if (!line) continue;
+  const match = /^([a-f0-9]{64})\s+\*?(.+)$/i.exec(line);
+  if (!match) throw new Error(`Invalid line in SHA256SUMS.txt: ${line}`);
+  const expectedHash = match[1].toLowerCase();
+  const assetName = match[2].trim();
+  const contentType = allowedAssets.get(assetName);
+  if (!contentType) throw new Error(`Unexpected asset ${assetName} in SHA256SUMS.txt for version ${p.version}`);
+  const assetPath = path.join(releaseDir, assetName);
+  const localHash = createHash('sha256').update(await readFile(assetPath)).digest('hex');
+  if (localHash !== expectedHash) {
+    throw new Error(`SHA256SUMS.txt does not match local ${assetName}; refusing to upload`);
+  }
+  console.log(`LOCAL_SHA256(${assetName})=${localHash}`);
+  uploadQueue.push([assetPath, contentType]);
 }
-console.log(`LOCAL_ZIP_SHA256=${localHash}`);
+if (!uploadQueue.length) throw new Error('SHA256SUMS.txt listed no release archives for ' + p.version);
+uploadQueue.push([sumsPath, 'text/plain']);
 
 let release = await fetch(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, { headers }).then(async (r) => (r.ok ? r.json() : null));
 if (release && release.draft !== true && !allowPublishedReplace) {
@@ -58,7 +79,7 @@ if (release) {
 }
 
 const uploadBase = String(release.upload_url).replace(/\{.*$/, '');
-for (const [file, contentType] of [[zipPath, 'application/zip'], [sumsPath, 'text/plain']]) {
+for (const [file, contentType] of uploadQueue) {
   const name = path.basename(file);
   const existing = (release.assets ?? []).find((a) => a.name === name);
   if (existing) {
@@ -72,9 +93,9 @@ for (const [file, contentType] of [[zipPath, 'application/zip'], [sumsPath, 'tex
   console.log(`Uploaded ${asset.name} (${asset.size} bytes) -> ${asset.browser_download_url}`);
 }
 
-// Read the draft back: both assets must exist with the exact byte sizes before it becomes public.
+// Read the draft back: every asset must exist with the exact byte size before it becomes public.
 const draft = await api(`/releases/${release.id}`);
-for (const [file] of [[zipPath], [sumsPath]]) {
+for (const [file] of uploadQueue) {
   const name = path.basename(file);
   const asset = (draft.assets ?? []).find((a) => a.name === name);
   const expectedSize = (await readFile(file)).length;

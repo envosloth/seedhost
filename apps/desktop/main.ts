@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, No
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { appendFile, lstat, mkdir, rename, stat } from 'node:fs/promises';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { loadAccountServiceConfig } from '../../src/core/account-service-config.js';
 import { AccountIntegration } from '../../src/core/account-integration.js';
 import { directoryRouteFallback } from '../../src/core/directory-relay.js';
@@ -472,9 +472,10 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         if(groups.waiting)console.log('Group address cleanup: '+groups.waiting+' not removed from playit.gg yet; retrying later.');
       })().catch(error=>console.log('Public address cleanup: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200))).finally(()=>{playitCleanupRun=null;});
       if(process.env.SEEDHOST_TEST_LOOPBACK!=='1'){void cleanUpPlayit();setInterval(()=>{void cleanUpPlayit();},15*60*1000).unref();}
-      // In-app updates: checks the official GitHub releases, downloads and verifies the Windows package,
-      // and stages the swap that runs after this app exits. SEEDHOST_UPDATE_ORIGIN redirects it for tests.
-      updater=new Updater({root:path.join(root,'updates'),currentVersion:app.getVersion(),packaged:app.isPackaged,platform:process.platform,arch:process.arch,apiOrigin:process.env.SEEDHOST_UPDATE_ORIGIN||undefined,...(profileArgument?{profileRoot:root}:{})});
+      // In-app updates: checks official GitHub releases for packaged Windows/Linux builds or a Linux git checkout,
+      // verifies integrity, and stages the swap that runs after this app exits. SEEDHOST_UPDATE_ORIGIN redirects for tests.
+      const linuxSourceRoot=(!app.isPackaged&&process.platform==='linux')?(()=>{const candidate=fileURLToPath(new URL('../../..',import.meta.url));return existsSync(path.join(candidate,'.git'))?candidate:undefined;})():undefined;
+      updater=new Updater({root:path.join(root,'updates'),currentVersion:app.getVersion(),packaged:app.isPackaged,platform:process.platform,arch:process.arch,apiOrigin:process.env.SEEDHOST_UPDATE_ORIGIN||undefined,...(profileArgument?{profileRoot:root}:{}),...(linuxSourceRoot?{sourceRoot:linuxSourceRoot}:{}),...(process.env.SEEDHOST_LAUNCHER?{relaunchCommand:process.env.SEEDHOST_LAUNCHER}:{})});
       playit=new PlayitIntegration(root, {vault:{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},api:playitApi,probe:probeMinecraft,gateway:async()=>{
         const state=await backend.getState();const relay=state.peers.find(p=>p.fingerprint===state.relay?.fingerprint);
         return {...await backend.checkGameGateway(),fingerprint:relay?.fingerprint??'',controlPort:relay?.port??0};
@@ -1195,10 +1196,11 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'updateCheck':{const status=await updater.check();pushToRenderer({type:'update',status});return status;}
         case 'updateDownload':{const status=await updater.download();pushToRenderer({type:'update',status});return status;}
         case 'updateInstall':{
-          if(!app.isPackaged)throw new Error('Updates install only in the packaged app');
-          if(process.platform!=='win32')throw new Error('Automatic install is available on Windows only');
-          const staged=updater.status().staged;
+          const updateStatus=updater.status();
+          const staged=updateStatus.staged;
           if(!staged)throw new Error('No verified update is staged yet; download an update first');
+          if(!app.isPackaged&&staged.mode!=='source')throw new Error('Updates install only in the packaged app');
+          if(process.platform!=='win32'&&process.platform!=='linux')throw new Error('Automatic install is available on Windows and Linux only');
           const state=await backend.getState();
           if(state.busy||state.server?.processAlive||Boolean(state.server?.stopRecovery)||state.servers.some(server=>['running','starting','stopping'].includes(server.state)))throw new Error('Stop the server before installing an update');
 

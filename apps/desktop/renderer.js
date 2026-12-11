@@ -3529,27 +3529,32 @@
   function renderUpdates() {
     const busy = updateInfo?.busy ?? null;
     const downloading = updateInfo?.downloading ?? null;
+    const isDownloading = Boolean(downloading || busy === 'downloading');
     const staged = updateInfo?.staged ?? null;
     const latest = updateInfo?.latest ?? null;
     const hasUpdate = Boolean(staged || latest);
     const targetVersion = staged?.version || latest?.version || '';
-    $('update-version').textContent = updateInfo ? `Current version: ${updateInfo.current}${updateInfo.packaged ? '' : ' · development build'}` : 'Current version: —';
-    $('update-version').dataset.hint = updateInfo && !updateInfo.packaged ? 'Updates install automatically in the packaged desktop app.' : '';
+    const isSourceInstall = Boolean(updateInfo && !updateInfo.packaged && updateInfo.installMode === 'source');
+    const versionSuffix = !updateInfo || updateInfo.packaged ? '' : isSourceInstall ? ' · source install' : ' · development build';
+    $('update-version').textContent = updateInfo ? `Current version: ${updateInfo.current}${versionSuffix}` : 'Current version: —';
+    $('update-version').dataset.hint = !updateInfo || updateInfo.packaged ? ''
+      : isSourceInstall ? 'Checks official GitHub releases and updates this Linux source checkout automatically.'
+      : 'Updates install automatically in the packaged desktop app.';
     const badge = $('update-badge');
     badge.className = 'badge badge-neutral';
     if (updateRestarting) { badge.textContent = 'Restarting…'; badge.className = 'badge is-working'; }
     else if (updateInfo?.error) { badge.textContent = 'Check failed'; badge.className = 'badge is-failed'; }
     else if (busy === 'checking') { badge.textContent = 'Checking…'; badge.className = 'badge is-working'; }
-    else if (downloading) { badge.textContent = 'Downloading…'; badge.className = 'badge is-working'; }
+    else if (isDownloading) { badge.textContent = latest?.mode === 'source' ? 'Preparing…' : 'Downloading…'; badge.className = 'badge is-working'; }
     else if (staged) { badge.textContent = 'Ready to install'; badge.className = 'badge is-running'; }
     else if (latest) { badge.textContent = 'Update available'; badge.className = 'badge is-working'; }
     else if (updateInfo?.upToDate) { badge.textContent = 'Up to date'; badge.className = 'badge is-running'; }
     else badge.textContent = 'Not checked';
     $('update-notes').hidden = !latest?.notes;
     if (latest?.notes) $('update-notes').textContent = String(latest.notes).replace(/\s+/g, ' ').slice(0, 320);
-    $('update-check').hidden = Boolean(downloading || staged || updateRestarting);
+    $('update-check').hidden = Boolean(isDownloading || staged || updateRestarting);
     $('update-check').disabled = Boolean(busy || updateRestarting);
-    $('update-download').hidden = !latest || Boolean(downloading || staged || updateRestarting);
+    $('update-download').hidden = !latest || Boolean(isDownloading || staged || updateRestarting);
     $('update-download').disabled = Boolean(busy || staged || updateRestarting);
     $('update-restart').hidden = !staged && !updateRestarting;
     $('update-restart').disabled = Boolean(busy || updateRestarting);
@@ -3563,8 +3568,11 @@
     }
     const feedback = $('update-feedback');
     if (updateRestarting) feedback.textContent = `Restarting Seed Hosting to install ${targetVersion || 'the update'}… The app will close, apply the update, and reopen automatically.`;
-    else if (downloading) feedback.textContent = `Downloading and verifying ${latest ? latest.version : 'the update'}… ${Math.floor(downloading.received / 1048576)} of ${Math.max(1, Math.floor(downloading.total / 1048576))} MB. The file is checked against its published SHA-256 before anything is installed.`;
-    else if (staged) feedback.textContent = `${staged.version} is downloaded and verified. “Restart & update” closes the app, replaces its files and opens it again.`;
+    else if (downloading && downloading.total > 0) feedback.textContent = `Downloading and verifying ${latest ? latest.version : 'the update'}… ${Math.floor(downloading.received / 1048576)} of ${Math.max(1, Math.floor(downloading.total / 1048576))} MB. The file is checked against its published SHA-256 before anything is installed.`;
+    else if (isDownloading) feedback.textContent = `Fetching and verifying ${latest ? latest.version : 'the update'} from GitHub…`;
+    else if (staged) feedback.textContent = staged.mode === 'source'
+      ? `${staged.version} is verified and ready. “Restart & update” closes the app, updates this installation, rebuilds, and opens it again.`
+      : `${staged.version} is downloaded and verified. “Restart & update” closes the app, replaces its files and opens it again.`;
     else if (busy === 'checking') feedback.textContent = 'Checking the official releases…';
     else if (updateInfo?.error) feedback.textContent = updateInfo.error;
     else if (latest) feedback.textContent = `A newer version (${latest.version}) is available.`;
@@ -3590,7 +3598,7 @@
       sidebarPill.disabled = updateRestarting;
       sidebarPill.textContent = updateRestarting ? `Restarting for v${targetVersion}…`
         : staged ? `Restart to update · v${staged.version}`
-        : downloading ? `Downloading v${targetVersion}…`
+        : isDownloading ? (latest?.mode === 'source' ? `Preparing v${targetVersion}…` : `Downloading v${targetVersion}…`)
         : latest ? `Update available · v${latest.version}` : '';
     }
 
@@ -3599,12 +3607,12 @@
     if (banner) {
       const stateKey = updateRestarting ? `restarting:${targetVersion}`
         : staged ? `ready:${staged.version}`
-        : downloading ? `downloading:${targetVersion}`
+        : isDownloading ? `downloading:${targetVersion}`
         : latest ? `available:${latest.version}` : null;
-      const showBanner = Boolean(stateKey) && (updateRestarting || Boolean(downloading) || dismissedUpdateKey !== stateKey);
+      const showBanner = Boolean(stateKey) && (updateRestarting || isDownloading || dismissedUpdateKey !== stateKey);
       banner.hidden = !showBanner;
       if (showBanner) {
-        const mode = updateRestarting ? 'ready' : staged ? 'ready' : downloading ? 'downloading' : 'available';
+        const mode = updateRestarting ? 'ready' : staged ? 'ready' : isDownloading ? 'downloading' : 'available';
         banner.dataset.state = mode;
         const pill = $('update-banner-pill');
         const title = $('update-banner-title');
@@ -3624,14 +3632,20 @@
           title.textContent = `Seed Hosting v${staged.version} is ready to install`;
           detail.textContent = running
             ? 'Stop your running server first, then click Restart & update.'
-            : 'Verified with SHA-256. Closes Seed Hosting, applies the update, and reopens automatically.';
+            : staged.mode === 'source'
+              ? 'Verified against GitHub’s release tag. Closes Seed Hosting, updates and rebuilds, and reopens automatically.'
+              : 'Verified with SHA-256. Closes Seed Hosting, applies the update, and reopens automatically.';
           action.hidden = false; action.disabled = Boolean(busy); action.textContent = 'Restart & update';
           detailsBtn.hidden = false; dismissBtn.hidden = false;
-        } else if (downloading) {
-          pill.textContent = 'Downloading';
-          title.textContent = `Downloading Seed Hosting v${targetVersion}…`;
-          detail.textContent = `${Math.floor(downloading.received / 1048576)} of ${Math.max(1, Math.floor(downloading.total / 1048576))} MB · verifying SHA-256 before install.`;
-          action.hidden = false; action.disabled = true; action.textContent = 'Downloading…';
+        } else if (isDownloading) {
+          pill.textContent = latest?.mode === 'source' ? 'Preparing' : 'Downloading';
+          title.textContent = latest?.mode === 'source'
+            ? `Preparing Seed Hosting v${targetVersion}…`
+            : `Downloading Seed Hosting v${targetVersion}…`;
+          detail.textContent = downloading && downloading.total > 0
+            ? `${Math.floor(downloading.received / 1048576)} of ${Math.max(1, Math.floor(downloading.total / 1048576))} MB · verifying SHA-256 before install.`
+            : 'Fetching and verifying the release tag against GitHub…';
+          action.hidden = false; action.disabled = true; action.textContent = latest?.mode === 'source' ? 'Preparing…' : 'Downloading…';
           detailsBtn.hidden = false; dismissBtn.hidden = true;
         } else if (latest) {
           const snippet = latest.notes ? String(latest.notes).replace(/\s+/g, ' ').trim().slice(0, 140) : '';

@@ -1,27 +1,48 @@
 #!/usr/bin/env bash
 # Install a SeedHost launcher entry for the current Linux user (app menu + optional ~/Desktop shortcut).
-# Usage: tools/install-linux-launcher.sh        Re-run any time; it only rewrites SeedHost's own files.
+# Works for both a source checkout (`tools/install-linux-launcher.sh`) and an extracted packaged Linux folder (`./install-launcher.sh`).
+# Re-run any time; it only rewrites SeedHost's own launcher files.
 set -euo pipefail
 
-project="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -x "$script_dir/SeedHost" ] && [ -d "$script_dir/resources/app" ]; then
+  install_mode="packaged"
+  project="$script_dir"
+  icon_src="$project/resources/app/apps/desktop/icon-256.png"
+else
+  install_mode="source"
+  project="$(cd "$script_dir/.." && pwd)"
+  icon_src="$project/apps/desktop/icon-256.png"
+fi
+
 bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
 apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 icon_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
 mkdir -p "$bin_dir" "$apps_dir" "$icon_dir"
 
-# Prefer a version-manager Node (stable across shells) over whatever node happens to be first on PATH.
-node_bin="${SEEDHOST_NODE:-}"
-for candidate in "$HOME/.local/share/mise/installs/node/latest/bin/node" "$(command -v node || true)"; do
-  [ -z "$node_bin" ] && [ -x "$candidate" ] && "$candidate" -e "require('node:sqlite')" 2>/dev/null && node_bin="$candidate"
-done
-[ -n "$node_bin" ] || { echo "No Node with node:sqlite found; install Node 22.5+ or set SEEDHOST_NODE." >&2; exit 1; }
-[ -x "$project/node_modules/electron/dist/electron" ] || { echo "Electron is missing; run: npm ci --ignore-scripts && node node_modules/electron/install.js" >&2; exit 1; }
+if [ "$install_mode" = "packaged" ]; then
+  cat > "$bin_dir/seedhost" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+export SEEDHOST_LAUNCHER="$bin_dir/seedhost"
+# Electron does not detect every Linux Secret Service (e.g. under Hyprland); SeedHost refuses plaintext keys.
+exec "$project/SeedHost" --password-store=gnome-libsecret "\$@"
+EOF
+else
+  # Prefer a version-manager Node (stable across shells) over whatever node happens to be first on PATH.
+  node_bin="${SEEDHOST_NODE:-}"
+  for candidate in "$HOME/.local/share/mise/installs/node/latest/bin/node" "$(command -v node || true)"; do
+    [ -z "$node_bin" ] && [ -x "$candidate" ] && "$candidate" -e "require('node:sqlite')" 2>/dev/null && node_bin="$candidate"
+  done
+  [ -n "$node_bin" ] || { echo "No Node with node:sqlite found; install Node 22.5+ or set SEEDHOST_NODE." >&2; exit 1; }
+  [ -x "$project/node_modules/electron/dist/electron" ] || { echo "Electron is missing; run: npm ci --ignore-scripts && node node_modules/electron/install.js" >&2; exit 1; }
 
-# Launcher: rebuild only when sources are newer than the build, then start the desktop app.
-cat > "$bin_dir/seedhost" <<EOF
+  # Launcher: rebuild only when sources are newer than the build, then start the desktop app.
+  cat > "$bin_dir/seedhost" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$project"
+export SEEDHOST_LAUNCHER="$bin_dir/seedhost"
 export PATH="$(dirname "$node_bin"):\$PATH"
 if [ ! -f dist/apps/desktop/main.js ] || [ -n "\$(find src apps -newer dist/apps/desktop/main.js -print -quit)" ]; then
   node node_modules/typescript/bin/tsc -p tsconfig.json
@@ -29,9 +50,10 @@ fi
 # Electron does not detect every Linux Secret Service (e.g. under Hyprland); SeedHost refuses plaintext keys.
 exec node_modules/electron/dist/electron --password-store=gnome-libsecret dist/apps/desktop/main.js "\$@"
 EOF
+fi
 chmod 755 "$bin_dir/seedhost"
 
-cp "$project/apps/desktop/icon-256.png" "$icon_dir/seedhost.png"
+cp "$icon_src" "$icon_dir/seedhost.png"
 
 entry="$apps_dir/seedhost.desktop"
 cat > "$entry" <<EOF

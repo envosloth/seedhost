@@ -16,6 +16,7 @@
     "check:desktop": "npm run build && node tools/desktop-check.mjs",
     "check:handoff": "npm run build && node tools/desktop-handoff-check.mjs",
     "package:windows": "npm test && node tools/package-windows.mjs",
+    "package:linux": "npm test && node tools/package-linux.mjs",
     "check:relay": "npm run build && node tools/desktop-relay-check.mjs",
     "relay": "npm run build && node dist/src/relay/cli.js",
     "check:mods": "npm run build && node tools/desktop-mods-check.mjs",

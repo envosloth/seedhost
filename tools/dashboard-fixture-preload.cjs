@@ -210,7 +210,7 @@ contextBridge.exposeInMainWorld('seedhost', { pathForFile: file => fixture.dropP
     if (method === 'updateCheck') fixture.updateDone = true;
     if (method === 'updateDownload' && fixture.updateState?.latest) {
       const latest = fixture.updateState.latest;
-      fixture.updateState = { ...fixture.updateState, busy: null, downloading: null, staged: { version: latest.version, tag: latest.tag || ('v' + latest.version), directory: '/fixture/updates/' + latest.version, payloadRoot: '/fixture/updates/' + latest.version + '/staged' } };
+      fixture.updateState = { ...fixture.updateState, busy: null, downloading: null, staged: { version: latest.version, tag: latest.tag || ('v' + latest.version), directory: '/fixture/updates/' + latest.version, payloadRoot: '/fixture/updates/' + latest.version + '/staged', mode: latest.mode || 'package' } };
     }
     if (fixture.updateState) return clone({ ...base, ...fixture.updateState });
     if (fixture.updateBusy) return { ...base, busy: 'checking' };
