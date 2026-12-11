@@ -63,6 +63,7 @@
     createServerFromMrpack: 'Installing modpack — downloading server files, loader, Java, and mods… this can take a few minutes.',
     exportClientMrpack: 'Exporting Modrinth .mrpack for friends…', previewServerUpgrade: 'Checking mod compatibility for upgrade…',
     upgradeServer: 'Switching version: backup, mods, then a test start… this can take a few minutes.', listUpgradeVersions: 'Loading Minecraft versions…',
+    previewOptimize: 'Checking this PC and the server…', optimizeServer: 'Optimizing: backup, measure, tune, test start… this can take a few minutes.', undoOptimize: 'Undoing Optimize…',
     renameServer: 'Renaming the server…', setServerIcon: 'Saving server photo…', setWindowTheme: 'Updating theme…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
     moveServerFiles: 'Moving this server’s files and backups…',
     sharedInstallLocation: 'Checking storage location and free space…',
@@ -194,6 +195,7 @@
     probeTickHealth: 'Couldn’t check server tick health', searchModpacks: 'Couldn’t search modpacks', pickMrpack: 'Couldn’t inspect the .mrpack file',
     createServerFromMrpack: 'Couldn’t install the modpack', exportClientMrpack: 'Couldn’t export the .mrpack',
     previewServerUpgrade: 'Couldn’t check upgrade compatibility', upgradeServer: 'Couldn’t switch version',
+    previewOptimize: 'Couldn’t check optimization plan', optimizeServer: 'Couldn’t optimize the server', undoOptimize: 'Couldn’t undo optimization',
     startGroup: 'Couldn’t start the shared world', leaveGroup: 'Couldn’t leave the group',
     moveServerFiles: 'Couldn’t move this server’s files',
     disbandGroup: 'Couldn’t disband the group', checkRelay: 'Couldn’t check the always-on PC',
@@ -1881,7 +1883,7 @@
     $('settings-feedback').textContent = settingsDirty ? 'Unsaved preferences.' : 'Preferences loaded from this PC.';
     const busy = pendingMethod || state?.busy;
     // A long sub-step the backend names (e.g. updating Fabric Loader) replaces the generic progress text.
-    const busyDetail = window.seedModSafety?.busyText(state?.busy) ?? stopStepLabels[state?.busy] ?? null;
+    const busyDetail = window.seedOptimize?.stepLabel?.(state?.busy) ?? window.seedModSafety?.busyText(state?.busy) ?? stopStepLabels[state?.busy] ?? null;
     window.seedLoading?.detail?.(busyDetail);
     $('activity-message').textContent = !bridgeReady ? 'App connection unavailable · actions blocked.' : busyDetail ?? (busy ? busyLabels[busy] || `Working: ${busy}` : 'Ready');
     $('activity-message').classList.toggle('is-busy', Boolean(busy));
@@ -1890,6 +1892,7 @@
     $('settings-savebar').hidden = ['appearance', 'advanced'].includes(settingsCategory) && !settingsDirty;
     window.seedDashboard.update(state, blocked);
     window.seedModSafety?.render(state, typeof modsEditable === 'function' ? !modsEditable() : blocked);
+    window.seedOptimize?.render(state, blocked);
   }
 
   // The stopped-but-not-published state: the world is saved on this PC, only the hand-off is outstanding. Show the
@@ -3455,6 +3458,7 @@
   // Re-check status shortly after boot so the launch check's result surfaces even without push events.
   setTimeout(() => { if (!updateInfo?.checkedAt && !updateInfo?.busy) void refreshUpdates(); }, 4500);
   selectPage = window.seedDashboard.bind({ runAction, refresh, showError, groupEditBlocker });
+  window.seedOptimize?.bind({ runAction, isBusy, isStopped, groupEditBlocker, onApplied: () => { void loadSnapshots(false); } });
   selectCategory = tabGroup(['appearance', 'app', 'advanced'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
     settingsCategory = name;
     $('settings-savebar').hidden = ['appearance', 'advanced'].includes(name) && !settingsDirty;

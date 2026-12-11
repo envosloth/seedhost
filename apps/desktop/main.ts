@@ -860,6 +860,17 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           return backend.upgradeServer(p.id,{targetGameVersion:p.targetGameVersion,updateMods:p.updateMods,...(p.targetLoader?{targetLoader:p.targetLoader as ServerLoader}:{}),...(p.allowOlder===true?{allowOlder:true}:{})});
         }
         case 'listUpgradeVersions':return backend.listUpgradeVersions(p.id,p.loader?{loader:p.loader as ServerLoader}:{});
+        case 'previewOptimize':return backend.previewOptimize(p.id,p.switchToFabric===true?{switchToFabric:true}:{});
+        case 'optimizeServer':{
+          const state=await backend.getState();
+          if(!state.server||state.server.id!==p.id)throw new Error('The selected server changed. Refresh before continuing.');
+          return backend.optimizeServer(p.id,{switchToFabric:p.switchToFabric===true,...(typeof p.signature==='string'?{signature:p.signature}:{})});
+        }
+        case 'undoOptimize':{
+          const state=await backend.getState();
+          if(!state.server||state.server.id!==p.id)throw new Error('The selected server changed. Refresh before continuing.');
+          return backend.undoOptimize(p.id);
+        }
         case 'listServerVersions':return new ServerSetupClient().listVersions();
         case 'discoverJava':return discoverJava(path.join(root,'runtimes'));
         case 'pickJava':{

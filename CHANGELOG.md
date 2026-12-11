@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### One-button hardware-aware server optimization
+
+- **Optimize server for this PC.** A new **Optimize server** card in **Settings → Server** (with a quick **Optimize server** button on **Overview → Performance**) detects this PC's CPU threads, RAM, disk type (SSD vs hard drive), and Java version along with the world's loader, Minecraft version, and installed mods, then shows a full preview of every change before touching anything.
+- **Tuned settings, JVM flags, and server-side performance mods.** Adjusts memory and garbage-collection flags to match this PC (respecting any system-wide collector), tunes `server.properties` (and Paper/Purpur configs where present) with clear player-impact notes and cautions, and adds compatible server-side performance mods (such as Lithium, FerriteCore, ModernFix, Krypton, ScalableLux, Very Many Players, C2ME for unmodded worlds, or Canary on Forge) while skipping known clashes or Modrinth incompatibilities.
+- **Vanilla → Fabric offer.** Plain Vanilla worlds offer an optional one-click switch to Fabric inside the preview to unlock server-side performance mods while keeping the world intact and letting friends join with normal Minecraft.
+- **Safe apply, measured results, and byte-exact Undo.** Saves a pinned **"Before optimizing"** backup first, measures before and after on a disposable loopback test copy, test-starts the server (rolling back automatically if startup fails), reports the measured gains (e.g. faster tick time, lower memory, faster startup), and offers **Undo optimization** with an inline confirmation that restores previous files and launch settings while preserving world progress and later manual edits. On group worlds, mods and properties travel with the world while memory and Java flags stay per PC.
+
 ## 0.9.1-beta
 
 Unsigned portable Windows beta. Much faster server Stop, a flicker-free and calmer interface with hover descriptions instead of long paragraphs, click-to-rename and server photos in the world header, importing a server directly from a .zip, safe Minecraft version switching with a version dropdown and narrower memory recommendations, and automatic playit.gg clean-up and recovery. Keep independent world backups.

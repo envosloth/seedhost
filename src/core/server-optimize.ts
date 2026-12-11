@@ -162,13 +162,18 @@ const LAUNCHER_ARGS = new Set(['-jar', '-cp', '-classpath', '--class-path', '-p'
 const COLLECTORS = new Set(['UseG1GC', 'UseZGC', 'UseShenandoahGC', 'UseParallelGC', 'UseSerialGC', 'ZGenerational', 'UseConcMarkSweepGC']);
 const flagName = (arg: string) => /^-XX:[+-]?([A-Za-z][A-Za-z0-9]*)/.exec(arg)?.[1] ?? null;
 
-/** The launch args with this heap and these flags: heap first, the flags next, everything else kept in order. */
-export function applyJvmPlan(args: readonly string[], heapMiB: number, flags: readonly string[]): string[] {
+/**
+ * The launch args with this heap and these flags: heap first, the flags next, everything else kept in order. A null
+ * heap keeps the heap the args already set.
+ */
+export function applyJvmPlan(args: readonly string[], heapMiB: number | null, flags: readonly string[]): string[] {
   let end = args.findIndex(arg => !arg.startsWith('-') || LAUNCHER_ARGS.has(arg) || /^(?:--class-path|--module-path|--module)=/.test(arg));
   if (end < 0) end = args.length;
   const replaced = new Set([...flags.map(flagName).filter((name): name is string => Boolean(name)), ...COLLECTORS]);
-  const kept = args.slice(0, end).filter(arg => !/^-Xm[sx]/.test(arg) && !replaced.has(flagName(arg) ?? ''));
-  return [`-Xms${heapMiB}M`, `-Xmx${heapMiB}M`, ...flags, ...kept, ...args.slice(end)];
+  const prefix = args.slice(0, end);
+  const heap = heapMiB === null ? prefix.filter(arg => /^-Xm[sx]/.test(arg)) : [`-Xms${heapMiB}M`, `-Xmx${heapMiB}M`];
+  const kept = prefix.filter(arg => !/^-Xm[sx]/.test(arg) && !replaced.has(flagName(arg) ?? ''));
+  return [...heap, ...flags, ...kept, ...args.slice(end)];
 }
 
 // ---------------------------------------------------------------------------------------------- performance mods

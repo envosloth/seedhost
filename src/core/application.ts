@@ -45,7 +45,10 @@ import { ServerMetrics } from './server-metrics.js';
 import { HOST_STATS_DEMAND_MS, HOST_STATS_INTERVAL_MS, HOST_STATS_MIN_ASK_MS, TICK_PROBE_INTERVAL_MS, MachineCpu, liveStatsRecord, logicalCores, machineMemory, parseMaxHeapMiB, serverCpuShare, type LiveStats } from './host-stats.js';
 import { queryLocalMinecraft, type MinecraftStatusResult } from './minecraft-status.js';
 import { computeNextScheduleRun, createSchedule, readScheduleSnapshot, writeSchedules, validateScheduleInput, type ServerSchedule } from './server-scheduler.js';
-import { newServerProperties, patchServerProperties, readServerProperties, validateServerProperties } from './server-properties.js';
+import { newServerProperties, patchOptimizationProperties, patchServerProperties, readPropertyValues, readServerProperties, validateServerProperties } from './server-properties.js';
+import { LIBRARY_MOD_IDS, PERFORMANCE_MODS, applyJvmPlan, applyPaperChanges, describeHardware, hardwareTier, javaOptionsCollector, optimizedJvmFlags, planMemory, planPaperConfig, planPerformanceMods, planProperties, summarizeBenchmark, PAPER_CONFIG_FILES, type BenchmarkReading, type JavaCollector, type MemoryPlan, type OptimizeHardware, type PaperChange, type PlannedMod, type PropertyChange } from './server-optimize.js';
+import { changedPaths, probeHardware, readPcRecord, readWorldUndo, removePcRecord, runBenchmark, statTree, undoWorld, writePcRecord, writeWorldUndo, SPRINT_SINCE, UNDO_DIR } from './optimize-service.js';
+import { readServerMods } from './mod-preflight.js';
 import {
   CRASH_RESTART_WINDOW_MS, MAX_BACKUP_RETENTION, MAX_CRASH_RESTARTS_WINDOW, MAX_PINNED_BACKUPS, defaultHostingPrefs, defaultServerHostingPrefs, readHostingPrefs, validateServerHostingPrefsPatch, writeHostingPrefs,
   type HostingPrefsFile, type ServerHostingPrefs, type ServerHostingPrefsPatch,
@@ -122,6 +125,12 @@ interface ApplicationOptions {
   resolveGroupLaunchProfile?: (serverDir: string, localProfile: Readonly<LaunchProfileInput>) => Promise<LaunchProfileInput>;
   /** Optional provider-retirement guard; called under the create operation lock. */
   chooseServerPort?: (id: string, occupied: number[]) => Promise<number>;
+  /** Optimize: this PC's readings (tests fake a PC). */
+  optimizeHardware?: (serverDir: string, javaMajor: number | null) => Promise<OptimizeHardware>;
+  /** Optimize: the Java environment variables the server inherits (default: this process's). */
+  javaOptionsEnv?: Record<string, string | undefined>;
+  /** Optimize: measure the prepared benchmark copy another way (tests; the copy is still made and removed). */
+  optimizeBenchmark?: (run: { dir: string; profile: LaunchProfile }) => Promise<BenchmarkReading>;
   modrinth?: ModrinthClient;
   /** GeyserMC download API client (a loopback fixture in tests). */
   geyser?: GeyserDownloads;
@@ -231,6 +240,23 @@ export async function groupJavaLaunchArgs(serverDir: string, localArgs: string[]
 const isStoppedState = (state: string | undefined) => state === undefined || state === 'offline' || state === 'failed';
 
 const SNAPSHOT_OPTIONS = Object.freeze({ exclude: isEphemeralServerFile });
+
+const OPTIMIZE_BACKUP = 'Before optimizing';
+const UNDO_OPTIMIZE_BACKUP = 'Before undoing Optimize';
+/** One line of Optimize's preview. `scope`: 'pc' settings belong to this PC only; 'world' ones travel with the world. */
+export interface OptimizeChange { id: string; group: 'loader' | 'memory' | 'java' | 'game' | 'paper' | 'mods'; scope: 'pc' | 'world'; title: string; notice: string | null; caution: string | null; hint: string }
+interface OptimizePlanInternal {
+  hardware: OptimizeHardware; collector: JavaCollector | null; loader: string | null; gameVersion: string | null; switching: boolean;
+  properties: PropertyChange[]; propertiesText: string; memory: MemoryPlan | null; newArgs: string[]; paper: PaperChange[];
+  mods: { add: PlannedMod[]; skipped: Array<{ title: string; reason: string }>; present: string[] };
+  fabricOffer: { mods: string[] } | null; changes: OptimizeChange[]; signature: string; previousTarget: unknown;
+}
+/** Write a file through a temporary file and a rename, so a crash never leaves it half written. */
+async function atomicReplace(file: string, text: string): Promise<void> {
+  const temporary = `${file}.seedhost-${randomUUID()}.tmp`;
+  try { await writeFile(temporary, text, 'utf8'); await rename(temporary, file); }
+  finally { await rm(temporary, { force: true }).catch(() => undefined); }
+}
 
 /**
  * Stable error code for a group Stop that really did stop and save the world here but could not hand it to the
@@ -2966,6 +2992,299 @@ export class SeedHostApplication {
     this.modDetailsCache = null;
     this.modVerificationCache.clear();
     await rm(broken, { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  // ---------------------------------------------------------------- Optimize
+
+  /** Everything Optimize would do to this world on THIS PC, read-only (see previewOptimize / optimizeServer). */
+  private async optimizePlan(server: SavedServer, switchToFabric: boolean): Promise<OptimizePlanInternal> {
+    const dir = server.serverDir;
+    const index = await readModIndex(dir).catch(() => ({ version: 1 as const, target: null, mods: [] }));
+    const target = await modTarget(dir, index).catch(() => ({ loader: null, gameVersion: null, detected: true }));
+    const detected = target.loader ? null : await detectServer(dir).catch(() => null);
+    const loader: string | null = target.loader ?? (detected?.loader === 'vanilla' ? 'vanilla' : detected?.loader ?? null);
+    const gameVersion = target.gameVersion ?? detected?.gameVersion ?? null;
+    const executable = server.profile.executable;
+    const javaMajor = executable ? await probeJava(executable).then(runtime => runtime.major, () => null) : null;
+    const hardware = await (this.options.optimizeHardware ?? probeHardware)(dir, javaMajor);
+    if (hardware.javaMajor === null && javaMajor !== null) hardware.javaMajor = javaMajor;
+    const collector = javaOptionsCollector(this.options.javaOptionsEnv ?? process.env);
+    const switching = switchToFabric && loader === 'vanilla' && Boolean(gameVersion);
+    const planLoader = switching ? 'fabric' : loader;
+    const propertiesText = await readFile(path.join(dir, 'server.properties'), 'utf8').catch(() => '');
+    const values = readPropertyValues(propertiesText, ['view-distance', 'simulation-distance', 'sync-chunk-writes', 'network-compression-threshold', 'entity-broadcast-range-percentage', 'max-players']);
+    const properties = planProperties(hardware, values, planLoader);
+    const number = (value: string | undefined) => value && /^\d{1,4}$/.test(value) ? Number(value) : null;
+    const plannedView = number(properties.find(change => change.key === 'view-distance')?.to) ?? number(values['view-distance']);
+    const modLoader = target.loader && ['fabric', 'quilt', 'forge', 'neoforge'].includes(target.loader) ? target.loader : null;
+    const serverMods = modLoader ? await listMods(dir, 'server', modLoader).catch(() => []) : [];
+    const args = server.profile.args;
+    const currentHeap = parseMaxHeapMiB(args);
+    // Forge-style argument files can set the heap themselves: never claim a memory change that can't be proven.
+    let argFileHeap = false;
+    for (const arg of args.filter(value => value.startsWith('@'))) {
+      const text = await readFile(path.resolve(dir, arg.slice(1)), 'utf8').catch(() => '');
+      if (/-Xm[sx]|-XX:\+Use\w+GC/.test(text)) argFileHeap = true;
+    }
+    const memory = executable && !argFileHeap ? planMemory(hardware, { loader: planLoader, modCount: serverMods.length, modBytes: serverMods.reduce((sum, mod) => sum + mod.size, 0), maxPlayers: number(values['max-players']), viewDistance: plannedView, currentHeapMiB: currentHeap }) : null;
+    const heap = memory?.toMiB ?? currentHeap;
+    const flags = executable && !argFileHeap ? optimizedJvmFlags(heap ?? 2048, hardware.javaMajor, collector) : [];
+    const newArgs = flags.length ? applyJvmPlan(args, memory ? memory.toMiB : null, flags) : [...args];
+    const withoutHeap = (list: readonly string[]) => list.filter(arg => !/^-Xm[sx]/.test(arg)).join('\u0000');
+    const paperFiles: Record<string, string> = {};
+    if (planLoader === 'paper' || planLoader === 'purpur') {
+      for (const file of PAPER_CONFIG_FILES) { const text = await readFile(path.join(dir, ...file.split('/')), 'utf8').catch(() => null); if (text !== null) paperFiles[file] = text; }
+    }
+    const paper = planPaperConfig(paperFiles);
+    const client = this.options.modrinth ?? new ModrinthClient();
+    let installedIds: string[] = [];
+    let contentMods = 0;
+    if (modLoader && !switching) {
+      installedIds = (await readServerMods(modsDirectory(dir, 'server', modLoader)).catch(() => [])).flatMap(mod => [mod.id, ...mod.provides.map(entry => entry.id)]);
+      const known = new Set([...PERFORMANCE_MODS.map(mod => mod.modId), ...LIBRARY_MOD_IDS]);
+      contentMods = (await readServerMods(modsDirectory(dir, 'server', modLoader)).catch(() => [])).filter(mod => !known.has(mod.id.toLowerCase())).length;
+    }
+    const mods = planLoader && ['fabric', 'quilt', 'forge', 'neoforge'].includes(planLoader)
+      ? await planPerformanceMods(client, { loader: planLoader, gameVersion }, { projectIds: switching ? [] : index.mods.map(mod => mod.source.projectId), modIds: installedIds, contentMods })
+      : { add: [], skipped: [], present: [] };
+    let fabricOffer: { mods: string[] } | null = null;
+    if (loader === 'vanilla' && gameVersion && !switching) {
+      const offer = await planPerformanceMods(client, { loader: 'fabric', gameVersion }, { projectIds: [], modIds: [], contentMods: 0 });
+      if (offer.add.length) fabricOffer = { mods: offer.add.map(mod => mod.title) };
+    }
+    const gb = (mib: number) => mib % 1024 === 0 ? String(mib / 1024) : (mib / 1024).toFixed(1);
+    const changes: OptimizeChange[] = [];
+    if (switching) changes.push({ id: 'loader:fabric', group: 'loader', scope: 'world', title: 'Switch to Fabric', notice: 'Players join with their normal game', caution: null, hint: 'Keeps your world. Fabric runs the performance mods below.' });
+    if (memory && memory.toMiB !== memory.fromMiB) {
+      changes.push({ id: 'memory', group: 'memory', scope: 'pc', title: memory.fromMiB === null ? `Memory ${gb(memory.toMiB)} GB` : `Memory ${gb(memory.fromMiB)} GB → ${gb(memory.toMiB)} GB`, notice: null, caution: memory.note, hint: `Sized for ${memory.reason} on this PC.` });
+    }
+    if (flags.length && withoutHeap(newArgs) !== withoutHeap(args)) {
+      const gc = collector && collector !== 'G1' ? collector : 'G1';
+      changes.push({ id: 'java', group: 'java', scope: 'pc', title: `Java tuned for ${gb(heap ?? 2048)} GB (${gc})`, notice: null, caution: null,
+        hint: collector && collector !== 'G1' ? `Keeps ${collector}, which this PC sets for all Java programs. Fewer lag spikes.` : 'Garbage collection tuned for steady ticks: fewer lag spikes.' });
+    }
+    for (const change of properties) changes.push({ id: `property:${change.key}`, group: 'game', scope: 'world', title: change.title, notice: change.notice, caution: change.caution, hint: change.hint });
+    for (const change of paper) changes.push({ id: `paper:${change.file}:${change.path}`, group: 'paper', scope: 'world', title: change.title, notice: null, caution: null, hint: `${change.file}: ${change.path} ${change.from} → ${change.to}` });
+    for (const mod of mods.add) changes.push({ id: `mod:${mod.projectId}`, group: 'mods', scope: 'world', title: `Add ${mod.title}`, notice: null, caution: null, hint: `${mod.hint} Server only: players don’t need it.` });
+    const signature = createHash('sha256').update(JSON.stringify({ switching, changes: changes.map(change => [change.id, change.title]), newArgs, properties: properties.map(change => [change.key, change.to]), mods: mods.add.map(mod => mod.versionId), paper: paper.map(change => [change.file, change.path, change.to]) })).digest('hex');
+    return { hardware, collector, loader, gameVersion, switching, properties, propertiesText, memory, newArgs, paper, mods, fabricOffer, changes, signature, previousTarget: index.target };
+  }
+
+  /** Read-only: this PC's hardware, every change Optimize would make, what it leaves out and why, and Undo's state. */
+  async previewOptimize(id: string, input: { switchToFabric?: boolean } = {}) {
+    const server = this.selectedServer(id);
+    const plan = await this.optimizePlan(server, input.switchToFabric === true);
+    if (this.selectedServer(id) !== server) throw new Error('The selected server changed. Refresh before continuing.');
+    const world = await readWorldUndo(server.serverDir).catch(() => null);
+    const pc = await readPcRecord(this.root, server.id).catch(() => null);
+    return {
+      serverId: id,
+      hardware: { ...plan.hardware, summary: describeHardware(plan.hardware), tier: hardwareTier(plan.hardware) },
+      collector: plan.collector,
+      loader: plan.loader, gameVersion: plan.gameVersion,
+      changes: plan.changes,
+      skipped: plan.mods.skipped,
+      present: plan.mods.present,
+      fabricOffer: plan.fabricOffer,
+      measure: { supported: Boolean(plan.gameVersion && compareGameVersions(plan.gameVersion, SPRINT_SINCE) >= 0) },
+      optimized: world || pc ? { at: Math.max(world?.at ?? 0, pc?.at ?? 0), canUndo: true, here: Boolean(pc), summary: pc?.summary ?? world?.summary ?? null, before: pc?.before ?? null, after: pc?.after ?? null } : null,
+      backupName: OPTIMIZE_BACKUP,
+      signature: plan.signature,
+    };
+  }
+
+  /** A named backup kept out of the automatic clean-up (pinned), shown by name in Backups. */
+  private async pinNamedBackup(server: SavedServer, snapshotId: string, name: string): Promise<void> {
+    const currentPrefs = this.serverHostingPrefs(server.id);
+    const keptPins = [...new Set([...currentPrefs.pinnedSnapshots, snapshotId])];
+    const droppedPins = keptPins.slice(0, Math.max(0, keptPins.length - MAX_PINNED_BACKUPS));
+    this.hostingPrefs.servers[server.id] = {
+      ...currentPrefs,
+      pinnedSnapshots: keptPins.slice(-MAX_PINNED_BACKUPS),
+      releasedSnapshots: [...new Set([...currentPrefs.releasedSnapshots, ...droppedPins])].slice(-50),
+    };
+    await writeHostingPrefs(this.root, this.hostingPrefs).catch(() => undefined);
+    await saveBackupNote(this.root, server.id, snapshotId, name).catch(() => undefined);
+    this.log(`Saved pinned backup “${name}” (${snapshotId}).`, server.id);
+  }
+
+  /** Measure on a throwaway copy with a fresh test world; never fails the caller (null = not measured). */
+  private async measureOptimize(server: SavedServer, gameVersion: string | null): Promise<BenchmarkReading | null> {
+    if (!server.profile.executable) return null;
+    const profile = validateLaunchProfile({ ...server.profile, args: [...server.profile.args] });
+    const parent = path.join(this.root, 'optimize', 'measure');
+    try {
+      await mkdir(parent, { recursive: true });
+      const measure = this.options.optimizeBenchmark;
+      const reading = await runBenchmark({
+        serverDir: server.serverDir, scratchParent: parent, executable: profile.executable, args: profile.args, gameVersion,
+        startTimeoutMs: Math.max(300, profile.startTimeoutSeconds) * 1000, stopTimeoutMs: Math.max(60, profile.stopTimeoutSeconds) * 1000,
+        ...(measure ? { runServer: (dir: string) => measure({ dir, profile }) } : {}),
+      });
+      this.log(`Measured on a test copy: started in ${reading.startSeconds ?? '?'} s${reading.mspt !== null ? `, ${reading.mspt} ms per tick under load` : ''}${reading.memoryMiB !== null ? `, ${reading.memoryMiB} MiB of memory` : ''}.`, server.id);
+      return { startSeconds: reading.startSeconds, mspt: reading.mspt, memoryMiB: reading.memoryMiB };
+    } catch (error) {
+      this.log('Couldn’t measure the server on a test copy: ' + String((error as Error)?.message ?? error).slice(0, 300), server.id);
+      return null;
+    }
+  }
+
+  /**
+   * Optimize this world for THIS PC: a pinned “Before optimizing” backup first; a measurement on a test copy; then the
+   * plan (Fabric for Vanilla when asked, performance mods, server.properties, Paper settings, memory and Java flags);
+   * a test start until the server is fully up; a second measurement. Anything failing puts the world, mods, settings
+   * and launch settings back exactly as the backup holds them. Undo (undoOptimize) takes it back later.
+   * Group worlds: the files travel with the world; memory and Java flags stay this PC's own.
+   */
+  async optimizeServer(id: string, input: { switchToFabric?: boolean; signature?: string } = {}) {
+    this.assertStopped();
+    const switchToFabric = input.switchToFabric === true;
+    return this.operation('optimizeServer', token => this.editGroupWorld(token, async () => {
+      this.cancelPendingCrashRestart();
+      const server = await this.editableServer(id);
+      if (!server.profile.executable) throw new Error('Choose Java for this server first (Settings → Memory or the setup guide).');
+      await Promise.all([assertModInstallComplete(server.serverDir), assertServerFileTransactionsComplete(server.serverDir)]);
+      this.setBusy('optimizeServer: checking this PC');
+      const plan = await this.optimizePlan(server, switchToFabric);
+      if (input.signature !== undefined && input.signature !== plan.signature) throw new Error('The plan changed. Review it again.');
+      if (!plan.changes.length) throw new Error('Already optimized for this PC. Nothing to change.');
+      const ledger = this.ledger();
+      const previousProfile = validateLaunchProfile({ ...server.profile, args: [...server.profile.args] });
+      this.setBusy('optimizeServer: backing up the world');
+      const safety = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+      await ledger.updateSnapshot(safety.id);
+      server.snapshotId = safety.id;
+      await this.persist();
+      await this.pinNamedBackup(server, safety.id, OPTIMIZE_BACKUP);
+      this.setBusy('optimizeServer: measuring before');
+      const before = await this.measureOptimize(server, plan.gameVersion);
+      const applied: string[] = [];
+      const skipped = [...plan.mods.skipped];
+      const modsAdded: string[] = [];
+      let touched = false, startFailed = false;
+      let testStart: { ok: boolean; seconds?: number; skipped?: string } = { ok: false };
+      let after: BenchmarkReading | null = null;
+      try {
+        const beforeFiles = await statTree(server.serverDir);
+        let args = plan.newArgs;
+        if (plan.switching) {
+          this.setBusy('optimizeServer: switching to Fabric');
+          const staging = await mkdtemp(path.join(this.root, 'server-upgrade-'));
+          try {
+            const prepared = await (this.options.serverSetup ?? new ServerSetupClient()).prepare(staging, {
+              name: server.name, loader: 'fabric', gameVersion: plan.gameVersion!, javaExecutable: server.profile.executable,
+              memoryMiB: Math.max(512, Math.min(65536, parseMaxHeapMiB(server.profile.args) ?? 2048)), eulaAccepted: true,
+            }, { runtimeRoot: path.join(this.root, 'runtimes') });
+            touched = true;
+            server.profile = await applyPreparedServerUpgrade(server.serverDir, server.profile, prepared);
+          } finally { await rm(staging, { recursive: true, force: true }).catch(() => undefined); }
+          const heap = plan.memory?.toMiB ?? parseMaxHeapMiB(server.profile.args);
+          args = applyJvmPlan(server.profile.args, plan.memory ? plan.memory.toMiB : null, optimizedJvmFlags(heap ?? 2048, plan.hardware.javaMajor, plan.collector));
+          applied.push('Switched to Fabric');
+        }
+        if (plan.mods.add.length) {
+          this.setBusy('optimizeServer: adding performance mods');
+          const client = this.options.modrinth ?? new ModrinthClient();
+          for (const mod of plan.mods.add) {
+            try {
+              touched = true;
+              const result = await this.guardModChange(server, 'add', mod.title,
+                () => installMod(server.serverDir, path.join(this.root, 'mod-downloads'), client, { projectId: mod.projectId, targets: ['server'] }),
+                value => value.installed[0]?.title ?? mod.title, { restoreOnRefusal: true, restoreOnError: true });
+              modsAdded.push(...result.installed.map(entry => entry.projectId));
+              applied.push(`Added ${mod.title}`);
+            } catch (error) {
+              skipped.push({ title: mod.title, reason: String((error as Error)?.message ?? error).replace(/\s+/g, ' ').slice(0, 160) });
+            }
+          }
+        }
+        this.setBusy('optimizeServer: tuning settings');
+        if (plan.properties.length) {
+          touched = true;
+          const file = path.join(server.serverDir, 'server.properties');
+          const current = await readFile(file, 'utf8').catch(() => '');
+          await atomicReplace(file, patchOptimizationProperties(current, Object.fromEntries(plan.properties.map(change => [change.key, change.to]))));
+          applied.push(...plan.properties.map(change => change.title));
+        }
+        for (const file of new Set(plan.paper.map(change => change.file))) {
+          touched = true;
+          const full = path.join(server.serverDir, ...file.split('/'));
+          await atomicReplace(full, applyPaperChanges(await readFile(full, 'utf8'), plan.paper.filter(change => change.file === file)));
+        }
+        applied.push(...plan.paper.map(change => change.title));
+        server.profile = validateLaunchProfile({ ...server.profile, args });
+        await this.persist();
+        applied.push(...plan.changes.filter(change => change.scope === 'pc').map(change => change.title));
+        const changed = changedPaths(beforeFiles, await statTree(server.serverDir));
+        const properties: Record<string, [string | null, string]> = {};
+        const previousValues = readPropertyValues(plan.propertiesText, plan.properties.map(change => change.key));
+        for (const change of plan.properties) properties[change.key] = [previousValues[change.key] ?? null, change.to];
+        await writeWorldUndo(server.serverDir, server.storeDir, safety.id, changed, { at: Date.now(), switchedToFabric: plan.switching, modsAdded, properties, previousTarget: plan.previousTarget, summary: null });
+        this.setBusy('optimizeServer: test-starting the server');
+        const check = await this.testStartServer(server);
+        if ('reason' in check) { startFailed = true; throw new Error(check.reason); }
+        testStart = check;
+        this.setBusy('optimizeServer: measuring after');
+        after = await this.measureOptimize(server, plan.gameVersion);
+      } catch (error) {
+        const reason = String((error as Error)?.message ?? error).slice(0, 700).replace(/\s*$/, '');
+        try { await this.rollBackSwitch(server, safety.id, previousProfile, touched); }
+        catch (rollback) {
+          throw new Error(`Couldn’t optimize (${reason}), and the previous files couldn’t be put back automatically: ${String((rollback as Error)?.message ?? rollback).slice(0, 200)} Restore the backup “${OPTIMIZE_BACKUP}” from Backups.`, { cause: error });
+        }
+        this.log(`Optimize undone: ${reason}`, server.id);
+        const why = /[.!?]$/.test(reason) ? reason : reason + '.';
+        throw new Error(`Couldn’t optimize: ${startFailed ? `the server didn’t start with the changes. ${why}` : why} Your world, mods and settings are back as they were.`, { cause: error });
+      }
+      const summary = summarizeBenchmark(before, after);
+      const recordFile = path.join(server.serverDir, UNDO_DIR, 'undo.json');
+      const record = JSON.parse(await readFile(recordFile, 'utf8'));
+      await writeFile(recordFile, JSON.stringify({ ...record, summary }, null, 2), 'utf8');
+      await writePcRecord(this.root, { version: 1, at: Date.now(), serverId: server.id, previousProfile, appliedArgs: [...server.profile.args], summary, before, after });
+      const done = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+      await ledger.updateSnapshot(done.id);
+      server.snapshotId = done.id;
+      await this.persist();
+      this.modDetailsCache = null;
+      this.modVerificationCache.clear();
+      this.log(`Optimized ${server.name} for this PC (${describeHardware(plan.hardware)}).${summary ? ' ' + summary + '.' : ''} Backup “${OPTIMIZE_BACKUP}” is pinned in Backups.`, server.id);
+      return { backupSnapshotId: safety.id, backupName: OPTIMIZE_BACKUP, summary, before, after, applied, skipped, testStart };
+    }));
+  }
+
+  /**
+   * Take Optimize back: a pinned backup first, then every file it changed gets its previous bytes (a setting changed by
+   * hand since is kept), and this PC's launch settings go back exactly. The world itself keeps its progress.
+   */
+  async undoOptimize(id: string): Promise<{ backupName: string; restored: number; kept: string[]; launchSettings: boolean }> {
+    this.assertStopped();
+    return this.operation('undoOptimize', token => this.editGroupWorld(token, async () => {
+      this.cancelPendingCrashRestart();
+      const server = await this.editableServer(id);
+      const world = await readWorldUndo(server.serverDir);
+      const pc = await readPcRecord(this.root, server.id);
+      if (!world && !pc) throw new Error('Nothing to undo: this world isn’t optimized.');
+      const ledger = this.ledger();
+      const safety = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+      await ledger.updateSnapshot(safety.id);
+      server.snapshotId = safety.id;
+      await this.persist();
+      await this.pinNamedBackup(server, safety.id, UNDO_OPTIMIZE_BACKUP);
+      const result = world ? await undoWorld(server.serverDir, world, patchOptimizationProperties) : { restored: 0, kept: [] };
+      if (pc) {
+        server.profile = validateLaunchProfile(pc.previousProfile);
+        await this.persist();
+        await removePcRecord(this.root, server.id);
+      }
+      const done = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+      await ledger.updateSnapshot(done.id);
+      server.snapshotId = done.id;
+      await this.persist();
+      this.modDetailsCache = null;
+      this.modVerificationCache.clear();
+      this.log(`Undid Optimize: ${result.restored} file(s) put back${result.kept.length ? `, ${result.kept.length} changed since and kept` : ''}${pc ? ', launch settings restored' : ''}.`, server.id);
+      return { backupName: UNDO_OPTIMIZE_BACKUP, restored: result.restored, kept: result.kept, launchSettings: Boolean(pc) };
+    }));
   }
 
   async importExisting(source: string, confirmedStopped: boolean): Promise<void> {
