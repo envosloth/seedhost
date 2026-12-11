@@ -1,8 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, safeStorage, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { appendFile, lstat, mkdir, rename, stat } from 'node:fs/promises';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { loadAccountServiceConfig } from '../../src/core/account-service-config.js';
 import { AccountIntegration } from '../../src/core/account-integration.js';
 import { directoryRouteFallback } from '../../src/core/directory-relay.js';
@@ -45,6 +45,8 @@ const setupLinks: Record<string,string> = Object.freeze({
   'playit-agents':'https://playit.gg/account/agents',
 });
 const pickedMrpacks = new Map<string, string>();
+/** Server .zip files the person picked or dropped, by one-time token: the page never sends a path to import. */
+const pickedServerZips = new Map<string, string>();
 const pickedLocations = new Map<string, string>();
 function registerPickedLocation(folder: string): string {
   for (const [existingToken, existingFolder] of pickedLocations.entries()) {
@@ -163,6 +165,27 @@ if(!app.isPackaged){try{const version=JSON.parse(readFileSync(fileURLToPath(new 
 const html=fileURLToPath(new URL('../../../apps/desktop/index.html',import.meta.url));
 const rendererUrl=pathToFileURL(html).href;
 function show(){if(window&&!window.isDestroyed()){if(window.isMinimized())window.restore();window.show();window.focus();}}
+const WINDOW_THEME_BG = Object.freeze({ dark: '#0B0D0C', light: '#F6F7F6' });
+let savedWindowTheme: 'dark' | 'light' | 'system' = 'dark';
+function resolveWindowBackground(theme: 'dark' | 'light' | 'system'): string {
+  const effective = theme === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : theme;
+  return WINDOW_THEME_BG[effective];
+}
+function readWindowTheme(dir: string): 'dark' | 'light' | 'system' {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(dir, 'window-theme.json'), 'utf8'));
+    if (raw?.theme === 'dark' || raw?.theme === 'light' || raw?.theme === 'system') return raw.theme;
+  } catch { /* Default to dark when no theme preference has been saved yet. */ }
+  return 'dark';
+}
+function saveWindowTheme(dir: string, theme: 'dark' | 'light' | 'system'): void {
+  savedWindowTheme = theme;
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'window-theme.json'), JSON.stringify({ theme }), 'utf8');
+  } catch { /* Best-effort preference persistence only. */ }
+  if (window && !window.isDestroyed()) window.setBackgroundColor(resolveWindowBackground(theme));
+}
 // Borderless = the frameless window; fullscreen = the window owning the whole display, taskbar hidden.
 function windowState(){return {fullScreen:window.isFullScreen(),maximized:window.isMaximized()};}
 async function confirm(message:string,detail:string,action='Continue'):Promise<boolean>{return (await dialog.showMessageBox(window,{type:'question',message,detail,buttons:['Cancel',action],defaultId:0,cancelId:0,noLink:true})).response===1;}
@@ -200,8 +223,12 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     const selectionEpochNow=()=>publicSelectionEpoch;
     const image=nativeImage.createFromPath(fileURLToPath(new URL('../../../apps/desktop/icon.png',import.meta.url)));
     if(image.isEmpty())throw new Error('App icon could not be loaded');
-    // Open the window immediately so the UI paints on frame 1 while backend/relay restore runs in parallel.
-    window=new BrowserWindow({width:1280,height:820,minWidth:960,minHeight:660,title:'Seed Hosting',icon:image,frame:false,fullscreen:false,resizable:true,fullscreenable:true,backgroundColor:'#0c0e12',show:!startMinimized,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+    // Start hidden with the saved theme's canvas colour and show on ready-to-show so no white/wrong-theme frame flashes.
+    savedWindowTheme = readWindowTheme(root);
+    window=new BrowserWindow({width:1280,height:820,minWidth:960,minHeight:660,title:'Seed Hosting',icon:image,frame:false,fullscreen:false,resizable:true,fullscreenable:true,backgroundColor:resolveWindowBackground(savedWindowTheme),show:false,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+    nativeTheme.on('updated', () => {
+      if (savedWindowTheme === 'system' && window && !window.isDestroyed()) window.setBackgroundColor(resolveWindowBackground('system'));
+    });
     window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     window.webContents.on('will-navigate',event=>event.preventDefault());
     window.on('close',event=>{if(!quitAllowed){event.preventDefault();window.hide();}});
@@ -235,9 +262,15 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     window.on('unmaximize',pushWindowState);
     window.on('enter-full-screen',pushWindowState);
     window.on('leave-full-screen',pushWindowState);
+    window.once('ready-to-show',()=>{
+      if(restartedAfterUpdate){
+        // Lift the restarted app above other windows even when relaunched by the hidden update helper.
+        window.setAlwaysOnTop(true);show();window.setAlwaysOnTop(false);
+      }else if(!startMinimized){
+        show();
+      }
+    });
     if(restartedAfterUpdate){
-      // Lift the restarted app above other windows even when relaunched by the hidden update helper.
-      window.once('ready-to-show',()=>{window.setAlwaysOnTop(true);show();window.setAlwaysOnTop(false);});
       window.webContents.once('did-finish-load',()=>pushToRenderer({type:'updated',version:app.getVersion()}));
     }
     let accounts!:AccountIntegration;let playit!:PlayitIntegration;let updater!:Updater;let identity!:Awaited<ReturnType<typeof loadIdentity>>;
@@ -578,6 +611,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }
         case 'selectServer':++publicSelectionEpoch;return backend.selectServer(p.id);
         case 'renameServer':return backend.renameServer(p.id,p.name);
+        case 'setServerIcon':return backend.setServerIcon(p.id,p.data);
         case 'setBedrock':{
           const result=await backend.setBedrock(p.id,p.enabled);
           // Off removes the server's Bedrock tunnel too (a group's is removed by its next host); Java is untouched.
@@ -800,8 +834,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'upgradeServer':{
           const state=await backend.getState();
           if(!state.server||state.server.id!==p.id)throw new Error('The selected server changed. Refresh before continuing.');
-          return backend.upgradeServer(p.id,{targetGameVersion:p.targetGameVersion,updateMods:p.updateMods,...(p.targetLoader?{targetLoader:p.targetLoader as ServerLoader}:{})});
+          return backend.upgradeServer(p.id,{targetGameVersion:p.targetGameVersion,updateMods:p.updateMods,...(p.targetLoader?{targetLoader:p.targetLoader as ServerLoader}:{}),...(p.allowOlder===true?{allowOlder:true}:{})});
         }
+        case 'listUpgradeVersions':return backend.listUpgradeVersions(p.id,p.loader?{loader:p.loader as ServerLoader}:{});
         case 'listServerVersions':return new ServerSetupClient().listVersions();
         case 'discoverJava':return discoverJava(path.join(root,'runtimes'));
         case 'pickJava':{
@@ -847,6 +882,36 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'restoreSnapshot':
 
           return backend.restoreSnapshot(p.snapshotId);
+        case 'chooseServerZip':{
+          let filePath:string;
+          if(typeof p.path==='string')filePath=p.path;
+          else{
+            const picked=await dialog.showOpenDialog(window,{title:'Choose a .zip of a whole Minecraft server folder',buttonLabel:'Import server',filters:[{name:'Server .zip',extensions:['zip']}],properties:['openFile']});
+            if(picked.canceled||!picked.filePaths[0])return null;
+            filePath=picked.filePaths[0];
+          }
+          const info=await lstat(filePath).catch(()=>null);
+          if(!info||!info.isFile()||info.isSymbolicLink()||!/\.zip$/i.test(filePath))throw new Error('Choose a .zip file of a whole server folder.');
+          const token=randomUUID();
+          if(pickedServerZips.size>=16){const oldest=pickedServerZips.keys().next().value;if(oldest)pickedServerZips.delete(oldest);}
+          pickedServerZips.set(token,filePath);
+          return {token,filename:path.basename(filePath),bytes:info.size};
+        }
+        case 'importServerZip':{
+          const archive=pickedServerZips.get(p.token as string);
+          if(!archive)throw new Error('Choose the server .zip again before importing.');
+          const created=await backend.importServerZip(archive,{name:p.name as string,eulaAccepted:p.eulaAccepted===true});
+          pickedServerZips.delete(p.token as string);
+          // Same as a created server: an approved PC reserves the imported world's own address right away.
+          try{
+            const state=await backend.getState(),server=state.servers.find(entry=>entry.id===created.serverId);
+            if(server){
+              if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
+              else await publicAddress.markPending(server.id);
+            }
+          }catch{appNotice='Server imported. Its public address needs attention: open its Tunnels tab.';}
+          return created;
+        }
         case 'importServer':{
           const selected=await dialog.showOpenDialog(window,{title:'Choose a stopped Minecraft Java server — never import a running world',buttonLabel:'Import stopped server',properties:['openDirectory']});
           if(selected.canceled||!selected.filePaths[0])return null;
@@ -995,6 +1060,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'claimFromRelay':return backend.claimFromRelay();
         case 'cleanUp':return backend.cleanUp();
         case 'getWindowState':return windowState();
+        case 'setWindowTheme':if(typeof saveWindowTheme==='function')saveWindowTheme(root,p.theme);return {theme:p.theme};
         case 'updateStatus':return updater.status();
         case 'updateCheck':{const status=await updater.check();pushToRenderer({type:'update',status});return status;}
         case 'updateDownload':{const status=await updater.download();pushToRenderer({type:'update',status});return status;}

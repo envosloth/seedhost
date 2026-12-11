@@ -2,14 +2,15 @@
 // address row on the server page. Bedrock players need an address AND a port, so both are always shown separately.
 (() => {
   const make = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
-  const OFF_HELP = 'Off. Turning it on adds Geyser and Floodgate (downloaded from GeyserMC and checked), so friends on phones, consoles and Windows Bedrock Edition can join without a Java account. Minecraft’s online-mode stays on.';
+  const OFF_HELP = 'Off. Lets phones and consoles join.';
+  const BEDROCK_HINT = 'Adds Geyser and Floodgate (from GeyserMC) so phones, consoles, and Windows Bedrock can join without a Java account. Online-mode stays on.';
 
   /** The switch block. `prefix` keeps ids unique: settings-bedrock-switch, setup-bedrock-switch. */
   function createSwitch(prefix) {
     const section = make('div', 'bedrock-switch'); section.id = `${prefix}-bedrock`;
     const row = make('div', 'setting-row switch-row');
-    const input = make('input'); input.type = 'checkbox'; input.id = `${prefix}-bedrock-switch`; input.setAttribute('role', 'switch');
-    const label = make('label', 'setting-label', 'Let Bedrock players join '); label.htmlFor = input.id; label.append(make('small', '', 'Geyser + Floodgate'));
+    const input = make('input'); input.type = 'checkbox'; input.id = `${prefix}-bedrock-switch`; input.setAttribute('role', 'switch'); input.dataset.hint = BEDROCK_HINT;
+    const label = make('label', 'setting-label', 'Let Bedrock players join '); label.htmlFor = input.id; label.dataset.hint = BEDROCK_HINT; label.append(make('small', '', 'Geyser + Floodgate'));
     row.append(label, input);
     const help = make('p', 'field-help'); help.id = `${prefix}-bedrock-help`;
     const address = addressBlock(); address.id = `${prefix}-bedrock-address`; address.hidden = true;
@@ -48,16 +49,17 @@
     const lines = [], endpoint = publicOf(server), pending = section.dataset.pending === 'true';
     // While the switch is being applied the feedback line says what is happening; the help never contradicts it.
     if (pending) lines.push(input.checked ? 'Turning on: adding Geyser and Floodgate to this server.' : 'Turning off: removing Geyser and Floodgate from this server.');
-    else if (!bedrock.supported && !bedrock.enabled) lines.push(bedrock.reason || 'Bedrock players need a Paper, Purpur, Fabric or NeoForge server.');
+    else if (!bedrock.supported && !bedrock.enabled) lines.push(bedrock.reason || 'Needs Paper, Purpur, Fabric, or NeoForge.');
     else if (bedrock.enabled) {
-      lines.push(endpoint ? 'On: Geyser and Floodgate are installed. Bedrock players join with the address and port below; Java players are unaffected.'
-        : 'On: Geyser and Floodgate are installed; Java players are unaffected. The Bedrock address and port show here once this world has a public address.');
-      if (Number.isInteger(bedrock.port)) lines.push(`Geyser listens on UDP port ${bedrock.port} on this PC.`);
+      lines.push(endpoint ? 'On: Geyser and Floodgate are installed. Share the address and port below.'
+        : 'On: Geyser and Floodgate are installed. Address shows once public.');
+      if (Number.isInteger(bedrock.port)) lines.push(`UDP port ${bedrock.port} on this PC.`);
     } else lines.push(OFF_HELP);
     if (pending || busy) { /* busy: an action is running, not a reason to stop the server */ }
     else if (blocker) lines.push(blocker);
     else if (!editable && (bedrock.supported || bedrock.enabled)) lines.push('Stop the server to change this.');
-    else if (group) lines.push('Changing it changes it for everyone in your hosting group.');
+    else if (group) help.dataset.hint = 'Changing this applies to everyone in your hosting group.';
+    if (!group) delete help.dataset.hint;
     help.textContent = lines.join(' ');
     const block = section.querySelector(`#${prefix}-bedrock-address`);
     block.hidden = !(bedrock.enabled && endpoint);

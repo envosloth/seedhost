@@ -184,6 +184,7 @@
     const clock = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return `Since ${clock} (${duration(Math.max(0, (view.hostingForMs ?? now - view.sinceAt) / 1000))})`;
   }
+  const setText = (node, next) => { if (node && node.textContent !== next) node.textContent = next; };
   function renderBanner() {
     if (!banner) return;
     const now = Date.now();
@@ -197,16 +198,20 @@
     }
     banner.hidden = !holder || !serverOpen();
     if (banner.hidden) return;
-    banner.dataset.statsState = view.kind;
-    $('hosted-elsewhere-title').textContent = `${holder} is hosting this server`;
-    $('hosted-elsewhere-since').textContent = view.sinceAt === null ? 'Hosting now' : sinceText(view, now);
-    $('hosted-elsewhere-address').textContent = view.address || 'Not published yet';
-    $('hosted-elsewhere-updated').textContent = view.updated || (view.kind === 'unavailable' ? 'Stats unavailable' : 'Connecting…');
+    if (banner.dataset.statsState !== view.kind) banner.dataset.statsState = view.kind;
+    setText($('hosted-elsewhere-title'), `${holder} is hosting this server`);
+    setText($('hosted-elsewhere-since'), view.sinceAt === null ? 'Hosting now' : sinceText(view, now));
+    setText($('hosted-elsewhere-address'), view.address || 'Not published yet');
+    const updatedText = view.updated || (view.kind === 'unavailable' ? 'Stats unavailable' : view.message || 'Connecting…');
+    setText($('hosted-elsewhere-updated'), updatedText);
     const values = Object.fromEntries(view.rows.map(row => [row.id, row.value]));
-    for (const id of ['cpu', 'ram', 'server', 'players', 'uptime']) $('hosted-elsewhere-' + id).textContent = values[id] ?? '—';
-    $('hosted-elsewhere-stats').hidden = !view.rows.length;
-    $('hosted-elsewhere-message').textContent = view.message || '';
-    $('hosted-elsewhere-message').hidden = !view.message;
+    for (const id of ['cpu', 'ram', 'server', 'players', 'uptime']) setText($('hosted-elsewhere-' + id), values[id] ?? '—');
+    // Keep the stats grid rendered with placeholder dashes while waiting so arriving values never jump the layout.
+    $('hosted-elsewhere-stats').hidden = !view.rows.length && view.kind !== 'waiting';
+    // Waiting status lives in the banner header so the transition from waiting -> live causes zero vertical shift.
+    const showMessage = Boolean(view.message) && view.kind !== 'waiting';
+    setText($('hosted-elsewhere-message'), showMessage ? view.message : '');
+    $('hosted-elsewhere-message').hidden = !showMessage;
   }
 
   function start() {

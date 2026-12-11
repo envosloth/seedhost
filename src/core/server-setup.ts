@@ -6,6 +6,8 @@ import { writeZip } from './zip.js';
 import { createHash } from 'node:crypto';
 import { validateLaunchProfile, type LaunchProfile } from './saved-state.js';
 import { compareFabricVersions, isLoaderVersion as isFabricLoaderVersion } from './fabric-loader.js';
+import { isGameVersion } from './modrinth.js';
+import { compareGameVersions } from './server-upgrade.js';
 
 export type ServerLoader = 'vanilla' | 'fabric' | 'paper' | 'purpur' | 'neoforge' | 'forge';
 export const SUPPORTED_SERVER_LOADERS: readonly ServerLoader[] = ['vanilla', 'fabric', 'paper', 'purpur', 'neoforge', 'forge'];
@@ -36,7 +38,7 @@ function object(value: unknown): JsonObject {
 }
 const versionId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(value) && !value.includes('..');
 const isHash = (value: unknown, length: number): value is string => typeof value === 'string' && new RegExp(`^[a-f0-9]{${length}}$`).test(value);
-type Release = { id: string; url: string; sha1: string };
+type Release = { id: string; url: string; sha1: string; test?: boolean };
 export interface ServerSetupOptions {
   /** Unit tests only: explicit numeric loopback origin, never exposed via IPC or saved settings. */
   testOnly?: { origin: string; timeoutMs?: number; operationTimeoutMs?: number; maxMetadataBytes?: number; maxArtifactBytes?: number };
@@ -147,20 +149,68 @@ export class ServerSetupClient {
       controller.abort();
     }
   }
-  private async releases(operation?: AbortSignal): Promise<{ latest: string; versions: Release[] }> {
+  /** Official releases, plus (`withTests`) the snapshots, pre-releases and release candidates Seed Hosting can name. */
+  private async releases(operation?: AbortSignal, withTests = false): Promise<{ latest: string; versions: Release[] }> {
     const manifest = object(JSON.parse((await this.bytes(this.origin + '/mc/game/version_manifest_v2.json', ['piston-meta.mojang.com'], this.maxMetadataBytes, operation)).toString('utf8')));
     const latest = object(manifest.latest).release;
     if (!versionId(latest) || !Array.isArray(manifest.versions) || manifest.versions.length > 10000) throw new Error('Invalid official release manifest');
     const versions: Release[] = []; const ids = new Set<string>();
     for (const raw of manifest.versions) {
       const entry = object(raw);
-      if (entry.type !== 'release') continue;
+      if (entry.type !== 'release' && !(withTests && entry.type === 'snapshot' && isGameVersion(entry.id))) continue;
       if (!versionId(entry.id) || ids.has(entry.id) || !isHash(entry.sha1, 40)) throw new Error('Invalid official release manifest');
       const url = this.allowed(entry.url, ['piston-meta.mojang.com', 'launchermeta.mojang.com']);
-      ids.add(entry.id); versions.push({ id: entry.id, url, sha1: entry.sha1 });
+      ids.add(entry.id); versions.push({ id: entry.id, url, sha1: entry.sha1, test: entry.type !== 'release' });
     }
     if (!ids.has(latest)) throw new Error('Latest version is missing from release manifest');
     return { latest, versions };
+  }
+  private async metadataJson(url: string, hosts: string[]): Promise<unknown> {
+    return JSON.parse((await this.bytes(url, hosts)).toString('utf8')) as unknown;
+  }
+  /**
+   * The Minecraft versions a server of this type can be switched to, newest first: what the loader publishes, limited
+   * to versions Mojang lists (Seed Hosting reads the Java requirement from there). `test` marks snapshots,
+   * pre-releases, release candidates and loader builds that are only published as betas.
+   */
+  async listLoaderVersions(loader: ServerLoader): Promise<Array<{ id: string; test: boolean }>> {
+    if (!(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(loader)) throw new Error('Unsupported server loader');
+    const official = (await this.releases(undefined, true)).versions;
+    const mojangTest = new Map(official.map(v => [v.id, v.test === true]));
+    const offered = new Map<string, boolean>(); // id -> test
+    const offer = (id: unknown, test: boolean) => {
+      if (typeof id !== 'string' || !isGameVersion(id) || !mojangTest.has(id)) return;
+      const isTest = test || mojangTest.get(id)!;
+      offered.set(id, offered.has(id) ? offered.get(id)! && isTest : isTest);
+    };
+    if (loader === 'vanilla') for (const v of official) offer(v.id, false);
+    else if (loader === 'fabric') {
+      const list = await this.metadataJson(`${this.testOrigin ?? 'https://meta.fabricmc.net'}/v2/versions/game`, ['meta.fabricmc.net']);
+      if (!Array.isArray(list) || list.length > 10000) throw new Error('Invalid Fabric version list');
+      for (const raw of list) { const entry = object(raw); offer(entry.version, entry.stable !== true); }
+    } else if (loader === 'paper') {
+      const project = object(await this.metadataJson(`${this.testOrigin ?? 'https://fill.papermc.io'}/v3/projects/paper`, ['fill.papermc.io']));
+      for (const group of Object.values(object(project.versions))) if (Array.isArray(group)) for (const id of group.slice(0, 500)) offer(id, false);
+    } else if (loader === 'purpur') {
+      const project = object(await this.metadataJson(`${this.testOrigin ?? 'https://api.purpurmc.org'}/v2/purpur`, ['api.purpurmc.org']));
+      if (!Array.isArray(project.versions) || project.versions.length > 10000) throw new Error('Invalid Purpur version list');
+      for (const id of project.versions) offer(id, false);
+    } else if (loader === 'neoforge') {
+      const listObj = object(await this.metadataJson(`${this.testOrigin ?? 'https://maven.neoforged.net'}/api/maven/versions/releases/net/neoforged/neoforge`, ['maven.neoforged.net']));
+      if (!Array.isArray(listObj.versions) || listObj.versions.length > 20000) throw new Error('Invalid NeoForge release list');
+      for (const raw of listObj.versions) {
+        // 21.1.77 is Minecraft 1.21.1 and 20.4.x is 1.20.4; from 26.x NeoForge is the Minecraft version plus a build (26.4.0.16 is 26.4).
+        const m = typeof raw === 'string' ? /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(-beta|-alpha)?$/.exec(raw) : null;
+        if (!m) continue;
+        const [, major, minor, patch, build, unstable] = m;
+        const id = build !== undefined ? `${major}.${minor}${patch === '0' ? '' : '.' + patch}` : Number(major) < 26 ? `1.${major}${minor === '0' ? '' : '.' + minor}` : null;
+        offer(id, Boolean(unstable));
+      }
+    } else if (loader === 'forge') {
+      const promos = object(object(await this.metadataJson(`${this.testOrigin ?? 'https://files.minecraftforge.net'}/net/minecraftforge/forge/promotions_slim.json`, ['files.minecraftforge.net'])).promos);
+      for (const key of Object.keys(promos).slice(0, 5000)) { const m = /^(.+)-(?:latest|recommended)$/.exec(key); if (m) offer(m[1], false); }
+    }
+    return [...offered].map(([id, test]) => ({ id, test })).sort((a, b) => compareGameVersions(b.id, a.id));
   }
   /** Mirrors Fabric's ServerInstaller data-only manifest bootstrap; executable code remains
    * in checksum-verified Maven jars. The Meta /server/jar endpoint has no published checksum.
@@ -396,7 +446,7 @@ export class ServerSetupClient {
       }
     };
     await assertStage();
-    const release = (await this.releases(operation)).versions.find(version => version.id === input.gameVersion);
+    const release = (await this.releases(operation, true)).versions.find(version => version.id === input.gameVersion);
     if (!release) throw new Error('Choose a supported official release version');
     const raw = await this.bytes(release.url, ['piston-meta.mojang.com', 'launchermeta.mojang.com'], this.maxMetadataBytes, operation);
     if (createHash('sha1').update(raw).digest('hex') !== release.sha1) throw new Error('Version metadata integrity check failed');
@@ -458,6 +508,32 @@ export class ServerSetupClient {
       try { await assertSource(); await rm(sourceDir, { recursive: true, force: true }); } catch { /* preserve uncertain evidence */ }
       throw error;
     }
+  }
+  /**
+   * Java for an existing (imported) server: Mojang's own requirement for `gameVersion`, found on this PC or installed
+   * from the official runtimes like a new server's. Without the official metadata (offline, or a version Mojang
+   * doesn't list) the built-in table decides, and only Java already on this PC or installed by Seed Hosting is used.
+   */
+  async javaForRelease(gameVersion: string, runtimeRoot: string): Promise<JavaRuntime> {
+    if (!versionId(gameVersion)) throw new Error('Invalid Minecraft version');
+    if (typeof runtimeRoot !== 'string' || !path.isAbsolute(runtimeRoot)) throw new Error('Invalid trusted Java runtime folder');
+    const operation = AbortSignal.timeout(this.operationTimeoutMs);
+    let official: { required: number; component: unknown } | null = null;
+    try {
+      const release = (await this.releases(operation)).versions.find(version => version.id === gameVersion);
+      if (release) {
+        const raw = await this.bytes(release.url, ['piston-meta.mojang.com', 'launchermeta.mojang.com'], this.maxMetadataBytes, operation);
+        if (createHash('sha1').update(raw).digest('hex') !== release.sha1) throw new Error('Version metadata integrity check failed');
+        const java = object(object(JSON.parse(raw.toString('utf8'))).javaVersion);
+        if (typeof java.majorVersion === 'number' && Number.isInteger(java.majorVersion) && java.majorVersion >= 8 && java.majorVersion <= 100) official = { required: java.majorVersion, component: java.component };
+      }
+    } catch { official = null; }
+    if (official) return this.ensureJava(runtimeRoot, official.required, official.component, operation);
+    const required = requiredJavaMajor(gameVersion);
+    const fits = (java: JavaRuntime) => required < 17 ? java.major === required : java.major >= required;
+    const found = (await discoverJava(runtimeRoot)).filter(fits).sort((a, b) => a.major - b.major)[0];
+    if (found) return found;
+    throw new Error(`Minecraft ${gameVersion} needs Java ${required}. Connect to the internet to install it, or install Java ${required}.`);
   }
   async listVersions(): Promise<{ latest: string; versions: Array<{ id: string }> }> {
     const manifest = await this.releases();
@@ -565,6 +641,19 @@ async function readManagedRuntime(runtimeRoot: string, component: string): Promi
     if (marker.component !== component || typeof marker.java !== 'string') return null;
     return await probeJava(path.join(runtimeRoot, component, ...runtimeEntryPath(marker.java).split('/')));
   } catch { return null; }
+}
+
+/** The Java a Minecraft release needs when Mojang's metadata can't be read (offline or unlisted versions). */
+export function requiredJavaMajor(gameVersion: string): number {
+  const match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(gameVersion);
+  if (!match) return 21;
+  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
+  if (major >= 26) return 25;
+  if (major !== 1) return 21;
+  if (minor <= 16) return 8;
+  if (minor === 17) return 16;
+  if (minor < 20 || (minor === 20 && patch <= 4)) return 17;
+  return 21;
 }
 
 /** Bounded environment discovery; no recursive disk scan, shell, registry or Java installation.

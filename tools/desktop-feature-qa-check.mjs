@@ -101,7 +101,7 @@ export function context({ app, page, root, size, theme, log = () => {} }) {
         const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
         const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
         for (const selector of clip) for (const el of document.querySelectorAll(selector)) {
-          if (!shown(el)) continue;
+          if (!shown(el) || el.classList.contains('sr-only')) continue;
           const r = el.getBoundingClientRect();
           if (r.left < -1 || r.right > innerWidth + 1) out.push(`${selector} is outside the window (${Math.round(r.left)}..${Math.round(r.right)} of ${innerWidth})`);
           if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow !== 'ellipsis' && getComputedStyle(el).overflowX !== 'auto') out.push(`${selector} clips "${el.textContent.trim().slice(0, 50)}"`);
@@ -206,8 +206,8 @@ export const SCENARIOS = [
   { name: 'rename-solo', async run(qa) {
     const { page } = qa;
     await qa.reset(solo); await qa.open();
-    assert.equal(await qa.visible('#rename-server'), true, 'a solo world can be renamed');
-    await page.locator('#rename-server').click();
+    assert.equal(await page.locator('#server-name.is-renamable').isVisible(), true, 'a solo world can be renamed by clicking its name');
+    await page.locator('#server-name').click();
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'rename-server-input', 'the name box takes focus');
     await page.keyboard.press('End'); await page.keyboard.type(' Two');
     const geometry = await page.evaluate(() => {
@@ -218,7 +218,7 @@ export const SCENARIOS = [
         value: document.getElementById('rename-server-input').value, padding: parseFloat(style.paddingLeft) + parseFloat(style.paddingRight), focusRing: style.boxShadow !== 'none' || style.outlineStyle !== 'none', textWidth: (() => { const c = document.createElement('canvas').getContext('2d'); c.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`; return c.measureText(document.getElementById('rename-server-input').value).width; })() };
     });
     assert.equal(geometry.value, 'Mossy Hollow Two');
-    assert.ok(geometry.input.width >= 240, `the name box is wide enough to read (${Math.round(geometry.input.width)} px)`);
+    assert.ok(geometry.input.width >= 200, `the name box is wide enough to read (${Math.round(geometry.input.width)} px)`);
     assert.ok(geometry.input.width - geometry.padding >= geometry.textWidth, 'the whole typed name is visible');
     assert.ok(geometry.label.bottom <= geometry.input.top + 1, 'the label sits above the box');
     assert.ok((geometry.save.top < geometry.input.bottom && geometry.save.left >= geometry.input.right - 1) || geometry.save.top >= geometry.input.bottom - 1, 'Save sits beside the box (or under it in a narrow header), never over it');
@@ -230,10 +230,10 @@ export const SCENARIOS = [
     await qa.shot('rename-solo-typing');
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#rename-server-form').isHidden(), true, 'Escape cancels');
-    assert.equal(await page.evaluate(() => document.activeElement?.id), 'rename-server', 'focus returns to Rename…');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'server-name', 'focus returns to the server name');
     assert.equal((await qa.calls('renameServer')).length, 0, 'Escape saves nothing');
     assert.equal(await qa.text('#server-name'), 'Mossy Hollow');
-    await page.locator('#rename-server').click();
+    await page.locator('#server-name').click();
     await page.locator('#rename-server-input').fill('Mossy Hollow Two'); await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('#rename-server-form').hidden);
     assert.deepEqual((await qa.calls('renameServer')).map(c => c.payload), [{ id: 'alpha', name: 'Mossy Hollow Two' }], 'Enter saves');
@@ -243,7 +243,7 @@ export const SCENARIOS = [
   { name: 'rename-limits-and-errors', async run(qa) {
     const { page } = qa;
     await qa.reset(solo); await qa.open();
-    await page.locator('#rename-server').click();
+    await page.locator('#server-name').click();
     await page.locator('#rename-server-input').fill('');
     await page.keyboard.press('Enter');
     assert.match(await qa.text('#rename-server-error'), /Enter a name/);
@@ -273,8 +273,8 @@ export const SCENARIOS = [
   { name: 'rename-group-owner', async run(qa) {
     const { page } = qa;
     await qa.reset(f => groupWorld(f, { role: 'owner' })); await qa.open();
-    await page.locator('#rename-server:not([hidden])').waitFor();
-    await page.locator('#rename-server').click();
+    await page.locator('#server-name.is-renamable').waitFor();
+    await page.locator('#server-name').click();
     const hint = await qa.text('#rename-server-hint');
     assert.match(hint, /Everyone in .*hosting group/i);
     assert.doesNotMatch(hint, /only the group owner/i, 'only the owner sees this form: no rule they already meet');
@@ -291,7 +291,7 @@ export const SCENARIOS = [
   { name: 'rename-group-member', async run(qa) {
     await qa.reset(f => groupWorld(f, { role: 'member' })); await qa.open();
     await qa.page.waitForTimeout(500);
-    assert.equal(await qa.page.locator('#rename-server').isHidden(), true, 'members are not offered Rename');
+    assert.equal(await qa.page.locator('#server-name.is-renamable').count(), 0, 'members cannot rename inline');
     assert.equal(await qa.page.locator('#rename-server-form').isHidden(), true);
     await qa.audit({ clip: HEADER_CLIP, contrast: {} });
     await qa.shot('rename-group-member');

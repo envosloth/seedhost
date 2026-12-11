@@ -3,6 +3,31 @@
 (() => {
   const $ = id => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  const setText = (node, next) => { if (node && node.textContent !== next) node.textContent = next; };
+  // Keyed list reconciliation: reuses unchanged DOM nodes in place (preserving focus, images, menus, and animations).
+  function reconcileKeyed(list, entries, emptyText, emptyClass = 'field-help') {
+    if (!list) return;
+    if (!entries.length) {
+      if (list.childElementCount !== 1 || list.firstElementChild.dataset.rowKey || list.firstElementChild.textContent !== emptyText) {
+        list.replaceChildren(el('li', emptyClass, emptyText));
+      }
+      return;
+    }
+    const existing = new Map();
+    for (const node of list.children) if (node.dataset.rowKey) existing.set(node.dataset.rowKey, node);
+    const keep = new Set();
+    const nodes = entries.map(entry => {
+      const prev = existing.get(entry.key);
+      if (prev && prev.dataset.rowSig === entry.sig) { keep.add(prev); return prev; }
+      const fresh = entry.build(prev);
+      fresh.dataset.rowKey = entry.key;
+      fresh.dataset.rowSig = entry.sig;
+      keep.add(fresh);
+      return fresh;
+    });
+    for (const node of [...list.children]) if (!keep.has(node)) node.remove();
+    nodes.forEach((node, index) => { if (list.children[index] !== node) list.insertBefore(node, list.children[index] ?? null); });
+  }
   const processLabels = { offline: 'Stopped', failed: 'Failed', running: 'Running', starting: 'Starting', stopping: 'Stopping' };
   const pages = ['home', 'operate', 'console', 'peers', 'settings'];
   let state = null, blocked = true, currentPage = 'home', hooks = null, selectionGeneration = 0;
@@ -14,13 +39,13 @@
   const home = el('section', 'page'); home.id = 'home-panel'; home.setAttribute('role', 'tabpanel'); home.setAttribute('aria-labelledby', 'home-tab');
   const inner = el('div', 'page-inner'); home.append(inner); $('operate-panel').before(home);
   const homeHeader = el('header', 'page-header');
-  const homeTitle = el('h1', '', 'Home'); homeTitle.id = 'home-title';
-  homeHeader.append(homeTitle, el('p', 'page-lead', 'Your worlds, on your PCs. Choose a server to manage it.'));
+  const homeTitle = el('h1', '', 'Home'); homeTitle.id = 'home-title'; homeTitle.dataset.hint = 'Your worlds, on your PCs. Choose a server to manage it.';
+  homeHeader.append(homeTitle, el('p', 'page-lead', 'Your worlds on this PC.'));
   inner.append(homeHeader);
   const library = $('server-library'); inner.append(library); library.classList.add('card', 'home-library');
   $('add-server').classList.add('button-primary');
-  const actions = el('div', 'home-actions'); actions.append($('add-server'), $('import-server')); homeHeader.append(actions);
-  const limit = library.querySelector('.field-help'); limit.id = 'home-concurrency'; limit.textContent = 'One server can run at a time on this PC. Stop the server before switching; each world keeps its own settings and backups.';
+  const actions = el('div', 'home-actions'); actions.append(...[$('add-server'), $('import-server'), $('import-server-zip')].filter(Boolean)); homeHeader.append(actions);
+  const limit = library.querySelector('.field-help'); limit.id = 'home-concurrency'; limit.textContent = 'One server can run at a time.'; limit.dataset.hint = 'Stop the running server before switching; each world keeps its own settings and backups.';
   library.append($('server-empty'));
   // The one running world is the most important thing on Home: a strip above the library, not a stray button below it.
   const running = el('section', 'home-running'); running.id = 'home-running'; running.hidden = true; running.setAttribute('aria-labelledby', 'home-running-title');
@@ -47,7 +72,7 @@
   }
   let pendingOperator = null; // in-app OP confirmation state (see requestOperatorConfirm)
   const playersBody = addPage('players', 'Players', 'Online, whitelist & moderation', 'i-friends');
-  playersBody.innerHTML += '<section class="card dashboard-card"><div class="compact-heading"><h2 id="players-count">Unavailable</h2><div class="page-actions"><button id="whitelist-toggle" type="button" class="button button-small" disabled>Turn whitelist on</button></div></div><p id="whitelist-state" class="whitelist-state" data-state="unknown" role="status">Whitelist status unavailable.</p><p id="players-help" class="field-help"></p><ul id="players-list" class="dashboard-list" aria-label="Sampled online players"></ul><form id="player-form" class="dashboard-inline-form"><div><label for="player-name">Minecraft name</label><input type="text" id="player-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="player-action">Action</label><select id="player-action"><option value="whitelist-add">Add to whitelist</option><option value="whitelist-remove">Remove from whitelist</option><option value="kick">Kick player</option><option value="ban">Ban player</option><option value="pardon">Unban (pardon) player</option><option value="gamemode-survival">Gamemode: Survival</option><option value="gamemode-creative">Gamemode: Creative</option><option value="gamemode-adventure">Gamemode: Adventure</option><option value="gamemode-spectator">Gamemode: Spectator</option></select></div><button id="player-submit" type="submit" class="button">Send action</button></form><p id="player-feedback" class="field-help" role="status"></p></section><section id="operator-card" class="card dashboard-card"><h2>Server operators (Op)</h2><p class="field-help">Operators can run admin commands in-game. Granting or revoking operator status asks for confirmation.</p><form id="operator-form" class="dashboard-inline-form"><div><label for="operator-name">Minecraft name</label><input type="text" id="operator-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="operator-action">Privilege</label><select id="operator-action"><option value="op">Grant operator (Op)</option><option value="deop">Revoke operator (Deop)</option></select></div><button id="operator-submit" type="submit" class="button">Apply…</button></form><div id="operator-confirm" class="inline-confirm" role="alertdialog" aria-labelledby="operator-confirm-title" aria-describedby="operator-confirm-text" hidden><strong id="operator-confirm-title" class="inline-confirm-title"></strong><p id="operator-confirm-text" class="field-help"></p><div class="inline-confirm-actions"><button id="operator-confirm-yes" type="button" class="button button-danger"></button><button id="operator-confirm-cancel" type="button" class="button button-small">Cancel</button></div></div><p id="operator-feedback" class="field-help" role="status"></p></section><section id="player-lists-card" class="card dashboard-card"><h2>Saved server lists</h2><p class="field-help">Read from whitelist.json, ops.json, and banned-players.json in this server folder.</p><div class="player-lists-grid"><div><h3>Whitelist <span id="whitelist-count" class="mods-count">0</span></h3><ul id="whitelist-entries" class="dashboard-list compact-list" aria-label="Whitelisted players"></ul></div><div><h3>Operators <span id="ops-count" class="mods-count">0</span></h3><ul id="ops-entries" class="dashboard-list compact-list" aria-label="Server operators"></ul></div><div><h3>Banned <span id="banned-count" class="mods-count">0</span></h3><ul id="banned-entries" class="dashboard-list compact-list" aria-label="Banned players"></ul></div></div></section>';
+  playersBody.innerHTML += '<section class="card dashboard-card"><div class="compact-heading"><h2 id="players-count" data-hint="Minecraft lists up to 12 online players. Kick, ban, and actions work while running here; whitelist also works while stopped.">Unavailable</h2><div class="page-actions"><button id="whitelist-toggle" type="button" class="button button-small" disabled>Turn whitelist on</button></div></div><p id="whitelist-state" class="whitelist-state" data-state="unknown" role="status">Whitelist status unavailable.</p><p id="players-help" class="field-help"></p><ul id="players-list" class="dashboard-list" aria-label="Sampled online players"></ul><form id="player-form" class="dashboard-inline-form"><div><label for="player-name">Minecraft name</label><input type="text" id="player-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="player-action">Action</label><select id="player-action"><option value="whitelist-add">Add to whitelist</option><option value="whitelist-remove">Remove from whitelist</option><option value="kick">Kick player</option><option value="ban">Ban player</option><option value="pardon">Unban (pardon) player</option><option value="gamemode-survival">Gamemode: Survival</option><option value="gamemode-creative">Gamemode: Creative</option><option value="gamemode-adventure">Gamemode: Adventure</option><option value="gamemode-spectator">Gamemode: Spectator</option></select></div><button id="player-submit" type="submit" class="button">Send action</button></form><p id="player-feedback" class="field-help" role="status"></p></section><section id="operator-card" class="card dashboard-card"><h2 data-hint="Operators can run admin commands in-game. Granting or revoking Op asks for confirmation.">Server operators (Op)</h2><form id="operator-form" class="dashboard-inline-form"><div><label for="operator-name">Minecraft name</label><input type="text" id="operator-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="operator-action">Privilege</label><select id="operator-action"><option value="op">Grant operator (Op)</option><option value="deop">Revoke operator (Deop)</option></select></div><button id="operator-submit" type="submit" class="button">Apply…</button></form><div id="operator-confirm" class="inline-confirm" role="alertdialog" aria-labelledby="operator-confirm-title" aria-describedby="operator-confirm-text" hidden><strong id="operator-confirm-title" class="inline-confirm-title"></strong><p id="operator-confirm-text" class="field-help"></p><div class="inline-confirm-actions"><button id="operator-confirm-yes" type="button" class="button button-danger"></button><button id="operator-confirm-cancel" type="button" class="button button-small">Cancel</button></div></div><p id="operator-feedback" class="field-help" role="status"></p></section><section id="player-lists-card" class="card dashboard-card"><h2 data-hint="Read from whitelist.json, ops.json, and banned-players.json in this server folder.">Saved server lists</h2><div class="player-lists-grid"><div><h3>Whitelist <span id="whitelist-count" class="mods-count">0</span></h3><ul id="whitelist-entries" class="dashboard-list compact-list" aria-label="Whitelisted players"></ul></div><div><h3>Operators <span id="ops-count" class="mods-count">0</span></h3><ul id="ops-entries" class="dashboard-list compact-list" aria-label="Server operators"></ul></div><div><h3>Banned <span id="banned-count" class="mods-count">0</span></h3><ul id="banned-entries" class="dashboard-list compact-list" aria-label="Banned players"></ul></div></div></section>';
   const locallyOwned = () => state?.server?.ownership?.owner === state?.deviceId && ['owned', 'hosting'].includes(state?.server?.ownership?.state);
   const canManagePlayers = () => !blocked && locallyOwned() && state?.server?.state === 'running';
   function renderPlayers() {
@@ -60,49 +85,60 @@
         try { elsewhere = state?.server?.group ? window.seedHosting?.hostedElsewhere?.(state.server.id) ?? null : null; } catch { elsewhere = null; }
         return elsewhere ? `Hosted by ${elsewhere}` : 'Server offline';
       })();
-    $('players-help').textContent = p?.error || 'Minecraft lists up to 12 online players, so a busy server may not show everyone. Kick, ban and the actions below work while this PC runs the world; the whitelist button also works while it is stopped.';
+    $('players-help').textContent = p?.error || 'Up to 12 online players shown.';
     const canManage = canManagePlayers();
-    const signature = JSON.stringify([p?.sample, canManage, state?.server?.state ?? null]);
-    if ($('players-list').dataset.signature !== signature) {
-      $('players-list').dataset.signature = signature;
-      const list = Array.isArray(p?.sample) ? p.sample : [];
-      $('players-list').replaceChildren(...(list.length ? list.map(player => {
+    const list = Array.isArray(p?.sample) ? p.sample : [];
+    const emptyPlayers = state?.server?.state !== 'running' ? 'Start the server to see who’s online.' : p?.online === 0 ? 'No players online.' : 'No player names reported.';
+    reconcileKeyed($('players-list'), list.map(player => ({
+      key: player.name,
+      sig: player.name,
+      build: () => {
         const item = el('li', 'dashboard-list-row'); item.append(el('strong', '', player.name));
         const acts = el('div', 'page-actions');
-        const kick = button('Kick'); kick.dataset.player = player.name; kick.disabled = !canManage;
-        const ban = button('Ban', 'button button-small button-danger'); ban.dataset.banPlayer = player.name; ban.disabled = !canManage;
+        const kick = button('Kick'); kick.dataset.player = player.name;
+        const ban = button('Ban', 'button button-small button-danger'); ban.dataset.banPlayer = player.name;
         acts.append(kick, ban); item.append(acts); return item;
-      }) : [el('li', 'field-help', state?.server?.state !== 'running' ? 'Start the server to see who’s online.' : p?.online === 0 ? 'No players online.' : 'No player names reported.')]));
-    }
+      },
+    })), emptyPlayers);
+    for (const b of $('players-list').querySelectorAll('button')) b.disabled = !canManage;
     for (const id of ['player-name', 'player-action', 'player-submit', 'operator-name', 'operator-action', 'operator-submit']) $(id).disabled = !canManage;
     renderWhitelistState(canManage);
     if (!canManage && pendingOperator) clearOperatorConfirm();
     const lists = dashboard?.playerLists;
-    const listsSig = JSON.stringify([lists, canManage]);
-    if ($('player-lists-card').dataset.signature !== listsSig) {
-      $('player-lists-card').dataset.signature = listsSig;
-      const wl = Array.isArray(lists?.whitelist) ? lists.whitelist : [];
-      const ops = Array.isArray(lists?.ops) ? lists.ops : [];
-      const banned = Array.isArray(lists?.banned) ? lists.banned : [];
-      $('whitelist-count').textContent = String(wl.length);
-      $('ops-count').textContent = String(ops.length);
-      $('banned-count').textContent = String(banned.length);
-      $('whitelist-entries').replaceChildren(...(wl.length ? wl.map(entry => {
+    const wl = Array.isArray(lists?.whitelist) ? lists.whitelist : [];
+    const ops = Array.isArray(lists?.ops) ? lists.ops : [];
+    const banned = Array.isArray(lists?.banned) ? lists.banned : [];
+    setText($('whitelist-count'), String(wl.length));
+    setText($('ops-count'), String(ops.length));
+    setText($('banned-count'), String(banned.length));
+    reconcileKeyed($('whitelist-entries'), wl.map(entry => ({
+      key: entry.name,
+      sig: entry.name,
+      build: () => {
         const li = el('li', 'dashboard-list-row'); li.append(el('span', '', entry.name));
-        const rem = button('Remove', 'text-button'); rem.dataset.listAction = 'whitelist-remove'; rem.dataset.listName = entry.name; rem.disabled = !canManage; li.append(rem); return li;
-      }) : [el('li', 'field-help', 'Whitelist empty.')]));
-      $('ops-entries').replaceChildren(...(ops.length ? ops.map(entry => {
+        const rem = button('Remove', 'text-button'); rem.dataset.listAction = 'whitelist-remove'; rem.dataset.listName = entry.name; li.append(rem); return li;
+      },
+    })), 'Whitelist empty.');
+    reconcileKeyed($('ops-entries'), ops.map(entry => ({
+      key: entry.name,
+      sig: `${entry.name}\0${entry.level ?? ''}`,
+      build: () => {
         const li = el('li', 'dashboard-list-row'); li.append(el('span', '', `${entry.name}${entry.level ? ` (Lv.${entry.level})` : ''}`));
-        const rev = button('Deop…', 'text-button'); rev.dataset.opAction = 'deop'; rev.dataset.listName = entry.name; rev.disabled = !canManage; li.append(rev); return li;
-      }) : [el('li', 'field-help', 'No operators.')]));
-      $('banned-entries').replaceChildren(...(banned.length ? banned.map(entry => {
+        const rev = button('Deop…', 'text-button'); rev.dataset.opAction = 'deop'; rev.dataset.listName = entry.name; li.append(rev); return li;
+      },
+    })), 'No operators.');
+    reconcileKeyed($('banned-entries'), banned.map(entry => ({
+      key: entry.name,
+      sig: `${entry.name}\0${entry.reason ?? ''}`,
+      build: () => {
         const li = el('li', 'dashboard-list-row');
         const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', entry.name));
         if (entry.reason) copy.append(el('span', 'field-help', entry.reason));
         li.append(copy);
-        const pardon = button('Unban', 'text-button'); pardon.dataset.listAction = 'pardon'; pardon.dataset.listName = entry.name; pardon.disabled = !canManage; li.append(pardon); return li;
-      }) : [el('li', 'field-help', 'No banned players.')]));
-    }
+        const pardon = button('Unban', 'text-button'); pardon.dataset.listAction = 'pardon'; pardon.dataset.listName = entry.name; li.append(pardon); return li;
+      },
+    })), 'No banned players.');
+    for (const b of $('player-lists-card').querySelectorAll('button')) b.disabled = !canManage;
   }
   // The whitelist state comes from server.properties (new worlds start with it off). One button turns it on or off:
   // through the running server's own command, or saved into the stopped server's settings.
@@ -198,11 +234,17 @@
   });
 
   const tunnelsBody = addPage('tunnels', 'Tunnels', 'How friends join', 'i-globe');
-  const SOLO_TUNNELS_SCOPE = 'How friends join this world from anywhere. Each world gets its own free address from playit.gg, and friends type it into Minecraft → Multiplayer → Add Server.';
-  const GROUP_TUNNELS_SCOPE = 'This world belongs to a hosting group. Once the group has its own address (Group address, below), friends use that one address whoever hosts; until then, they use the address of the PC that is hosting.';
+  const SOLO_TUNNELS_SCOPE = 'Each world gets its own free address from playit.gg.';
+  const GROUP_TUNNELS_SCOPE = 'Group worlds share one address once set up.';
   const tunnelsScope = el('p', 'field-help', SOLO_TUNNELS_SCOPE); tunnelsScope.id = 'tunnels-scope';
   // The intro must not contradict the Group address section a group world shows below it.
-  const renderTunnelsScope = () => { tunnelsScope.textContent = state?.server?.group ? GROUP_TUNNELS_SCOPE : SOLO_TUNNELS_SCOPE; };
+  const renderTunnelsScope = () => {
+    const isGroup = Boolean(state?.server?.group);
+    tunnelsScope.textContent = isGroup ? GROUP_TUNNELS_SCOPE : SOLO_TUNNELS_SCOPE;
+    tunnelsScope.dataset.hint = isGroup
+      ? 'Once the group has its own address below, friends use it whoever hosts; until then they use the current host’s address.'
+      : 'Friends enter this address in Minecraft → Multiplayer → Add Server to join from anywhere.';
+  };
   // Bedrock players (phones, consoles, Windows Bedrock Edition) need an address AND a port. The switch itself stays in
   // Settings → Server; this row shows what to share, or where to turn it on.
   const addressesBedrock = el('section', 'card dashboard-card addresses-bedrock'); addressesBedrock.id = 'addresses-bedrock';
@@ -229,9 +271,10 @@
       }
       $('addresses-bedrock-slot').replaceChildren(...(row ? [row] : []));
     }
-    $('addresses-bedrock-status').textContent = row ? 'Friends on phones, consoles and Windows Bedrock Edition add this address and port in Minecraft → Servers → Add Server.'
-      : bedrock.enabled ? 'On. The Bedrock address and port show here once this world has its public address.'
-      : 'Off. Turn on “Let Bedrock players join” in Settings → Server so friends on phones and consoles can join too.';
+    $('addresses-bedrock-status').textContent = row ? 'Add this address and port in Bedrock.'
+      : bedrock.enabled ? 'On. Shows once this world has a public address.'
+      : 'Off. Enable Bedrock in Settings → Server.';
+    $('addresses-bedrock-status').dataset.hint = 'Friends on phones, consoles, and Windows Bedrock Edition join using this address and port.';
     $('addresses-bedrock-open').hidden = Boolean(row);
   }
   $('addresses-bedrock-open').addEventListener('click', () => { selectPage('server-settings'); $('server-bedrock-card')?.scrollIntoView({ block: 'start' }); $('settings-bedrock-switch')?.focus({ preventScroll: true }); });
@@ -266,8 +309,8 @@
       if (kind === 'select') input.append(...extra.map(v => { const o = el('option', '', v.charAt(0).toUpperCase() + v.slice(1)); o.value = v; return o; }));
       else { input.type = kind === 'boolean' ? 'checkbox' : kind; if (kind === 'boolean') input.className = 'switch'; if (extra != null) input.maxLength = extra; if (kind === 'number') input.min = field === 'server-port' ? 1 : 0; if (field === 'server-port') input.max = 65535; }
       const text = el('label', 'setting-label'); text.htmlFor = input.id; text.append(el('span', 'setting-name', label), el('small', 'setting-key', field));
+      if (help) { text.dataset.hint = help; input.dataset.hint = help; }
       const copy = el('div', 'property-copy'); copy.append(text);
-      if (help) { const note = el('p', 'field-help setting-help', help); note.id = input.id + '-help'; copy.append(note); input.setAttribute('aria-describedby', note.id); }
       group.append(copy, input); groupBox.append(group);
       if (field === 'difficulty') {
         const lock = el('p', 'field-help setting-lock', 'Hardcore worlds always use Hard difficulty'); lock.id = 'property-difficulty-lock'; lock.hidden = true;
@@ -298,10 +341,12 @@
     if (hardcore && propertyInput('difficulty').value !== 'hard') { propertyInput('difficulty').value = 'hard'; propertiesDirty.add('difficulty'); }
     if (hardcore) propertyInput('difficulty').disabled = true;
     $('property-difficulty-lock').hidden = !hardcore;
-    const unknown = Array.isArray(dashboard?.settings?.unknownKeys) ? ` ${dashboard.settings.unknownKeys.length} unsupported key(s) are left untouched.` : '';
-    $('properties-help').textContent = !dashboard ? 'Refresh data to read this server’s properties.' : dashboard.settingsError ? `Properties unavailable: ${dashboard.settingsError}. Saving is blocked; refresh after repairing the file.` : `${stopped ? 'Only the settings you change are written to server.properties. They apply the next time the world starts.' : 'Stop the server to change these settings.'}${unknown}`;
-    if (groupEditBlocker()) $('properties-help').textContent = groupEditBlocker();
-    else if (stopped && stoppedGroupCopy() && dashboard && !dashboard.settingsError) $('properties-help').textContent += ' Saved properties are shared with everyone in your hosting group.';
+    const unknown = Array.isArray(dashboard?.settings?.unknownKeys) ? ` (${dashboard.settings.unknownKeys.length} extra kept)` : '';
+    const propHelp = $('properties-help');
+    propHelp.textContent = !dashboard ? 'Refresh data to read properties.' : dashboard.settingsError ? `Properties unavailable: ${dashboard.settingsError}.` : `${stopped ? 'Changes apply on next start.' : 'Stop the server to change settings.'}${unknown}`;
+    propHelp.dataset.hint = 'Only the settings you edit are written to server.properties. They take effect on the next start.';
+    if (groupEditBlocker()) propHelp.textContent = groupEditBlocker();
+    else if (stopped && stoppedGroupCopy() && dashboard && !dashboard.settingsError) propHelp.textContent += ' Shared with your group.';
     $('properties-save').disabled = blocked || !stopped || !dashboard || Boolean(dashboard.settingsError);
     const unsaved = Object.entries(readProperties()).filter(([field, value]) => value !== propertyValue(field, current)).length;
     $('properties-dirty').textContent = unsaved ? `${unsaved} unsaved change${unsaved === 1 ? '' : 's'}` : '';
@@ -322,19 +367,30 @@
   const RAM_MIN = 512, RAM_STEP = 512, RAM_FALLBACK_MAX = 65536, RAM_ENOUGH = 2048;
   const ramGB = mib => mib % 1024 === 0 ? String(mib / 1024) : (mib / 1024).toFixed(1);
   const RAM_ZONE_NAMES = { low: 'Too little', good: 'Recommended', high: 'Too much' };
-  function memoryGuide(system, fallbackMax = RAM_FALLBACK_MAX) {
+  // `advice` (a world's dashboard.memoryAdvice) narrows the recommended zone to what this world needs on this PC.
+  function memoryGuide(system, fallbackMax = RAM_FALLBACK_MAX, advice = null) {
     const total = system?.totalMemoryMiB;
-    if (!Number.isSafeInteger(total) || total < RAM_MIN + RAM_STEP) return { total: null, max: fallbackMax, low: RAM_ENOUGH, high: null };
+    if (!Number.isSafeInteger(total) || total < RAM_MIN + RAM_STEP) return { total: null, max: fallbackMax, low: RAM_ENOUGH, high: null, advice: null };
     const max = Math.floor(total / RAM_STEP) * RAM_STEP;
+    if (advice && Number.isSafeInteger(advice.low) && Number.isSafeInteger(advice.high) && advice.low >= RAM_MIN && advice.low <= advice.high && typeof advice.reason === 'string') {
+      const high = Math.min(max, advice.high);
+      return { total, max, low: Math.min(advice.low, high), high, advice };
+    }
     const high = Math.min(max, Math.max(RAM_MIN, Math.round(total / 2 / RAM_STEP) * RAM_STEP));
-    return { total, max, low: Math.min(RAM_ENOUGH, high), high };
+    return { total, max, low: Math.min(RAM_ENOUGH, high), high, advice: null };
   }
   const memoryZone = (guide, mib) => guide.high === null ? null : mib < guide.low ? 'low' : mib > guide.high ? 'high' : 'good';
   const memoryRange = guide => guide.low === guide.high ? `${ramGB(guide.low)} GB` : `${ramGB(guide.low)}–${ramGB(guide.high)} GB`;
   function memoryHelp(guide) {
+    if (guide.advice) return `Recommended: ${memoryRange(guide)} for ${guide.advice.reason}.${guide.advice.note ? ' ' + guide.advice.note : ''}`;
     return guide.total === null ? null : `This PC has ${ramGB(guide.total)} GB. Recommended: ${memoryRange(guide)}, which leaves the rest for this PC and your own game.`;
   }
   function memoryZoneText(guide, zone) {
+    if (guide.advice) {
+      if (zone === 'low') return `Too little · this world can lag under ${ramGB(guide.low)} GB`;
+      if (zone === 'high') return `More than this world needs · ${memoryRange(guide)} is enough`;
+      return `Recommended · ${memoryRange(guide)}`;
+    }
     if (zone === 'low') return `Too little · under ${ramGB(guide.low)} GB a server can lag or run out of memory`;
     if (zone === 'high') return `Too much · leaves too little memory for this PC (${ramGB(guide.total)} GB in total)`;
     return `Recommended · ${memoryRange(guide)} on this PC`;
@@ -375,7 +431,7 @@
     if (bedrockSwitch) seedBedrock.render(bedrockSwitch, state?.server ?? null, { editable: stoppedShared(), blocker: groupEditBlocker(), busy: blocked, group: Boolean(state?.server?.group) });
   }
   const memoryCard = el('section', 'card dashboard-card'); memoryCard.id = 'server-memory-card';
-  memoryCard.innerHTML = '<div class="memory-card-head"><h2>Memory allocation</h2><output id="settings-memory-value" class="ram-value-readout" for="settings-memory-slider">2 GB (2,048 MiB)</output></div><p id="settings-memory-help" class="field-help">Adjust Java heap (-Xmx). 4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.</p><label class="sr-only" for="settings-memory-slider">Server memory allocation</label><input id="settings-memory-slider" class="ram-slider" type="range" min="512" max="32768" step="512" value="2048" aria-describedby="settings-memory-help settings-memory-zone"><p id="settings-memory-zone" class="ram-zone" hidden></p><div id="settings-memory-presets" class="ram-presets" role="group" aria-label="Memory presets"><button type="button" class="button button-small ram-preset" data-ram="2048">2 GB</button><button type="button" class="button button-small ram-preset" data-ram="4096">4 GB</button><button type="button" class="button button-small ram-preset" data-ram="6144">6 GB</button><button type="button" class="button button-small ram-preset" data-ram="8192">8 GB</button><button type="button" class="button button-small ram-preset" data-ram="12288">12 GB</button></div><div class="memory-card-actions"><span id="settings-memory-feedback" class="field-help" role="status"></span><button id="settings-memory-save" type="button" class="button button-small button-primary" disabled>Save memory</button></div>';
+  memoryCard.innerHTML = '<div class="memory-card-head"><h2 data-hint="Java heap (-Xmx). The range fits this world and this PC.">Memory allocation</h2><output id="settings-memory-value" class="ram-value-readout" for="settings-memory-slider">2 GB (2,048 MiB)</output></div><p id="settings-memory-help" class="field-help">Adjust Java heap (-Xmx). 4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.</p><label class="sr-only" for="settings-memory-slider">Server memory allocation</label><input id="settings-memory-slider" class="ram-slider" type="range" min="512" max="32768" step="512" value="2048" aria-describedby="settings-memory-help settings-memory-zone"><p id="settings-memory-zone" class="ram-zone" hidden></p><div id="settings-memory-presets" class="ram-presets" role="group" aria-label="Memory presets"><button type="button" class="button button-small ram-preset" data-ram="2048">2 GB</button><button type="button" class="button button-small ram-preset" data-ram="4096">4 GB</button><button type="button" class="button button-small ram-preset" data-ram="6144">6 GB</button><button type="button" class="button button-small ram-preset" data-ram="8192">8 GB</button><button type="button" class="button button-small ram-preset" data-ram="12288">12 GB</button></div><div class="memory-card-actions"><span id="settings-memory-feedback" class="field-help" role="status"></span><button id="settings-memory-save" type="button" class="button button-small button-primary" disabled>Save memory</button></div>';
   settingsBody.append(memoryCard);
   let memoryDirty = false;
   const formatRam = mib => mib % 1024 === 0 ? `${mib / 1024} GB` : `${(mib / 1024).toFixed(1)} GB`;
@@ -385,7 +441,7 @@
     return m ? Number(m[1]) * (m[2].toLowerCase() === 'g' ? 1024 : 1) : null;
   }
   const SETTINGS_RAM_FALLBACK_MAX = 32768, settingsMemoryHelp = 'Adjust Java heap (-Xmx). ';
-  const settingsGuide = () => memoryGuide(state?.system, SETTINGS_RAM_FALLBACK_MAX);
+  const settingsGuide = () => memoryGuide(state?.system, SETTINGS_RAM_FALLBACK_MAX, dashboard?.serverId === state?.server?.id ? dashboard?.memoryAdvice ?? null : null);
   function paintMemorySlider(mib) {
     const slider = $('settings-memory-slider'), guide = settingsGuide();
     if (slider.max !== String(guide.max)) slider.max = String(guide.max);
@@ -401,8 +457,9 @@
     if (over) $('settings-memory-zone').textContent = `More than this PC has · ${ramGB(guide.total)} GB in total. Choose less and save.`;
     const label = `${formatRam(shown)} (${shown.toLocaleString()} MiB)`;
     $('settings-memory-value').textContent = label; $('settings-memory-value').classList.toggle('is-over', over);
+    $('settings-memory-value').dataset.zone = over || !zone ? '' : zone; // the amount takes its zone's colour, never green next to a warning
     slider.setAttribute('aria-valuetext', over ? `${label}, more than this PC has` : zone ? `${label}, ${RAM_ZONE_NAMES[zone].toLowerCase()}` : label);
-    $('settings-memory-help').textContent = settingsMemoryHelp + (memoryHelp(guide) ?? '4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.');
+    $('settings-memory-help').textContent = guide.advice ? memoryHelp(guide) : settingsMemoryHelp + (memoryHelp(guide) ?? '4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.');
     for (const btn of $('settings-memory-presets').querySelectorAll('[data-ram]')) btn.classList.toggle('is-selected', !over && Number(btn.dataset.ram) === clamped);
   }
   function renderMemoryCard() {
@@ -433,9 +490,13 @@
     if (ok) { memoryDirty = false; renderMemoryCard(); $('settings-memory-feedback').textContent = `Saved · ${formatRam(memoryMiB)} allocated.`; window.seedToast?.(`Memory set to ${formatRam(memoryMiB)}`, 'success'); }
     else $('settings-memory-feedback').textContent = 'Could not save memory. Check the error above.';
   });
-  settingsBody.insertAdjacentHTML('beforeend', '<section id="hosting-prefs-card" class="card dashboard-card"><h2>Automation &amp; crash recovery</h2><p class="field-help">Control unattended startup and automatic recovery for this server.</p><div class="prefs-stack"><label class="inline-check"><input id="pref-autostart" type="checkbox" disabled> <span>Auto-start this world when Seed Hosting opens <span class="field-help inline-note">(solo worlds only; one server at a time)</span></span></label><label class="inline-check"><input id="pref-autorestart" type="checkbox" disabled> <span>Auto-restart if Minecraft crashes <span class="field-help inline-note">(on by default; up to 3 retries in 10 minutes with backoff)</span></span></label></div><p id="pref-crash-status" class="field-help" hidden></p><p id="hosting-prefs-feedback" class="field-help" role="status"></p></section><section id="server-upgrade-card" class="card dashboard-card"><h2>Upgrade Minecraft or loader</h2><p id="upgrade-current" class="field-help">Stop this owned server to check mod compatibility and upgrade safely.</p><form id="upgrade-form" class="dashboard-inline-form"><div><label for="upgrade-version">Target Minecraft version</label><input id="upgrade-version" type="text" maxlength="32" placeholder="e.g. 1.21.4" autocomplete="off" spellcheck="false" required></div><div><label for="upgrade-loader">Server loader</label><select id="upgrade-loader"><option value="">Keep current</option><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option><option value="paper">Paper (plugins)</option><option value="purpur">Purpur (plugins)</option><option value="neoforge">NeoForge</option><option value="forge">Forge</option></select></div><button id="upgrade-check" type="submit" class="button">Check compatibility</button></form><div id="upgrade-preview" class="upgrade-preview" hidden><p id="upgrade-preview-summary" class="field-help"></p><ul id="upgrade-mod-list" class="dashboard-list compact-list" aria-label="Mod compatibility check"></ul><label class="inline-check"><input id="upgrade-update-mods" type="checkbox" checked> Update compatible Modrinth mods/plugins during upgrade</label><div class="page-actions"><button id="upgrade-apply" type="button" class="button button-primary">Back up &amp; upgrade</button><button id="upgrade-clear" type="button" class="button">Cancel</button></div></div><p id="upgrade-feedback" class="field-help" role="status"></p></section>');
+  settingsBody.insertAdjacentHTML('beforeend', '<section id="hosting-prefs-card" class="card dashboard-card"><h2 data-hint="Control unattended startup and automatic crash recovery for this world.">Automation &amp; crash recovery</h2><div class="prefs-stack"><label class="inline-check" data-hint="Solo worlds only; one server can run at a time."><input id="pref-autostart" type="checkbox" disabled> <span>Auto-start when Seed Hosting opens</span></label><label class="inline-check" data-hint="On by default; up to 3 retries in 10 minutes with backoff."><input id="pref-autorestart" type="checkbox" disabled> <span>Auto-restart if Minecraft crashes</span></label></div><p id="pref-crash-status" class="field-help" hidden></p><p id="hosting-prefs-feedback" class="field-help" role="status"></p></section><section id="server-upgrade-card" class="card dashboard-card"><h2 data-hint="Backs up first, updates mods, then checks the server starts.">Minecraft version</h2><p id="upgrade-current" class="field-help">Stop the server to switch versions.</p><form id="upgrade-form" class="dashboard-inline-form upgrade-form"><div><label for="upgrade-version">Version</label><select id="upgrade-version" required></select></div><div><label for="upgrade-loader">Server type</label><select id="upgrade-loader"><option value="">Keep current</option><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option><option value="paper">Paper (plugins)</option><option value="purpur">Purpur (plugins)</option><option value="neoforge">NeoForge</option><option value="forge">Forge</option></select></div><button id="upgrade-check" type="submit" class="button">Review switch</button></form><div class="upgrade-list-tools"><label id="upgrade-test-versions-label" class="inline-check" data-hint="Snapshots and pre-releases. They can break worlds."><input id="upgrade-show-test" type="checkbox"> Show test versions</label><span id="upgrade-versions-status" class="field-help" role="status" hidden></span><button id="upgrade-versions-retry" type="button" class="button button-small" hidden>Try again</button></div><div id="upgrade-preview" class="upgrade-preview" hidden><p id="upgrade-preview-summary" class="field-help"></p><ul id="upgrade-plan" class="upgrade-plan" aria-label="What the switch does"></ul><div id="upgrade-downgrade" class="upgrade-warning" role="alert" hidden><p id="upgrade-downgrade-text"></p><label class="inline-check"><input id="upgrade-downgrade-ok" type="checkbox"> I understand</label></div><details id="upgrade-details" class="upgrade-details"><summary><svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg><span class="summary-title">Details</span></summary><ul id="upgrade-mod-list" class="dashboard-list compact-list" aria-label="Mod check"></ul></details><label class="inline-check" data-hint="Each mod gets its build for the new version; mods without one are turned off."><input id="upgrade-update-mods" type="checkbox" checked> Update mods</label><div class="page-actions"><button id="upgrade-apply" type="button" class="button button-primary">Back up &amp; switch</button><button id="upgrade-clear" type="button" class="button">Cancel</button></div></div><div id="upgrade-result" class="upgrade-result" role="status" hidden><h3 id="upgrade-result-title"></h3><ul id="upgrade-result-list"></ul></div><p id="upgrade-feedback" class="field-help" role="status"></p></section>');
   let upgradePreview = null, upgradeBusy = false;
-  function resetUpgrade() { upgradePreview = null; upgradeBusy = false; $('upgrade-preview').hidden = true; $('upgrade-feedback').textContent = ''; }
+  // Version lists, per world and server type, for this session: { versions, at } or { error, at }.
+  const upgradeVersionCache = new Map(); let upgradeVersionsLoading = null;
+  const LOADER_TITLES = { vanilla: 'Vanilla', fabric: 'Fabric', quilt: 'Quilt', paper: 'Paper', purpur: 'Purpur', neoforge: 'NeoForge', forge: 'Forge' };
+  const loaderTitle = loader => LOADER_TITLES[loader] ?? (loader ? loader.charAt(0).toUpperCase() + loader.slice(1) : 'Unknown type');
+  function resetUpgrade() { upgradePreview = null; upgradeBusy = false; $('upgrade-loader').value = ''; $('upgrade-preview').hidden = true; $('upgrade-result').hidden = true; $('upgrade-downgrade-ok').checked = false; $('upgrade-feedback').textContent = ''; $('upgrade-feedback').classList.remove('is-error'); }
   function renderHostingPrefs() {
     const server = state?.server;
     const prefs = dashboard?.hostingPrefs || server?.hostingPrefs;
@@ -476,56 +537,141 @@
   }
   $('pref-autostart').addEventListener('change', () => void saveHostingToggle({ autoStart: $('pref-autostart').checked }, $('pref-autostart').checked ? 'Enabled auto-start on launch (cleared on other servers).' : 'Disabled auto-start on launch.'));
   $('pref-autorestart').addEventListener('change', () => void saveHostingToggle({ autoRestartOnCrash: $('pref-autorestart').checked }, $('pref-autorestart').checked ? 'Enabled automatic crash restart.' : 'Disabled automatic crash restart.'));
-  function renderUpgradeCard() {
-    const server = state?.server;
-    const loader = server?.mods?.loader || null, mc = server?.mods?.gameVersion || null;
-    $('upgrade-current').textContent = loader || mc ? `Current: ${loader ? loader.charAt(0).toUpperCase() + loader.slice(1) : 'Unknown loader'}${mc ? ` · Minecraft ${mc}` : ''}. A pinned safety backup is created automatically before upgrading.` : 'Stop this owned server to check compatibility and upgrade its Minecraft version or loader. A pinned safety backup is created first.';
-    const editable = stoppedShared() && Boolean(server?.profile?.executable) && !upgradeBusy;
-    for (const id of ['upgrade-version', 'upgrade-loader', 'upgrade-check']) $(id).disabled = !editable;
-    $('upgrade-apply').disabled = !editable || !upgradePreview;
-    $('upgrade-update-mods').disabled = !editable;
-    $('upgrade-clear').disabled = upgradeBusy;
+  // Versions are fetched once Settings → Server is open, so opening the app never waits on version servers.
+  window.addEventListener('seedhost-page-changed', () => { if (currentPage === 'server-settings') renderUpgradeCard(); });
+  const upgradeKey = () => `${selectedId() ?? ''}|${$('upgrade-loader').value}`;
+  // The list for this world's server type (or the type picked in Server type), newest first, from the main process.
+  async function loadUpgradeVersions(force = false) {
+    const id = selectedId(); if (!id || !window.seedhost) return;
+    const key = upgradeKey(), cached = upgradeVersionCache.get(key);
+    if (!force && (upgradeVersionsLoading === key || (cached && Date.now() - cached.at < 10 * 60 * 1000))) return;
+    upgradeVersionsLoading = key; renderUpgradeCard();
+    const loader = $('upgrade-loader').value;
+    let entry;
+    try {
+      const list = await window.seedhost.call('listUpgradeVersions', { id, ...(loader ? { loader } : {}) });
+      entry = Array.isArray(list?.versions) ? { list, at: Date.now() } : { error: 'No versions came back', at: Date.now() };
+    } catch (error) { entry = { error: reason(error), at: Date.now() }; }
+    upgradeVersionCache.set(key, entry);
+    if (upgradeVersionsLoading === key) upgradeVersionsLoading = null;
+    if (upgradeKey() === key) { fillUpgradeVersions(); renderUpgradeCard(); }
   }
+  // Newer, current and older versions in their own groups; test versions only when asked for.
+  function fillUpgradeVersions() {
+    const select = $('upgrade-version'), entry = upgradeVersionCache.get(upgradeKey()), list = entry?.list;
+    const previous = select.value, showTest = $('upgrade-show-test').checked;
+    const versions = (list?.versions ?? []).filter(v => typeof v?.id === 'string' && (showTest || !v.test || v.relation === 'current'));
+    const groups = [['newer', 'Newer versions'], ['current', 'Current version'], ['older', 'Older versions (may damage your world)']];
+    select.replaceChildren(...groups.map(([relation, label]) => {
+      const rows = versions.filter(v => v.relation === relation); if (!rows.length) return null;
+      const group = document.createElement('optgroup'); group.label = label;
+      group.append(...rows.map(v => { const option = document.createElement('option'); option.value = v.id; option.textContent = v.id + (relation === 'current' ? ' (current)' : v.test ? ' (test)' : ''); return option; }));
+      return group;
+    }).filter(Boolean));
+    const ids = versions.map(v => v.id);
+    select.value = ids.includes(previous) ? previous : (versions.find(v => v.relation === 'newer' && !v.test) ?? versions.find(v => v.relation === 'current') ?? versions[0])?.id ?? '';
+  }
+  const UPGRADE_STEPS = { 'backing up the world': 'Backing up the world…', 'updating mods': 'Updating mods…', 'test-starting the server': 'Test-starting the server…' };
+  function renderUpgradeCard() {
+    const server = state?.server, entry = upgradeVersionCache.get(upgradeKey()), list = entry?.list ?? null;
+    const loader = server?.mods?.loader || list?.loader || null, mc = server?.mods?.gameVersion || list?.current || null;
+    const stoppedHere = stoppedShared() && Boolean(server?.profile?.executable);
+    $('upgrade-current').textContent = `${loader || mc ? `${loaderTitle(loader)}${mc ? ` · Minecraft ${mc}` : ''}` : 'Version unknown'}${stoppedHere ? '' : ' · Stop the server to switch'}`;
+    const loading = upgradeVersionsLoading === upgradeKey();
+    const status = loading && !list ? 'Loading versions…' : entry?.error ? 'Couldn’t load versions. Check your internet.' : '';
+    $('upgrade-versions-status').textContent = status; $('upgrade-versions-status').hidden = !status;
+    $('upgrade-versions-status').title = entry?.error ?? ''; // the technical reason, on hover
+    $('upgrade-versions-retry').hidden = !entry?.error || loading;
+    const editable = stoppedHere && !upgradeBusy;
+    const chosen = $('upgrade-version').value, sameAsNow = chosen && chosen === mc && !$('upgrade-loader').value;
+    $('upgrade-loader').disabled = !editable; $('upgrade-show-test').disabled = !list;
+    $('upgrade-version').disabled = !editable || !list;
+    $('upgrade-check').disabled = !editable || !list || !chosen || sameAsNow;
+    $('upgrade-check').title = sameAsNow ? 'This world already runs this version.' : '';
+    const older = Boolean(upgradePreview?.downgrade);
+    $('upgrade-apply').disabled = !editable || !upgradePreview || (older && !$('upgrade-downgrade-ok').checked);
+    $('upgrade-update-mods').disabled = !editable; $('upgrade-downgrade-ok').disabled = !editable;
+    $('upgrade-clear').disabled = upgradeBusy;
+    const step = upgradeBusy && /^upgradeServer: (.+)$/.exec(String(state?.busy ?? ''))?.[1];
+    if (step) $('upgrade-feedback').textContent = UPGRADE_STEPS[step] ?? (/^downloading /.test(step) ? step.charAt(0).toUpperCase() + step.slice(1) + '…' : 'Switching…');
+    if (server?.id && !entry && !loading && currentPage === 'server-settings') void loadUpgradeVersions();
+  }
+  $('upgrade-loader').addEventListener('change', () => { upgradePreview = null; $('upgrade-preview').hidden = true; fillUpgradeVersions(); renderUpgradeCard(); void loadUpgradeVersions(); });
+  $('upgrade-show-test').addEventListener('change', () => { fillUpgradeVersions(); renderUpgradeCard(); });
+  $('upgrade-version').addEventListener('change', () => { if (upgradePreview) { upgradePreview = null; $('upgrade-preview').hidden = true; } renderUpgradeCard(); });
+  $('upgrade-versions-retry').addEventListener('click', () => { upgradeVersionCache.delete(upgradeKey()); void loadUpgradeVersions(true); });
+  $('upgrade-downgrade-ok').addEventListener('change', () => renderUpgradeCard());
+  const listLine = (label, names, hint) => { const li = el('li', '', `${label}: ${names.join(', ')}`); if (hint) li.dataset.hint = hint; return li; };
   $('upgrade-form').addEventListener('submit', async event => {
     event.preventDefault(); if ($('upgrade-check').disabled) return;
     const id = selectedId(), generation = selectionGeneration;
-    const targetGameVersion = $('upgrade-version').value.trim();
+    const targetGameVersion = $('upgrade-version').value;
     const targetLoader = $('upgrade-loader').value || undefined;
     if (!targetGameVersion) return;
-    upgradeBusy = true; renderUpgradeCard(); $('upgrade-feedback').textContent = 'Checking Modrinth compatibility…';
+    upgradeBusy = true; $('upgrade-result').hidden = true; $('upgrade-feedback').classList.remove('is-error'); renderUpgradeCard(); $('upgrade-feedback').textContent = 'Checking your mods…';
     try {
       const preview = await window.seedhost.call('previewServerUpgrade', { id, targetGameVersion, ...(targetLoader ? { targetLoader } : {}) });
       if (selectedId() !== id || generation !== selectionGeneration) return;
       upgradePreview = preview;
       const mods = Array.isArray(preview?.mods) ? preview.mods : [];
-      $('upgrade-preview-summary').textContent = `Target: ${preview.targetLoader} ${preview.targetGameVersion} · ${preview.compatibleCount} compatible · ${preview.upgradableCount} upgradable · ${preview.incompatibleCount} incompatible · ${preview.manualCount} manual`;
+      const titles = status => mods.filter(m => m.status === status).map(m => m.title || m.name);
+      const update = Array.isArray(preview.update) ? preview.update : titles('upgradable');
+      const turnOff = Array.isArray(preview.turnOff) ? preview.turnOff : titles('incompatible');
+      const unchecked = Array.isArray(preview.unchecked) ? preview.unchecked : titles('manual');
+      $('upgrade-preview-summary').textContent = `${loaderTitle(preview.currentLoader)} ${preview.currentGameVersion ?? '?'} → ${loaderTitle(preview.targetLoader)} ${preview.targetGameVersion}`;
+      const plan = [];
+      if (preview.backupName) plan.push(el('li', '', `Backup: ${preview.backupName}`));
+      if (update.length) plan.push(listLine('Updates', update));
+      if (turnOff.length) plan.push(listLine('Turned off', turnOff, `No build for ${preview.targetGameVersion}. Kept in the mods-turned-off folder.`));
+      if (unchecked.length) plan.push(listLine('Not checked', unchecked, 'Not from Modrinth, so the test start shows whether they load.'));
+      plan.push(el('li', '', 'Then a test start checks it works.'));
+      $('upgrade-plan').replaceChildren(...plan);
+      $('upgrade-downgrade').hidden = !preview.downgrade; $('upgrade-downgrade-ok').checked = false;
+      $('upgrade-downgrade-text').textContent = preview.downgrade ? `Going back can damage your world. Backup: ${preview.backupName || 'taken first'}` : '';
+      const badge = m => m.status === 'upgradable' && m.targetVersion ? `Update → ${m.targetVersion}` : m.status === 'compatible' ? 'Ready' : m.status === 'incompatible' ? 'Turned off' : 'Not checked';
       $('upgrade-mod-list').replaceChildren(...(mods.length ? mods.map(m => {
         const li = el('li', 'dashboard-list-row');
         const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', m.title || m.name));
         if (m.reason) copy.append(el('span', 'field-help', m.reason));
-        const badge = el('span', 'badge' + (m.status === 'compatible' || m.status === 'upgradable' ? ' is-running' : m.status === 'incompatible' ? ' is-failed' : ''), m.status === 'upgradable' && m.targetVersion ? `Update -> ${m.targetVersion}` : m.status);
-        li.append(copy, badge); return li;
-      }) : [el('li', 'field-help', 'No installed mods/plugins to check. Server files will be upgraded cleanly.')]));
+        li.append(copy, el('span', 'badge' + (m.status === 'compatible' || m.status === 'upgradable' ? ' is-running' : m.status === 'incompatible' ? ' is-failed' : ''), badge(m))); return li;
+      }) : [el('li', 'field-help', 'No mods or plugins.')]));
+      $('upgrade-details').hidden = !mods.length; $('upgrade-details').open = false;
       $('upgrade-preview').hidden = false;
-      $('upgrade-feedback').textContent = preview.incompatibleCount > 0 ? 'Some mods/plugins have no compatible build for the target version. Review them before upgrading.' : 'Compatibility check complete. Ready to back up and upgrade.';
+      $('upgrade-feedback').textContent = '';
     } catch (error) {
-      if (selectedId() === id && generation === selectionGeneration) $('upgrade-feedback').textContent = `Compatibility check failed: ${reason(error)}`;
+      if (selectedId() === id && generation === selectionGeneration) $('upgrade-feedback').textContent = `Couldn’t check the mods: ${reason(error)}`;
     } finally { upgradeBusy = false; renderUpgradeCard(); }
   });
   $('upgrade-clear').addEventListener('click', () => { resetUpgrade(); renderUpgradeCard(); });
+  function showUpgradeResult(result, preview) {
+    const version = result?.targetGameVersion ?? preview.targetGameVersion, type = loaderTitle(result?.targetLoader ?? preview.targetLoader);
+    $('upgrade-result-title').textContent = `Switched to ${type} ${version}`;
+    const lines = [], test = result?.testStart;
+    lines.push(el('li', test?.ok ? 'is-ok' : 'is-warn', test?.ok ? `Test start: started and stopped normally${test.seconds ? ` (${test.seconds} s)` : ''}` : `Test start skipped: ${test?.skipped || 'not tried'}`));
+    if (result?.modsUpdated?.length) lines.push(listLine('Updated', result.modsUpdated));
+    if (result?.modsTurnedOff?.length) lines.push(listLine('Turned off', result.modsTurnedOff, 'No build for this version. Kept in the mods-turned-off folder.'));
+    lines.push(el('li', '', `Backup: ${result?.backupName ?? preview.backupName ?? 'saved in Backups'}`));
+    $('upgrade-result-list').replaceChildren(...lines);
+    $('upgrade-result').hidden = false;
+  }
   $('upgrade-apply').addEventListener('click', async () => {
     if (!upgradePreview || $('upgrade-apply').disabled) return;
-    const id = selectedId(), generation = selectionGeneration;
-    const payload = { id, targetGameVersion: upgradePreview.targetGameVersion, updateMods: $('upgrade-update-mods').checked, ...(upgradePreview.targetLoader ? { targetLoader: upgradePreview.targetLoader } : {}) };
-    upgradeBusy = true; renderUpgradeCard(); $('upgrade-feedback').textContent = 'Creating safety backup and upgrading server files…';
-    const ok = await hooks.runAction('upgradeServer', payload);
+    const id = selectedId(), generation = selectionGeneration, preview = upgradePreview;
+    const payload = { id, targetGameVersion: preview.targetGameVersion, updateMods: $('upgrade-update-mods').checked, ...(preview.targetLoader ? { targetLoader: preview.targetLoader } : {}), ...(preview.downgrade ? { allowOlder: true } : {}) };
+    upgradeBusy = true; $('upgrade-feedback').classList.remove('is-error'); renderUpgradeCard(); $('upgrade-feedback').textContent = 'Backing up the world…';
+    let result = null, failure = null;
+    const ok = await hooks.runAction('upgradeServer', payload, value => { result = value; }, why => { failure = why; });
     upgradeBusy = false;
     if (selectedId() !== id || generation !== selectionGeneration) return;
+    for (const key of [...upgradeVersionCache.keys()]) if (key.startsWith(id + '|')) upgradeVersionCache.delete(key);
     if (ok) {
-      resetUpgrade(); renderUpgradeCard();
-      $('upgrade-feedback').textContent = `Upgraded to ${payload.targetLoader || ''} ${payload.targetGameVersion}. Your previous world was saved as a pinned backup.`;
-      window.seedToast?.(`Upgraded to Minecraft ${payload.targetGameVersion}`, 'success');
-    } else { renderUpgradeCard(); $('upgrade-feedback').textContent = 'Upgrade did not complete. Check the error above; your pinned backup is safe.'; }
+      resetUpgrade(); showUpgradeResult(result, preview); renderUpgradeCard();
+      window.seedToast?.(`Switched to Minecraft ${payload.targetGameVersion}`, 'success');
+    } else {
+      // The switch was undone (or never started): the plan no longer applies; the reason stays in view.
+      upgradePreview = null; $('upgrade-preview').hidden = true; renderUpgradeCard();
+      $('upgrade-feedback').textContent = failure || 'The switch didn’t finish. Your backup is in Backups.'; $('upgrade-feedback').classList.add('is-error');
+    }
   });
   settingsBody.append($('profile-details'));
   settingsBody.append(el('p', 'warning-copy', 'The launch profile (Java path and arguments) is unchanged and remains the only way to change how the server starts. Memory and Java are also reachable from the setup guide.'));
@@ -534,13 +680,13 @@
   filesBody.insertAdjacentHTML('beforeend',
     '<section class="card dashboard-card files-storage-card">' +
       '<div class="compact-heading">' +
-        '<div><h2>Server files &amp; storage</h2>' +
-        '<p class="field-help">Where this world’s files and backups are saved on this PC. Stop the server before editing or moving them. Java and other files Seed Hosting shares between servers stay in its own folder.</p></div>' +
+        '<div><h2 data-hint="Where this world’s files and backups live on this PC. Shared Java runtimes stay in Seed Hosting’s folder.">Server files &amp; storage</h2>' +
+        '<p class="field-help">Stop the server before moving files.</p></div>' +
         '<span id="file-location-badge" class="badge">Default folder</span>' +
       '</div>' +
       '<dl class="location-summary">' +
-        '<div class="location-summary-row"><dt>Server files</dt><dd class="copy-field"><code id="file-current-path" class="mono location-path">—</code>' + '<button id="file-copy-current" type="button" class="icon-button icon-button-small copy-button" aria-label="Copy the server files folder" title="Copy the server files folder"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon copy-check" aria-hidden="true"><use href="#i-check"/></svg></button>' + '</dd></div>' +
-        '<div class="location-summary-row"><dt>Backups</dt><dd class="copy-field"><code id="file-store-path" class="mono location-path">—</code>' + '<button id="file-copy-store" type="button" class="icon-button icon-button-small copy-button" aria-label="Copy the backups folder" title="Copy the backups folder"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon copy-check" aria-hidden="true"><use href="#i-check"/></svg></button>' + '</dd></div>' +
+        '<div class="location-summary-row"><dt>Server files</dt><dd class="copy-field"><code id="file-current-path" class="mono location-path">—</code>' + '<button id="file-copy-current" type="button" class="icon-button icon-button-small copy-button" aria-label="Copy the server files folder" data-hint="Copy folder path"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon copy-check" aria-hidden="true"><use href="#i-check"/></svg></button>' + '</dd></div>' +
+        '<div class="location-summary-row"><dt>Backups</dt><dd class="copy-field"><code id="file-store-path" class="mono location-path">—</code>' + '<button id="file-copy-store" type="button" class="icon-button icon-button-small copy-button" aria-label="Copy the backups folder" data-hint="Copy backups path"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon copy-check" aria-hidden="true"><use href="#i-check"/></svg></button>' + '</dd></div>' +
       '</dl>' +
       '<div class="page-actions location-card-actions">' +
         '<button id="file-open-folder" type="button" class="button">Open folder</button>' +
@@ -731,9 +877,9 @@
   const multiBody = $('peers-panel').querySelector('.page-inner');
   $('peers-tab').querySelector('.nav-text').textContent = 'Group'; $('peers-tab').querySelector('.nav-sub').textContent = 'Hosting group & world hand-off';
   multiBody.querySelector('h1').textContent = 'Group';
-  const multiScope = el('p', 'field-help multi-host-scope', 'This is this world’s group. Add friends on the Friends page, then invite them to host it here.'); multiScope.id = 'multi-host-scope';
+  const multiScope = el('p', 'field-help multi-host-scope', 'This is this world’s group. Invite via Friends page.'); multiScope.id = 'multi-host-scope'; multiScope.dataset.hint = 'Add friends on the Friends page, then invite them to host this world here.';
   multiBody.querySelector('.page-header').after(multiScope, $('relay-card'));
-  const groupDanger = el('section', 'card dashboard-card group-danger'); groupDanger.id = 'group-danger'; groupDanger.innerHTML = '<h2>Disband hosting group</h2><p class="field-help">Only you, the owner, can disband, with the world stopped and the group reachable. If the group is keeping the world, it comes back to this PC first. Older versions of Seed Hosting can’t confirm disbanding, so this never just disconnects this PC on its own. Everyone else loses access; worlds, backups, accounts, friendships and playit addresses are kept. Copies friends already have can’t be erased, and a disbanded group can’t be brought back.</p><button id="disband-group" type="button" class="button button-danger">Disband group…</button><p id="disband-feedback" class="field-help" role="status"></p>'; multiBody.append(groupDanger);
+  const groupDanger = el('section', 'card dashboard-card group-danger'); groupDanger.id = 'group-danger'; groupDanger.innerHTML = '<h2 data-hint="Owner only, with the world stopped. If the group is keeping the world, it comes back to this PC first. Older versions of Seed Hosting can’t confirm disbanding. Worlds, backups, and friendships stay; disbanding can’t be undone.">Disband hosting group</h2><p class="field-help">Ends this group for everyone. Worlds stay safe.</p><button id="disband-group" type="button" class="button button-danger">Disband group…</button><p id="disband-feedback" class="field-help" role="status"></p>'; multiBody.append(groupDanger);
   let groupMembership = null;
   function updateGroupMembership(value) { groupMembership = value; renderGroupActions(); }
   const leave = button('Leave group…', 'button'); leave.id = 'leave-group'; leave.hidden = true; $('disband-group').before(leave);
@@ -864,22 +1010,30 @@
   function renderSchedules() {
     const jobs = Array.isArray(dashboard?.schedules) ? dashboard.schedules : [];
     const unavailable = !dashboard || Boolean(dashboard.scheduleError);
-    $('scheduler-help').textContent = dashboard?.scheduleError ? `Scheduling unavailable: ${dashboard.scheduleError}. Repair the schedule metadata and refresh before trying again.` : 'Schedules run only while this app is open on this PC. Backups need the world stopped here; restart, stop and command schedules need it running here.';
-    const signature = JSON.stringify([jobs, blocked, locallyOwned(), state?.server?.state, unavailable]);
-    if ($('schedule-list').dataset.signature !== signature) {
-      $('schedule-list').dataset.signature = signature;
-      $('schedule-list').replaceChildren(...(jobs.length ? jobs.map(job => {
+    setText($('scheduler-help'), dashboard?.scheduleError ? `Scheduling unavailable: ${dashboard.scheduleError}.` : 'Runs only while this app is open.');
+    $('scheduler-help').dataset.hint = 'Backups need the world stopped here; restart, stop, and command schedules need it running here.';
+    const jobById = new Map(jobs.map(job => [job.id, job]));
+    reconcileKeyed($('schedule-list'), jobs.map(job => ({
+      key: job.id,
+      sig: JSON.stringify(job),
+      build: () => {
         const item = el('li', 'dashboard-list-row'); const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', job.name));
         const cadenceText = job.dailyTime ? `daily at ${job.dailyTime}` : `every ${job.intervalMinutes} minutes`;
         const warnText = job.action === 'restart' && typeof job.warnSeconds === 'number' ? (job.warnSeconds > 0 ? ` · ${job.warnSeconds}s warning` : ' · immediate') : '';
         copy.append(el('p', 'field-help', `${SCHEDULE_ACTIONS[job.action] || job.action}${warnText} · ${cadenceText} · ${job.enabled ? 'On' : 'Paused'}`));
         copy.append(el('p', 'field-help', `Next: ${dateLabel(job.nextRunAt)} · Last: ${job.lastRunAt ? dateLabel(job.lastRunAt) : 'Never'} · ${job.lastOutcome == null ? 'No outcome yet' : typeof job.lastOutcome === 'string' ? job.lastOutcome : JSON.stringify(job.lastOutcome)}`));
         const actions = el('div', 'page-actions');
-        for (const [action, text] of [['edit', 'Edit'], ['run', 'Run now'], ['delete', 'Delete']]) { const b = button(text); b.dataset.jobAction = action; b.dataset.jobId = job.id; b.disabled = blocked || unavailable || !locallyOwned() || (action === 'run' && !(job.action === 'backup' ? stoppedOwned() : canManagePlayers())); if (action === 'run' && b.disabled) b.title = job.action === 'backup' ? 'Stop this owned server before saving a backup' : 'Start this owned server before running this job'; actions.append(b); }
+        for (const [action, text] of [['edit', 'Edit'], ['run', 'Run now'], ['delete', 'Delete']]) { const b = button(text); b.dataset.jobAction = action; b.dataset.jobId = job.id; actions.append(b); }
         item.append(copy, actions); return item;
-      }) : [el('li', 'field-help empty-line', dashboard ? 'No schedules yet. Add one below.' : 'Refresh data to load schedules.')]));
+      },
+    })), dashboard ? 'No schedules yet. Add one below.' : 'Refresh data to load schedules.', 'field-help empty-line');
+    const owned = locallyOwned(), stopped = stoppedOwned(), canManage = canManagePlayers();
+    for (const b of $('schedule-list').querySelectorAll('button[data-job-action]')) {
+      const job = jobById.get(b.dataset.jobId), action = b.dataset.jobAction;
+      b.disabled = blocked || unavailable || !owned || (action === 'run' && !(job?.action === 'backup' ? stopped : canManage));
+      b.title = action === 'run' && b.disabled ? (job?.action === 'backup' ? 'Stop this owned server before saving a backup' : 'Start this owned server before running this job') : '';
     }
-    for (const n of $('schedule-form').querySelectorAll('input,select,button')) n.disabled = blocked || !locallyOwned() || unavailable;
+    for (const n of $('schedule-form').querySelectorAll('input,select,button')) n.disabled = blocked || !owned || unavailable;
   }
   async function panelAction(method, payload, feedback, verify, success) {
     const id = selectedId(), generation = selectionGeneration; $(feedback).textContent = 'Saving / checking server data…';
@@ -937,7 +1091,10 @@
   const serverHeader = el('section', 'server-workspace-header'); serverHeader.id = 'server-workspace-header';
   const lifecycleStepper = el('div', 'lifecycle-stepper'); lifecycleStepper.id = 'lifecycle-stepper'; lifecycleStepper.hidden = true; lifecycleStepper.setAttribute('role', 'status'); lifecycleStepper.setAttribute('aria-live', 'polite');
   // The Start trust notice lives with the Java launch settings it is about (Settings → Server), not under every header.
-  home.before(serverHeader); serverHeader.append(document.querySelector('.server-identity'), $('server-toolbar'), lifecycleStepper, $('server-recovery-reminder'), $('group-recovery-status'), $('group-recovery-actions'), $('server-action-hint'));
+  home.before(serverHeader);
+  const nameRow = document.querySelector('.server-identity .server-name-row');
+  if (nameRow) nameRow.append($('server-toolbar'));
+  serverHeader.append(document.querySelector('.server-identity'), $('header-address-bubble'), lifecycleStepper, $('server-recovery-reminder'), $('group-recovery-status'), $('group-recovery-actions'), $('server-action-hint'));
   const dashboardBar = el('div', 'dashboard-bar');
   const dashboardStatus = el('p', 'field-help'); dashboardStatus.id = 'dashboard-status'; dashboardStatus.setAttribute('role', 'status');
   const dashboardRefresh = button('Refresh data'); dashboardRefresh.id = 'dashboard-refresh'; dashboardBar.append(dashboardStatus, dashboardRefresh); serverHeader.append(dashboardBar);
@@ -1156,11 +1313,17 @@
       address.title = !record ? `${elsewhere}’s PC is publishing this address while they host.` : record.reachability === 'verified' ? 'Reachability verified' : 'Reachability unverified';
     }
     else {
-      address.classList.remove('copy-field'); delete address.dataset.shown;
+      address.classList.remove('copy-field');
       // A group world has one shared address, set up once by the group owner (Tunnels explains it to members).
       // A missing address is a muted value, not a green (success/link) button; solo worlds get the setup link.
-      if (entry?.group) { address.replaceChildren(el('span', 'overview-missing', 'No group address yet')); address.title = 'Sharing → Addresses explains the group’s shared address.'; }
-      else { const setUp = button('Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels')); address.replaceChildren(setUp); address.title = ''; }
+      // Guarded by dataset.shown so routine state polls never replace the missing-address control or steal focus.
+      const missingKey = entry?.group ? '__missing:group' : '__missing:solo';
+      if (address.dataset.shown !== missingKey) {
+        address.dataset.shown = missingKey;
+        if (entry?.group) address.replaceChildren(el('span', 'overview-missing', 'No group address yet'));
+        else { const setUp = button('Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels')); address.replaceChildren(setUp); }
+      }
+      address.title = entry?.group ? 'Sharing → Addresses explains the group’s shared address.' : '';
     }
     // The port players connect to: the core reads it from server.properties; the dashboard read is the fallback.
     const port = Number.isInteger(server?.playerPort) ? server.playerPort : Number.isInteger(dashboard?.settings?.['server-port']) ? dashboard.settings['server-port'] : null;
@@ -1267,11 +1430,19 @@
   function consoleAtBottom() { const out = $('console-output'); return !out || out.scrollTop + out.clientHeight >= out.scrollHeight - 8; }
   function paintConsoleCounts() {
     const counts = $('console-counts'); if (!counts) return;
-    const pills = [];
-    if (consoleErrs > 0) pills.push(el('span', 'console-pill console-pill-error', `${consoleErrs} error${consoleErrs === 1 ? '' : 's'}`));
-    if (consoleWarns > 0) pills.push(el('span', 'console-pill console-pill-warn', `${consoleWarns} warn${consoleWarns === 1 ? '' : 's'}`));
-    counts.replaceChildren(...pills);
-    counts.hidden = pills.length === 0;
+    let errPill = counts.querySelector('.console-pill-error');
+    if (consoleErrs > 0) {
+      const text = `${consoleErrs} error${consoleErrs === 1 ? '' : 's'}`;
+      if (!errPill) { errPill = el('span', 'console-pill console-pill-error', text); counts.prepend(errPill); }
+      else setText(errPill, text);
+    } else if (errPill) errPill.remove();
+    let warnPill = counts.querySelector('.console-pill-warn');
+    if (consoleWarns > 0) {
+      const text = `${consoleWarns} warn${consoleWarns === 1 ? '' : 's'}`;
+      if (!warnPill) { warnPill = el('span', 'console-pill console-pill-warn', text); counts.append(warnPill); }
+      else setText(warnPill, text);
+    } else if (warnPill) warnPill.remove();
+    counts.hidden = consoleErrs === 0 && consoleWarns === 0;
   }
   function renderConsole() {
     const logs = logsFor(state);
@@ -1405,25 +1576,63 @@
     const servers = Array.isArray(state?.servers) ? state.servers : [];
     const runningServer = Boolean(state?.server && (!['offline', 'failed'].includes(state.server.state) || state.server.ownership?.state === 'hosting'));
     const inWorkspace = !GLOBAL_PAGES.includes(currentPage) && Boolean(state?.server);
-    const signature = JSON.stringify([servers.map(e => [e.id, e.name, e.state, e.active]), blocked, runningServer, inWorkspace]);
+    const signature = JSON.stringify([servers.map(e => [e.id, e.name, e.state, e.active, e.icon ?? null]), blocked, runningServer, inWorkspace]);
     if (signature === railSignature) return; railSignature = signature;
     $('rail-empty').hidden = servers.length > 0;
-    railList.replaceChildren(...servers.map(entry => {
-      const item = el('li'); const open = button('', 'rail-server'); open.dataset.serverId = entry.id;
-      open.dataset.initial = Array.from((entry.name || 'Untitled server').trim())[0]?.toUpperCase() || '?'; // collapsed sidebar shows this
-      const led = el('span', 'led' + (entry.state === 'running' ? ' is-on' : ['starting', 'stopping'].includes(entry.state) ? ' is-busy' : entry.state === 'failed' ? ' is-failed' : '')); led.setAttribute('aria-hidden', 'true');
-      open.append(led, el('span', 'rail-server-name', entry.name || 'Untitled server'));
-      if (entry.state && entry.state !== 'offline') open.append(el('span', 'rail-server-state', processLabels[entry.state] || ''));
+    // Keyed in-place updates: changing one world's state never recreates sibling rail items, icons or focus.
+    const existing = new Map();
+    for (const li of railList.children) if (li.dataset.railId) existing.set(li.dataset.railId, li);
+    const keep = new Set();
+    const items = servers.map(entry => {
+      let item = existing.get(entry.id);
+      let open, led, iconSlot, nameEl, stateEl;
+      if (!item) {
+        item = el('li'); item.dataset.railId = entry.id;
+        open = button('', 'rail-server'); open.dataset.serverId = entry.id;
+        led = el('span', 'led'); led.setAttribute('aria-hidden', 'true');
+        iconSlot = el('span', 'rail-server-icon'); iconSlot.setAttribute('aria-hidden', 'true'); iconSlot.hidden = true;
+        nameEl = el('span', 'rail-server-name');
+        stateEl = el('span', 'rail-server-state'); stateEl.hidden = true;
+        open.append(led, iconSlot, nameEl, stateEl);
+        open.addEventListener('click', async () => {
+          if (open.disabled || !hooks) return;
+          if (!state.servers.some(s => s.id === entry.id && s.active)) { if (!await hooks.runAction('selectServer', { id: entry.id })) return; }
+          selectPage('operate');
+        });
+        item.append(open);
+      } else {
+        open = item.querySelector('.rail-server');
+        led = open.querySelector('.led');
+        iconSlot = open.querySelector('.rail-server-icon');
+        nameEl = open.querySelector('.rail-server-name');
+        stateEl = open.querySelector('.rail-server-state');
+      }
+      const displayName = entry.name || 'Untitled server';
+      const initial = Array.from(displayName.trim())[0]?.toUpperCase() || '?';
+      if (open.dataset.initial !== initial) open.dataset.initial = initial;
+      const ledClass = 'led' + (entry.state === 'running' ? ' is-on' : ['starting', 'stopping'].includes(entry.state) ? ' is-busy' : entry.state === 'failed' ? ' is-failed' : '');
+      if (led.className !== ledClass) led.className = ledClass;
+      if (entry.icon && typeof window.seedServerHeader?.paintIcon === 'function') {
+        window.seedServerHeader.paintIcon(iconSlot, entry.icon, '');
+        iconSlot.hidden = !iconSlot.classList.contains('has-photo');
+      } else {
+        if (iconSlot.classList.contains('has-photo')) { iconSlot.classList.remove('has-photo'); iconSlot.replaceChildren(); }
+        iconSlot.hidden = true;
+      }
+      setText(nameEl, displayName);
+      const stateText = entry.state && entry.state !== 'offline' ? (processLabels[entry.state] || '') : '';
+      setText(stateEl, stateText);
+      stateEl.hidden = !stateText;
       const locked = blocked || (runningServer && !entry.active);
-      open.disabled = locked; open.title = runningServer && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name || 'server'}`;
+      open.disabled = locked;
+      open.title = runningServer && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name || 'server'}`;
       if (entry.active && inWorkspace) open.setAttribute('aria-current', 'page');
-      open.addEventListener('click', async () => {
-        if (open.disabled || !hooks) return;
-        if (!state.servers.some(s => s.id === entry.id && s.active)) { if (!await hooks.runAction('selectServer', { id: entry.id })) return; }
-        selectPage('operate');
-      });
-      item.append(open); return item;
-    }));
+      else open.removeAttribute('aria-current');
+      keep.add(item);
+      return item;
+    });
+    for (const node of [...railList.children]) if (!keep.has(node)) node.remove();
+    items.forEach((node, index) => { if (railList.children[index] !== node) railList.insertBefore(node, railList.children[index] ?? null); });
   }
   $('rail-add-server')?.addEventListener('click', () => { if (!$('add-server').disabled) $('add-server').click(); else selectPage('home'); });
   function syncRoute() {
@@ -1672,22 +1881,40 @@
     // Sections that render one selected server are disabled until this PC actually has one.
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'mods', 'tunnels', 'server-settings', 'server-files']) { const tab = $(name + '-tab'); if (tab) tab.disabled = !state?.server; }
     // The signature follows the display record: every visible address/reachability change must redraw the row.
-    const signature = JSON.stringify(servers.map(entry => [entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.configured, Boolean(entry.autoStart), joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
-    if ($('server-list').dataset.signature === signature) {
-      for (const row of $('server-list').querySelectorAll('.server-row')) {
-        const entry = servers.find(s => s.id === row.dataset.serverId);
-        row.setAttribute('aria-disabled', String(busy || (active && !entry?.active)));
-        row.title = active && !entry?.active ? `Stop ${state.server.name} before switching` : `Open ${entry?.name}`;
-        const remove = row.querySelector('button[data-action="delete"]'); if (remove) remove.disabled = busy || active;
-        const go = row.querySelector('.delete-confirm-go'); if (go) go.disabled = busy || active;
-      }
+    const listEl = $('server-list');
+    const cardSigs = servers.map(entry => JSON.stringify([entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.playerPort ?? null, entry.configured, Boolean(entry.group), Boolean(entry.autoStart), pendingDelete === entry.id, entry.icon ?? null, entry.ownership?.state ?? null, entry.ownership?.owner ?? null, entry.publicReservedAddress ?? null, joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
+    const signature = JSON.stringify(cardSigs);
+    const syncRowInteractive = (row, entry) => {
+      row.setAttribute('aria-disabled', String(busy || (active && !entry?.active)));
+      row.title = active && !entry?.active ? `Stop ${state.server.name} before switching` : `Open ${entry?.name}`;
+      const remove = row.querySelector('button[data-action="delete"]'); if (remove) remove.disabled = busy || active;
+      const go = row.querySelector('.delete-confirm-go'); if (go) go.disabled = busy || active;
+    };
+    if (listEl.dataset.signature === signature) {
+      for (const row of listEl.querySelectorAll('.server-row')) syncRowInteractive(row, servers.find(s => s.id === row.dataset.serverId));
       return;
     }
-    $('server-list').dataset.signature = signature;
-    $('server-list').replaceChildren(...servers.map(entry => {
-      const row = el('li', entry.active ? 'server-row is-current' : 'server-row'); row.dataset.serverId = entry.id; row.dataset.action = 'open'; row.dataset.id = entry.id;
+    listEl.dataset.signature = signature;
+    // Keyed per-card reconciliation: updating one world never replaces sibling cards, reloads their icons or drops focus.
+    const existing = new Map();
+    for (const node of listEl.children) if (node.dataset.serverId) existing.set(node.dataset.serverId, node);
+    const keep = new Set();
+    const rows = servers.map((entry, idx) => {
+      const cardSig = cardSigs[idx];
+      const prev = existing.get(entry.id);
+      if (prev && prev.dataset.cardSignature === cardSig) {
+        syncRowInteractive(prev, entry);
+        keep.add(prev);
+        return prev;
+      }
+      const hadFocus = Boolean(prev && document.activeElement === prev);
+      const prevImg = prev?.querySelector('img.server-photo-img');
+      const row = el('li', entry.active ? 'server-row is-current' : 'server-row'); row.dataset.serverId = entry.id; row.dataset.action = 'open'; row.dataset.id = entry.id; row.dataset.cardSignature = cardSig;
       const top = el('div', 'server-card-top');
-      const art = el('span', 'server-card-art'); art.setAttribute('aria-hidden', 'true'); art.innerHTML = '<svg class="icon"><use href="#i-cube"/></svg>';
+      const art = el('span', 'server-card-art'); art.setAttribute('aria-hidden', 'true');
+      if (entry.icon && prevImg && prevImg.getAttribute('src') === entry.icon) { art.classList.add('has-photo'); art.append(prevImg); }
+      else if (typeof window.seedServerHeader?.paintIcon === 'function') window.seedServerHeader.paintIcon(art, entry.icon ?? null, '<svg class="icon"><use href="#i-cube"/></svg>');
+      else art.innerHTML = '<svg class="icon"><use href="#i-cube"/></svg>';
       const hosting = hostingFor(entry);
       top.append(art, hostingIndicator(hosting));
       if (hosting.kind === 'elsewhere') row.classList.add('is-hosted-elsewhere');
@@ -1708,8 +1935,16 @@
       row.title = active && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name}`;
       const remove = button('Delete…', 'button button-small button-danger'); remove.dataset.action = 'delete'; remove.dataset.id = entry.id; remove.disabled = busy || active;
       remove.setAttribute('aria-expanded', String(pendingDelete === entry.id)); remove.setAttribute('aria-controls', 'delete-confirm-' + entry.id);
-      a.append(remove); row.append(top, copy, a, deleteConfirm(entry, busy || active)); return row;
-    }));
+      a.append(remove); row.append(top, copy, a, deleteConfirm(entry, busy || active));
+      if (hadFocus) row.__restoreFocus = true;
+      keep.add(row);
+      return row;
+    });
+    for (const node of [...listEl.children]) if (!keep.has(node)) node.remove();
+    rows.forEach((node, index) => {
+      if (listEl.children[index] !== node) listEl.insertBefore(node, listEl.children[index] ?? null);
+      if (node.__restoreFocus) { delete node.__restoreFocus; node.focus({ preventScroll: true }); }
+    });
   }
   // Delete is confirmed in the card itself: what goes, what stays, Cancel first. The main process still asks the
   // operating system for the final consent, so a compromised page can never delete a world on its own.

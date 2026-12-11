@@ -5,12 +5,14 @@ import { runInNewContext } from 'node:vm';
 test('sandbox preload exposes only a frozen, allowlisted call bridge',async()=>{
   const source=await readFile(new URL('../apps/desktop/preload.cjs',import.meta.url),'utf8').catch(()=>'');
   const exposed:Record<string,any>={};const invoked:any[]=[];
-  const sandbox={exports:{},require:(name:string)=>{assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(key:string,api:any)=>{exposed[key]=api;}},ipcRenderer:{invoke:(...args:any[])=>{invoked.push(args);return Promise.resolve({ok:true});},on:()=>{},removeListener:()=>{}}};}};
+  const sandbox={exports:{},require:(name:string)=>{assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(key:string,api:any)=>{exposed[key]=api;}},ipcRenderer:{invoke:(...args:any[])=>{invoked.push(args);return Promise.resolve({ok:true});},on:()=>{},removeListener:()=>{}},webUtils:{getPathForFile:()=>'C:\\dropped\\world.zip'}};}};
   runInNewContext(source,sandbox);
   assert.equal(typeof exposed.seedhost?.call,'function');
+  assert.equal(typeof exposed.seedhost?.pathForFile,'function');
   assert.equal(typeof exposed.seedhost?.onEvent,'function');
-  assert.deepEqual(Object.keys(exposed.seedhost),['call','onEvent']);
+  assert.deepEqual(Object.keys(exposed.seedhost),['call','pathForFile','onEvent']);
   assert.equal(Object.isFrozen(exposed.seedhost),true);
+  assert.equal(exposed.seedhost.pathForFile({path:'fake'}),'');
   await exposed.seedhost.call('getState');assert.equal(invoked[0][0],'seedhost:call');
   await assert.rejects(exposed.seedhost.call('exec',{command:'unsafe'}),/method/i);
   assert.equal(invoked.length,1);

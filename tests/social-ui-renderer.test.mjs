@@ -61,7 +61,8 @@ test('Friends keeps ordinary friendship controls separate from the global hostin
   assert.equal(await page.locator('#friends-panel').isVisible(), true);
   // Hosting/group controls must not exist in the Friends panel at all.
   assert.equal(await page.locator('#friends-panel #account-start-group, #friends-panel #account-create-group, #friends-panel #account-inbox, #friends-panel #username-friend-form, #friends-panel #hosting-start-group, #friends-panel #hosting-card').count(), 0);
-  assert.match(await page.locator('#friends-panel #friends-list-card').textContent(), /no hosting or world-file access/i);
+  assert.match(await page.locator('#friends-panel #friends-list-card').textContent(), /no world access/i);
+  assert.match((await page.locator('#friends-panel label[for="friend-add-username"]').getAttribute('data-hint')) || '', /no hosting or world-file access/i);
   // Add by username uses the ordinary friendship IPC only.
   await page.locator('#friend-add-username').fill('Newbie');
   await click('#friend-add-submit');

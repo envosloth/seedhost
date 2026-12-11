@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data: https://cdn.modrinth.com; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Seed Hosting</title>
+  <script src="theme-init.js"></script>
   <!-- Design tokens first; then base, feature and shell styles; shared components last. -->
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="style.css">
@@ -23,10 +24,12 @@
   <link rel="stylesheet" href="social.css">
   <link rel="stylesheet" href="system.css">
   <script src="loading.js" defer></script>
+  <script src="tooltips.js" defer></script>
   <script src="sounds.js" defer></script>
   <script src="hosting.js" defer></script>
   <script src="bedrock.js" defer></script>
   <script src="location-dialog.js" defer></script>
+  <script src="server-header.js" defer></script>
   <script src="dashboard.js" defer></script>
   <script src="performance.js" defer></script>
   <script src="mod-picker.js" defer></script>
@@ -41,7 +44,7 @@
 </head>
 <body class="is-splashing">
   <dialog id="profile-dialog" class="sheet account-dialog profile-dialog" aria-labelledby="profile-title">
-    <div class="sheet-head profile-head"><div class="sheet-head-row"><h1 id="profile-title">Profile</h1><button id="profile-close" type="button" class="icon-button" aria-label="Close profile" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="sheet-head profile-head"><div class="sheet-head-row"><h1 id="profile-title">Profile</h1><button id="profile-close" type="button" class="icon-button" aria-label="Close profile" data-hint="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <nav id="profile-nav" class="segmented profile-nav" aria-label="Profile sections"><button type="button" class="segment" data-profile-jump="look" aria-current="true">Profile</button><button type="button" class="segment" data-profile-jump="account">Account</button></nav></div>
     <section id="profile-look" class="profile-look" aria-labelledby="profile-look-heading" hidden>
       <figure class="profile-preview">
@@ -84,11 +87,11 @@
       <p id="profile-status" class="field-help" role="status"></p>
       <p class="profile-signin-row"><span id="profile-signin-lead" class="field-help" hidden>Something not working?</span><button id="profile-signin" type="button" class="button button-primary">Sign in or create an account</button></p>
       <form id="account-profile-form" hidden>
-        <label for="profile-username">Username</label><input id="profile-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" spellcheck="false" required>
-        <p class="field-help">3–24 letters, numbers or underscores. Changes affect this shared account directory; your PC identity and worlds do not change.</p>
+        <label for="profile-username" data-hint="3–24 letters, numbers or underscores. Affects the shared directory only; your worlds stay local.">Username</label><input id="profile-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" spellcheck="false" required>
+        <p class="field-help">3–24 letters, numbers, or underscores.</p>
         <label for="profile-current-password">Current password</label><input id="profile-current-password" type="password" minlength="4" maxlength="128" autocomplete="current-password" required>
-        <label for="profile-new-password">New password (optional)</label><input id="profile-new-password" type="password" minlength="4" maxlength="128" autocomplete="new-password" aria-describedby="profile-password-help">
-        <p id="profile-password-help" class="field-help">Leave blank to keep your password. At least 4 characters; a longer unique password is safer. Changing it signs out your other devices.</p>
+        <label for="profile-new-password" data-hint="Leave blank to keep your current password. Changing it signs out your other devices.">New password (optional)</label><input id="profile-new-password" type="password" minlength="4" maxlength="128" autocomplete="new-password" aria-describedby="profile-password-help">
+        <p id="profile-password-help" class="field-help">Leave blank to keep current password.</p>
         <label for="profile-confirm-password">Confirm new password</label><input id="profile-confirm-password" type="password" minlength="4" maxlength="128" autocomplete="new-password">
         <button id="profile-save" type="submit" class="button button-primary">Save account changes</button>
       </form>
@@ -99,11 +102,11 @@
     <form id="account-form">
       <svg class="account-logo" aria-hidden="true"><use href="#logo"/></svg>
       <p class="eyebrow">SEED HOSTING</p><h1 id="account-title">Choose your username</h1>
-      <p class="account-intro">One account. Find your friends by name. Your worlds stay on your own PCs.</p>
+      <p class="account-intro" data-hint="Find friends by name. Your worlds always stay on your own PCs.">One account for friends. Worlds stay local.</p>
       <label for="account-username">Username</label><input id="account-username" type="text" minlength="3" maxlength="24" autocomplete="username" spellcheck="false" required aria-describedby="account-username-help">
-      <p id="account-username-help" class="field-help">3–24 letters, numbers or underscores.</p>
-      <label for="account-password">Password</label><input id="account-password" type="password" minlength="4" maxlength="128" pattern="[^\p{Cc}]*" autocomplete="new-password" required aria-describedby="account-password-help">
-      <p id="account-password-help" class="field-help">4–128 characters, no control characters. Four characters is weak; use a longer, unique password and keep it in your password manager.</p>
+      <p id="account-username-help" class="field-help">3–24 letters, numbers, or underscores.</p>
+      <label for="account-password" data-hint="4–128 characters, no control characters. A longer unique password is safer.">Password</label><input id="account-password" type="password" minlength="4" maxlength="128" pattern="[^\p{Cc}]*" autocomplete="new-password" required aria-describedby="account-password-help">
+      <p id="account-password-help" class="field-help">4–128 characters; longer unique passwords are safer.</p>
       <p id="account-error" class="field-error" role="alert" hidden></p>
       <button id="account-submit" type="submit" class="button button-primary button-large">Create account</button>
       <div class="account-footer"><button id="account-mode" type="button" class="text-button">Already have an account? Sign in</button><button id="account-offline" type="button" class="text-button">Use offline for now</button></div>
@@ -169,7 +172,7 @@
   <div class="app-shell">
     <aside class="sidebar" aria-label="Application navigation">
       <div class="sidebar-brand"><svg class="logo brand-logo" aria-hidden="true"><use href="#logo"/></svg><span class="brand-name">Seed Hosting</span><span class="chip">ALPHA</span></div>
-      <button id="command-open" type="button" class="command-open" aria-haspopup="dialog" aria-controls="command-palette" title="Search worlds, pages and actions (Ctrl+K)"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="command-open-label">Search or jump…</span><kbd class="kbd-hint">Ctrl K</kbd></button>
+      <button id="command-open" type="button" class="command-open" aria-haspopup="dialog" aria-controls="command-palette" data-hint="Search worlds, pages and actions (Ctrl+K)"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="command-open-label">Search or jump…</span><kbd class="kbd-hint">Ctrl K</kbd></button>
       <p class="nav-heading sr-only" id="nav-heading">Navigate</p>
       <div class="nav-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="nav-heading" aria-owns="settings-tab">
         <button id="operate-tab" class="nav-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="operate-panel" tabindex="0"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg></span><span class="nav-copy"><span class="nav-text">My server</span><span class="nav-sub">Start, backups &amp; mods</span></span><span id="nav-server-led" class="led" aria-hidden="true"></span></button>
@@ -178,7 +181,7 @@
         <button id="peers-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="peers-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">Share hosting</span></span><span id="nav-friend-count" class="nav-count" hidden></span></button>
       </div>
       <section class="rail-section" aria-labelledby="rail-heading">
-        <div class="rail-heading"><h2 id="rail-heading">Worlds</h2><button id="rail-add-server" type="button" class="icon-button icon-button-small" aria-label="New server" title="New server"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
+        <div class="rail-heading"><h2 id="rail-heading">Worlds</h2><button id="rail-add-server" type="button" class="icon-button icon-button-small" aria-label="New server" data-hint="New server (Ctrl+N)"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
         <ul id="rail-servers" class="rail-servers" aria-label="Your worlds"></ul>
         <p id="rail-empty" class="rail-empty">No servers yet. Create one to get started.</p>
       </section>
@@ -188,14 +191,14 @@
           <button id="settings-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></span><span class="nav-copy"><span class="nav-text">App settings</span><span class="nav-sub">Look, startup &amp; updates</span></span><span id="nav-update-badge" class="nav-count nav-update-badge" hidden>NEW</span></button>
         </div>
         <div class="footer-row">
-          <button id="profile-open" type="button" class="profile-button" aria-haspopup="dialog"><span id="profile-avatar" class="avatar" aria-hidden="true"></span><span class="profile-copy"><span class="profile-label">Profile</span><span id="profile-name" class="section-caption"></span></span><span id="device-led" class="led" aria-hidden="true" title="App connection"></span></button>
-          <button id="notifications-open" type="button" class="icon-button" aria-haspopup="dialog" aria-controls="notifications-dialog" aria-label="Notifications" title="Notifications"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span id="notifications-count" class="icon-badge" aria-live="polite">0</span></button>
-          <button id="quit-app" type="button" class="icon-button quit-button" aria-label="Quit safely" title="Quit safely — stops nothing silently; refuses while a server is busy"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg></button>
+          <button id="profile-open" type="button" class="profile-button" aria-haspopup="dialog" data-hint="Profile and account settings"><span id="profile-avatar" class="avatar" aria-hidden="true"></span><span class="profile-copy"><span class="profile-label">Profile</span><span id="profile-name" class="section-caption"></span></span><span id="device-led" class="led" aria-hidden="true"></span></button>
+          <button id="notifications-open" type="button" class="icon-button" aria-haspopup="dialog" aria-controls="notifications-dialog" aria-label="Notifications" data-hint="Notifications"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span id="notifications-count" class="icon-badge" aria-live="polite">0</span></button>
+          <button id="quit-app" type="button" class="icon-button quit-button" aria-label="Quit safely" data-hint="Quit safely — refuses while a server is busy"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg></button>
         </div>
         <div class="footer-meta">
           <button id="sidebar-update-pill" type="button" class="sidebar-update-pill" hidden></button>
           <span id="app-version" class="version">Connecting to app…</span>
-          <button id="sidebar-collapse" type="button" class="icon-button icon-button-small sidebar-collapse" aria-label="Collapse sidebar" aria-pressed="false" title="Collapse sidebar (Ctrl+\)"><svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
+          <button id="sidebar-collapse" type="button" class="icon-button icon-button-small sidebar-collapse" aria-label="Collapse sidebar" aria-pressed="false" data-hint="Collapse sidebar (Ctrl+\)"><svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
         </div>
       </div>
     </aside>
@@ -206,10 +209,10 @@
         <p id="activity-message" class="activity" role="status" aria-live="polite">Reading app state…</p>
         <p id="action-loading" class="loading-feedback" role="status" aria-live="polite" aria-atomic="true" hidden><span class="loading-spinner" aria-hidden="true"></span><span class="loading-label"></span></p>
         <div class="window-controls" role="group" aria-label="Window controls">
-          <button id="window-minimize" type="button" class="window-button" aria-label="Minimize" title="Minimize"><svg class="icon" aria-hidden="true"><use href="#i-min"/></svg></button>
-          <button id="window-maximize" type="button" class="window-button" data-maximized="false" aria-label="Maximize" title="Maximize"><svg class="icon icon-to-maximize" aria-hidden="true"><use href="#i-maximize"/></svg><svg class="icon icon-to-restore" aria-hidden="true"><use href="#i-restore"/></svg></button>
-          <button id="window-mode" type="button" class="window-button" data-mode="borderless" aria-label="Enter fullscreen" title="Enter fullscreen (F11)"><svg class="icon icon-to-fullscreen" aria-hidden="true"><use href="#i-fullscreen"/></svg><svg class="icon icon-to-borderless" aria-hidden="true"><use href="#i-borderless"/></svg></button>
-          <button id="window-close" type="button" class="window-button window-close" aria-label="Close to tray" title="Close to tray"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          <button id="window-minimize" type="button" class="window-button" aria-label="Minimize" data-hint="Minimize"><svg class="icon" aria-hidden="true"><use href="#i-min"/></svg></button>
+          <button id="window-maximize" type="button" class="window-button" data-maximized="false" aria-label="Maximize" data-hint="Maximize"><svg class="icon icon-to-maximize" aria-hidden="true"><use href="#i-maximize"/></svg><svg class="icon icon-to-restore" aria-hidden="true"><use href="#i-restore"/></svg></button>
+          <button id="window-mode" type="button" class="window-button" data-mode="borderless" aria-label="Enter fullscreen" data-hint="Enter fullscreen (F11)"><svg class="icon icon-to-fullscreen" aria-hidden="true"><use href="#i-fullscreen"/></svg><svg class="icon icon-to-borderless" aria-hidden="true"><use href="#i-borderless"/></svg></button>
+          <button id="window-close" type="button" class="window-button window-close" aria-label="Close to tray" data-hint="Close to tray"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
         </div>
       </div>
       <!-- App-wide notices sit under the title bar, with the update and error banners. -->
@@ -235,10 +238,17 @@
           <section class="server-section" aria-labelledby="server-heading">
             <div class="server-card card">
               <div class="server-identity">
-                <div class="server-title"><p class="server-kind" id="server-heading">Java server</p><h2 id="server-name">No server yet</h2>
-                  <form id="rename-server-form" class="rename-server-form" hidden novalidate><label for="rename-server-input">Server name</label><p id="rename-server-hint" class="field-help" hidden></p><div class="rename-server-row"><input id="rename-server-input" type="text" maxlength="100" autocomplete="off" spellcheck="false" required aria-describedby="rename-server-hint rename-server-count rename-server-error"><span class="rename-server-actions"><button id="rename-server-save" type="submit" class="button button-small button-primary">Save name</button><button id="rename-server-cancel" type="button" class="button button-small">Cancel</button></span></div><div class="rename-server-meta"><p id="rename-server-error" class="rename-server-error" role="alert" hidden></p><p id="rename-server-count" class="field-help" aria-live="polite"></p></div></form></div>
-                <div class="server-identity-actions"><span id="server-status" class="badge">Not configured</span><button id="rename-server" type="button" class="button button-small" aria-controls="rename-server-form" aria-expanded="false" hidden>Rename…</button><button id="import-server" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import a server…</button></div>
+                <button id="server-photo-trigger" type="button" class="server-photo-trigger" aria-label="Set server photo" data-hint="Click to set server photo"><span class="server-photo-slot" aria-hidden="true"><svg class="icon"><use href="#i-cube"/></svg></span></button>
+                <div class="server-title">
+                  <p class="server-kind" id="server-heading">Java server</p>
+                  <div class="server-name-row">
+                    <h2 id="server-name" data-hint="Click to rename">No server yet</h2>
+                    <form id="rename-server-form" class="rename-server-form" hidden novalidate><label for="rename-server-input">Server name</label><p id="rename-server-hint" class="field-help" hidden></p><div class="rename-server-row"><input id="rename-server-input" type="text" maxlength="100" autocomplete="off" spellcheck="false" required aria-describedby="rename-server-hint rename-server-count rename-server-error"><span class="rename-server-actions"><button id="rename-server-save" type="submit" class="button button-small button-primary">Save</button><button id="rename-server-cancel" type="button" class="button button-small">Cancel</button></span></div><div class="rename-server-meta"><p id="rename-server-error" class="rename-server-error" role="alert" hidden></p><p id="rename-server-count" class="field-help" aria-live="polite"></p></div></form>
+                  </div>
+                </div>
+                <div class="server-identity-actions"><span id="server-status" class="sr-only" role="status" aria-live="polite">Not configured</span><button id="import-server" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import a server…</button><button id="import-server-zip" type="button" class="button button-small" data-hint="Pick or drop a zipped server folder. It’s unzipped and set up for you." disabled>Import .zip…</button></div>
               </div>
+              <button id="header-address-bubble" type="button" class="header-address-bubble" data-state="not-set" data-hint="Click to set up a public address" hidden><span class="address-bubble-dot" aria-hidden="true"></span><span class="address-bubble-copy"><code id="header-address-value" class="mono is-missing">No public address</code><span id="header-address-status" class="address-bubble-status">Not set up</span></span><svg class="icon address-bubble-icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon address-bubble-check" aria-hidden="true"><use href="#i-check"/></svg></button>
               <div id="server-library" class="server-library" hidden>
                 <div class="server-library-head">
                   <h2 id="server-library-title" class="section-title">Your worlds</h2>
@@ -247,7 +257,7 @@
                 <ul id="server-list" class="server-list" aria-label="Servers on this PC"></ul>
                 <p class="field-help">Switching keeps each server's own world, launch settings and backups. Only the server in use can run.</p>
               </div>
-              <div id="server-empty" class="server-empty"><svg class="icon server-empty-art" aria-hidden="true"><use href="#i-sprout"/></svg><p>Your world starts here.</p><span>Seed Hosting runs a Minecraft Java server on this PC so you and your friends can play together. It takes about two minutes.</span><button id="create-server-empty" type="button" class="button button-primary create-server-empty" disabled>Create a server</button><button id="import-server-empty" type="button" class="text-button" disabled>I already have a server folder</button>
+              <div id="server-empty" class="server-empty"><svg class="icon server-empty-art" aria-hidden="true"><use href="#i-sprout"/></svg><p>Your world starts here.</p><span>Seed Hosting runs a Minecraft Java server on this PC so you and your friends can play together. It takes about two minutes.</span><button id="create-server-empty" type="button" class="button button-primary create-server-empty" disabled>Create a server</button><button id="import-server-empty" type="button" class="text-button" disabled>I already have a server folder</button><button id="import-zip-empty" type="button" class="text-button" data-hint="Pick or drop a zipped server folder. It’s unzipped and set up for you." disabled>Import a .zip</button>
                 <ol id="getting-started" class="getting-started" aria-label="Getting started">
                   <li data-check="server"><strong>Create or import a server</strong><span>Vanilla or Fabric is downloaded for you.</span></li>
                   <li data-check="start"><strong>Start it and join from Minecraft</strong><span>Multiplayer → Add Server → <code>localhost</code></span></li>
@@ -275,11 +285,10 @@
                 </div>
               </div>
               <section id="group-address" class="group-address well" aria-labelledby="group-address-title" hidden>
-                <h3 id="group-address-title">Group address</h3>
-                <p class="field-help">One public address for the whole hosting group. Whoever hosts publishes it from their own PC with the group’s own playit agent; your personal agent and key are never shared, and nobody in the group needs a playit account.</p>
+                <h3 id="group-address-title" data-hint="One public address for the whole group. Whoever hosts publishes it; your personal key is never shared.">Group address</h3>
                 <code id="group-address-value" class="mono group-address-value" hidden></code>
                 <p class="field-help" id="group-address-status" role="status"></p>
-                <div class="playit-actions"><button id="group-address-setup" type="button" class="button" hidden>Set up the group’s address…</button></div>
+                <div class="playit-actions"><button id="group-address-setup" type="button" class="button" hidden>Set up group address…</button></div>
               </section>
               <div id="group-address-kept" class="well keep-online-pointer" hidden><p id="group-address-kept-text" class="field-help"></p><button id="group-address-kept-open" type="button" class="text-button">Open Sharing → Group</button></div>
               <details class="well" id="playit-panel">
@@ -300,7 +309,7 @@
                 <button id="force-stop-server" type="button" class="button button-stop" hidden disabled>Force stop…</button>
                 <button id="create-snapshot" type="button" class="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-backup"/></svg>Save backup</button>
                 <button id="recover-ownership" type="button" class="button" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Confirm stopped &amp; recover</button>
-                <button id="clean-up" type="button" class="button button-quiet" disabled title="Delete old server copies and backups that are no longer needed"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Free up space</button>
+                <button id="clean-up" type="button" class="button button-quiet" disabled data-hint="Delete old server copies and unneeded backups"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Free up space</button>
               </div>
               <p id="stop-recovery-reminder" class="field-help" role="status" hidden>Java did not finish shutting down. Wait for it to exit, or use Force stop. Recent changes may be lost; the last verified backup stays unchanged.</p>
               <p id="server-recovery-reminder" class="field-help" hidden>Before recovering, check that all previous Java / server processes are stopped. Recovery restores local ownership; it does not stop orphaned processes.</p>
@@ -340,7 +349,7 @@
               </dl></details>
             </div>
 
-            <section id="snapshot-history" class="snapshot-history card" aria-labelledby="snapshot-history-title" hidden><div class="compact-heading"><h3 id="snapshot-history-title">Backups</h3><button id="refresh-snapshots" type="button" class="button button-small button-quiet" title="Read the backup list again">Refresh</button></div><p class="field-help">Saved copies of your world, kept locally on this PC (not a remote backup). Restoring never deletes anything: the current world is backed up first.</p><div id="backup-policy-bar" class="backup-policy-bar"><div class="backup-policy-group"><label class="backup-policy-field" for="backup-retention"><span>Keep backups</span><select id="backup-retention" disabled><option value="1">Latest only (1)</option><option value="2">Last 2 backups</option><option value="3">Last 3 backups (max)</option></select></label><span class="field-help backup-policy-note">Up to 3 per world, pinned ones included.</span></div><div class="backup-mirror-row"><div class="backup-mirror-copy"><span class="backup-mirror-label">Copy to another drive</span><span class="field-help backup-mirror-note">A USB stick or cloud folder keeps a copy safe if this PC fails.</span><span id="backup-mirror-path" class="backup-mirror-path">Not configured</span></div><div class="backup-mirror-actions"><button id="pick-backup-mirror" type="button" class="button button-small" disabled>Choose folder…</button><button id="mirror-backup-now" type="button" class="button button-small" hidden disabled>Mirror now</button><button id="clear-backup-mirror" type="button" class="text-button" hidden disabled>Clear</button></div></div></div><p id="backup-policy-feedback" class="field-help" role="status"></p><p id="snapshot-history-status" class="field-help" role="status"></p><ul id="snapshot-list" class="snapshot-list" aria-label="Backups"></ul></section>
+            <section id="snapshot-history" class="snapshot-history card" aria-labelledby="snapshot-history-title" hidden><div class="compact-heading"><h3 id="snapshot-history-title" data-hint="Saved locally on this PC. Restoring backs up your current world first so nothing is lost.">Backups</h3><button id="refresh-snapshots" type="button" class="button button-small button-quiet" data-hint="Refresh backup list">Refresh</button></div><div id="backup-policy-bar" class="backup-policy-bar"><div class="backup-policy-group"><label class="backup-policy-field" for="backup-retention" data-hint="Up to 3 backups kept per world, pinned backups included."><span>Keep backups</span><select id="backup-retention" disabled><option value="1">Latest only (1)</option><option value="2">Last 2 backups</option><option value="3">Last 3 backups (max)</option></select></label><span class="field-help backup-policy-note">Max 3 per world, pins included.</span></div><div class="backup-mirror-row"><div class="backup-mirror-copy"><span class="backup-mirror-label" data-hint="Copy backups to a USB drive or cloud folder for safekeeping if this PC fails.">Copy to another drive</span><span id="backup-mirror-path" class="backup-mirror-path">Not configured</span></div><div class="backup-mirror-actions"><button id="pick-backup-mirror" type="button" class="button button-small" disabled>Choose folder…</button><button id="mirror-backup-now" type="button" class="button button-small" hidden disabled>Mirror now</button><button id="clear-backup-mirror" type="button" class="text-button" hidden disabled>Clear</button></div></div></div><p id="backup-policy-feedback" class="field-help" role="status"></p><p id="snapshot-history-status" class="field-help" role="status"></p><ul id="snapshot-list" class="snapshot-list" aria-label="Backups"></ul></section>
 
             <section id="mods-details" class="card mods-workspace" aria-label="Mods discovery and installed files">
               <div class="installed-mods-bar">
@@ -357,7 +366,7 @@
                 <div class="mods-column" data-kind="server">
                   <div class="compact-heading mods-section-head">
                     <span class="mods-section-icon" aria-hidden="true"><svg class="icon"><use href="#i-server"/></svg></span>
-                    <div class="mods-section-copy"><h3><span id="server-mods-title">Server mods</span> <span id="server-mods-count" class="mods-count">0</span></h3><p id="server-mods-help" class="field-help">Loaded by the server on its next start. Players usually need the same mods.</p></div>
+                    <div class="mods-section-copy"><h3 data-hint="Loaded by the server on its next start. Players usually need the same mods."><span id="server-mods-title">Server mods</span> <span id="server-mods-count" class="mods-count">0</span></h3><p id="server-mods-help" class="field-help">Loaded on next start.</p></div>
                     <button id="add-server-mods" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add .jar…</button>
                   </div>
                   <ul id="server-mods" class="mod-list mod-grid" aria-label="Server mods"></ul>
@@ -365,7 +374,7 @@
                 <div class="mods-column" data-kind="client">
                   <div class="compact-heading mods-section-head">
                     <span class="mods-section-icon" aria-hidden="true"><svg class="icon"><use href="#i-cube"/></svg></span>
-                    <div class="mods-section-copy"><h3>Client pack <span id="client-mods-count" class="mods-count">0</span></h3><p class="field-help">Never loaded by the server — shaders, minimaps and the client side of your pack. Export for friends as .zip or Modrinth .mrpack.</p></div>
+                    <div class="mods-section-copy"><h3 data-hint="Never loaded by the server — shaders, minimaps, and client-side mods. Export for friends as .zip or .mrpack.">Client pack <span id="client-mods-count" class="mods-count">0</span></h3><p class="field-help">Player-side only; export for friends.</p></div>
                     <button id="add-client-mods" type="button" class="button button-small" disabled><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add .jar…</button>
                     <button id="export-client-pack" type="button" class="button button-small" disabled>Export .zip…</button>
                     <button id="export-client-mrpack" type="button" class="button button-small" disabled>Export .mrpack…</button>
@@ -374,8 +383,8 @@
                 </div>
               </div>
               <section id="mod-browser" class="mod-browser" aria-labelledby="mod-browser-heading">
-                <div class="compact-heading"><h3 id="mod-browser-heading">Browse Modrinth</h3><span id="mod-browser-tag" class="subtle-label">COMPATIBLE MODS</span></div>
-                <p id="mod-browser-help" class="field-help">Search mods or plugins that work with this server’s game version. When you install one, you choose whether it goes on the server or in the client pack. Required extras and verified downloads are included; nothing starts automatically.</p>
+                <div class="compact-heading"><h3 id="mod-browser-heading" data-hint="Search compatible mods or plugins on Modrinth. Choose server or client on install; required dependencies are included.">Browse Modrinth</h3><span id="mod-browser-tag" class="subtle-label">COMPATIBLE MODS</span></div>
+                <p id="mod-browser-help" class="field-help">Compatible with this world’s version.</p>
                 <div class="mod-toolbar">
                   <form id="mod-search-form" class="mod-search-form" role="search">
                     <label class="sr-only" for="mod-query">Search Modrinth mods</label><input id="mod-query" type="search" maxlength="200" placeholder="Search mods, e.g. Lithium" autocomplete="off" disabled>
@@ -421,7 +430,7 @@
         <div class="page-inner page-inner-fill">
           <section id="console-section" class="console-section" aria-labelledby="console-heading">
             <header class="page-header">
-              <div><h1 id="console-heading">Console</h1><p class="page-lead">Live output from your server. Commands go to the server process, not a shell.</p></div>
+              <div><h1 id="console-heading" data-hint="Live output from your server. Commands go directly to Minecraft, not a system shell.">Console</h1><p class="page-lead">Live server output and commands.</p></div>
               <div class="page-actions"><span id="console-state" class="badge">Not running</span><label class="inline-check"><input id="follow-logs" type="checkbox" checked> Follow output</label></div>
             </header>
             <div class="console-bezel">
@@ -436,9 +445,9 @@
                 <pre id="console-lines" class="console-lines"></pre>
               </div>
               <button id="console-jump" type="button" class="button button-small console-jump" hidden><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>Jump to latest</button>
-              <form id="command-form" class="command-form"><span aria-hidden="true" class="command-prefix">›</span><label class="sr-only" for="server-command">Server console command</label><input id="server-command" type="text" placeholder="Command, e.g. list or say hello (↑/↓ history)" autocomplete="off" spellcheck="false" disabled><button id="send-command" type="submit" class="button button-small" disabled>Send <span aria-hidden="true">↵</span></button></form>
+              <form id="command-form" class="command-form"><span aria-hidden="true" class="command-prefix">›</span><label class="sr-only" for="server-command">Server console command</label><input id="server-command" type="text" placeholder="Command, e.g. list or say hello (↑/↓ history)" autocomplete="off" spellcheck="false" disabled data-hint="Commands run in Minecraft while the server is online."><button id="send-command" type="submit" class="button button-small" disabled>Send <span aria-hidden="true">↵</span></button></form>
             </div>
-            <p id="console-help" class="field-help console-help">Commands are available while the server runs. Stop the server before saving a backup.</p>
+            <p id="console-help" class="field-help console-help" data-hint="Stop the server before saving a backup.">Commands work while running.</p>
           </section>
         </div>
       </section>
@@ -447,12 +456,12 @@
       <section id="friends-panel" class="page friends-page" role="tabpanel" aria-labelledby="friends-tab" hidden>
         <div class="page-inner">
           <header class="page-header">
-            <div><h1>Friends</h1><p class="page-lead">Answer requests, host worlds together with your groups and see who’s online.</p></div>
+            <div><h1 data-hint="Answer requests, host worlds together with your groups, and see who’s online.">Friends</h1><p class="page-lead">Requests, hosting groups, and friends.</p></div>
             <div class="page-actions"><button id="friend-requests-refresh" type="button" class="button button-small button-quiet" hidden>Refresh</button></div>
           </header>
           <section id="account-card" class="account-card account-strip" aria-labelledby="account-heading">
             <div class="account-strip-row"><span id="account-avatar" class="profile-avatar account-strip-avatar" aria-hidden="true" hidden></span><div class="account-strip-copy"><h2 id="account-heading">Your Seed Hosting account</h2><p id="account-status" class="field-help" role="status">Checking account…</p></div><button id="account-open" type="button" class="button button-primary">Create account / sign in</button></div>
-            <p id="account-directory-note" class="field-help">Usernames work with people using the same account directory. Worlds stay on your PCs.</p>
+            <p id="account-directory-note" class="field-help" data-hint="Usernames work with people using this same account directory. Your worlds stay on your PCs.">Shared directory for usernames; worlds stay local.</p>
           </section>
           <section id="friends-inbox" class="social-section friends-inbox" aria-labelledby="hosting-inbox-heading" hidden>
             <div class="social-section-head"><h2 id="hosting-inbox-heading">Requests &amp; invites</h2><span id="friend-requests-count" class="inbox-count" aria-label="waiting"></span></div>
@@ -476,9 +485,9 @@
           <section id="friends-list-card" class="social-section friends-card" aria-labelledby="friends-list-heading">
             <div class="social-section-head"><h2 id="friends-list-heading">Friends <span id="friends-count" class="section-caption"></span></h2></div>
             <form id="friend-add-form" class="account-invite-form friend-add-form" hidden>
-              <label for="friend-add-username">Add a friend</label>
-              <div class="account-input-row"><input id="friend-add-username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Their Seed Hosting username" required><button id="friend-add-submit" type="submit" class="button">Send friend request</button></div>
-              <p class="field-help">Being friends gives no hosting or world-file access. You choose who joins your hosting groups.</p>
+              <label for="friend-add-username" data-hint="Being friends gives no hosting or world-file access. You choose who joins your hosting groups.">Add a friend</label>
+              <div class="account-input-row"><input id="friend-add-username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Their Seed Hosting username" required data-hint="Being friends gives no hosting or world-file access."><button id="friend-add-submit" type="submit" class="button">Send request</button></div>
+              <p class="field-help">Friends only — no world access.</p>
             </form>
             <ul id="account-friends-list" class="friend-list" aria-label="Your friends"></ul>
             <p id="account-friends-feedback" class="field-help" role="status" aria-live="polite"></p>
@@ -491,7 +500,7 @@
       <section id="peers-panel" class="page" role="tabpanel" aria-labelledby="peers-tab" hidden>
         <div class="page-inner">
           <header class="page-header">
-            <div><h1>Group</h1><p class="page-lead">Play this world with friends. Everyone in its group can host it, one at a time.</p></div>
+            <div><h1 data-hint="Play this world with friends. Everyone in its group can host it, one at a time.">Group</h1><p class="page-lead">Host this world with friends.</p></div>
           </header>
           <section id="hosting-card" class="social-section account-card hosting-card" aria-labelledby="hosting-heading">
             <div class="social-section-head"><h2 id="hosting-heading">Hosting with friends</h2><div class="social-section-actions"><button id="group-settings-open" type="button" class="button button-small" hidden><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>Group settings…</button><button id="hosting-open-account" type="button" class="button button-small">Sign in</button></div></div>
@@ -509,7 +518,7 @@
             </div>
             <section id="keep-online-card" class="card card-tight keep-online-card" aria-labelledby="keep-online-title" hidden>
               <div class="keep-online-head">
-                <div class="keep-online-heading"><h3 id="keep-online-title">Keep this group online</h3><p id="keep-online-switch-help" class="field-help">Optional. Turn it on, on the PC that stays on (for example a mini PC), and friends can play even when your PC is off.</p></div>
+                <div class="keep-online-heading"><h3 id="keep-online-title" data-hint="Optional. Turn it on, on a PC that stays on (such as a mini PC), so friends can play even when your PC is off.">Keep this group online</h3><p id="keep-online-switch-help" class="field-help">Optional. Keep a PC on for friends.</p></div>
                 <label class="keep-online-toggle" for="keep-online-switch"><span id="keep-online-switch-label">On this PC</span><input id="keep-online-switch" class="switch" type="checkbox" role="switch" aria-describedby="keep-online-switch-help keep-online-status"></label>
               </div>
               <fieldset id="keep-online-modes" class="keep-online-modes">
@@ -532,13 +541,12 @@
             </section>
           </section>
             <div id="hosting-invite-section" class="hosting-invite-section">
-            <div class="compact-heading"><h3>Invite a friend to host</h3></div>
-            <p class="field-help">Choose one of your friends to invite to host <strong id="hosting-server-name">this server</strong>. They accept in their app.</p>
+            <div class="compact-heading"><h3 data-hint="Choose a friend below to invite to host. They accept in their app.">Invite to host <strong id="hosting-server-name">this server</strong></h3></div>
             <ul id="hosting-friend-list" class="friend-list" aria-label="Friends available to invite to host"></ul>
             <form id="hosting-add-form" class="account-invite-form" hidden>
-              <label for="hosting-add-username">Add a friend by username</label>
-              <div class="account-input-row"><input id="hosting-add-username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Their Seed Hosting username" required><button id="hosting-add-submit" type="submit" class="button">Send friend request</button></div>
-              <p class="field-help">This sends an ordinary friend request. Hosting access needs an explicit invitation.</p>
+              <label for="hosting-add-username" data-hint="Sends an ordinary friend request. Hosting access needs a separate group invitation.">Add a friend by username</label>
+              <div class="account-input-row"><input id="hosting-add-username" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Their Seed Hosting username" required data-hint="Sends an ordinary friend request; invite them above to host."><button id="hosting-add-submit" type="submit" class="button">Send request</button></div>
+              <p class="field-help">Sends a friend request only.</p>
             </form>
             </div>
             <p id="hosting-friend-feedback" class="field-help" role="status" aria-live="polite"></p>
@@ -576,7 +584,7 @@
       <section id="settings-panel" class="page" role="tabpanel" aria-labelledby="settings-tab" hidden>
         <div class="page-inner page-inner-narrow">
           <header class="page-header">
-            <div><h1>App settings</h1><p class="page-lead">Everything here is optional: your worlds work without changing anything. Appearance applies instantly; window and startup changes are kept with <b>Save settings</b>.</p></div>
+            <div><h1 data-hint="Everything here is optional. Appearance applies instantly; window and startup changes keep with Save settings.">App settings</h1><p class="page-lead">Optional preferences for this PC.</p></div>
           </header>
           <div class="category-tabs" role="tablist" aria-label="Settings categories">
             <button id="settings-cat-appearance" type="button" role="tab" aria-selected="true" aria-controls="settings-appearance" tabindex="0" class="is-active"><svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg>Appearance</button>
@@ -586,58 +594,58 @@
 
           <div id="settings-appearance" class="category" role="tabpanel" aria-labelledby="settings-cat-appearance">
             <div class="card settings-card">
-              <div class="settings-card-head"><div><h2>Look &amp; feel</h2><p class="field-help">Remembered on this PC.</p></div><button id="reset-appearance" type="button" class="text-button">Reset to default</button></div>
-              <fieldset id="appearance-theme" class="setting-row"><legend class="setting-label">Theme<small>System follows Windows.</small></legend><div class="segmented">
+              <div class="settings-card-head"><div><h2 data-hint="Appearance choices are remembered on this PC and apply immediately.">Look &amp; feel</h2></div><button id="reset-appearance" type="button" class="text-button">Reset to default</button></div>
+              <fieldset id="appearance-theme" class="setting-row"><legend class="setting-label" data-hint="System follows your Windows light or dark setting.">Theme</legend><div class="segmented">
                 <label class="segment"><input type="radio" name="theme" value="dark"><span>Dark</span></label>
                 <label class="segment"><input type="radio" name="theme" value="light"><span>Light</span></label>
                 <label class="segment"><input type="radio" name="theme" value="system"><span>System</span></label>
               </div></fieldset>
-              <fieldset id="appearance-accent" class="setting-row"><legend class="setting-label">Accent colour<small>Buttons, highlights and the logo.</small></legend><div class="swatches">
-                <label class="swatch swatch-sprout" title="Sprout"><input type="radio" name="accent" value="sprout" aria-label="Sprout"><span></span></label>
-                <label class="swatch swatch-teal" title="Lagoon"><input type="radio" name="accent" value="teal" aria-label="Lagoon"><span></span></label>
-                <label class="swatch swatch-ocean" title="Ocean"><input type="radio" name="accent" value="ocean" aria-label="Ocean"><span></span></label>
-                <label class="swatch swatch-violet" title="Ink"><input type="radio" name="accent" value="violet" aria-label="Ink"><span></span></label>
-                <label class="swatch swatch-amber" title="Ember"><input type="radio" name="accent" value="amber" aria-label="Ember"><span></span></label>
-                <label class="swatch swatch-rose" title="Coral"><input type="radio" name="accent" value="rose" aria-label="Coral"><span></span></label>
+              <fieldset id="appearance-accent" class="setting-row"><legend class="setting-label" data-hint="Used for buttons, highlights, and the logo.">Accent colour</legend><div class="swatches">
+                <label class="swatch swatch-sprout" data-hint="Sprout"><input type="radio" name="accent" value="sprout" aria-label="Sprout"><span></span></label>
+                <label class="swatch swatch-teal" data-hint="Lagoon"><input type="radio" name="accent" value="teal" aria-label="Lagoon"><span></span></label>
+                <label class="swatch swatch-ocean" data-hint="Ocean"><input type="radio" name="accent" value="ocean" aria-label="Ocean"><span></span></label>
+                <label class="swatch swatch-violet" data-hint="Ink"><input type="radio" name="accent" value="violet" aria-label="Ink"><span></span></label>
+                <label class="swatch swatch-amber" data-hint="Ember"><input type="radio" name="accent" value="amber" aria-label="Ember"><span></span></label>
+                <label class="swatch swatch-rose" data-hint="Coral"><input type="radio" name="accent" value="rose" aria-label="Coral"><span></span></label>
               </div></fieldset>
-              <fieldset id="appearance-depth" class="setting-row"><legend class="setting-label">Surface style<small>Soft is calm. Tactile adds bevels, glow and a CRT console.</small></legend><div class="segmented">
+              <fieldset id="appearance-depth" class="setting-row"><legend class="setting-label" data-hint="Soft is calm. Tactile adds subtle bevels, glow, and a CRT console.">Surface style</legend><div class="segmented">
                 <label class="segment"><input type="radio" name="depth" value="soft"><span>Soft</span></label>
                 <label class="segment"><input type="radio" name="depth" value="tactile"><span>Tactile</span></label>
               </div></fieldset>
-              <fieldset id="appearance-density" class="setting-row"><legend class="setting-label">Density<small>Compact fits more on small screens.</small></legend><div class="segmented">
+              <fieldset id="appearance-density" class="setting-row"><legend class="setting-label" data-hint="Compact fits more content on smaller screens.">Density</legend><div class="segmented">
                 <label class="segment"><input type="radio" name="density" value="comfortable"><span>Comfortable</span></label>
                 <label class="segment"><input type="radio" name="density" value="compact"><span>Compact</span></label>
               </div></fieldset>
-              <fieldset id="appearance-motion" class="setting-row"><legend class="setting-label">Motion<small>Reduced stops animations and transitions.</small></legend><div class="segmented">
+              <fieldset id="appearance-motion" class="setting-row"><legend class="setting-label" data-hint="Reduced turns off animations and transitions.">Motion</legend><div class="segmented">
                 <label class="segment"><input type="radio" name="motion" value="full"><span>Animated</span></label>
                 <label class="segment"><input type="radio" name="motion" value="reduced"><span>Reduced</span></label>
               </div></fieldset>
             </div>
             <div class="card settings-card">
-              <div class="settings-card-head"><div><h2>Sound</h2><p class="field-help">Short cues for your own actions. Nothing plays on load or while the app refreshes in the background.</p></div></div>
-              <label class="setting-row switch-row" for="sound-enabled"><span class="setting-label">Interface sounds<small>Remembered on this PC. Off silences every cue.</small></span><input id="sound-enabled" class="switch" type="checkbox" checked></label>
-              <div class="setting-block"><label for="sound-volume">Volume<span id="sound-volume-value" class="ram-value-readout">40%</span></label><input id="sound-volume" class="ram-slider" type="range" min="0" max="100" step="5" value="40" aria-describedby="sound-help"><p id="sound-help" class="field-help">The app generates every cue itself, so no audio files are downloaded. Quiet by default; the volume applies to the next cue.</p></div>
+              <div class="settings-card-head"><div><h2 data-hint="Short cues for your own actions. Nothing plays on load or background refreshes.">Sound</h2></div></div>
+              <label class="setting-row switch-row" for="sound-enabled" data-hint="Remembered on this PC. Off silences every interface cue."><span class="setting-label">Interface sounds</span><input id="sound-enabled" class="switch" type="checkbox" checked></label>
+              <div class="setting-block"><label for="sound-volume" data-hint="Generated locally with no audio downloads. Quiet by default; applies to the next cue.">Volume<span id="sound-volume-value" class="ram-value-readout">40%</span></label><input id="sound-volume" class="ram-slider" type="range" min="0" max="100" step="5" value="40" aria-describedby="sound-help"><p id="sound-help" class="field-help">Generated locally; applies to next cue.</p></div>
             </div>
           </div>
 
           <form id="settings-form" class="settings-form" novalidate>
             <div id="settings-app" class="category" role="tabpanel" aria-labelledby="settings-cat-app" hidden>
               <div class="card settings-card">
-                <div class="settings-card-head"><div><h2>Window &amp; startup</h2><p class="field-help">How Seed Hosting behaves on this PC.</p></div></div>
-                <fieldset id="appearance-close" class="setting-row"><legend class="setting-label">Close button (✕)<small>Applies instantly. Tray keeps your server running.</small></legend><div class="segmented">
+                <div class="settings-card-head"><div><h2 data-hint="How Seed Hosting behaves on this PC.">Window &amp; startup</h2></div></div>
+                <fieldset id="appearance-close" class="setting-row"><legend class="setting-label" data-hint="Applies instantly. Hide to tray keeps running servers online.">Close button (✕)</legend><div class="segmented">
                   <label class="segment"><input type="radio" name="close" value="tray"><span>Hide to tray</span></label>
                   <label class="segment"><input type="radio" name="close" value="quit"><span>Quit safely</span></label>
                 </div></fieldset>
-                <label class="setting-row switch-row" for="start-at-login"><span class="setting-label">Start at login<small>Launch Seed Hosting automatically when you sign in to Windows.</small></span><input id="start-at-login" class="switch" type="checkbox" disabled></label>
-                <label class="setting-row switch-row" for="start-minimized-to-tray"><span class="setting-label">Start minimized to tray<small>Open quietly in the system tray at login instead of showing the window.</small></span><input id="start-minimized-to-tray" class="switch" type="checkbox" disabled></label>
-                <div class="setting-row setting-row-static"><span class="setting-label">Fullscreen<small>Use the title-bar button or F11. Esc returns to a borderless window.</small></span><kbd class="kbd">F11</kbd></div>
+                <label class="setting-row switch-row" for="start-at-login" data-hint="Launch Seed Hosting automatically when you sign in to Windows."><span class="setting-label">Start at login</span><input id="start-at-login" class="switch" type="checkbox" disabled></label>
+                <label class="setting-row switch-row" for="start-minimized-to-tray" data-hint="Open quietly in the system tray at login instead of showing the window."><span class="setting-label">Start minimized to tray</span><input id="start-minimized-to-tray" class="switch" type="checkbox" disabled></label>
+                <div class="setting-row setting-row-static" data-hint="Toggle fullscreen with F11 or the title-bar button. Esc exits fullscreen."><span class="setting-label">Fullscreen</span><kbd class="kbd">F11</kbd></div>
               </div>
               <div class="card settings-card">
-                <div class="settings-card-head"><div><h2>Updates</h2><p class="field-help">Seed Hosting checks its official GitHub releases and can download, verify and install a newer version for you.</p></div><span id="update-badge" class="badge badge-neutral">Not checked</span></div>
+                <div class="settings-card-head"><div><h2 data-hint="Checks official GitHub releases and verifies downloads with SHA-256 before installing.">Updates</h2></div><span id="update-badge" class="badge badge-neutral">Not checked</span></div>
                 <p id="update-version" class="field-help">Current version: —</p>
                 <div id="update-progress" class="progress" role="progressbar" aria-label="Update download" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
                 <p id="update-notes" class="field-help" hidden></p>
-                <div class="setting-row"><span class="setting-label">Version check<small>Downloads are verified against the published SHA-256 before anything is installed.</small></span><div class="update-buttons"><button id="update-check" type="button" class="button button-small">Check for updates</button><button id="update-download" type="button" class="button button-small button-primary" hidden>Download update</button><button id="update-restart" type="button" class="button button-small button-primary" hidden>Restart &amp; update</button></div></div>
+                <div class="setting-row"><span class="setting-label" data-hint="Downloads are verified against the published SHA-256 checksum before installation.">Version check</span><div class="update-buttons"><button id="update-check" type="button" class="button button-small">Check for updates</button><button id="update-download" type="button" class="button button-small button-primary" hidden>Download update</button><button id="update-restart" type="button" class="button button-small button-primary" hidden>Restart &amp; update</button></div></div>
                 <p id="update-feedback" class="field-help" role="status" aria-live="polite">Nothing checked yet.</p>
               </div>
             </div>
@@ -647,7 +655,7 @@
           </form>
           <!-- Advanced: direct PC-to-PC transfers (#advanced-peers) are moved in here by dashboard.js. -->
           <div id="settings-advanced" class="category" role="tabpanel" aria-labelledby="settings-cat-advanced" hidden>
-            <p class="field-help settings-advanced-lead">For people who move worlds between their own PCs by hand. Hosting groups and friends never need anything on this page.</p>
+            <p class="field-help settings-advanced-lead" data-hint="For moving worlds between your own PCs by hand. Hosting groups and friends never need anything here.">Manual PC-to-PC transfers only.</p>
           </div>
         </div>
       </section>
@@ -671,7 +679,7 @@
     </aside>
 
     <div class="setup-main">
-      <header class="setup-header"><div><p class="eyebrow">SETUP GUIDE</p><h2 id="setup-title">Welcome to Seed Hosting</h2></div><button id="setup-save-close" type="button" class="icon-button" aria-label="Close setup guide" title="Close setup guide">✕</button></header>
+      <header class="setup-header"><div><p class="eyebrow">SETUP GUIDE</p><h2 id="setup-title">Welcome to Seed Hosting</h2></div><button id="setup-save-close" type="button" class="icon-button" aria-label="Close setup guide" data-hint="Close setup guide">✕</button></header>
       <p id="setup-error" class="notice notice-error" role="alert" hidden></p><button id="setup-close-unsaved" type="button" class="text-button" hidden>Close without saving progress</button>
       <div class="setup-body">
         <section id="setup-server" data-setup-panel="server">
@@ -683,6 +691,7 @@
             <button id="setup-import" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-folder"/></svg></span><strong>Use a server I already have</strong><span>Pick an existing server folder. Seed Hosting works on a copy; the original isn’t changed.</span><span class="choice-go" aria-hidden="true">Choose folder →</span></button>
             <button id="setup-choose-join" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-friends"/></svg></span><strong>Join a friend’s world</strong><span>Your friend adds you by username — accept their invitation here.</span><span class="choice-go" aria-hidden="true">Join with a username →</span></button>
           </div>
+          <div id="setup-zip-drop" class="setup-zip-drop" data-hint="A zipped server folder: settings, server .jar, mods and world. Set up for you."><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg><span>Have a server .zip? Drop it here.</span><button id="setup-import-zip" type="button" class="button button-small">Choose .zip…</button></div>
           <ul class="setup-perks" aria-label="What Seed Hosting does for you">
             <li><svg class="icon" aria-hidden="true"><use href="#i-backup"/></svg><span><strong>Automatic backups</strong>Saved every time you stop the server.</span></li>
             <li><svg class="icon" aria-hidden="true"><use href="#i-puzzle"/></svg><span><strong>Mods &amp; plugins</strong>Browse Modrinth or install .mrpack modpacks.</span></li>
@@ -696,7 +705,7 @@
             </div>
             <div class="form-section">
               <div class="form-section-head"><span class="section-num" aria-hidden="true">1</span><div><label for="setup-name" class="section-title">Name your world</label><p class="field-help">Friends see this name. You can change it later in the server files.</p></div></div>
-              <div class="name-row"><input id="setup-name" class="input-large" type="text" maxlength="80" autocomplete="off"><button id="setup-random-name" type="button" class="button dice-button" title="Suggest a world name"><svg class="icon" aria-hidden="true"><use href="#i-dice"/></svg>Surprise me</button></div>
+              <div class="name-row"><input id="setup-name" class="input-large" type="text" maxlength="80" autocomplete="off"><button id="setup-random-name" type="button" class="button dice-button" data-hint="Suggest a world name"><svg class="icon" aria-hidden="true"><use href="#i-dice"/></svg>Surprise me</button></div>
             </div>
             <fieldset class="form-section">
               <legend class="form-section-head"><span class="section-num" aria-hidden="true">2</span><span><span class="section-title">Game type</span><span class="field-help">Not sure? Choose Vanilla for standard play, Paper for fast plugin servers, or Fabric for mods.</span></span></legend>
@@ -815,16 +824,16 @@
   </dialog>
 
   <dialog id="hosting-route-dialog" class="sheet account-dialog group-settings-sheet" aria-labelledby="hosting-route-title">
-    <div class="sheet-head"><div><h2 id="hosting-route-title">Group settings</h2><p class="field-help">Who can invite people, and how invitations reach this PC.</p></div><button id="hosting-route-close" type="button" class="icon-button" aria-label="Close Group settings" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="sheet-head"><div><h2 id="hosting-route-title" data-hint="Who can invite people, and how invitations reach this PC.">Group settings</h2></div><button id="hosting-route-close" type="button" class="icon-button" aria-label="Close Group settings" data-hint="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <section class="sheet-section group-setting" aria-labelledby="hosting-members-invite-label">
       <h3 class="sheet-section-title">Members</h3>
-      <label class="switch-row" for="hosting-members-invite"><span><strong id="hosting-members-invite-label">Members can invite people</strong><span class="field-help">Off: only you invite. On: any member can bring someone in, and that person can host the world.</span></span><input id="hosting-members-invite" class="switch" type="checkbox" role="switch" disabled></label>
+      <label class="switch-row" for="hosting-members-invite" data-hint="Off: only you invite. On: any member can invite people who can host."><span><strong id="hosting-members-invite-label">Members can invite people</strong></span><input id="hosting-members-invite" class="switch" type="checkbox" role="switch" disabled></label>
       <p id="hosting-members-invite-feedback" class="field-help" role="status" aria-live="polite"></p>
     </section>
     <section class="sheet-section" aria-labelledby="hosting-route-heading">
-      <h3 id="hosting-route-heading" class="sheet-section-title group-setting-title">Invitation address <span class="pill">Advanced</span></h3>
+      <h3 id="hosting-route-heading" class="sheet-section-title group-setting-title" data-hint="Most groups never change this. Does not create a tunnel — set an address only if you already have an existing port forward or shared VPN to this PC.">Invitation address <span class="pill">Advanced</span></h3>
       <p id="hosting-route-listener" class="field-help"></p>
-      <p class="field-help route-note">Friends on other networks usually reach your group through the Seed Hosting directory, so most groups never change this. Set your own address only if you already have a connection that forwards to this PC, such as a shared VPN. Saving an address does not create a tunnel, VPN or router forwarding.</p>
+      <p class="field-help route-note">Optional; uses directory by default.</p>
       <div id="hosting-route-suggestions" class="route-chips" aria-label="Addresses on this PC"></div>
       <form id="hosting-route-form" class="route-form">
         <div class="route-fields"><div><label for="hosting-route-host">Address</label><input id="hosting-route-host" type="text" required maxlength="253" placeholder="A host name or IP friends can reach" autocomplete="off"></div>
@@ -835,8 +844,8 @@
     </section>
   </dialog>
   <dialog id="notifications-dialog" class="account-dialog notifications-popover" aria-labelledby="notifications-heading">
-    <div class="notifications-head"><h2 id="notifications-heading">Notifications</h2><button id="notifications-close" type="button" class="icon-button icon-button-small" aria-label="Close notifications" title="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-    <p class="field-help">For your signed-in account on this PC. Opening this list does not mark anything read.</p>
+    <div class="notifications-head"><h2 id="notifications-heading" data-hint="For your signed-in account on this PC. Opening this list does not mark anything read.">Notifications</h2><button id="notifications-close" type="button" class="icon-button icon-button-small" aria-label="Close notifications" data-hint="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <p class="field-help">Opening does not mark items read.</p>
     <div class="notifications-actions"><button id="notifications-mark-read" type="button" class="button button-small">Mark all read</button><button id="notifications-clear" type="button" class="text-button">Clear history</button></div>
     <ul id="notifications-list" class="friend-list" aria-label="Notification history"></ul>
     <p id="notifications-feedback" class="field-help" role="status" aria-live="polite"></p>
@@ -858,7 +867,7 @@
         <p id="location-dialog-eyebrow" class="eyebrow">SERVER STORAGE</p>
         <h2 id="location-dialog-title">Choose where to store this server</h2>
       </div>
-      <button id="location-dialog-close" type="button" class="icon-button" aria-label="Close location dialog" title="Close">✕</button>
+      <button id="location-dialog-close" type="button" class="icon-button" aria-label="Close location dialog" data-hint="Close">✕</button>
     </div>
     <p id="location-dialog-lead" class="field-help location-dialog-lead"></p>
     <div id="location-dialog-size" class="location-size-bar" hidden></div>
@@ -881,6 +890,53 @@
       <button id="location-confirm" type="button" class="button button-primary">Download &amp; start</button>
     </footer>
   </dialog>
+  <dialog id="server-photo-dialog" class="account-dialog server-photo-dialog" aria-labelledby="server-photo-title">
+    <div class="compact-heading">
+      <h2 id="server-photo-title">Server photo</h2>
+      <button id="server-photo-close" type="button" class="icon-button" aria-label="Close server photo" data-hint="Close">✕</button>
+    </div>
+    <p class="field-help">Shown in Seed Hosting and Minecraft.</p>
+    <div class="server-photo-current">
+      <span id="server-photo-preview" class="server-photo-preview" aria-hidden="true"><svg class="icon"><use href="#i-cube"/></svg></span>
+      <div class="server-photo-actions">
+        <button id="server-photo-choose" type="button" class="button button-small" data-hint="PNG, JPEG or WebP">Upload photo</button>
+        <button id="server-photo-remove" type="button" class="text-button" hidden>Remove photo</button>
+        <input id="server-photo-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+      </div>
+    </div>
+    <div id="server-photo-cropper" class="server-photo-cropper" hidden>
+      <canvas id="server-photo-canvas" class="server-photo-canvas" width="260" height="260" tabindex="0" aria-label="Drag the square to pick what is shown"></canvas>
+      <div class="server-photo-crop-controls">
+        <label for="server-photo-crop-size">Square size</label>
+        <input id="server-photo-crop-size" type="range" min="25" max="100" value="100" data-hint="Resize the crop square">
+        <div class="server-photo-crop-actions">
+          <button id="server-photo-save" type="button" class="button button-small button-primary">Save photo</button>
+          <button id="server-photo-cancel" type="button" class="button button-small">Cancel</button>
+        </div>
+      </div>
+    </div>
+    <p id="server-photo-feedback" class="field-help" role="status" aria-live="polite"></p>
+  </dialog>
+  <dialog id="zip-import-dialog" class="account-dialog zip-import-dialog" aria-labelledby="zip-import-title">
+    <div class="compact-heading">
+      <h2 id="zip-import-title">Import server .zip</h2>
+      <button id="zip-import-close" type="button" class="icon-button" aria-label="Close" data-hint="Close">✕</button>
+    </div>
+    <div class="zip-import-file well" data-hint="Seed Hosting works on its own copy. The .zip isn’t changed."><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span id="zip-import-file" class="zip-import-filename"></span><span id="zip-import-size" class="mono zip-import-size"></span></div>
+    <label class="zip-import-label" for="zip-import-name">Server name</label>
+    <input id="zip-import-name" type="text" maxlength="100" autocomplete="off" spellcheck="false" required>
+    <div id="zip-import-progress" class="move-progress well zip-import-progress" hidden aria-live="polite">
+      <div class="move-progress-head"><strong id="zip-import-phase">Unzipping…</strong><span id="zip-import-percent" class="mono">0%</span></div>
+      <progress id="zip-import-bar" class="move-progress-bar" max="100" value="0"></progress>
+    </div>
+    <p id="zip-import-error" class="notice zip-import-error" role="alert" hidden></p>
+    <p class="field-help eula-note zip-import-eula">Importing accepts the <button id="zip-import-eula-link" type="button" data-setup-link="eula" class="text-button inline-link">Minecraft EULA</button>.</p>
+    <footer class="location-dialog-footer">
+      <button id="zip-import-cancel" type="button" class="button">Cancel</button>
+      <button id="zip-import-go" type="button" class="button button-primary">Import</button>
+    </footer>
+  </dialog>
+  <div id="zip-drop-overlay" class="zip-drop-overlay" hidden><div class="zip-drop-card"><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg><strong>Drop to import this server</strong></div></div>
   <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
 </body>
 </html>

@@ -56,10 +56,18 @@
   }
   const profileOf = name => validName(name) ? cache.get(name)?.profile ?? null : null;
   function look(node, name, profile) {
-    node.dataset.initial = (name || '?').slice(0, 1).toUpperCase();
-    if (profile?.color) node.dataset.profileColor = profile.color; else delete node.dataset.profileColor;
-    if (profile?.photo && validPhoto(profile.photo)) { node.dataset.profilePhoto = 'true'; node.style.setProperty('--profile-photo', `url("${profile.photo}")`); }
-    else { delete node.dataset.profilePhoto; node.style.removeProperty('--profile-photo'); }
+    const initial = (name || '?').slice(0, 1).toUpperCase();
+    if (node.dataset.initial !== initial) node.dataset.initial = initial;
+    if (profile?.color) { if (node.dataset.profileColor !== profile.color) node.dataset.profileColor = profile.color; }
+    else if ('profileColor' in node.dataset) delete node.dataset.profileColor;
+    if (profile?.photo && validPhoto(profile.photo)) {
+      const nextUrl = `url("${profile.photo}")`;
+      if (node.dataset.profilePhoto !== 'true') node.dataset.profilePhoto = 'true';
+      if (node.style.getPropertyValue('--profile-photo') !== nextUrl) node.style.setProperty('--profile-photo', nextUrl);
+    } else {
+      if ('profilePhoto' in node.dataset) delete node.dataset.profilePhoto;
+      if (node.style.getPropertyValue('--profile-photo')) node.style.removeProperty('--profile-photo');
+    }
   }
   /** Shows `name`'s look on `node` now and keeps it current. Works for any name; only usernames have a profile. */
   function paint(node, rawName) {

@@ -45,14 +45,13 @@ const base = { fingerprint: pin, mode: 'off', keptBy: null, keptByThisPc: false,
 const here = { keptBy: 'Angel', keptByThisPc: true, address: 'mossy.tun.ply.gg', addressState: 'reachable', addressDetail: 'Online' };
 const lastSet = async () => (await read()).calls.filter(c => c.method === 'keepOnlineSet').at(-1)?.payload;
 
-test('off: one switch, the two modes with one-line explanations, and the owner allows another PC with one click', async () => {
+test('off: one switch, modes hidden while off, and the owner allows another PC with one click', async () => {
   await open({ ...base, request: { device: mini, deviceName: 'Mini PC', mode: 'address', approved: false } });
   const sw = page.locator('#keep-online-switch');
   assert.equal(await sw.getAttribute('role'), 'switch');
   assert.equal(await sw.isChecked(), false);
   assert.equal(await sw.isEnabled(), true);
-  assert.equal(await page.locator('#keep-online-mode-address').isChecked(), true, 'Address + hand-offs is the default choice');
-  assert.match(await text('#keep-online-modes'), /Address \+ hand-offs.*stores the world between hosts.*Address \+ server.*runs the world whenever nobody else hosts/s);
+  assert.equal(await page.locator('#keep-online-modes').isVisible(), false, 'mode options stay hidden while off');
   assert.match(await text('#keep-online-status'), /^Off\./);
   assert.match(await text('#keep-online-request-text'), /Mini PC wants to keep this group online \(Address \+ hand-offs\)/);
   await page.evaluate(() => { const f = window.dashboardFixture.read(); window.dashboardFixture.set({ responses: { ...f.responses, keepOnlineStatus: { value: { ...f.responses.keepOnlineStatus.value, request: null } } } }); });
@@ -62,18 +61,16 @@ test('off: one switch, the two modes with one-line explanations, and the owner a
   await page.waitForFunction(() => document.getElementById('keep-online-request').hidden);
 });
 
-test('flipping the switch sends the chosen mode, and says it is turning on while it waits', async () => {
-  for (const mode of ['address', 'server']) {
-    await open(base, { hold: 'keepOnlineSet' });
-    await page.locator(`#keep-online-mode-${mode}`).check();
-    assert.equal((await read()).calls.some(c => c.method === 'keepOnlineSet'), false, 'choosing a mode while off changes nothing by itself');
-    await page.locator('#keep-online-switch').click();
-    await page.waitForFunction(() => window.dashboardFixture.read().heldCalls?.keepOnlineSet);
-    assert.deepEqual(await lastSet(), { fingerprint: pin, mode });
-    assert.match(await text('#keep-online-status'), mode === 'server' ? /Turning on \(Address \+ server\)…/ : /Turning on \(Address \+ hand-offs\)…/);
-    assert.equal(await page.locator('#keep-online-switch').isDisabled(), true, 'no second flip while the first is on its way');
-    await page.evaluate(() => window.dashboardFixture.releaseCall('keepOnlineSet'));
-  }
+test('flipping the switch sends the default mode, reveals the modes, and says it is turning on while it waits', async () => {
+  await open(base, { hold: 'keepOnlineSet' });
+  assert.equal(await page.locator('#keep-online-modes').isVisible(), false, 'modes start hidden while off');
+  await page.locator('#keep-online-switch').click();
+  await page.waitForFunction(() => window.dashboardFixture.read().heldCalls?.keepOnlineSet);
+  assert.deepEqual(await lastSet(), { fingerprint: pin, mode: 'address' });
+  assert.match(await text('#keep-online-status'), /Turning on \(Address \+ hand-offs\)…/);
+  assert.equal(await page.locator('#keep-online-modes').isVisible(), true, 'modes appear once turning on');
+  assert.equal(await page.locator('#keep-online-switch').isDisabled(), true, 'no second flip while the first is on its way');
+  await page.evaluate(() => window.dashboardFixture.releaseCall('keepOnlineSet'));
 });
 
 test('on here and online: facts in plain words, the address in full with a copy button; mode change and off', async () => {
@@ -139,7 +136,7 @@ test('a friend in Address + hand-offs mode sees who keeps it online, who hosts n
   assert.match(await text('#keep-online-online'), /^Online/);
   await page.waitForFunction(() => document.getElementById('keep-online-host').textContent === 'Bob');
   assert.match(await text('#keep-online-explain'), /The world stays on Mini PC between hosts, so you can press Start even when the last host’s PC is off\..*Start hosts it on your PC/s);
-  assert.match(await text('#keep-online-switch-help'), /asks the group owner/);
+  assert.match(await text('#keep-online-switch-help'), /asks the group owner/i);
   assert.equal(await text('#keep-online-address'), 'Shown on Mini PC', 'a member is never shown a made-up address');
 });
 
@@ -203,9 +200,10 @@ test('Sharing → Group renders no stray "null" and the Disband card speaks plai
   const stray = await page.evaluate(() => { const out = []; const walk = document.createTreeWalker(document.getElementById('peers-panel'), NodeFilter.SHOW_TEXT); while (walk.nextNode()) if (walk.currentNode.nodeValue.trim() === 'null') out.push(walk.currentNode.parentElement?.className || 'root'); return out; });
   assert.deepEqual(stray, [], 'no text node reads "null"');
   const disband = await page.locator('#disband-group').evaluate(n => n.closest('section').innerText);
-  assert.doesNotMatch(disband, /relay|always-on/i);
-  assert.match(disband, /Older versions of Seed Hosting can’t confirm disbanding/);
-  assert.match(disband, /If the group is keeping the world, it comes back to this PC first\./);
+  const disbandHint = await page.locator('#group-danger h2').getAttribute('data-hint') || '';
+  assert.doesNotMatch(disband + ' ' + disbandHint, /relay|always-on/i);
+  assert.match(disbandHint, /Older versions of Seed Hosting can’t confirm disbanding/);
+  assert.match(disbandHint, /If the group is keeping the world, it comes back to this PC first\./);
 });
 
 test('Address + server: while the always-on PC runs the world, a friend can still press Start (it moves hosting to them)', async () => {

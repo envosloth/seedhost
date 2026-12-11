@@ -101,19 +101,80 @@
 
 
 /* ======================================================================== world header */
+.server-workspace-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s-5); }
+.server-workspace-header > .server-identity { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
+.server-workspace-header > #header-address-bubble { grid-column: 2; grid-row: 1; justify-self: end; align-self: center; }
+.server-workspace-header .server-title { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.server-workspace-header .server-title::before { display: none; content: none; }
 .server-workspace-header .server-kind, .server-workspace-header #server-heading { margin: 0; color: var(--c-text-3); font: var(--t-small); letter-spacing: 0; text-transform: none; }
-.server-workspace-header #server-name { font: var(--t-title); font-family: var(--font-display); letter-spacing: -.01em; }
-/* The status pill: one dot that morphs colour, the same words everywhere. */
-#server-status { gap: var(--s-3); padding: var(--s-1) var(--s-4) var(--s-1) var(--s-3); background: var(--c-surface-2); box-shadow: none; color: var(--c-text-2); font: var(--t-micro);
-  transition: color var(--d-slow) var(--ease-standard), background-color var(--d-slow) var(--ease-standard); }
-#server-status::before { display: none; }
-#server-status[data-state="running"] { color: var(--c-running); background: var(--c-running-soft); }
-#server-status:is([data-state="starting"], [data-state="stopping"]) { color: var(--c-attention); background: var(--c-attention-soft); }
-#server-status[data-state="failed"] { color: var(--c-danger-text); background: var(--c-danger-soft); }
-#server-status.is-elsewhere, #server-status[data-state="elsewhere"] { color: var(--c-info); background: var(--c-info-soft); box-shadow: none; }
-.server-workspace-header[data-phase] #server-status { animation: seed-status-pop var(--d-slow) var(--ease-out); }
-@keyframes seed-status-pop { 0% { transform: scale(.94); } 60% { transform: scale(1.03); } 100% { transform: none; } }
-/* A friend hosts this group world: no disabled Start floats on its own; the pill and the hint say why. */
+.server-name-row { display: flex; align-items: center; gap: var(--s-4); min-width: 0; max-width: 100%; }
+.server-workspace-header #server-name { flex: 0 1 auto; min-width: 0; margin: 0; font: var(--t-title); font-family: var(--font-display); letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.server-workspace-header #server-name[hidden] { display: none; }
+.server-workspace-header #server-name.is-renamable { cursor: pointer; border-radius: var(--r-sm); padding: 1px 6px; margin: -1px -6px; transition: background-color var(--d-fast) var(--ease-standard), color var(--d-fast) var(--ease-standard); }
+.server-workspace-header #server-name.is-renamable:hover { background: var(--c-surface-2); }
+.server-workspace-header #server-name.is-renamable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.server-name-row > #server-toolbar { flex: 0 0 auto; display: flex; align-items: center; gap: var(--s-3); margin: 0; padding: 0; border: 0; }
+.server-name-row > #server-toolbar[hidden] { display: none; }
+.server-name-row > .rename-server-form { flex: 1 1 240px; min-width: 0; margin: 0; }
+.server-workspace-header .server-identity-actions { display: contents; }
+.server-workspace-header .server-identity-actions > #import-server, .server-workspace-header .server-identity-actions > #import-server-zip { display: none; }
+/* Accessible screen-reader-only live status (replaces the old visible Stopped/Online pill). */
+.sr-only, #server-status.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+/* Server photo button in header, Home cards, and sidebar rail. */
+.server-photo-trigger { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: var(--r-md); border: 1px solid var(--c-border); background: var(--c-surface-2); color: var(--c-text-2); overflow: hidden; cursor: pointer; transition: border-color var(--d-fast) var(--ease-standard), transform var(--d-fast) var(--ease-standard); }
+.server-photo-trigger:not(:disabled):hover { border-color: var(--accent); }
+.server-photo-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.server-photo-trigger:disabled { cursor: default; opacity: .72; }
+.server-photo-slot { display: grid; place-items: center; width: 100%; height: 100%; }
+.server-photo-slot .icon { width: 20px; height: 20px; }
+.server-photo-img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.home-library .server-card-art { overflow: hidden; }
+body:not(.sidebar-collapsed) .rail-server { display: flex; align-items: center; gap: 10px; }
+body:not(.sidebar-collapsed) .rail-server .led { flex: none; }
+body:not(.sidebar-collapsed) .rail-server-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body:not(.sidebar-collapsed) .rail-server-state { flex: none; margin-left: auto; }
+body.sidebar-collapsed .rail-server-icon { display: none; }
+.rail-server-icon { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; overflow: hidden; flex: none; }
+/* Top-right public address bubble. */
+.header-address-bubble { display: inline-flex; align-items: center; gap: var(--s-3); min-height: 36px; max-width: 340px; padding: 4px var(--s-4); border-radius: var(--r-full); border: 1px solid var(--c-border); background: var(--c-surface-2); color: var(--c-text); cursor: pointer; text-align: left; transition: border-color var(--d-fast) var(--ease-standard), background-color var(--d-fast) var(--ease-standard); }
+.header-address-bubble[hidden] { display: none; }
+.header-address-bubble:hover { border-color: var(--c-border-strong); background: var(--c-surface-3); }
+.header-address-bubble:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.address-bubble-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c-led-off); }
+.header-address-bubble[data-state="online"] .address-bubble-dot { background: var(--c-running); }
+.header-address-bubble[data-state="online"] { border-color: color-mix(in srgb, var(--c-running) 34%, var(--c-border)); }
+.header-address-bubble[data-state="starting"] .address-bubble-dot { background: var(--c-attention); }
+.header-address-bubble[data-state="not-set"] { color: var(--c-text-3); }
+.address-bubble-copy { display: flex; align-items: baseline; gap: var(--s-3); min-width: 0; }
+#header-address-value { font: var(--t-mono); font-size: var(--fs-small); color: var(--c-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#header-address-value.is-missing { font-family: inherit; color: var(--c-text-3); }
+.address-bubble-status { flex: none; font: var(--t-micro); color: var(--c-text-3); }
+.header-address-bubble[data-state="online"] .address-bubble-status { color: var(--c-running); }
+.header-address-bubble[data-state="starting"] .address-bubble-status { color: var(--c-attention); }
+.header-address-bubble.is-copied .address-bubble-status { color: var(--c-running); }
+.header-address-bubble .address-bubble-icon, .header-address-bubble .address-bubble-check { width: 14px; height: 14px; flex: none; color: var(--c-text-3); }
+.header-address-bubble[data-state="not-set"] .address-bubble-icon, .header-address-bubble .address-bubble-check { display: none; }
+.header-address-bubble.is-copied .address-bubble-icon { display: none; }
+.header-address-bubble.is-copied .address-bubble-check { display: inline-block; color: var(--c-running); }
+/* Server photo modal + square drag cropper. */
+dialog#server-photo-dialog.server-photo-dialog { width: min(440px, calc(100vw - 32px)); padding: var(--s-7); border: 1px solid var(--c-border-strong); border-radius: var(--r-lg); background: var(--c-surface-1); color: var(--c-text); box-shadow: var(--e-3); opacity: 1; }
+dialog#server-photo-dialog::backdrop { background: rgba(0, 0, 0, 0.68); }
+.server-photo-current { display: flex; align-items: center; gap: var(--s-5); margin: var(--s-4) 0; }
+.server-photo-preview { display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--r-md); border: 1px solid var(--c-border); background: var(--c-surface-2); color: var(--c-text-2); overflow: hidden; flex: none; }
+.server-photo-preview .icon { width: 26px; height: 26px; }
+.server-photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+.server-photo-cropper { display: flex; flex-direction: column; align-items: center; gap: var(--s-4); margin-top: var(--s-4); padding: var(--s-5); border: 1px solid var(--c-border-subtle); border-radius: var(--r-md); background: var(--c-inset); }
+.server-photo-cropper[hidden] { display: none; }
+.server-photo-canvas { display: block; width: 260px; height: 260px; border-radius: var(--r-md); border: 1px solid var(--c-border-strong); cursor: move; touch-action: none; }
+.server-photo-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.server-photo-crop-controls { display: grid; gap: var(--s-3); width: 100%; }
+.server-photo-crop-controls label { font: var(--t-small); color: var(--c-text-2); margin: 0; }
+.server-photo-crop-actions { display: flex; justify-content: flex-end; gap: var(--s-3); }
+#server-photo-feedback.is-error { color: var(--c-danger-text); }
+@media (prefers-reduced-motion: reduce) {
+  .server-workspace-header #server-name.is-renamable, .server-photo-trigger, .header-address-bubble { transition: none; }
+}
+/* A friend hosts this group world: no disabled Start floats on its own; the hint says why. */
 .power-switch[data-mode="elsewhere"] { display: none; }
 .server-workspace-header .action-hint { margin-top: var(--s-4); color: var(--c-text-2); font: var(--t-small); }
 .server-workspace-header .dashboard-bar #dashboard-refresh { background: transparent; border-color: transparent; box-shadow: none; color: var(--c-text-2); }
@@ -154,6 +215,7 @@ body:has(#operate-panel:not([hidden])) .hosted-elsewhere-stats { display: none; 
 .overview-fact dd { color: var(--c-text); font: var(--t-heading); font-family: var(--font-display); font-variant-numeric: tabular-nums; }
 .overview-fact dd.is-missing, .overview-fact dd .overview-missing { color: var(--c-text-3); font: var(--t-body); font-weight: 500; }
 /* The join address is a copy field: full value (wraps, never "…"), copy button that turns into a check. */
+.overview-fact dd#overview-address { min-height: 36px; display: flex; align-items: center; }
 .overview-fact dd#overview-address.copy-field { display: flex; align-items: center; gap: var(--s-3); margin: 0; padding: var(--s-1) var(--s-1) var(--s-1) var(--s-4); overflow: visible; white-space: normal; }
 .overview-fact dd#overview-address.copy-field code { flex: 1; min-width: 0; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; white-space: normal; color: var(--c-text); font: var(--t-mono); font-weight: 500; }
 .copy-button { position: relative; display: inline-grid; place-items: center; flex: none; color: var(--c-text-2); border: 1px solid transparent; background: transparent; cursor: pointer; }

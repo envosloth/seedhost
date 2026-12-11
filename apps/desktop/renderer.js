@@ -16,6 +16,8 @@
   let pendingWithdraw = null;
 
   let errorKind = null;
+  // Server .zip import (see “Import a server from a .zip” below): the chosen file's token, and whether it is importing.
+  let zipChoice = null, zipImporting = false, zipDragDepth = 0;
   let settingsCategory = 'appearance';
 
   const busyLabels = {
@@ -23,6 +25,7 @@
     searchSetupMods: 'Searching available mods…', searchMods: 'Searching available mods…',
     listSnapshots: 'Loading backups…', updateCheck: 'Checking for updates…', updateDownload: 'Downloading and verifying the update…', updateInstall: 'Preparing to restart and install the update…',
     importServer: 'Choosing / copying your server…', createSnapshot: 'Saving a backup…',
+    chooseServerZip: 'Opening the server .zip…', importServerZip: 'Importing the server .zip…',
     saveProfile: 'Saving launch settings…', startGroup: 'Syncing the latest stopped server, acquiring exclusive hosting and starting…', startServer: 'Syncing / acquiring / starting server…', stopServer: 'Stopping server, saving and publishing the latest world…',
     createServer: 'Setting up your world — downloading and checking the official files (and Java, if needed)… this can take a few minutes.', saveOnboarding: 'Saving…',
     configureSimpleProfile: 'Saving Java and memory…', pickJava: 'Checking the Java you chose…', restoreSnapshot: 'Restoring backup…',
@@ -59,8 +62,8 @@
     probeTickHealth: 'Checking server TPS…', searchModpacks: 'Searching Modrinth modpacks…', pickMrpack: 'Inspecting .mrpack file…',
     createServerFromMrpack: 'Installing modpack — downloading server files, loader, Java, and mods… this can take a few minutes.',
     exportClientMrpack: 'Exporting Modrinth .mrpack for friends…', previewServerUpgrade: 'Checking mod compatibility for upgrade…',
-    upgradeServer: 'Creating safety backup and upgrading server… this can take a few minutes.',
-    renameServer: 'Renaming the server…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
+    upgradeServer: 'Switching version: backup, mods, then a test start… this can take a few minutes.', listUpgradeVersions: 'Loading Minecraft versions…',
+    renameServer: 'Renaming the server…', setServerIcon: 'Saving server photo…', setWindowTheme: 'Updating theme…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
     moveServerFiles: 'Moving this server’s files and backups…',
     sharedInstallLocation: 'Checking storage location and free space…',
     serverMoveInfo: 'Checking server size and drive space…',
@@ -68,6 +71,7 @@
   };
   let relayStatus = null;
   let renameServerId = null; // the world the open rename form belongs to; switching worlds closes the form
+  let renameAllowed = false, renameOwnerDenied = false, renameCancelPending = false;
   const trackedCall = (method, payload) => window.seedLoading ? window.seedLoading.run(busyLabels[method] || 'Working…', () => window.seedhost.call(method, payload)) : window.seedhost.call(method, payload);
   let relayStatusError = null;
   let relayContext = null;
@@ -162,7 +166,7 @@
   // Electron wraps main-process errors as "Error invoking remote method 'seedhost:call': Error: <reason>"; show the reason.
   const errorMessage = (error) => (typeof error?.message === 'string' ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '');
   const ACTION_FAILURES = {
-    createServer: 'Couldn’t create the server', importServer: 'Couldn’t import the server', startServer: 'Couldn’t start the server',
+    createServer: 'Couldn’t create the server', importServer: 'Couldn’t import the server', importServerZip: 'Couldn’t import the server .zip', startServer: 'Couldn’t start the server',
     forceStopServer: 'Couldn’t confirm the server stopped', stopServer: 'Couldn’t stop the server', createSnapshot: 'Couldn’t save a backup', restoreSnapshot: 'Couldn’t restore the backup',
     saveProfile: 'Couldn’t save the launch settings', configureSimpleProfile: 'Couldn’t save Java and memory', pickJava: 'Couldn’t use that Java',
     saveSettings: 'Couldn’t save your settings', saveRelay: 'Couldn’t save the relay', addPeer: 'Couldn’t save the trusted peer',
@@ -182,12 +186,12 @@
     listCrashReports: 'Couldn’t read crash reports', readCrashReport: 'Couldn’t open the crash report', manageOperator: 'Couldn’t update operator permissions',
     probeTickHealth: 'Couldn’t check server tick health', searchModpacks: 'Couldn’t search modpacks', pickMrpack: 'Couldn’t inspect the .mrpack file',
     createServerFromMrpack: 'Couldn’t install the modpack', exportClientMrpack: 'Couldn’t export the .mrpack',
-    previewServerUpgrade: 'Couldn’t check upgrade compatibility', upgradeServer: 'Couldn’t upgrade the server',
+    previewServerUpgrade: 'Couldn’t check upgrade compatibility', upgradeServer: 'Couldn’t switch version',
     startGroup: 'Couldn’t start the shared world', leaveGroup: 'Couldn’t leave the group',
     moveServerFiles: 'Couldn’t move this server’s files',
     disbandGroup: 'Couldn’t disband the group', checkRelay: 'Couldn’t check the always-on PC',
     recoverStuckHosting: 'Couldn’t recover the shared world', withdrawDirectHandoff: 'Couldn’t withdraw the hand-off',
-    renameServer: 'Couldn’t rename the server', setBedrock: 'Couldn’t change Bedrock players',
+    renameServer: 'Couldn’t rename the server', setServerIcon: 'Couldn’t save server photo', setBedrock: 'Couldn’t change Bedrock players',
   };
   // Stop is the one action that both stops the process and hands the world to the always-on PC. When the hand-off
   // step fails after the world was already stopped and saved, the app must say exactly that and keep a retry within
@@ -200,6 +204,32 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
+  // Keyed list reconciliation: reuses unchanged DOM nodes in place (preserving images, open menus, focus, and animations).
+  function reconcileKeyed(list, entries, emptyNodeFactory = null) {
+    if (!list) return;
+    if (!entries.length) {
+      if (!emptyNodeFactory) { if (list.childElementCount) list.replaceChildren(); return; }
+      const emptySpec = emptyNodeFactory();
+      if (list.childElementCount !== 1 || list.firstElementChild.dataset.itemKey || list.firstElementChild.textContent !== emptySpec.textContent) {
+        list.replaceChildren(emptySpec);
+      }
+      return;
+    }
+    const existing = new Map();
+    for (const node of list.children) if (node.dataset.itemKey) existing.set(node.dataset.itemKey, node);
+    const keep = new Set();
+    const nodes = entries.map(entry => {
+      const prev = existing.get(entry.key);
+      if (prev && prev.dataset.itemSig === entry.sig) { keep.add(prev); return prev; }
+      const fresh = entry.build(prev);
+      fresh.dataset.itemKey = entry.key;
+      fresh.dataset.itemSig = entry.sig;
+      keep.add(fresh);
+      return fresh;
+    });
+    for (const node of [...list.children]) if (!keep.has(node)) node.remove();
+    nodes.forEach((node, index) => { if (list.children[index] !== node) list.insertBefore(node, list.children[index] ?? null); });
+  }
   const setLed = (id, kind) => { $(id).className = kind ? `led led-${kind}` : 'led'; };
   const PROCESS_LABELS = { offline: 'Stopped', failed: 'Failed', running: 'Running', starting: 'Starting', stopping: 'Stopping' };
   const serverStatusDot = Object.assign(document.createElement('span'), { className: 'status-dot' }); serverStatusDot.setAttribute('aria-hidden', 'true');
@@ -451,7 +481,7 @@
   function renderSetup() {
     const blocked = !bridgeReady || isBusy();
     $('nav-setup').disabled = !bridgeReady;
-    for (const id of ['create-server-empty', 'import-server-empty', 'setup-open-friends']) $(id).disabled = blocked;
+    for (const id of ['create-server-empty', 'import-server-empty', 'import-zip-empty', 'setup-open-friends']) $(id).disabled = blocked;
     if (!setupAutoChecked && bridgeReady) {
       setupAutoChecked = true;
       if (!state.server && state.onboarding && !state.onboarding.dismissed && !state.onboarding.completed) queueMicrotask(() => openSetup());
@@ -478,6 +508,7 @@
     // Server stage: a plain choice first; the creation or modpack form appears only once the user picks it.
     $('setup-intro').hidden = Boolean(server) || setupMode !== 'choose';
     $('setup-choices').hidden = Boolean(server) || setupMode !== 'choose';
+    $('setup-zip-drop').hidden = $('setup-choices').hidden;
     $('setup-create-form').hidden = Boolean(server) || setupMode !== 'create';
     if ($('setup-modpack-form')) $('setup-modpack-form').hidden = Boolean(server) || setupMode !== 'modpack';
     $('setup-name').disabled = blocked || Boolean(server);
@@ -487,6 +518,7 @@
     $('setup-existing').hidden = !server;
     $('setup-existing').textContent = server ? `✓ “${server.name}” is ready on this PC. Continue to set up its public address and memory.` : '';
     $('setup-import').disabled = blocked || Boolean(server);
+    $('setup-import-zip').disabled = blocked || Boolean(server);
     $('setup-choose-create').disabled = blocked || Boolean(server);
     if ($('setup-choose-modpack')) $('setup-choose-modpack').disabled = blocked || Boolean(server);
     $('setup-choose-join').disabled = blocked;
@@ -805,6 +837,114 @@
     if (!setupDraft || isBusy() || !setupDraft.skipped.includes(setupDraft.step)) return;
     setupDraft.skipped = setupDraft.skipped.filter(name => name !== setupDraft.step);
     return saveSetup(setupDraft.step);
+  });
+  // ------------------------------------------------------------ Import a server from a .zip (drop or pick)
+  // A dropped or picked .zip is handed to the main process, which keeps its path; this page only holds a token.
+  const ZIP_PHASES = { extracting: 'Unzipping…', checking: 'Checking the server…', java: 'Getting Java ready…', copying: 'Setting up the world…' };
+  const zipDefaultName = (filename) => String(filename || '').replace(/\.zip$/i, '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100) || 'Imported server';
+  function renderZipImport() {
+    if (!$('zip-import-dialog')) return;
+    const progress = state?.zipImport;
+    $('zip-import-progress').hidden = !zipImporting;
+    if (zipImporting) {
+      const phase = progress?.phase || 'extracting';
+      const pct = phase === 'extracting' && progress?.totalBytes ? Math.min(100, Math.floor(progress.doneBytes / progress.totalBytes * 100)) : phase === 'extracting' ? 0 : 100;
+      if ($('zip-import-phase').textContent !== ZIP_PHASES[phase]) $('zip-import-phase').textContent = ZIP_PHASES[phase] || 'Importing…';
+      $('zip-import-percent').textContent = phase === 'extracting' ? `${pct}%` : '';
+      $('zip-import-percent').hidden = phase !== 'extracting';
+      if (phase === 'extracting') $('zip-import-bar').value = pct; else $('zip-import-bar').removeAttribute('value');
+    }
+    $('zip-import-name').disabled = zipImporting;
+    $('zip-import-cancel').disabled = zipImporting;
+    $('zip-import-close').disabled = zipImporting;
+    $('zip-import-go').disabled = zipImporting || !zipChoice || !$('zip-import-name').value.trim();
+    $('zip-import-go').textContent = zipImporting ? 'Importing…' : 'Import';
+  }
+  async function chooseServerZip(payload) {
+    if (!bridgeReady || isBusy() || zipImporting || $('zip-import-dialog').open) return;
+    let picked;
+    try { picked = await trackedCall('chooseServerZip', payload); }
+    catch (error) { window.seedToast?.(errorMessage(error), 'error'); return; }
+    if (!picked || typeof picked.token !== 'string') return;
+    if ($('setup-dialog').open && !closeSetup()) return;
+    zipChoice = picked;
+    $('zip-import-file').textContent = picked.filename || 'server.zip';
+    $('zip-import-size').textContent = Number.isFinite(picked.bytes) ? formatBytes(picked.bytes) : '';
+    $('zip-import-name').value = zipDefaultName(picked.filename);
+    $('zip-import-error').hidden = true; $('zip-import-error').textContent = '';
+    renderZipImport();
+    $('zip-import-dialog').showModal();
+    $('zip-import-name').focus(); $('zip-import-name').select();
+  }
+  function closeZipImport() {
+    if (zipImporting) return;
+    zipChoice = null;
+    if ($('zip-import-dialog').open) $('zip-import-dialog').close();
+  }
+  async function runZipImport() {
+    if (!zipChoice || zipImporting || $('zip-import-go').disabled) return;
+    const name = $('zip-import-name').value.trim();
+    if (!name) { $('zip-import-name').focus(); return; }
+    zipImporting = true; $('zip-import-error').hidden = true; renderZipImport();
+    try {
+      // The dialog shows its own progress, so the app-wide activity line isn't repeated inside it.
+      const result = await window.seedhost.call('importServerZip', { token: zipChoice.token, name, eulaAccepted: true });
+      zipChoice = null;
+      if (refreshInFlight) await refreshInFlight;
+      await refresh();
+      zipImporting = false;
+      $('zip-import-dialog').close();
+      window.seedSounds?.action('importServer');
+      // The new world is already selected: open its Overview, ready to Start.
+      if (state?.server && (!result?.serverId || state.server.id === result.serverId)) window.seedDashboard?.selectPage('operate');
+      window.seedToast?.(`${name} is ready. Press Start.`, 'success');
+    } catch (error) {
+      zipImporting = false;
+      const reason = errorMessage(error);
+      $('zip-import-error').textContent = reason; $('zip-import-error').hidden = false;
+      if (/choose the server \.zip again/i.test(reason)) zipChoice = null;
+      if (refreshInFlight) await refreshInFlight;
+      await refresh();
+    } finally { zipImporting = false; renderZipImport(); }
+  }
+  $('zip-import-name').addEventListener('input', renderZipImport);
+  $('zip-import-name').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); void runZipImport(); } });
+  $('zip-import-go').addEventListener('click', () => void runZipImport());
+  $('zip-import-cancel').addEventListener('click', closeZipImport);
+  $('zip-import-close').addEventListener('click', closeZipImport);
+  $('zip-import-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeZipImport(); });
+  for (const id of ['import-server-zip', 'import-zip-empty', 'setup-import-zip']) $(id).addEventListener('click', () => { if (!$(id).disabled) void chooseServerZip({}); });
+  // Drag and drop: a file dragged over Home or the setup guide shows the drop target; a dropped .zip opens the dialog.
+  const zipDropAllowed = () => bridgeReady && !isBusy() && !zipImporting && !$('zip-import-dialog').open && ($('home-panel')?.hidden === false || $('setup-dialog').open);
+  const draggingFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
+  const hideZipDrop = () => { zipDragDepth = 0; $('zip-drop-overlay').hidden = true; };
+  window.addEventListener('dragenter', (event) => {
+    if (!draggingFiles(event) || !zipDropAllowed()) return;
+    zipDragDepth++;
+    $('zip-drop-overlay').hidden = false;
+  });
+  window.addEventListener('dragover', (event) => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault(); // Never let Electron navigate to a dropped file.
+    if (event.dataTransfer) event.dataTransfer.dropEffect = zipDropAllowed() ? 'copy' : 'none';
+  });
+  window.addEventListener('dragleave', (event) => {
+    if ($('zip-drop-overlay').hidden) return;
+    zipDragDepth = Math.max(0, zipDragDepth - 1);
+    if (!zipDragDepth || (event.clientX <= 0 && event.clientY <= 0)) hideZipDrop();
+  });
+  window.addEventListener('drop', (event) => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault();
+    const shown = !$('zip-drop-overlay').hidden;
+    hideZipDrop();
+    if (!shown || !zipDropAllowed()) return;
+    const files = [...(event.dataTransfer?.files || [])];
+    const zip = files.find(file => /\.zip$/i.test(file.name));
+    if (!zip) { window.seedToast?.(files.some(file => /\.mrpack$/i.test(file.name)) ? 'For a .mrpack, use Install a modpack.' : 'Drop a .zip of a whole server folder.', 'error'); return; }
+    const filePath = window.seedhost.pathForFile?.(zip) || '';
+    if (!filePath) { window.seedToast?.('Couldn’t read that file. Use Import .zip… instead.', 'error'); return; }
+    void chooseServerZip({ path: filePath });
   });
   $('setup-import').addEventListener('click', async () => {
     const generation = setupGeneration;
@@ -1414,7 +1554,8 @@
     if ($('mirror-backup-now')) { $('mirror-backup-now').hidden = !mirrorDir; $('mirror-backup-now').disabled = policyLocked || !canSnapshot() || !snapshots?.length; }
     if ($('clear-backup-mirror')) { $('clear-backup-mirror').hidden = !mirrorDir; $('clear-backup-mirror').disabled = policyLocked; }
     $('refresh-snapshots').disabled = !bridgeReady || isBusy() || !server || snapshotLoading;
-    $('snapshot-history-status').textContent = snapshotLoading ? 'Loading backups…' : snapshotNotice || (!server ? '' : !isStopped() ? 'Stop the server to restore a backup.' : !ownsServer() ? 'Only the PC currently hosting this world can restore it.' : server.modInstallError ? 'Restore is unavailable until the unfinished mod install is repaired.' : snapshots?.length ? `${snapshots.length} backup${snapshots.length === 1 ? '' : 's'}. A backup is saved automatically each time you stop the server.` : 'No backups yet. One is saved each time you stop the server.');
+    $('snapshot-history-status').textContent = snapshotLoading ? 'Loading backups…' : snapshotNotice || (!server ? '' : !isStopped() ? 'Stop the server to restore.' : !ownsServer() ? 'Only the current host can restore.' : server.modInstallError ? 'Repair the mod install before restoring.' : snapshots?.length ? `${snapshots.length} backup${snapshots.length === 1 ? '' : 's'} · auto-saved on stop.` : 'No backups yet · saved on stop.');
+    $('snapshot-history-status').dataset.hint = 'A backup is saved automatically each time you stop the server.';
     for (const button of $('snapshot-list').querySelectorAll('button[data-snapshot]')) button.disabled = !canSnapshot() || snapshotLoading || button.dataset.current === 'true';
     const pinsFull = (prefs.pinnedSnapshots?.length ?? 0) >= MAX_PINNED_BACKUPS;
     for (const button of $('snapshot-list').querySelectorAll('button[data-pin-snapshot]')) {
@@ -1433,23 +1574,30 @@
       if (token !== snapshotRequest || context !== snapshotContext) return;
       if (!Array.isArray(result) || result.some(item => typeof item.id !== 'string' || typeof item.current !== 'boolean' || !Number.isSafeInteger(item.fileCount) || !Number.isSafeInteger(item.bytes))) throw new Error('Invalid snapshot history.');
       snapshots = result;
-      $('snapshot-list').replaceChildren(...result.map(snapshot => {
-        const item = element('li', 'snapshot-item' + (snapshot.pinned ? ' is-pinned' : ''));
-        const content = element('div');
-        const titleRow = element('div', 'snapshot-title-row');
-        titleRow.append(element('strong', 'snapshot-title', snapshot.current ? 'Latest backup' : `Backup ${result.length - result.indexOf(snapshot)}`));
-        if (snapshot.pinned) titleRow.append(element('span', 'badge is-running snapshot-badge', 'Pinned'));
-        if (snapshot.manual) titleRow.append(element('span', 'badge snapshot-badge', 'Manual'));
-        const code = element('code', 'snapshot-identifier', snapshot.id.slice(0, 12)); code.title = snapshot.id;
-        const meta = element('p', 'field-help', `${formatBytes(snapshot.bytes)} · ${snapshot.fileCount} files · `); meta.append(code);
-        content.append(titleRow, meta);
-        const actions = element('div', 'snapshot-actions');
-        const pinBtn = element('button', 'button button-small' + (snapshot.pinned ? ' is-pinned' : ''), snapshot.pinned ? 'Unpin' : 'Pin');
-        pinBtn.type = 'button'; pinBtn.dataset.pinSnapshot = snapshot.id; pinBtn.dataset.pinned = String(Boolean(snapshot.pinned));
-        const button = element('button', 'button button-small', snapshot.current ? 'Current' : 'Restore…');
-        button.type = 'button'; button.dataset.snapshot = snapshot.id; button.dataset.current = String(snapshot.current); button.setAttribute('aria-label', snapshot.current ? 'Current backup' : `Restore backup ${snapshot.id}`);
-        actions.append(pinBtn, button);
-        item.append(content, actions); return item;
+      reconcileKeyed($('snapshot-list'), result.map((snapshot, idx) => {
+        const title = snapshot.current ? 'Latest backup' : `Backup ${result.length - idx}`;
+        return {
+          key: snapshot.id,
+          sig: JSON.stringify([snapshot.id, title, snapshot.current, snapshot.bytes, snapshot.fileCount, Boolean(snapshot.pinned), Boolean(snapshot.manual)]),
+          build: () => {
+            const item = element('li', 'snapshot-item' + (snapshot.pinned ? ' is-pinned' : ''));
+            const content = element('div');
+            const titleRow = element('div', 'snapshot-title-row');
+            titleRow.append(element('strong', 'snapshot-title', title));
+            if (snapshot.pinned) titleRow.append(element('span', 'badge is-running snapshot-badge', 'Pinned'));
+            if (snapshot.manual) titleRow.append(element('span', 'badge snapshot-badge', 'Manual'));
+            const code = element('code', 'snapshot-identifier', snapshot.id.slice(0, 12)); code.title = snapshot.id;
+            const meta = element('p', 'field-help', `${formatBytes(snapshot.bytes)} · ${snapshot.fileCount} files · `); meta.append(code);
+            content.append(titleRow, meta);
+            const actions = element('div', 'snapshot-actions');
+            const pinBtn = element('button', 'button button-small' + (snapshot.pinned ? ' is-pinned' : ''), snapshot.pinned ? 'Unpin' : 'Pin');
+            pinBtn.type = 'button'; pinBtn.dataset.pinSnapshot = snapshot.id; pinBtn.dataset.pinned = String(Boolean(snapshot.pinned));
+            const button = element('button', 'button button-small', snapshot.current ? 'Current' : 'Restore…');
+            button.type = 'button'; button.dataset.snapshot = snapshot.id; button.dataset.current = String(snapshot.current); button.setAttribute('aria-label', snapshot.current ? 'Current backup' : `Restore backup ${snapshot.id}`);
+            actions.append(pinBtn, button);
+            item.append(content, actions); return item;
+          },
+        };
       }));
     } catch (error) { if (token === snapshotRequest) { snapshots = null; snapshotNotice = `Couldn’t load backups: ${errorMessage(error)}. Press Refresh to try again.`; } }
     finally { if (token === snapshotRequest) { snapshotLoading = false; renderHistory(); } }
@@ -1567,6 +1715,7 @@
   function render() {
     const server = state?.server;
     const blocked = !bridgeReady || isBusy();
+    renderZipImport();
     if (publicStatus) renderPublicCard();
     renderGroupRecovery();
     renderAppNotices(blocked);
@@ -1598,7 +1747,7 @@
     const stopRecovery = server?.stopRecovery;
     const finishingStop = typeof state?.busy === 'string' && state.busy.startsWith('stopServer');
     const statusText = server ? stopRecovery ? 'Shutdown incomplete' : finishingStop ? 'Finishing Stop…' : processLabels[server.state] || `Unknown state: ${server.state}` : 'Not configured';
-    $('server-status').className = 'badge';
+    $('server-status').className = 'sr-only';
     $('server-status').classList.toggle('is-running', server?.state === 'running');
     $('server-status').classList.toggle('is-working', ['starting', 'stopping'].includes(server?.state));
     $('server-status').classList.toggle('is-failed', server?.state === 'failed');
@@ -1607,24 +1756,34 @@
     // offered there (the app asks that PC to hand the world over, docs/always-on.md). Any other host blocks Start.
     const keeperRuns = typeof keepOnlineRunsIt === 'function' && keepOnlineRunsIt(hostedBy);
     if (hostedBy) {
-      const dot = document.createElement('span'); dot.className = 'hosting-dot'; dot.setAttribute('aria-hidden', 'true');
-      // The host's photo or colour sits next to their name (drawn by CSS: the status text stays the same).
-      const face = document.createElement('span'); face.className = 'profile-avatar profile-avatar-small'; face.setAttribute('aria-hidden', 'true');
-      if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(face, hostedBy);
-      $('server-status').replaceChildren(dot, face, document.createTextNode('Hosted by ' + hostedBy));
-      $('server-status').classList.add('is-elsewhere');
+      const pill = $('server-status');
+      const label = 'Hosted by ' + hostedBy;
+      // Reuse the existing dot, avatar, and text node across routine polls so the live region never churns.
+      if (pill.dataset.hostedBy !== hostedBy || pill.childNodes.length !== 3 || !pill.firstElementChild?.classList.contains('hosting-dot')) {
+        const dot = document.createElement('span'); dot.className = 'hosting-dot'; dot.setAttribute('aria-hidden', 'true');
+        const face = document.createElement('span'); face.className = 'profile-avatar profile-avatar-small'; face.setAttribute('aria-hidden', 'true');
+        if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(face, hostedBy);
+        pill.replaceChildren(dot, face, document.createTextNode(label));
+        pill.dataset.hostedBy = hostedBy;
+      } else if (pill.lastChild?.nodeType === 3 && pill.lastChild.nodeValue !== label) {
+        pill.lastChild.nodeValue = label;
+      }
+      pill.classList.add('is-elsewhere');
     } else {
       // One status model (seed · sprout · leaf · failed). The same dot node stays in place across renders, so its
       // colour morphs (CSS transition) instead of being replaced; only the label text changes.
       const pill = $('server-status');
+      delete pill.dataset.hostedBy;
       serverStatusDot.dataset.state = !server ? 'seed' : stopRecovery || finishingStop || ['starting', 'stopping'].includes(server.state) ? 'sprout' : server.state === 'running' ? 'leaf' : server.state === 'failed' ? 'failed' : 'seed';
       if (pill.firstChild === serverStatusDot && pill.childNodes.length === 2 && pill.lastChild.nodeType === 3) { if (pill.lastChild.nodeValue !== statusText) pill.lastChild.nodeValue = statusText; }
       else pill.replaceChildren(serverStatusDot, document.createTextNode(statusText));
     }
     $('server-status').dataset.state = hostedBy ? 'elsewhere' : server?.state || 'none';
     $('import-server').disabled = blocked || active;
-    // Who may rename is decided in renderFriends (a group server's name belongs to the group owner).
-    $('rename-server').disabled = blocked || Boolean(state?.busy);
+    $('import-server-zip').disabled = blocked || active;
+    // Who may rename is decided in renderFriends for group worlds (a group server's name belongs to the group owner).
+    if (!server?.group) { renameAllowed = Boolean(server); renameOwnerDenied = false; }
+    syncRenameNameControl(blocked);
     $('rename-server-save').disabled = blocked || Boolean(state?.busy) || renameTooLong();
     if (!$('rename-server-form').hidden && renameServerId !== (server?.id ?? null)) closeRename(false);
     $('start-server').disabled = blocked || !server || Boolean(server.modInstallError) || active || profileDirty || (!server.group && (!ownsServer() || !server.profile?.executable || !Array.isArray(server.profile?.args)));
@@ -1660,6 +1819,12 @@
     renderPublishPending(blocked);
     $('server-toolbar').hidden = !server;
     for (const id of ['mods-details', 'profile-details', 'console-section', 'server-status']) $(id).hidden = !server;
+    if (typeof window.seedServerHeader?.sync === 'function') {
+      const parked = Boolean(server?.group && ownership?.state === 'transferred' && ownership.owner === server.group.fingerprint && !hostedBy);
+      const canEditPhoto = Boolean(server) && isStopped() && !hostedBy && (ownsServer() || parked);
+      const photoBlockReason = !server ? '' : !isStopped() ? 'Stop the server to change its photo' : hostedBy ? `${hostedBy} is hosting right now` : 'Available when this PC holds the world';
+      window.seedServerHeader.sync({ state, blocked, publicStatus, keepOnline: keepOnline ?? keepOnlineLast, hostedBy, canEditPhoto, photoBlockReason, runAction });
+    }
     $('console-tab').hidden = !server;
     if (!server && $('console-tab').getAttribute('aria-selected') === 'true') selectPage('operate');
     const logs = window.seedDashboard.logsFor(state);
@@ -1778,7 +1943,7 @@
     document.querySelector('.server-workspace-header')?.setAttribute('data-phase', phase);
   }
 
-  let renderedMods = null;
+  let renderedMods = null, renderedModsServerId = null;
   $('installed-mod-query').addEventListener('input', renderMods);
 
   // Installed-mod details (icon, summary, newer compatible version) come from a read-only Modrinth lookup.
@@ -1902,7 +2067,10 @@
     const extCap = isPlugins ? 'Plugins' : 'Mods';
     if ($('mods-heading-title')) $('mods-heading-title').textContent = isPlugins ? 'Installed plugins' : 'Installed mods';
     if ($('server-mods-title')) $('server-mods-title').textContent = isPlugins ? 'Server plugins' : 'Server mods';
-    if ($('server-mods-help')) $('server-mods-help').textContent = isPlugins ? 'Loaded by Paper/Purpur on start. Friends join with normal Vanilla Minecraft — no client mods required.' : 'Loaded by the server on its next start. Players usually need the same mods.';
+    if ($('server-mods-help')) {
+      $('server-mods-help').textContent = isPlugins ? 'Loaded on start. Players use Vanilla.' : 'Loaded on next start.';
+      $('server-mods-help').dataset.hint = isPlugins ? 'Loaded by Paper/Purpur on start. Friends join with normal Vanilla Minecraft — no client mods required.' : 'Loaded by the server on its next start. Players usually need the same mods.';
+    }
     if ($('mod-browser-tag')) $('mod-browser-tag').textContent = isPlugins ? 'COMPATIBLE PLUGINS' : 'COMPATIBLE MODS';
     if ($('mod-query')) $('mod-query').placeholder = isPlugins ? 'Search plugins, e.g. EssentialsX, LuckPerms, Chunky' : 'Search mods, e.g. Lithium';
     loadModDetails();
@@ -1922,7 +2090,9 @@
     const query = $('installed-mod-query').value.trim().toLocaleLowerCase();
     const signature = JSON.stringify([server?.id, mods, query, modDetailsState, modDetailsKey, modDetailsError, isPlugins]);
     if (signature !== renderedMods) {
-      const firstPaint = renderedMods === null || !String(renderedMods).startsWith(JSON.stringify([server?.id]).slice(0, -1));
+      const nextServerId = server?.id ?? null;
+      const firstPaint = renderedModsServerId !== nextServerId;
+      renderedModsServerId = nextServerId;
       renderedMods = signature;
       for (const kind of ['server', 'client']) {
         $(`${kind}-mods-count`).textContent = String(mods[kind].length);
@@ -1932,18 +2102,35 @@
         });
         const list = $(`${kind}-mods`);
         list.classList.toggle('is-entering', firstPaint);
-        list.replaceChildren(...filtered.map((mod, index) => modCard(kind, mod, index)));
-        if (!filtered.length) {
-          const empty = element('li', 'field-help mod-empty', query ? `No installed ${extPlural} match this search.`
-            : kind === 'server' ? (isPlugins ? 'No server plugins yet. Browse Modrinth plugins below or add a .jar file.' : 'No server mods yet. Browse Modrinth below or add a .jar file.') : 'No client-only mods yet. Add shaders, minimaps or other player-side mods here.');
-          list.append(empty);
-        }
+        const emptyText = query ? `No installed ${extPlural} match this search.`
+          : kind === 'server' ? (isPlugins ? 'No server plugins yet. Browse Modrinth plugins below or add a .jar file.' : 'No server mods yet. Browse Modrinth below or add a .jar file.') : 'No client-only mods yet. Add shaders, minimaps or other player-side mods here.';
+        reconcileKeyed(list, filtered.map((mod, index) => {
+          const detail = modDetails.get(`${kind}/${mod.name}`) ?? null;
+          const loading = !detail && modDetailsState === 'loading';
+          return {
+            key: `${kind}/${mod.name}`,
+            sig: JSON.stringify([mod, detail, loading, modDetailsError, isPlugins]),
+            build: (prev) => {
+              const card = modCard(kind, mod, index);
+              // Reuse an already-loaded Modrinth icon <img> when only metadata around the card updated.
+              const prevImg = prev?.querySelector('.mod-card-icon img');
+              const nextIcon = card.querySelector('.mod-card-icon');
+              const nextImg = nextIcon?.querySelector('img');
+              if (prevImg && nextImg && prevImg.getAttribute('src') === nextImg.getAttribute('src')) {
+                if (prev.querySelector('.mod-card-icon')?.classList.contains('has-image')) nextIcon.classList.add('has-image');
+                nextImg.replaceWith(prevImg);
+              }
+              return card;
+            },
+          };
+        }), () => element('li', 'field-help mod-empty', emptyText));
       }
     }
     for (const button of document.querySelectorAll('.mod-list button')) button.disabled = !editable;
     const blocker = groupEditBlocker();
     $('group-edit-hint').hidden = !server?.group;
-    $('group-edit-hint').textContent = blocker ?? groupHeldNote() ?? (server?.group ? 'Changes you make here are shared with everyone in your hosting group: they become the group’s newest world, whoever hosts next.' : '');
+    $('group-edit-hint').textContent = blocker ?? groupHeldNote() ?? (server?.group ? 'Shared with your hosting group.' : '');
+    $('group-edit-hint').dataset.hint = server?.group ? 'Changes you make here are shared with everyone in your hosting group: they become the group’s newest world, whoever hosts next.' : '';
   }
 
   // Catalogue reads do not claim the mutation lock or call getState. A request token
@@ -2012,43 +2199,56 @@
     let chooser = null;
     if (signature !== renderedCatalogue) {
       renderedCatalogue = signature;
-      $('mod-results').replaceChildren(...modHits.map((hit) => {
-        const item = element('li', 'mod-project');
-        item.dataset.projectId = hit.projectId;
-        const icon = element('div', 'mod-icon', hit.title?.slice(0, 1) || 'M');
-        try {
-          const url = new URL(hit.iconUrl);
-          if (url.protocol === 'https:' && url.host === 'cdn.modrinth.com' && !url.username && !url.password) {
-            const image = element('img');
-            image.src = url.href; image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
-            image.addEventListener('error', () => image.remove(), { once: true });
-            icon.append(image);
-          }
-        } catch { /* A missing or untrusted icon leaves a local text fallback. */ }
-        const content = element('div', 'mod-project-content');
-        content.append(element('h3', 'mod-project-title', hit.title), element('p', 'mod-project-author', `by ${hit.author || 'Unknown author'} · ${Number(hit.downloads || 0).toLocaleString()} downloads`), element('p', 'mod-project-description', hit.description));
-        const suggested = isPlugins ? 'server' : modPicker.placementChoices(hit).selected;
-        const actions = element('div', 'mod-project-actions');
-        const page = element('button', 'text-button', 'View on Modrinth ↗');
-        page.type = 'button'; page.dataset.slug = hit.slug;
-        page.setAttribute('aria-label', `View ${hit.title} on Modrinth`);
-        // Provenance on either side is not proof that every side/dependency is
-        // present. Reuse the installer to review and safely repair partial installs.
-        const installLabel = projectInstalled(hit) ? 'Repair / check' : 'Install';
-        const install = element('button', 'button button-small', installLabel);
-        install.type = 'button'; install.dataset.install = hit.projectId;
-        install.setAttribute('aria-label', `${installLabel} ${hit.title}`);
-        actions.append(element('span', 'mod-placement', suggested ? `Suggested: ${modPicker.placeLabel(suggested)}` : 'Review placement at install'), page, install);
-        content.append(actions); item.append(icon, content);
-        if (modChoosing?.id === hit.projectId && !projectInstalled(hit)) {
-          install.setAttribute('aria-expanded', 'true');
-          chooser = modPicker.createPlacementChooser({ hit, value: modChoosing.value, actionLabel: 'Install',
-            onPick: value => { if (modChoosing) modChoosing.value = value; },
-            onConfirm: value => void installChosen(hit.projectId, value),
-            onCancel: () => { modChoosing = null; renderModBrowser(); focusModInstall(hit.projectId); } });
-          content.append(chooser);
-        }
-        return item;
+      reconcileKeyed($('mod-results'), modHits.map((hit) => {
+        const installed = projectInstalled(hit);
+        const choosing = modChoosing?.id === hit.projectId && !installed;
+        return {
+          key: hit.projectId,
+          sig: JSON.stringify([hit, installed, choosing, choosing ? modChoosing.value : null, isPlugins]),
+          build: (prev) => {
+            const item = element('li', 'mod-project');
+            item.dataset.projectId = hit.projectId;
+            const icon = element('div', 'mod-icon', hit.title?.slice(0, 1) || 'M');
+            const prevImg = prev?.querySelector('.mod-icon img');
+            try {
+              const url = new URL(hit.iconUrl);
+              if (url.protocol === 'https:' && url.host === 'cdn.modrinth.com' && !url.username && !url.password) {
+                if (prevImg && prevImg.getAttribute('src') === url.href) {
+                  icon.append(prevImg);
+                } else {
+                  const image = element('img');
+                  image.src = url.href; image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
+                  image.addEventListener('error', () => image.remove(), { once: true });
+                  icon.append(image);
+                }
+              }
+            } catch { /* A missing or untrusted icon leaves a local text fallback. */ }
+            const content = element('div', 'mod-project-content');
+            content.append(element('h3', 'mod-project-title', hit.title), element('p', 'mod-project-author', `by ${hit.author || 'Unknown author'} · ${Number(hit.downloads || 0).toLocaleString()} downloads`), element('p', 'mod-project-description', hit.description));
+            const suggested = isPlugins ? 'server' : modPicker.placementChoices(hit).selected;
+            const actions = element('div', 'mod-project-actions');
+            const page = element('button', 'text-button', 'View on Modrinth ↗');
+            page.type = 'button'; page.dataset.slug = hit.slug;
+            page.setAttribute('aria-label', `View ${hit.title} on Modrinth`);
+            // Provenance on either side is not proof that every side/dependency is
+            // present. Reuse the installer to review and safely repair partial installs.
+            const installLabel = installed ? 'Repair / check' : 'Install';
+            const install = element('button', 'button button-small', installLabel);
+            install.type = 'button'; install.dataset.install = hit.projectId;
+            install.setAttribute('aria-label', `${installLabel} ${hit.title}`);
+            actions.append(element('span', 'mod-placement', suggested ? `Suggested: ${modPicker.placeLabel(suggested)}` : 'Review placement at install'), page, install);
+            content.append(actions); item.append(icon, content);
+            if (choosing) {
+              install.setAttribute('aria-expanded', 'true');
+              chooser = modPicker.createPlacementChooser({ hit, value: modChoosing.value, actionLabel: 'Install',
+                onPick: value => { if (modChoosing) modChoosing.value = value; },
+                onConfirm: value => void installChosen(hit.projectId, value),
+                onCancel: () => { modChoosing = null; renderModBrowser(); focusModInstall(hit.projectId); } });
+              content.append(chooser);
+            }
+            return item;
+          },
+        };
       }));
     }
     for (const button of $('mod-results').querySelectorAll('.mod-placement-confirm')) button.disabled = !modsEditable() || modTargetDirty || modLoading;
@@ -2183,37 +2383,47 @@
     $('friend-holder').textContent = !context ? 'Join a group to see its members.' : friendError ? `Members unavailable: ${friendError} Refresh to try again.` : friendsLoading ? 'Checking members…' : friends ? custodyLabels[friends.custody] || custodyLabels.unknown : 'Not checked yet';
     $('nav-friend-count').hidden = !friends?.members?.length;
     $('nav-friend-count').textContent = String(friends?.members?.length || 0);
-    const signature = JSON.stringify(friends);
+    const members = friends?.members || [];
+    const signature = JSON.stringify([members, friends?.owner ?? null, Boolean(friends?.canManage)]);
     if (signature !== renderedFriends) {
       renderedFriends = signature;
-      $('friend-list').replaceChildren(...(friends?.members || []).map((member) => {
-        const item = element('li', 'friend-item');
-        // Members show their photo and colour (or initial) the same way as on the Friends page.
-        item.dataset.initial = String(member.name || '?').slice(0, 1).toUpperCase();
-        // "You" is this PC: it wears this account's own look.
-        if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(item, member.you ? (window.seedProfiles.me?.() || member.name) : member.name);
-        item.append(element('span', 'friend-name', member.name), element('span', 'subtle-label', member.fingerprint === friends.owner ? (member.you ? 'You · group owner' : 'Group owner') : member.you ? 'You' : 'Can host'));
-        if (friends.canManage && !member.you && member.fingerprint !== friends.owner) {
-          const remove = element('button', 'text-button friend-remove', 'Remove');
-          remove.type = 'button'; remove.dataset.removeFriend = member.fingerprint;
-          remove.setAttribute('aria-label', `Remove ${member.name} from group`);
-          remove.disabled = !bridgeReady || isBusy();
-          remove.addEventListener('click', () => runAction('removeFriend', { fingerprint: member.fingerprint }, async result => {
-            if (result?.removed) { await refreshFriends(); $('friend-feedback').textContent = `${member.name} was removed from your group.`; }
-          }));
-          item.append(remove);
-        }
-
-        return item;
+      reconcileKeyed($('friend-list'), members.map((member) => {
+        const isOwner = member.fingerprint === friends?.owner;
+        const canRemove = Boolean(friends?.canManage && !member.you && !isOwner);
+        return {
+          key: member.fingerprint || member.name,
+          sig: JSON.stringify([member.name, Boolean(member.you), isOwner, canRemove]),
+          build: () => {
+            const item = element('li', 'friend-item');
+            // Members show their photo and colour (or initial) the same way as on the Friends page.
+            item.dataset.initial = String(member.name || '?').slice(0, 1).toUpperCase();
+            // "You" is this PC: it wears this account's own look.
+            if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(item, member.you ? (window.seedProfiles.me?.() || member.name) : member.name);
+            item.append(element('span', 'friend-name', member.name), element('span', 'subtle-label', isOwner ? (member.you ? 'You · group owner' : 'Group owner') : member.you ? 'You' : 'Can host'));
+            if (canRemove) {
+              const remove = element('button', 'text-button friend-remove', 'Remove');
+              remove.type = 'button'; remove.dataset.removeFriend = member.fingerprint;
+              remove.setAttribute('aria-label', `Remove ${member.name} from group`);
+              remove.disabled = !bridgeReady || isBusy();
+              remove.addEventListener('click', () => runAction('removeFriend', { fingerprint: member.fingerprint }, async result => {
+                if (result?.removed) { await refreshFriends(); $('friend-feedback').textContent = `${member.name} was removed from your group.`; }
+              }));
+              item.append(remove);
+            }
+            return item;
+          },
+        };
       }));
     }
     for (const button of $('friend-list').querySelectorAll('[data-remove-friend]')) button.disabled = !bridgeReady || isBusy();
-    // A group server's name belongs to the group: only its confirmed owner is offered Rename (the group's host PC
+    // A group server's name belongs to the group: only its confirmed owner can rename inline (the group's host PC
     // refuses anyone else anyway). A world that is not in a group is always renamed locally.
     const renameServer = state?.server;
     const ownsGroup = Boolean(renameServer?.group && context && renameServer.group.fingerprint === context && friends && !friendError && friends.owner === state?.deviceId);
-    $('rename-server').hidden = !renameServer || (Boolean(renameServer.group) && !ownsGroup);
-    if ($('rename-server').hidden && !$('rename-server-form').hidden) closeRename(false);
+    renameAllowed = Boolean(renameServer) && (!renameServer.group || ownsGroup);
+    renameOwnerDenied = Boolean(renameServer?.group) && !ownsGroup;
+    syncRenameNameControl(!bridgeReady || isBusy());
+    if (!renameAllowed && !$('rename-server-form').hidden) closeRename(false);
     // Only the group owner can set up the group's shared address (playit.js draws that section on Tunnels).
     const groupOwner = String(Boolean(renameServer?.group && ownsGroup));
     const groupAddress = $('group-address');
@@ -2382,13 +2592,18 @@
     const otherKeeps = Boolean(k && !k.keptByThisPc && k.mode !== 'off');
     if (!keepOnlineModeDirty && k) $(`keep-online-mode-${on ? k.mode : (k.waitingForOwner ? (k.mode === 'off' ? 'address' : k.mode) : 'address')}`).checked = true;
     if (pending && pending.mode !== 'off') $(`keep-online-mode-${pending.mode}`).checked = true;
-    $('keep-online-modes').hidden = !k || (otherKeeps && !k.waitingForOwner);
+    const showModes = Boolean(k) && (on || Boolean(pending && pending.mode !== 'off') || Boolean(k.waitingForOwner)) && !(otherKeeps && !k.waitingForOwner);
+    $('keep-online-modes').hidden = !showModes;
     for (const radio of document.querySelectorAll('#keep-online-modes input')) radio.disabled = !k || offline || isBusy() || Boolean(pending);
     $('keep-online-modes-legend').textContent = on ? 'What this PC does' : 'What this PC would do';
     $('keep-online-switch-help').textContent = otherKeeps
+      ? 'Optional. Asks the group owner to move here.'
+      : k && !k.youOwn && !on ? 'Optional. Asks the group owner first.'
+      : 'Optional. Keep a PC on for friends.';
+    $('keep-online-switch-help').dataset.hint = otherKeeps
       ? 'Turning it on here asks the group owner to move it to this PC.'
-      : k && !k.youOwn && !on ? 'Optional. Turn it on, on the PC that stays on. Turning it on here asks the group owner first.'
-      : 'Optional. Turn it on, on the PC that stays on (for example a mini PC), and friends can play even when your PC is off.';
+      : k && !k.youOwn && !on ? 'Turn it on, on the PC that stays on. Turning it on here asks the group owner first.'
+      : 'Turn it on, on a PC that stays on (for example a mini PC), so friends can play even when your PC is off.';
     // One plain status line.
     const chosen = $('keep-online-mode-server').checked ? 'server' : 'address';
     let line;
@@ -2412,10 +2627,18 @@
       $('keep-online-mode-label').textContent = KEEP_ONLINE_MODES[k.mode];
       const online = $('keep-online-online');
       const stateName = offline ? 'offline' : !k.keptByThisPc ? 'online' : ADDRESS_ONLINE.has(k.addressState) ? 'online' : ADDRESS_SETUP.has(k.addressState) || !k.addressState ? 'setup' : 'offline';
-      online.dataset.state = stateName;
-      const dot = element('span', 'status-dot'); dot.dataset.state = stateName === 'online' ? 'leaf' : stateName === 'setup' ? 'sprout' : 'failed'; dot.setAttribute('aria-hidden', 'true');
-      online.replaceChildren(document.createTextNode(stateName === 'online' ? 'Online' : stateName === 'setup' ? 'Setting up the address' : 'Offline'), dot);
-      online.prepend(dot);
+      if (online.dataset.state !== stateName) online.dataset.state = stateName;
+      const nextLabel = stateName === 'online' ? 'Online' : stateName === 'setup' ? 'Setting up the address' : 'Offline';
+      const nextDotState = stateName === 'online' ? 'leaf' : stateName === 'setup' ? 'sprout' : 'failed';
+      // Reuse the existing status dot and text node across polls so the pulsing ring never restarts.
+      let dot = online.firstElementChild;
+      if (!dot || !dot.classList.contains('status-dot') || online.childNodes.length !== 2 || online.lastChild?.nodeType !== 3) {
+        dot = element('span', 'status-dot'); dot.setAttribute('aria-hidden', 'true');
+        online.replaceChildren(dot, document.createTextNode(nextLabel));
+      } else if (online.lastChild.nodeValue !== nextLabel) {
+        online.lastChild.nodeValue = nextLabel;
+      }
+      if (dot.dataset.state !== nextDotState) dot.dataset.state = nextDotState;
       const address = $('keep-online-address');
       if (k.keptByThisPc && k.address) {
         if (address.dataset.shown !== k.address) {
@@ -2427,8 +2650,13 @@
         }
         address.classList.add('copy-field'); address.classList.remove('is-missing');
       } else {
-        delete address.dataset.shown; address.classList.remove('copy-field'); address.classList.add('is-missing');
-        address.textContent = k.keptByThisPc ? 'Not set up yet' : `Shown on ${keeper}`;
+        const missingText = k.keptByThisPc ? 'Not set up yet' : `Shown on ${keeper}`;
+        const missingKey = '__missing:' + missingText;
+        if (address.dataset.shown !== missingKey) {
+          address.dataset.shown = missingKey;
+          address.textContent = missingText;
+        }
+        address.classList.remove('copy-field'); address.classList.add('is-missing');
       }
       const host = keepOnlineHost(k);
       $('keep-online-host').textContent = host ?? 'Nobody right now';
@@ -2458,6 +2686,7 @@
     // The app-wide always-on setting of older versions, if this PC still has it: one way to turn it off.
     $('keep-online-legacy').hidden = !(alwaysOnStatus && alwaysOnStatus.enabled === true);
     $('keep-online-legacy-off').disabled = isBusy();
+    if (typeof window.seedServerHeader?.refreshAddress === 'function') window.seedServerHeader.refreshAddress();
   }
   async function setKeepOnline(mode) {
     const fingerprint = state?.server?.group?.fingerprint;
@@ -2603,45 +2832,52 @@
     const peers = state?.peers || [];
     const offer = pendingOffer();
     if (!offer) pendingWithdraw = null;
-    const signature = JSON.stringify([peers, state?.relay?.fingerprint ?? null, offer?.target ?? null, pendingWithdraw]);
+    const relayFp = state?.relay?.fingerprint ?? null;
+    const signature = JSON.stringify([peers, relayFp]);
     $('peers-empty').hidden = peers.length > 0;
     $('peer-count').textContent = peers.length ? `${peers.length} SAVED` : 'NONE ADDED';
     if (signature !== renderedPeers) {
       renderedPeers = signature;
-      const nodes = peers.map((peer) => {
-        const item = element('li', 'peer-item well');
-        const heading = element('div', 'peer-item-main');
-        const avatar = element('span', 'peer-avatar', (Array.from(peer.name.trim())[0] || '?').toUpperCase());
-        avatar.setAttribute('aria-hidden', 'true');
-        const text = element('div', 'peer-text');
-        text.append(element('span', 'peer-name', peer.name), element('code', 'peer-endpoint', formatEndpoint(peer.host, peer.port)));
-        heading.append(avatar, text);
-        const actions = element('div', 'peer-actions');
-        const button = element('button', 'button button-small', 'Send snapshot');
-        button.type = 'button';
-        button.dataset.fingerprint = peer.fingerprint;
-        button.dataset.method = 'sendSnapshot';
-        button.setAttribute('aria-label', `Send snapshot to ${peer.name}`);
-        const handoff = element('button', 'button button-small', 'Hand off');
-        handoff.type = 'button';
-        handoff.dataset.fingerprint = peer.fingerprint;
-        handoff.dataset.method = 'handoff';
-        handoff.setAttribute('aria-label', `Hand off hosting to ${peer.name}`);
-        // Confirming release of a direct hand-off the peer never answered; hidden unless this peer is that target.
-        const takeBack = element('button', 'button button-small button-stop', 'Take the world back');
-        takeBack.type = 'button';
-        takeBack.dataset.fingerprint = peer.fingerprint;
-        takeBack.dataset.method = 'withdraw';
-        takeBack.setAttribute('aria-label', `Take the world back from ${peer.name}`);
-        takeBack.hidden = true;
-        if (peer.fingerprint === state?.relay?.fingerprint) actions.append(element('span', 'subtle-label', 'RELAY · MANAGED FROM THE MULTI-HOST CARD'));
-        else actions.append(button, handoff, takeBack);
-        const pin = element('details', 'peer-pin');
-        pin.append(element('summary', '', 'Verified fingerprint'), element('code', 'peer-fingerprint', peer.fingerprint));
-        item.append(heading, actions, pin);
-        return item;
-      });
-      $('peer-list').replaceChildren(...nodes);
+      reconcileKeyed($('peer-list'), peers.map((peer) => {
+        const isRelay = peer.fingerprint === relayFp;
+        return {
+          key: peer.fingerprint,
+          sig: JSON.stringify([peer.name, peer.host, peer.port, peer.fingerprint, isRelay]),
+          build: () => {
+            const item = element('li', 'peer-item well');
+            const heading = element('div', 'peer-item-main');
+            const avatar = element('span', 'peer-avatar', (Array.from(peer.name.trim())[0] || '?').toUpperCase());
+            avatar.setAttribute('aria-hidden', 'true');
+            const text = element('div', 'peer-text');
+            text.append(element('span', 'peer-name', peer.name), element('code', 'peer-endpoint', formatEndpoint(peer.host, peer.port)));
+            heading.append(avatar, text);
+            const actions = element('div', 'peer-actions');
+            const button = element('button', 'button button-small', 'Send snapshot');
+            button.type = 'button';
+            button.dataset.fingerprint = peer.fingerprint;
+            button.dataset.method = 'sendSnapshot';
+            button.setAttribute('aria-label', `Send snapshot to ${peer.name}`);
+            const handoff = element('button', 'button button-small', 'Hand off');
+            handoff.type = 'button';
+            handoff.dataset.fingerprint = peer.fingerprint;
+            handoff.dataset.method = 'handoff';
+            handoff.setAttribute('aria-label', `Hand off hosting to ${peer.name}`);
+            // Confirming release of a direct hand-off the peer never answered; hidden unless this peer is that target.
+            const takeBack = element('button', 'button button-small button-stop', 'Take the world back');
+            takeBack.type = 'button';
+            takeBack.dataset.fingerprint = peer.fingerprint;
+            takeBack.dataset.method = 'withdraw';
+            takeBack.setAttribute('aria-label', `Take the world back from ${peer.name}`);
+            takeBack.hidden = true;
+            if (isRelay) actions.append(element('span', 'subtle-label', 'RELAY · MANAGED FROM THE MULTI-HOST CARD'));
+            else actions.append(button, handoff, takeBack);
+            const pin = element('details', 'peer-pin');
+            pin.append(element('summary', '', 'Verified fingerprint'), element('code', 'peer-fingerprint', peer.fingerprint));
+            item.append(heading, actions, pin);
+            return item;
+          },
+        };
+      }));
     }
     const idleStopped = bridgeReady && !isBusy() && isStopped();
     for (const button of $('peer-list').querySelectorAll('button')) {
@@ -2745,38 +2981,71 @@
     $('rename-server-error').textContent = message; $('rename-server-error').hidden = !message;
     $('rename-server-input').setAttribute('aria-invalid', message ? 'true' : 'false');
   }
+  function syncRenameNameControl(blocked) {
+    const nameEl = $('server-name');
+    if (!nameEl) return;
+    const editable = renameAllowed && !blocked && Boolean(state?.server);
+    nameEl.classList.toggle('is-renamable', editable);
+    if (editable) {
+      nameEl.setAttribute('role', 'button');
+      nameEl.tabIndex = 0;
+      nameEl.dataset.hint = 'Click to rename';
+      nameEl.title = 'Click to rename';
+    } else {
+      nameEl.removeAttribute('role');
+      nameEl.removeAttribute('tabindex');
+      const hint = renameOwnerDenied ? 'Only the group owner can rename this server' : '';
+      if (hint) { nameEl.dataset.hint = hint; nameEl.title = hint; }
+      else { delete nameEl.dataset.hint; nameEl.removeAttribute('title'); }
+    }
+  }
   function renderRenameCount() {
     const left = 100 - renameBytes($('rename-server-input').value);
     $('rename-server-count').textContent = left >= 0 ? `${left} character${left === 1 ? '' : 's'} left` : `Too long by ${-left}: accented letters and emoji count as more than one character`;
     $('rename-server-count').classList.toggle('is-over', left < 0);
-    $('rename-server-save').disabled = left < 0 || $('rename-server').disabled;
+    $('rename-server-save').disabled = left < 0 || !bridgeReady || isBusy();
   }
   function closeRename(returnFocus) {
-    renameServerId = null; $('rename-server-form').hidden = true; $('rename-server').setAttribute('aria-expanded', 'false'); renameError('');
-    if (returnFocus && !$('rename-server').hidden) $('rename-server').focus();
+    renameServerId = null; renameCancelPending = false;
+    $('rename-server-form').hidden = true; $('server-name').hidden = false; renameError('');
+    if (returnFocus && $('server-name').hasAttribute('tabindex')) $('server-name').focus();
   }
-  $('rename-server').addEventListener('click', () => {
-    if ($('rename-server').disabled || !state?.server) return;
+  function openRename() {
+    if (!renameAllowed || !bridgeReady || isBusy() || !state?.server) return;
     $('rename-server-input').value = state.server.name || '';
     $('rename-server-hint').textContent = state.server.group ? 'Everyone in your hosting group sees this name.' : '';
     $('rename-server-hint').hidden = !state.server.group;
     renameError(''); renderRenameCount();
-    renameServerId = state.server.id; $('rename-server-form').hidden = false; $('rename-server').setAttribute('aria-expanded', 'true');
+    renameServerId = state.server.id; $('server-name').hidden = true; $('rename-server-form').hidden = false;
     $('rename-server-input').focus(); $('rename-server-input').select();
-  });
-  $('rename-server-input').addEventListener('input', () => { renderRenameCount(); if (!renameTooLong()) renameError(''); });
-  $('rename-server-cancel').addEventListener('click', () => closeRename(true));
-  $('rename-server-form').addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRename(true); } });
-  $('rename-server-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
+  }
+  async function submitRename(returnFocus = true) {
     const id = renameServerId, name = $('rename-server-input').value.trim();
     if (!id || id !== state?.server?.id || $('rename-server-save').disabled) return;
     if (!name) { renameError('Enter a name for the server.'); $('rename-server-input').focus(); return; }
-    if (renameBytes(name) > 100) { renameError('That name is too long. Use up to 100 characters.'); return; }
+    if (renameBytes(name) > 100) { renameError('Use up to 100 characters.'); return; }
     if (/[\u0000-\u001f\u007f]/.test(name)) { renameError('Use letters, numbers and punctuation only.'); return; }
-    if (name === state.server.name) { closeRename(true); return; }
+    if (name === state.server.name) { closeRename(returnFocus); return; }
     renameError('');
-    await runAction('renameServer', { id, name }, () => closeRename(true), (reason) => { renameError(reason); $('rename-server-input').focus(); });
+    await runAction('renameServer', { id, name }, () => closeRename(returnFocus), (reason) => { renameError(reason); $('rename-server-input').focus(); });
+  }
+  $('server-name').addEventListener('click', openRename);
+  $('server-name').addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openRename(); } });
+  $('rename-server-input').addEventListener('input', () => { renderRenameCount(); if (!renameTooLong()) renameError(''); });
+  $('rename-server-cancel').addEventListener('pointerdown', () => { renameCancelPending = true; });
+  $('rename-server-cancel').addEventListener('click', () => closeRename(true));
+  $('rename-server-form').addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); renameCancelPending = true; closeRename(true); } });
+  $('rename-server-input').addEventListener('blur', () => {
+    setTimeout(() => {
+      if (renameCancelPending || $('rename-server-form').hidden || !renameServerId) return;
+      const activeEl = document.activeElement;
+      if (activeEl && $('rename-server-form').contains(activeEl)) return;
+      void submitRename(false);
+    }, 0);
+  });
+  $('rename-server-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    await submitRename(true);
   });
   for (const [id, method] of [['import-server', 'importServer'], ['create-snapshot', 'createSnapshot'], ['start-server', 'startServer'], ['stop-server', 'stopServer']]) {
     $(id).addEventListener('click', () => {
@@ -3005,7 +3274,8 @@
     const latest = updateInfo?.latest ?? null;
     const hasUpdate = Boolean(staged || latest);
     const targetVersion = staged?.version || latest?.version || '';
-    $('update-version').textContent = updateInfo ? `Current version: ${updateInfo.current}${updateInfo.packaged ? '' : ' · development build — updates install in the packaged app'}` : 'Current version: —';
+    $('update-version').textContent = updateInfo ? `Current version: ${updateInfo.current}${updateInfo.packaged ? '' : ' · development build'}` : 'Current version: —';
+    $('update-version').dataset.hint = updateInfo && !updateInfo.packaged ? 'Updates install automatically in the packaged desktop app.' : '';
     const badge = $('update-badge');
     badge.className = 'badge badge-neutral';
     if (updateRestarting) { badge.textContent = 'Restarting…'; badge.className = 'badge is-working'; }
@@ -3368,10 +3638,18 @@
     }
     const closeLabel = appearance.close === 'quit' ? 'Quit Seed Hosting safely' : 'Close to tray';
     $('window-close').setAttribute('aria-label', closeLabel);
-    $('window-close').title = closeLabel;
+    $('window-close').dataset.hint = closeLabel;
+    $('window-close').removeAttribute('title');
+  }
+  let syncedWindowTheme = null;
+  function syncWindowTheme() {
+    if (syncedWindowTheme === appearance.theme) return;
+    syncedWindowTheme = appearance.theme;
+    if (typeof window.seedhost?.call === 'function') void window.seedhost.call('setWindowTheme', { theme: appearance.theme }).catch(() => {});
   }
   function saveAppearance() {
     try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance)); } catch { /* Applies for this session only. */ }
+    syncWindowTheme();
   }
   for (const key of Object.keys(appearanceChoices)) {
     $(`appearance-${key}`).addEventListener('change', (event) => {
@@ -3389,6 +3667,7 @@
   });
   systemDark.addEventListener('change', () => { if (appearance.theme === 'system') applyAppearance(); });
   applyAppearance();
+  syncWindowTheme();
 
   // Window chrome. Resizable borderless window with minimize, maximize/restore, and fullscreen (F11).
   const hasBridge = () => typeof window.seedhost?.call === 'function';
@@ -3399,7 +3678,8 @@
     const label = fullScreen ? 'Switch to borderless window' : 'Enter fullscreen';
     $('window-mode').dataset.mode = fullScreen ? 'fullscreen' : 'borderless';
     $('window-mode').setAttribute('aria-label', label);
-    $('window-mode').title = `${label} (F11)`;
+    $('window-mode').dataset.hint = `${label} (F11)`;
+    $('window-mode').removeAttribute('title');
     const maxBtn = $('window-maximize');
     if (maxBtn && typeof windowState.maximized === 'boolean') {
       maxBtn.dataset.maximized = String(windowState.maximized);

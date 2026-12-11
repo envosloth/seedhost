@@ -46,7 +46,7 @@ test('authentication shows modal animation and cleans up after rejection',async(
  await page.locator('#account-username').fill('fixture_user');
  // Synthetic password exists only in the TEST-ONLY bridge; not a real account credential.
  await page.locator('#account-password').fill('fixture-only-password');
- try{await click('#account-submit');await pending('accountRegister');assert.equal(await page.locator('#account-dialog [data-loading-context="dialog"]').isVisible(),true);}
+ try{await click('#account-submit');await pending('accountRegister');await page.locator('#account-dialog [data-loading-context="dialog"]').waitFor({state:'visible',timeout:2000});assert.equal(await page.locator('#account-dialog [data-loading-context="dialog"]').isVisible(),true);}
  finally{await release('accountRegister');}
  await page.waitForFunction(()=>!document.querySelector('#account-error').hidden);await page.waitForFunction(()=>document.querySelector('#action-loading').hidden);
 });
@@ -54,7 +54,7 @@ test('authentication shows modal animation and cleans up after rejection',async(
 test('profile save animates through account readback and rejection cleanup',async()=>{
  await reset();await set({accountStatus:{configured:true,signedIn:true,online:true,username:'alex',detail:'Signed in'},holdCalls:['accountUpdateProfile']});await page.evaluate(()=>window.dispatchEvent(new Event('seedhost-account-changed')));
  await click('#profile-open');await page.locator('#profile-username').fill('alex_new');await page.locator('#profile-current-password').fill('fixture-only-password');
- try{await click('#profile-save');await pending('accountUpdateProfile');assert.equal(await page.locator('#profile-dialog [data-loading-context="dialog"]').isVisible(),true);}
+ try{await click('#profile-save');await pending('accountUpdateProfile');await page.locator('#profile-dialog [data-loading-context="dialog"]').waitFor({state:'visible',timeout:2000});assert.equal(await page.locator('#profile-dialog [data-loading-context="dialog"]').isVisible(),true);}
  finally{await release('accountUpdateProfile');}
  await page.waitForFunction(()=>document.querySelector('#account-profile-feedback').textContent.includes('confirmed'));await page.waitForFunction(()=>document.querySelector('#action-loading').hidden);
 });
@@ -63,7 +63,7 @@ test('manual group-member refresh animates while automatic member reads remain q
  await reset();const f=await page.evaluate(()=>window.dashboardFixture.read());f.state.relay={name:'Fixture group',fingerprint:'c'.repeat(64),parkOnStop:false};
  await set({state:f.state});await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');await page.waitForFunction(()=>!document.querySelector('#refresh-friends').disabled);
  await page.evaluate(()=>window.dashboardFixture.set({holdCalls:['listFriends']}));
- try{await click('#refresh-friends');await pending('listFriends');assert.equal(await page.locator('#action-loading').isVisible(),true);}
+ try{await click('#refresh-friends');await pending('listFriends');await page.locator('#action-loading').waitFor({state:'visible',timeout:2000});assert.equal(await page.locator('#action-loading').isVisible(),true);}
  finally{await release('listFriends');}
  await page.waitForFunction(()=>document.querySelector('#action-loading').hidden);
  await page.evaluate(()=>{window.dashboardFixture.set({holdCalls:['listFriends']});window.dispatchEvent(new Event('seedhost-account-changed'));});
@@ -78,6 +78,6 @@ test('automatic backup refresh stays quiet but explicit backup refresh animates'
  finally{await release('listSnapshots');}
  await click('#server-list [data-action="open"][data-id="alpha"]');await click('#backups-tab');await page.waitForFunction(()=>!document.querySelector('#refresh-snapshots').disabled);
  await page.evaluate(()=>window.dashboardFixture.set({holdCalls:['listSnapshots']}));
- try{await click('#refresh-snapshots');await pending('listSnapshots');assert.equal(await page.locator('#action-loading').isVisible(),true);}
+ try{await click('#refresh-snapshots');await pending('listSnapshots');await page.locator('#action-loading').waitFor({state:'visible',timeout:2000});assert.equal(await page.locator('#action-loading').isVisible(),true);}
  finally{await release('listSnapshots');}
 });

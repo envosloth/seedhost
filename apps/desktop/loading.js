@@ -1,6 +1,7 @@
 /* Local presentation only. Busy feedback never grants authority or replaces backend readback. */
 'use strict';
 (() => {
+  const SHOW_DELAY_MS = 300;
   const pending = new Map();
   const globalStatus = document.getElementById('action-loading');
   function makeStatus() {
@@ -11,7 +12,8 @@
   }
   let detailText = null;
   function paint(row, entries) {
-    row.hidden = entries.length === 0;
+    const nextHidden = entries.length === 0;
+    if (row.hidden !== nextHidden) row.hidden = nextHidden;
     // The backend can name a long sub-step (updating Fabric Loader): it replaces the generic label while it runs.
     const label = (row === globalStatus && detailText) || entries.at(-1)?.label || '';
     const text = entries.length > 1 ? `${label} (${entries.length} tasks in progress)` : label;
@@ -19,7 +21,7 @@
     if (caption.textContent !== text) caption.textContent = text;
   }
   function render() {
-    const entries = [...pending.values()];
+    const entries = [...pending.values()].filter(entry => entry.visible);
     paint(globalStatus, entries);
     for (const dialog of document.querySelectorAll('dialog')) {
       let row = dialog.querySelector('[data-loading-context="dialog"]');
@@ -35,9 +37,28 @@
   function begin(label) {
     const token = Symbol('loading');
     const dialog = document.activeElement?.closest('dialog[open]') || [...document.querySelectorAll('dialog[open]')].at(-1) || null;
-    pending.set(token, {label: String(label || 'Working…'), dialog});
-    render();
-    return () => { if (pending.delete(token)) render(); };
+    // Delay the spinner so fast operations (< 300 ms) never flash; if a spinner is already visible in the same
+    // context, attach immediately so overlapping slow actions stay continuous without flickering off.
+    const alreadyShown = [...pending.values()].some(e => e.visible && (e.dialog === dialog || !dialog));
+    const entry = { label: String(label || 'Working…'), dialog, visible: alreadyShown, timer: null };
+    pending.set(token, entry);
+    if (alreadyShown) {
+      render();
+    } else {
+      entry.timer = setTimeout(() => {
+        entry.timer = null;
+        if (!pending.has(token)) return;
+        entry.visible = true;
+        render();
+      }, SHOW_DELAY_MS);
+    }
+    return () => {
+      const current = pending.get(token);
+      if (!current) return;
+      if (current.timer) clearTimeout(current.timer);
+      pending.delete(token);
+      if (current.visible) render();
+    };
   }
   // A native modal makes background status inert; its own progress stays inside the top layer.
   const observer = new MutationObserver(render);

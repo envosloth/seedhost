@@ -68,6 +68,7 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
   // TEST-ONLY: the directory refuses an invitation from a closed group and drops it from the inbox.
   if (method === 'accountAccept' && fixture.refuseAccept?.includes(payload.id)) { fixture.accountRequests = (fixture.accountRequests ?? []).filter(r => r.id !== payload.id); throw new Error(fixture.refuseMessage ?? 'That invitation was for a group that has since closed, so it was removed.'); }
   if (method === 'renameServer') { const target = fixture.serverMap[payload.id]; if (target) target.name = payload.name; for (const e of fixture.state.servers) if (e.id === payload.id) e.name = payload.name; if (fixture.state.server?.id === payload.id) fixture.state.server.name = payload.name; return { serverId: payload.id, name: payload.name }; }
+  if (method === 'setServerIcon') { const icon = payload.data ? 'data:image/png;base64,' + payload.data : null; const target = fixture.serverMap[payload.id]; if (target) target.icon = icon; for (const e of fixture.state.servers) if (e.id === payload.id) e.icon = icon; if (fixture.state.server?.id === payload.id) fixture.state.server.icon = icon; return { serverId: payload.id, icon }; }
   if (method === 'accountAccept') {
     const request = (fixture.accountRequests ?? []).find(r => r.id === payload.id);
     fixture.accountRequests = (fixture.accountRequests ?? []).filter(r => r.id !== payload.id);
@@ -188,6 +189,7 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
   if (method === 'pickMrpack') return clone(fixture.pickedMrpack ?? null);
   if (method === 'createServerFromMrpack') return { id: 'mrpack-server', name: payload.name };
   if (method === 'exportClientMrpack') return { path: 'C:\\fixture\\client-pack.mrpack', fileCount: 1 };
+  if (method === 'listUpgradeVersions') return clone(fixture.upgradeVersions ?? { loader: payload.loader || 'fabric', current: '1.21.1', versions: [{ id: '1.21.4', test: false, relation: 'newer' }, { id: '1.21.1', test: false, relation: 'current' }, { id: '1.20.1', test: false, relation: 'older' }] });
   if (method === 'previewServerUpgrade') return clone(fixture.upgradePreview ?? { currentLoader: 'fabric', currentGameVersion: '1.21.1', targetLoader: payload.targetLoader || 'fabric', targetGameVersion: payload.targetGameVersion, compatibleCount: 0, upgradableCount: 0, incompatibleCount: 0, manualCount: 0, mods: [] });
   if (method === 'upgradeServer') return clone(fixture.upgradeResult ?? { upgraded: true, backupSnapshotId: 'pre-upgrade-backup', targetGameVersion: payload.targetGameVersion });
   if (method === 'listFriends') return clone(fixture.friends ?? (fixture.state.relay ? { members: [{name:'Fixture owner',fingerprint:fixture.state.deviceId,you:true}],canManage:true,owner:fixture.state.deviceId,custody:'unknown',holder:null } : { members: [], custody: 'unknown', holder: null }));

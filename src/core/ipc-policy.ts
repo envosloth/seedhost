@@ -18,7 +18,7 @@ const modFilters=(p:Record<string,unknown>)=>({...('category' in p?{category:val
 const NO_PAYLOAD=new Set(['checkHostingGroups','accountFriendPresence','undoModChange','pickMrpack','exportClientMrpack','playitAgentStatus','playitAgentConnect','playitAgentOpenApproval','describeInstalledMods','listHostingGroups','accountFriends','accountFriendRequests','accountStartGroup','accountStatus','accountRequests','accountLogout','playitStatus','playitImport','playitCheck','playitCreate','playitDisconnect','playitSetup','getState','importServer','createSnapshot','startServer','stopServer','startPeerListener','cleanUp','parkAtRelay','claimFromRelay','checkRelay','syncGroupWorld','exportClientPack','createInvite','listFriends','listSnapshots','listServerVersions','discoverJava','pickJava','checkGameGateway','alwaysOnStatus','alwaysOnDisable','alwaysOnNewCode','groupRecoveryStatus','groupAddressSetup','groupHostingOverview',
   // Window chrome acts only on the trusted app window.
   'getWindowState','windowMinimize','windowToggleMaximize','windowToggleFullscreen','windowClose','quitApp','updateStatus','updateCheck','updateDownload','updateInstall']);
-const METHODS=new Set(['checkHostingGroups','accountFriendPresence','friendAlerts','saveAppHostingPrefs','saveServerHostingPrefs','pickBackupMirrorDir','mirrorLatestBackup','pinSnapshot','listCrashReports','readCrashReport','manageOperator','probeTickHealth','searchModpacks','createServerFromMrpack','previewServerUpgrade','upgradeServer','forceStopServer','respondIncomingHandoff','openServerFolder','getHostingControlRoute','setHostingControlRoute','setGroupMemberInvites','updateMod','claimPendingGroup','startGroup','recoverStuckHosting','withdrawDirectHandoff','groupHostStats','getServerPerformance',...DASHBOARD_METHODS,...NO_PAYLOAD,'leaveGroup','disbandGroup','renameServer','setBedrock','publicAddressStatus','publicAddressEnable','publicAddressDisable','publicAddressReapprove','publicAddressOpenApproval','accountUpdateProfile','accountProfiles','accountProfileSave','accountProfilePhoto','accountRegister','accountLogin','accountSend','accountAccept','accountDecline','accountFriendSend','accountFriendAccept','accountFriendDecline','accountFriendRemove','removeFriend','saveProfile','sendCommand','saveSettings','addPeer','sendSnapshot','handoff','recoverStopped','groupRecoveryStatus','saveRelay','addMods','removeMod','searchMods','installMod','saveModTarget','openModPage','previewInvite','joinWithInvite','saveOnboarding','restoreSnapshot','createServer','configureSimpleProfile','saveGameGateway','openSetupLink','selectServer','deleteServer','alwaysOnEnable','pairAlwaysOn','setupFabricMods','searchSetupMods','sharedInstallLocation','serverMoveInfo','pickServerLocation','moveServerFiles','keepOnlineStatus','keepOnlineSet','keepOnlineApprove']);
+const METHODS=new Set(['chooseServerZip','importServerZip','setWindowTheme','checkHostingGroups','accountFriendPresence','friendAlerts','saveAppHostingPrefs','saveServerHostingPrefs','pickBackupMirrorDir','mirrorLatestBackup','pinSnapshot','listCrashReports','readCrashReport','manageOperator','probeTickHealth','searchModpacks','createServerFromMrpack','previewServerUpgrade','listUpgradeVersions','upgradeServer','forceStopServer','respondIncomingHandoff','openServerFolder','getHostingControlRoute','setHostingControlRoute','setGroupMemberInvites','updateMod','claimPendingGroup','startGroup','recoverStuckHosting','withdrawDirectHandoff','groupHostStats','getServerPerformance',...DASHBOARD_METHODS,...NO_PAYLOAD,'leaveGroup','disbandGroup','renameServer','setServerIcon','setBedrock','publicAddressStatus','publicAddressEnable','publicAddressDisable','publicAddressReapprove','publicAddressOpenApproval','accountUpdateProfile','accountProfiles','accountProfileSave','accountProfilePhoto','accountRegister','accountLogin','accountSend','accountAccept','accountDecline','accountFriendSend','accountFriendAccept','accountFriendDecline','accountFriendRemove','removeFriend','saveProfile','sendCommand','saveSettings','addPeer','sendSnapshot','handoff','recoverStopped','groupRecoveryStatus','saveRelay','addMods','removeMod','searchMods','installMod','saveModTarget','openModPage','previewInvite','joinWithInvite','saveOnboarding','restoreSnapshot','createServer','configureSimpleProfile','saveGameGateway','openSetupLink','selectServer','deleteServer','alwaysOnEnable','pairAlwaysOn','setupFabricMods','searchSetupMods','sharedInstallLocation','serverMoveInfo','pickServerLocation','moveServerFiles','keepOnlineStatus','keepOnlineSet','keepOnlineApprove']);
 function boundedString(v:unknown,max:number):v is string{return typeof v==='string'&&v.length<=max&&!v.includes('\0');}
 function fingerprint(v:unknown):v is string{return typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);}
 function locationToken(v:unknown):v is string|null{return v===null||(typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v));}
@@ -179,6 +179,9 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
       if(Object.keys(p).some(k=>!allowedKeys.has(k))||!('gameVersion' in p)||!('offset' in p)||!('query' in p)||!boundedString(p.query,200)||!isGameVersion(p.gameVersion)||!Number.isSafeInteger(p.offset)||Number(p.offset)<0||Number(p.offset)>10000||('loader' in p&&!isModLoader(p.loader)))throw new Error('Invalid mod search');
       return {query:p.query,gameVersion:p.gameVersion,offset:p.offset,...('loader' in p?{loader:p.loader}:{}),...('sort' in p?{sort:validateModSort(p.sort)}:{}),...modFilters(p)};
     }
+    case 'setWindowTheme':
+      if(Object.keys(p).join(',')!=='theme'||(p.theme!=='dark'&&p.theme!=='light'&&p.theme!=='system'))throw new Error('Invalid window theme');
+      return {theme:p.theme};
     case 'saveAppHostingPrefs':
       if(Object.keys(p).join(',')!=='startMinimizedToTray'||typeof p.startMinimizedToTray!=='boolean')throw new Error('Invalid app hosting preferences');
       return {startMinimizedToTray:p.startMinimizedToTray};
@@ -215,6 +218,17 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
       if(Object.keys(p).some(k=>!allowed.has(k))||!('query' in p)||!('offset' in p)||!boundedString(p.query,200)||!Number.isSafeInteger(p.offset)||Number(p.offset)<0||Number(p.offset)>10000||('gameVersion' in p&&p.gameVersion!==''&&!isGameVersion(p.gameVersion))||('loader' in p&&p.loader!==''&&!isModLoader(p.loader)))throw new Error('Invalid modpack search');
       return {query:p.query,offset:p.offset,...('gameVersion' in p&&p.gameVersion?{gameVersion:p.gameVersion}:{}),...('loader' in p&&p.loader?{loader:p.loader}:{}),...('sort' in p?{sort:validateModSort(p.sort)}:{})};
     }
+    case 'chooseServerZip':{
+      // {} opens the native picker; a dropped file arrives as one absolute .zip path (turned into a path by the preload).
+      const keys=Object.keys(p);
+      if(keys.length===0)return {};
+      if(keys.length!==1||keys[0]!=='path'||!boundedString(p.path,4096)||/[\0\r\n]/.test(p.path)||!/\.zip$/i.test(p.path)||!(/^[A-Za-z]:[\\/]/.test(p.path)||p.path.startsWith('/')))throw new Error('Invalid server .zip choice');
+      return {path:p.path};
+    }
+    case 'importServerZip':{
+      if(Object.keys(p).sort().join(',')!=='eulaAccepted,name,token'||typeof p.token!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(p.token)||!boundedString(p.name,100)||!p.name.trim()||/[\x00-\x1f\x7f]/.test(p.name)||typeof p.eulaAccepted!=='boolean')throw new Error('Invalid server .zip import');
+      return {token:p.token,name:p.name,eulaAccepted:p.eulaAccepted};
+    }
     case 'createServerFromMrpack':{
       const isModrinth=p.source==='modrinth'&&Object.keys(p).sort().join(',')==='eulaAccepted,javaExecutable,memoryMiB,name,projectId,source'&&isProjectKey(p.projectId);
       const isLocal=p.source==='local'&&Object.keys(p).sort().join(',')==='eulaAccepted,javaExecutable,memoryMiB,name,source,token'&&typeof p.token==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(p.token);
@@ -226,10 +240,14 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
       if(Object.keys(p).some(k=>!allowed.has(k))||!isServerId(p.id)||!isGameVersion(p.targetGameVersion)||('targetLoader' in p&&!(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(String(p.targetLoader))))throw new Error('Invalid server upgrade preview request');
       return {id:p.id,targetGameVersion:p.targetGameVersion,...('targetLoader' in p?{targetLoader:p.targetLoader as ServerLoader}:{})};
     }
+    case 'listUpgradeVersions':{
+      if(Object.keys(p).some(k=>k!=='id'&&k!=='loader')||!isServerId(p.id)||('loader' in p&&!(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(String(p.loader))))throw new Error('Invalid version list request');
+      return {id:p.id,...('loader' in p?{loader:p.loader as ServerLoader}:{})};
+    }
     case 'upgradeServer':{
-      const allowed=new Set(['id','targetGameVersion','targetLoader','updateMods']);
-      if(Object.keys(p).some(k=>!allowed.has(k))||!isServerId(p.id)||!isGameVersion(p.targetGameVersion)||typeof p.updateMods!=='boolean'||('targetLoader' in p&&!(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(String(p.targetLoader))))throw new Error('Invalid server upgrade request');
-      return {id:p.id,targetGameVersion:p.targetGameVersion,updateMods:p.updateMods,...('targetLoader' in p?{targetLoader:p.targetLoader as ServerLoader}:{})};
+      const allowed=new Set(['id','targetGameVersion','targetLoader','updateMods','allowOlder']);
+      if(Object.keys(p).some(k=>!allowed.has(k))||!isServerId(p.id)||!isGameVersion(p.targetGameVersion)||typeof p.updateMods!=='boolean'||('allowOlder' in p&&p.allowOlder!==true)||('targetLoader' in p&&!(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(String(p.targetLoader))))throw new Error('Invalid server upgrade request');
+      return {id:p.id,targetGameVersion:p.targetGameVersion,updateMods:p.updateMods,...('targetLoader' in p?{targetLoader:p.targetLoader as ServerLoader}:{}),...(p.allowOlder===true?{allowOlder:true}:{})};
     }
     case 'publicAddressStatus':case 'publicAddressEnable':case 'publicAddressDisable':case 'publicAddressOpenApproval':case 'publicAddressReapprove':
     case 'selectServer':case 'deleteServer':
@@ -242,6 +260,10 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
       if(Object.keys(p).sort().join(',')!=='id,name'||!isServerId(p.id))throw new Error('Invalid server id');
       if(typeof p.name!=='string'||!p.name.trim()||p.name.length>100||Buffer.byteLength(p.name.trim())>100||/[\u0000-\u001f\u007f]/.test(p.name))throw new Error('Enter a server name of up to 100 characters');
       return {id:p.id,name:p.name};
+    case 'setServerIcon':
+      if(Object.keys(p).sort().join(',')!=='data,id'||!isServerId(p.id))throw new Error('Invalid server photo request');
+      if(!(p.data===null||(typeof p.data==='string'&&p.data.length>0&&p.data.length<=Math.ceil(MAX_PROFILE_PHOTO_BYTES/3)*4&&p.data.length%4===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(p.data))))throw new Error('Invalid server photo');
+      return {id:p.id,data:p.data};
     case 'saveOnboarding': {
       const scoped = Object.hasOwn(p, 'serverId');
       const {serverId, ...input} = p;
