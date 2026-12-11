@@ -131,6 +131,8 @@ test('a switch that was undone shows why in the card', async () => {
   await page.locator('#upgrade-apply').click();
   await page.waitForFunction(() => /Switched back to Minecraft 1\.21\.1/.test(document.querySelector('#upgrade-feedback').textContent));
   assert.doesNotMatch(await page.locator('#upgrade-feedback').textContent(), /Error invoking remote method/);
+  assert.equal(await page.locator('#upgrade-preview').isHidden(), true, 'the undone plan is closed, so it doesn’t invite a second try by accident');
+  assert.equal(await page.locator('#upgrade-feedback').evaluate(el => el.classList.contains('is-error')), true, 'shown as a problem, not muted help text');
   assert.equal(await page.locator('#upgrade-result').isHidden(), true);
 });
 
@@ -145,6 +147,7 @@ test('Memory shows a narrow recommended range for this world and why', async () 
   await slider.fill('6144');
   assert.equal(await page.locator('#settings-memory-zone').getAttribute('data-zone'), 'high');
   assert.match(await page.locator('#settings-memory-zone').textContent(), /^More than this world needs/);
+  assert.equal(await page.locator('#settings-memory-value').getAttribute('data-zone'), 'high', 'the amount is not shown in green next to a warning');
   // Edges sit halfway between slider steps: 2.25 GB and 4.25 GB of a 0.5–16 GB track.
   assert.deepEqual(await slider.evaluate(el => [el.style.getPropertyValue('--ram-low-end'), el.style.getPropertyValue('--ram-high-start')]), ['11.3%', '24.2%']);
 });

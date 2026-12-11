@@ -412,6 +412,7 @@
     if (over) $('settings-memory-zone').textContent = `More than this PC has · ${ramGB(guide.total)} GB in total. Choose less and save.`;
     const label = `${formatRam(shown)} (${shown.toLocaleString()} MiB)`;
     $('settings-memory-value').textContent = label; $('settings-memory-value').classList.toggle('is-over', over);
+    $('settings-memory-value').dataset.zone = over || !zone ? '' : zone; // the amount takes its zone's colour, never green next to a warning
     slider.setAttribute('aria-valuetext', over ? `${label}, more than this PC has` : zone ? `${label}, ${RAM_ZONE_NAMES[zone].toLowerCase()}` : label);
     $('settings-memory-help').textContent = guide.advice ? memoryHelp(guide) : settingsMemoryHelp + (memoryHelp(guide) ?? '4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.');
     for (const btn of $('settings-memory-presets').querySelectorAll('[data-ram]')) btn.classList.toggle('is-selected', !over && Number(btn.dataset.ram) === clamped);
@@ -444,13 +445,13 @@
     if (ok) { memoryDirty = false; renderMemoryCard(); $('settings-memory-feedback').textContent = `Saved · ${formatRam(memoryMiB)} allocated.`; window.seedToast?.(`Memory set to ${formatRam(memoryMiB)}`, 'success'); }
     else $('settings-memory-feedback').textContent = 'Could not save memory. Check the error above.';
   });
-  settingsBody.insertAdjacentHTML('beforeend', '<section id="hosting-prefs-card" class="card dashboard-card"><h2>Automation &amp; crash recovery</h2><p class="field-help">Control unattended startup and automatic recovery for this server.</p><div class="prefs-stack"><label class="inline-check"><input id="pref-autostart" type="checkbox" disabled> <span>Auto-start this world when Seed Hosting opens <span class="field-help inline-note">(solo worlds only; one server at a time)</span></span></label><label class="inline-check"><input id="pref-autorestart" type="checkbox" disabled> <span>Auto-restart if Minecraft crashes <span class="field-help inline-note">(on by default; up to 3 retries in 10 minutes with backoff)</span></span></label></div><p id="pref-crash-status" class="field-help" hidden></p><p id="hosting-prefs-feedback" class="field-help" role="status"></p></section><section id="server-upgrade-card" class="card dashboard-card"><h2 data-hint="Backs up first, updates mods, then checks the server starts.">Minecraft version</h2><p id="upgrade-current" class="field-help">Stop the server to switch versions.</p><form id="upgrade-form" class="dashboard-inline-form upgrade-form"><div><label for="upgrade-version">Version</label><select id="upgrade-version" required></select></div><div><label for="upgrade-loader">Server type</label><select id="upgrade-loader"><option value="">Keep current</option><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option><option value="paper">Paper (plugins)</option><option value="purpur">Purpur (plugins)</option><option value="neoforge">NeoForge</option><option value="forge">Forge</option></select></div><button id="upgrade-check" type="submit" class="button">Review switch</button></form><div class="upgrade-list-tools"><label id="upgrade-test-versions-label" class="inline-check" data-hint="Snapshots and pre-releases. They can break worlds."><input id="upgrade-show-test" type="checkbox"> Show test versions</label><span id="upgrade-versions-status" class="field-help" role="status" hidden></span><button id="upgrade-versions-retry" type="button" class="button button-small" hidden>Try again</button></div><div id="upgrade-preview" class="upgrade-preview" hidden><p id="upgrade-preview-summary" class="field-help"></p><ul id="upgrade-plan" class="upgrade-plan" aria-label="What the switch does"></ul><div id="upgrade-downgrade" class="upgrade-warning" role="alert" hidden><p id="upgrade-downgrade-text"></p><label class="inline-check"><input id="upgrade-downgrade-ok" type="checkbox"> I understand</label></div><details id="upgrade-details" class="upgrade-details"><summary>Details</summary><ul id="upgrade-mod-list" class="dashboard-list compact-list" aria-label="Mod check"></ul></details><label class="inline-check" data-hint="Each mod gets its build for the new version; mods without one are turned off."><input id="upgrade-update-mods" type="checkbox" checked> Update mods</label><div class="page-actions"><button id="upgrade-apply" type="button" class="button button-primary">Back up &amp; switch</button><button id="upgrade-clear" type="button" class="button">Cancel</button></div></div><div id="upgrade-result" class="upgrade-result" role="status" hidden><h3 id="upgrade-result-title"></h3><ul id="upgrade-result-list"></ul></div><p id="upgrade-feedback" class="field-help" role="status"></p></section>');
+  settingsBody.insertAdjacentHTML('beforeend', '<section id="hosting-prefs-card" class="card dashboard-card"><h2>Automation &amp; crash recovery</h2><p class="field-help">Control unattended startup and automatic recovery for this server.</p><div class="prefs-stack"><label class="inline-check"><input id="pref-autostart" type="checkbox" disabled> <span>Auto-start this world when Seed Hosting opens <span class="field-help inline-note">(solo worlds only; one server at a time)</span></span></label><label class="inline-check"><input id="pref-autorestart" type="checkbox" disabled> <span>Auto-restart if Minecraft crashes <span class="field-help inline-note">(on by default; up to 3 retries in 10 minutes with backoff)</span></span></label></div><p id="pref-crash-status" class="field-help" hidden></p><p id="hosting-prefs-feedback" class="field-help" role="status"></p></section><section id="server-upgrade-card" class="card dashboard-card"><h2 data-hint="Backs up first, updates mods, then checks the server starts.">Minecraft version</h2><p id="upgrade-current" class="field-help">Stop the server to switch versions.</p><form id="upgrade-form" class="dashboard-inline-form upgrade-form"><div><label for="upgrade-version">Version</label><select id="upgrade-version" required></select></div><div><label for="upgrade-loader">Server type</label><select id="upgrade-loader"><option value="">Keep current</option><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option><option value="paper">Paper (plugins)</option><option value="purpur">Purpur (plugins)</option><option value="neoforge">NeoForge</option><option value="forge">Forge</option></select></div><button id="upgrade-check" type="submit" class="button">Review switch</button></form><div class="upgrade-list-tools"><label id="upgrade-test-versions-label" class="inline-check" data-hint="Snapshots and pre-releases. They can break worlds."><input id="upgrade-show-test" type="checkbox"> Show test versions</label><span id="upgrade-versions-status" class="field-help" role="status" hidden></span><button id="upgrade-versions-retry" type="button" class="button button-small" hidden>Try again</button></div><div id="upgrade-preview" class="upgrade-preview" hidden><p id="upgrade-preview-summary" class="field-help"></p><ul id="upgrade-plan" class="upgrade-plan" aria-label="What the switch does"></ul><div id="upgrade-downgrade" class="upgrade-warning" role="alert" hidden><p id="upgrade-downgrade-text"></p><label class="inline-check"><input id="upgrade-downgrade-ok" type="checkbox"> I understand</label></div><details id="upgrade-details" class="upgrade-details"><summary><svg class="icon summary-chevron" aria-hidden="true"><use href="#i-chevron"/></svg><span class="summary-title">Details</span></summary><ul id="upgrade-mod-list" class="dashboard-list compact-list" aria-label="Mod check"></ul></details><label class="inline-check" data-hint="Each mod gets its build for the new version; mods without one are turned off."><input id="upgrade-update-mods" type="checkbox" checked> Update mods</label><div class="page-actions"><button id="upgrade-apply" type="button" class="button button-primary">Back up &amp; switch</button><button id="upgrade-clear" type="button" class="button">Cancel</button></div></div><div id="upgrade-result" class="upgrade-result" role="status" hidden><h3 id="upgrade-result-title"></h3><ul id="upgrade-result-list"></ul></div><p id="upgrade-feedback" class="field-help" role="status"></p></section>');
   let upgradePreview = null, upgradeBusy = false;
   // Version lists, per world and server type, for this session: { versions, at } or { error, at }.
   const upgradeVersionCache = new Map(); let upgradeVersionsLoading = null;
   const LOADER_TITLES = { vanilla: 'Vanilla', fabric: 'Fabric', quilt: 'Quilt', paper: 'Paper', purpur: 'Purpur', neoforge: 'NeoForge', forge: 'Forge' };
   const loaderTitle = loader => LOADER_TITLES[loader] ?? (loader ? loader.charAt(0).toUpperCase() + loader.slice(1) : 'Unknown type');
-  function resetUpgrade() { upgradePreview = null; upgradeBusy = false; $('upgrade-loader').value = ''; $('upgrade-preview').hidden = true; $('upgrade-result').hidden = true; $('upgrade-downgrade-ok').checked = false; $('upgrade-feedback').textContent = ''; }
+  function resetUpgrade() { upgradePreview = null; upgradeBusy = false; $('upgrade-loader').value = ''; $('upgrade-preview').hidden = true; $('upgrade-result').hidden = true; $('upgrade-downgrade-ok').checked = false; $('upgrade-feedback').textContent = ''; $('upgrade-feedback').classList.remove('is-error'); }
   function renderHostingPrefs() {
     const server = state?.server;
     const prefs = dashboard?.hostingPrefs || server?.hostingPrefs;
@@ -532,8 +533,9 @@
     const stoppedHere = stoppedShared() && Boolean(server?.profile?.executable);
     $('upgrade-current').textContent = `${loader || mc ? `${loaderTitle(loader)}${mc ? ` · Minecraft ${mc}` : ''}` : 'Version unknown'}${stoppedHere ? '' : ' · Stop the server to switch'}`;
     const loading = upgradeVersionsLoading === upgradeKey();
-    const status = loading && !list ? 'Loading versions…' : entry?.error ? `Couldn’t load versions: ${entry.error}` : '';
+    const status = loading && !list ? 'Loading versions…' : entry?.error ? 'Couldn’t load versions. Check your internet.' : '';
     $('upgrade-versions-status').textContent = status; $('upgrade-versions-status').hidden = !status;
+    $('upgrade-versions-status').title = entry?.error ?? ''; // the technical reason, on hover
     $('upgrade-versions-retry').hidden = !entry?.error || loading;
     const editable = stoppedHere && !upgradeBusy;
     const chosen = $('upgrade-version').value, sameAsNow = chosen && chosen === mc && !$('upgrade-loader').value;
@@ -561,7 +563,7 @@
     const targetGameVersion = $('upgrade-version').value;
     const targetLoader = $('upgrade-loader').value || undefined;
     if (!targetGameVersion) return;
-    upgradeBusy = true; $('upgrade-result').hidden = true; renderUpgradeCard(); $('upgrade-feedback').textContent = 'Checking your mods…';
+    upgradeBusy = true; $('upgrade-result').hidden = true; $('upgrade-feedback').classList.remove('is-error'); renderUpgradeCard(); $('upgrade-feedback').textContent = 'Checking your mods…';
     try {
       const preview = await window.seedhost.call('previewServerUpgrade', { id, targetGameVersion, ...(targetLoader ? { targetLoader } : {}) });
       if (selectedId() !== id || generation !== selectionGeneration) return;
@@ -611,7 +613,7 @@
     if (!upgradePreview || $('upgrade-apply').disabled) return;
     const id = selectedId(), generation = selectionGeneration, preview = upgradePreview;
     const payload = { id, targetGameVersion: preview.targetGameVersion, updateMods: $('upgrade-update-mods').checked, ...(preview.targetLoader ? { targetLoader: preview.targetLoader } : {}), ...(preview.downgrade ? { allowOlder: true } : {}) };
-    upgradeBusy = true; renderUpgradeCard(); $('upgrade-feedback').textContent = 'Backing up the world…';
+    upgradeBusy = true; $('upgrade-feedback').classList.remove('is-error'); renderUpgradeCard(); $('upgrade-feedback').textContent = 'Backing up the world…';
     let result = null, failure = null;
     const ok = await hooks.runAction('upgradeServer', payload, value => { result = value; }, why => { failure = why; });
     upgradeBusy = false;
@@ -620,7 +622,11 @@
     if (ok) {
       resetUpgrade(); showUpgradeResult(result, preview); renderUpgradeCard();
       window.seedToast?.(`Switched to Minecraft ${payload.targetGameVersion}`, 'success');
-    } else { renderUpgradeCard(); $('upgrade-feedback').textContent = failure || 'The switch didn’t finish. Your backup is in Backups.'; }
+    } else {
+      // The switch was undone (or never started): the plan no longer applies; the reason stays in view.
+      upgradePreview = null; $('upgrade-preview').hidden = true; renderUpgradeCard();
+      $('upgrade-feedback').textContent = failure || 'The switch didn’t finish. Your backup is in Backups.'; $('upgrade-feedback').classList.add('is-error');
+    }
   });
   settingsBody.append($('profile-details'));
   settingsBody.append(el('p', 'warning-copy', 'The launch profile (Java path and arguments) is unchanged and remains the only way to change how the server starts. Memory and Java are also reachable from the setup guide.'));

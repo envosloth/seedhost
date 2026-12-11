@@ -61,14 +61,17 @@ async function run(reduced) {
         await qa.reset(world()); await qa.open(); await qa.tab('server-settings-tab'); await qa.show('#server-upgrade-card');
         await page.waitForFunction(() => document.querySelectorAll('#upgrade-version option').length > 3);
         const groups = await page.locator('#upgrade-version optgroup').evaluateAll(gs => gs.map(g => [g.label, [...g.querySelectorAll('option')].map(o => o.textContent)]));
-        assert.deepEqual(groups.map(g => g[0]), ['Newer versions', 'Current version', 'Older versions (going back can damage your world)']);
+        assert.deepEqual(groups.map(g => g[0]), ['Newer versions', 'Current version', 'Older versions (may damage your world)']);
         assert.equal(groups.flatMap(g => g[1]).some(t => /pre/.test(t)), false, 'test versions hidden until asked for');
         assert.match(groups[1][1][0], /1\.21\.1 \(current\)/);
+        await page.locator('#upgrade-check').hover(); await shot('version-dropdown-hover');
         await qa.audit({ clip: ['#upgrade-version', '#upgrade-current', '#upgrade-test-versions-label'], contrast: { '#upgrade-current': 4.5 } });
         await shot('version-dropdown');
         await page.locator('#upgrade-show-test').check();
         assert.ok(await page.locator('#upgrade-version option[value="1.21.5-pre1"]').count(), 'test versions listed once asked for');
         await shot('version-dropdown-test-versions');
+        // The native popup isn't captured in screenshots: show the same grouped list inline once, for a person to read.
+        await page.locator('#upgrade-version').evaluate(el => { el.size = 12; }); await shot('version-dropdown-list'); await page.locator('#upgrade-version').evaluate(el => { el.size = 0; });
         // Keyboard: Tab reaches the dropdown with a visible focus ring.
         await page.locator('#upgrade-loader').focus(); await page.keyboard.press('Shift+Tab');
         const ring = await page.evaluate(() => { const el = document.activeElement; const s = getComputedStyle(el); return { id: el.id, ring: s.outlineStyle !== 'none' || s.boxShadow !== 'none' }; });
