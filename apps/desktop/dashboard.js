@@ -937,7 +937,10 @@
   const serverHeader = el('section', 'server-workspace-header'); serverHeader.id = 'server-workspace-header';
   const lifecycleStepper = el('div', 'lifecycle-stepper'); lifecycleStepper.id = 'lifecycle-stepper'; lifecycleStepper.hidden = true; lifecycleStepper.setAttribute('role', 'status'); lifecycleStepper.setAttribute('aria-live', 'polite');
   // The Start trust notice lives with the Java launch settings it is about (Settings → Server), not under every header.
-  home.before(serverHeader); serverHeader.append(document.querySelector('.server-identity'), $('server-toolbar'), lifecycleStepper, $('server-recovery-reminder'), $('group-recovery-status'), $('group-recovery-actions'), $('server-action-hint'));
+  home.before(serverHeader);
+  const nameRow = document.querySelector('.server-identity .server-name-row');
+  if (nameRow) nameRow.append($('server-toolbar'));
+  serverHeader.append(document.querySelector('.server-identity'), $('header-address-bubble'), lifecycleStepper, $('server-recovery-reminder'), $('group-recovery-status'), $('group-recovery-actions'), $('server-action-hint'));
   const dashboardBar = el('div', 'dashboard-bar');
   const dashboardStatus = el('p', 'field-help'); dashboardStatus.id = 'dashboard-status'; dashboardStatus.setAttribute('role', 'status');
   const dashboardRefresh = button('Refresh data'); dashboardRefresh.id = 'dashboard-refresh'; dashboardBar.append(dashboardStatus, dashboardRefresh); serverHeader.append(dashboardBar);
@@ -1405,14 +1408,20 @@
     const servers = Array.isArray(state?.servers) ? state.servers : [];
     const runningServer = Boolean(state?.server && (!['offline', 'failed'].includes(state.server.state) || state.server.ownership?.state === 'hosting'));
     const inWorkspace = !GLOBAL_PAGES.includes(currentPage) && Boolean(state?.server);
-    const signature = JSON.stringify([servers.map(e => [e.id, e.name, e.state, e.active]), blocked, runningServer, inWorkspace]);
+    const signature = JSON.stringify([servers.map(e => [e.id, e.name, e.state, e.active, e.icon ?? null]), blocked, runningServer, inWorkspace]);
     if (signature === railSignature) return; railSignature = signature;
     $('rail-empty').hidden = servers.length > 0;
     railList.replaceChildren(...servers.map(entry => {
       const item = el('li'); const open = button('', 'rail-server'); open.dataset.serverId = entry.id;
       open.dataset.initial = Array.from((entry.name || 'Untitled server').trim())[0]?.toUpperCase() || '?'; // collapsed sidebar shows this
       const led = el('span', 'led' + (entry.state === 'running' ? ' is-on' : ['starting', 'stopping'].includes(entry.state) ? ' is-busy' : entry.state === 'failed' ? ' is-failed' : '')); led.setAttribute('aria-hidden', 'true');
-      open.append(led, el('span', 'rail-server-name', entry.name || 'Untitled server'));
+      open.append(led);
+      if (entry.icon && typeof window.seedServerHeader?.paintIcon === 'function') {
+        const iconSlot = el('span', 'rail-server-icon'); iconSlot.setAttribute('aria-hidden', 'true');
+        window.seedServerHeader.paintIcon(iconSlot, entry.icon, '');
+        if (iconSlot.classList.contains('has-photo')) open.append(iconSlot);
+      }
+      open.append(el('span', 'rail-server-name', entry.name || 'Untitled server'));
       if (entry.state && entry.state !== 'offline') open.append(el('span', 'rail-server-state', processLabels[entry.state] || ''));
       const locked = blocked || (runningServer && !entry.active);
       open.disabled = locked; open.title = runningServer && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name || 'server'}`;
@@ -1672,7 +1681,7 @@
     // Sections that render one selected server are disabled until this PC actually has one.
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'mods', 'tunnels', 'server-settings', 'server-files']) { const tab = $(name + '-tab'); if (tab) tab.disabled = !state?.server; }
     // The signature follows the display record: every visible address/reachability change must redraw the row.
-    const signature = JSON.stringify(servers.map(entry => [entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.configured, Boolean(entry.autoStart), joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
+    const signature = JSON.stringify(servers.map(entry => [entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.configured, Boolean(entry.autoStart), entry.icon ?? null, joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
     if ($('server-list').dataset.signature === signature) {
       for (const row of $('server-list').querySelectorAll('.server-row')) {
         const entry = servers.find(s => s.id === row.dataset.serverId);
@@ -1687,7 +1696,9 @@
     $('server-list').replaceChildren(...servers.map(entry => {
       const row = el('li', entry.active ? 'server-row is-current' : 'server-row'); row.dataset.serverId = entry.id; row.dataset.action = 'open'; row.dataset.id = entry.id;
       const top = el('div', 'server-card-top');
-      const art = el('span', 'server-card-art'); art.setAttribute('aria-hidden', 'true'); art.innerHTML = '<svg class="icon"><use href="#i-cube"/></svg>';
+      const art = el('span', 'server-card-art'); art.setAttribute('aria-hidden', 'true');
+      if (typeof window.seedServerHeader?.paintIcon === 'function') window.seedServerHeader.paintIcon(art, entry.icon ?? null, '<svg class="icon"><use href="#i-cube"/></svg>');
+      else art.innerHTML = '<svg class="icon"><use href="#i-cube"/></svg>';
       const hosting = hostingFor(entry);
       top.append(art, hostingIndicator(hosting));
       if (hosting.kind === 'elsewhere') row.classList.add('is-hosted-elsewhere');

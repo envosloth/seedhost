@@ -60,7 +60,7 @@
     createServerFromMrpack: 'Installing modpack — downloading server files, loader, Java, and mods… this can take a few minutes.',
     exportClientMrpack: 'Exporting Modrinth .mrpack for friends…', previewServerUpgrade: 'Checking mod compatibility for upgrade…',
     upgradeServer: 'Creating safety backup and upgrading server… this can take a few minutes.',
-    renameServer: 'Renaming the server…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
+    renameServer: 'Renaming the server…', setServerIcon: 'Saving server photo…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
     moveServerFiles: 'Moving this server’s files and backups…',
     sharedInstallLocation: 'Checking storage location and free space…',
     serverMoveInfo: 'Checking server size and drive space…',
@@ -68,6 +68,7 @@
   };
   let relayStatus = null;
   let renameServerId = null; // the world the open rename form belongs to; switching worlds closes the form
+  let renameAllowed = false, renameOwnerDenied = false, renameCancelPending = false;
   const trackedCall = (method, payload) => window.seedLoading ? window.seedLoading.run(busyLabels[method] || 'Working…', () => window.seedhost.call(method, payload)) : window.seedhost.call(method, payload);
   let relayStatusError = null;
   let relayContext = null;
@@ -187,7 +188,7 @@
     moveServerFiles: 'Couldn’t move this server’s files',
     disbandGroup: 'Couldn’t disband the group', checkRelay: 'Couldn’t check the always-on PC',
     recoverStuckHosting: 'Couldn’t recover the shared world', withdrawDirectHandoff: 'Couldn’t withdraw the hand-off',
-    renameServer: 'Couldn’t rename the server', setBedrock: 'Couldn’t change Bedrock players',
+    renameServer: 'Couldn’t rename the server', setServerIcon: 'Couldn’t save server photo', setBedrock: 'Couldn’t change Bedrock players',
   };
   // Stop is the one action that both stops the process and hands the world to the always-on PC. When the hand-off
   // step fails after the world was already stopped and saved, the app must say exactly that and keep a retry within
@@ -1598,7 +1599,7 @@
     const stopRecovery = server?.stopRecovery;
     const finishingStop = typeof state?.busy === 'string' && state.busy.startsWith('stopServer');
     const statusText = server ? stopRecovery ? 'Shutdown incomplete' : finishingStop ? 'Finishing Stop…' : processLabels[server.state] || `Unknown state: ${server.state}` : 'Not configured';
-    $('server-status').className = 'badge';
+    $('server-status').className = 'sr-only';
     $('server-status').classList.toggle('is-running', server?.state === 'running');
     $('server-status').classList.toggle('is-working', ['starting', 'stopping'].includes(server?.state));
     $('server-status').classList.toggle('is-failed', server?.state === 'failed');
@@ -1623,8 +1624,9 @@
     }
     $('server-status').dataset.state = hostedBy ? 'elsewhere' : server?.state || 'none';
     $('import-server').disabled = blocked || active;
-    // Who may rename is decided in renderFriends (a group server's name belongs to the group owner).
-    $('rename-server').disabled = blocked || Boolean(state?.busy);
+    // Who may rename is decided in renderFriends for group worlds (a group server's name belongs to the group owner).
+    if (!server?.group) { renameAllowed = Boolean(server); renameOwnerDenied = false; }
+    syncRenameNameControl(blocked);
     $('rename-server-save').disabled = blocked || Boolean(state?.busy) || renameTooLong();
     if (!$('rename-server-form').hidden && renameServerId !== (server?.id ?? null)) closeRename(false);
     $('start-server').disabled = blocked || !server || Boolean(server.modInstallError) || active || profileDirty || (!server.group && (!ownsServer() || !server.profile?.executable || !Array.isArray(server.profile?.args)));
@@ -1660,6 +1662,12 @@
     renderPublishPending(blocked);
     $('server-toolbar').hidden = !server;
     for (const id of ['mods-details', 'profile-details', 'console-section', 'server-status']) $(id).hidden = !server;
+    if (typeof window.seedServerHeader?.sync === 'function') {
+      const parked = Boolean(server?.group && ownership?.state === 'transferred' && ownership.owner === server.group.fingerprint && !hostedBy);
+      const canEditPhoto = Boolean(server) && isStopped() && !hostedBy && (ownsServer() || parked);
+      const photoBlockReason = !server ? '' : !isStopped() ? 'Stop the server to change its photo' : hostedBy ? `${hostedBy} is hosting right now` : 'Available when this PC holds the world';
+      window.seedServerHeader.sync({ state, blocked, publicStatus, keepOnline: keepOnline ?? keepOnlineLast, hostedBy, canEditPhoto, photoBlockReason, runAction });
+    }
     $('console-tab').hidden = !server;
     if (!server && $('console-tab').getAttribute('aria-selected') === 'true') selectPage('operate');
     const logs = window.seedDashboard.logsFor(state);
@@ -2208,12 +2216,14 @@
       }));
     }
     for (const button of $('friend-list').querySelectorAll('[data-remove-friend]')) button.disabled = !bridgeReady || isBusy();
-    // A group server's name belongs to the group: only its confirmed owner is offered Rename (the group's host PC
+    // A group server's name belongs to the group: only its confirmed owner can rename inline (the group's host PC
     // refuses anyone else anyway). A world that is not in a group is always renamed locally.
     const renameServer = state?.server;
     const ownsGroup = Boolean(renameServer?.group && context && renameServer.group.fingerprint === context && friends && !friendError && friends.owner === state?.deviceId);
-    $('rename-server').hidden = !renameServer || (Boolean(renameServer.group) && !ownsGroup);
-    if ($('rename-server').hidden && !$('rename-server-form').hidden) closeRename(false);
+    renameAllowed = Boolean(renameServer) && (!renameServer.group || ownsGroup);
+    renameOwnerDenied = Boolean(renameServer?.group) && !ownsGroup;
+    syncRenameNameControl(!bridgeReady || isBusy());
+    if (!renameAllowed && !$('rename-server-form').hidden) closeRename(false);
     // Only the group owner can set up the group's shared address (playit.js draws that section on Tunnels).
     const groupOwner = String(Boolean(renameServer?.group && ownsGroup));
     const groupAddress = $('group-address');
@@ -2382,7 +2392,8 @@
     const otherKeeps = Boolean(k && !k.keptByThisPc && k.mode !== 'off');
     if (!keepOnlineModeDirty && k) $(`keep-online-mode-${on ? k.mode : (k.waitingForOwner ? (k.mode === 'off' ? 'address' : k.mode) : 'address')}`).checked = true;
     if (pending && pending.mode !== 'off') $(`keep-online-mode-${pending.mode}`).checked = true;
-    $('keep-online-modes').hidden = !k || (otherKeeps && !k.waitingForOwner);
+    const showModes = Boolean(k) && (on || Boolean(pending && pending.mode !== 'off') || Boolean(k.waitingForOwner)) && !(otherKeeps && !k.waitingForOwner);
+    $('keep-online-modes').hidden = !showModes;
     for (const radio of document.querySelectorAll('#keep-online-modes input')) radio.disabled = !k || offline || isBusy() || Boolean(pending);
     $('keep-online-modes-legend').textContent = on ? 'What this PC does' : 'What this PC would do';
     $('keep-online-switch-help').textContent = otherKeeps
@@ -2458,6 +2469,7 @@
     // The app-wide always-on setting of older versions, if this PC still has it: one way to turn it off.
     $('keep-online-legacy').hidden = !(alwaysOnStatus && alwaysOnStatus.enabled === true);
     $('keep-online-legacy-off').disabled = isBusy();
+    if (typeof window.seedServerHeader?.refreshAddress === 'function') window.seedServerHeader.refreshAddress();
   }
   async function setKeepOnline(mode) {
     const fingerprint = state?.server?.group?.fingerprint;
@@ -2745,38 +2757,71 @@
     $('rename-server-error').textContent = message; $('rename-server-error').hidden = !message;
     $('rename-server-input').setAttribute('aria-invalid', message ? 'true' : 'false');
   }
+  function syncRenameNameControl(blocked) {
+    const nameEl = $('server-name');
+    if (!nameEl) return;
+    const editable = renameAllowed && !blocked && Boolean(state?.server);
+    nameEl.classList.toggle('is-renamable', editable);
+    if (editable) {
+      nameEl.setAttribute('role', 'button');
+      nameEl.tabIndex = 0;
+      nameEl.dataset.hint = 'Click to rename';
+      nameEl.title = 'Click to rename';
+    } else {
+      nameEl.removeAttribute('role');
+      nameEl.removeAttribute('tabindex');
+      const hint = renameOwnerDenied ? 'Only the group owner can rename this server' : '';
+      if (hint) { nameEl.dataset.hint = hint; nameEl.title = hint; }
+      else { delete nameEl.dataset.hint; nameEl.removeAttribute('title'); }
+    }
+  }
   function renderRenameCount() {
     const left = 100 - renameBytes($('rename-server-input').value);
     $('rename-server-count').textContent = left >= 0 ? `${left} character${left === 1 ? '' : 's'} left` : `Too long by ${-left}: accented letters and emoji count as more than one character`;
     $('rename-server-count').classList.toggle('is-over', left < 0);
-    $('rename-server-save').disabled = left < 0 || $('rename-server').disabled;
+    $('rename-server-save').disabled = left < 0 || !bridgeReady || isBusy();
   }
   function closeRename(returnFocus) {
-    renameServerId = null; $('rename-server-form').hidden = true; $('rename-server').setAttribute('aria-expanded', 'false'); renameError('');
-    if (returnFocus && !$('rename-server').hidden) $('rename-server').focus();
+    renameServerId = null; renameCancelPending = false;
+    $('rename-server-form').hidden = true; $('server-name').hidden = false; renameError('');
+    if (returnFocus && $('server-name').hasAttribute('tabindex')) $('server-name').focus();
   }
-  $('rename-server').addEventListener('click', () => {
-    if ($('rename-server').disabled || !state?.server) return;
+  function openRename() {
+    if (!renameAllowed || !bridgeReady || isBusy() || !state?.server) return;
     $('rename-server-input').value = state.server.name || '';
     $('rename-server-hint').textContent = state.server.group ? 'Everyone in your hosting group sees this name.' : '';
     $('rename-server-hint').hidden = !state.server.group;
     renameError(''); renderRenameCount();
-    renameServerId = state.server.id; $('rename-server-form').hidden = false; $('rename-server').setAttribute('aria-expanded', 'true');
+    renameServerId = state.server.id; $('server-name').hidden = true; $('rename-server-form').hidden = false;
     $('rename-server-input').focus(); $('rename-server-input').select();
-  });
-  $('rename-server-input').addEventListener('input', () => { renderRenameCount(); if (!renameTooLong()) renameError(''); });
-  $('rename-server-cancel').addEventListener('click', () => closeRename(true));
-  $('rename-server-form').addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeRename(true); } });
-  $('rename-server-form').addEventListener('submit', async (event) => {
-    event.preventDefault();
+  }
+  async function submitRename(returnFocus = true) {
     const id = renameServerId, name = $('rename-server-input').value.trim();
     if (!id || id !== state?.server?.id || $('rename-server-save').disabled) return;
     if (!name) { renameError('Enter a name for the server.'); $('rename-server-input').focus(); return; }
-    if (renameBytes(name) > 100) { renameError('That name is too long. Use up to 100 characters.'); return; }
+    if (renameBytes(name) > 100) { renameError('Use up to 100 characters.'); return; }
     if (/[\u0000-\u001f\u007f]/.test(name)) { renameError('Use letters, numbers and punctuation only.'); return; }
-    if (name === state.server.name) { closeRename(true); return; }
+    if (name === state.server.name) { closeRename(returnFocus); return; }
     renameError('');
-    await runAction('renameServer', { id, name }, () => closeRename(true), (reason) => { renameError(reason); $('rename-server-input').focus(); });
+    await runAction('renameServer', { id, name }, () => closeRename(returnFocus), (reason) => { renameError(reason); $('rename-server-input').focus(); });
+  }
+  $('server-name').addEventListener('click', openRename);
+  $('server-name').addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openRename(); } });
+  $('rename-server-input').addEventListener('input', () => { renderRenameCount(); if (!renameTooLong()) renameError(''); });
+  $('rename-server-cancel').addEventListener('pointerdown', () => { renameCancelPending = true; });
+  $('rename-server-cancel').addEventListener('click', () => closeRename(true));
+  $('rename-server-form').addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); renameCancelPending = true; closeRename(true); } });
+  $('rename-server-input').addEventListener('blur', () => {
+    setTimeout(() => {
+      if (renameCancelPending || $('rename-server-form').hidden || !renameServerId) return;
+      const activeEl = document.activeElement;
+      if (activeEl && $('rename-server-form').contains(activeEl)) return;
+      void submitRename(false);
+    }, 0);
+  });
+  $('rename-server-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    await submitRename(true);
   });
   for (const [id, method] of [['import-server', 'importServer'], ['create-snapshot', 'createSnapshot'], ['start-server', 'startServer'], ['stop-server', 'stopServer']]) {
     $(id).addEventListener('click', () => {

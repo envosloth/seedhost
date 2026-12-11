@@ -23,6 +23,7 @@ import { decodeInvite, type Invite } from './invites.js';
 import { relayAlwaysOnStatus, relayAlwaysOnYield, type AlwaysOnView } from './keep-online.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
 import { initializeOnboardingScope, readOnboarding, saveOnboarding, validateOnboarding, onboardingChecks, type SetupConfiguration } from './onboarding.js';
+import { readServerIconDataUrl, validateServerIcon, writeServerIcon } from './server-icon.js';
 import { ServerSetupClient, probeJava, SUPPORTED_SERVER_LOADERS, type CreateServerInput, type ServerLoader } from './server-setup.js';
 import { validateSimpleProfileInput, validateCustomJavaArgs, withCustomJavaArgs, withoutJvmHeapArgs, type SimpleProfileInput } from './java-arguments.js';
 import { findAlwaysOnPC, normalizePairingCode, pairingInvite, type FoundAlwaysOn } from './always-on.js';
@@ -480,6 +481,7 @@ export class SeedHostApplication {
         state: this.process?.state ?? 'offline', ownership, ownershipError, ownerName: this.nameOf(ownership.owner), mods, modsError, modInstallError, modTarget: target,
         processAlive: this.process?.pid !== undefined, stopRecovery: this.stopRecovery(active.id),
         playerPort: await readServerPort(serverDir),
+        icon: await readServerIconDataUrl(serverDir),
         hostingPrefs: this.serverHostingPrefs(active.id),
         tickHealth: this.tickHealth.snapshot(this.process?.state === 'running'),
         crashAutoRestart: this.crashAutoRestartState(active.id),
@@ -508,6 +510,7 @@ export class SeedHostApplication {
           state = entry.id === active?.id ? this.process?.state ?? 'offline' : 'offline';
         } catch { /* An unreadable ledger is unknown, not proof of local ownership. */ }
         return { id: entry.id, name: entry.name, active: entry.id === this.saved.activeServerId, state, ownerName, configured: Boolean(entry.profile.executable && entry.profile.args.length), playerPort: await readServerPort(entry.serverDir),
+          icon: entry.id === active?.id && server ? server.icon : await readServerIconDataUrl(entry.serverDir),
           autoStart: this.serverHostingPrefs(entry.id).autoStart,
           ...(entry.installPending === true ? { installPending: true } : {}),
           group: entry.group ? { fingerprint: entry.group.fingerprint, parkOnStop: entry.group.parkOnStop } : null,
@@ -2013,6 +2016,26 @@ export class SeedHostApplication {
       const result = await writeManagedText(this.root, server.serverDir, relative, text, expectedHash);
       this.log('Saved ' + relative + '. Previous bytes retained in ' + result.backupFile);
       return { serverId: id, ...result };
+    }));
+  }
+
+  /** Save or remove Minecraft's 64x64 server-icon.png. Group worlds sync the icon to every member. */
+  async setServerIcon(id: string, data: string | null): Promise<{ serverId: string; icon: string | null }> {
+    let bytes: Buffer | null = null;
+    if (data !== null) {
+      if (typeof data !== 'string' || !data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+        throw new Error('Choose a valid 64 × 64 PNG server photo.');
+      }
+      bytes = Buffer.from(data, 'base64');
+      validateServerIcon(bytes);
+    }
+    this.selectedServer(id);
+    return this.operation('setServerIcon', token => this.editGroupWorld(token, async () => {
+      const server = await this.editableServer(id);
+      await writeServerIcon(server.serverDir, bytes);
+      const icon = bytes ? `data:image/png;base64,${bytes.toString('base64')}` : null;
+      this.log(icon ? 'Saved server photo (server-icon.png).' : 'Removed server photo (server-icon.png).', server.id);
+      return { serverId: id, icon };
     }));
   }
 

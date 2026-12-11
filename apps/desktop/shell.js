@@ -20,9 +20,9 @@
   const count = $('notifications-count');
   watch(count, () => { const n = Number(count?.textContent || 0); count?.classList.toggle('is-empty', !(n > 0)); });
 
-  // The server header leads with a recognizable tile, like a launcher's instance header.
+  // The server header leads with a recognizable tile (replaced by #server-photo-trigger when present).
   const title = document.querySelector('.server-identity .server-title');
-  if (title && !title.querySelector('.server-avatar')) {
+  if (title && !title.querySelector('.server-avatar') && !document.getElementById('server-photo-trigger')) {
     const tile = document.createElement('span'); tile.className = 'server-avatar'; tile.setAttribute('aria-hidden', 'true');
     tile.innerHTML = '<svg class="icon"><use href="#i-cube"/></svg>';
     title.prepend(tile);

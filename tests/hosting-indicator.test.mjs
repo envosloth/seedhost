@@ -253,18 +253,18 @@ test('server page header agrees with the banner: "Hosted by Bob" pill, no "host 
   await page.waitForFunction(() => window.fixture.calls.some(c => c.method === 'groupRecoveryStatus'));
   await page.waitForTimeout(300);
   const pill = page.locator('#server-status');
-  assert.equal((await pill.textContent()).trim(), 'Hosted by Bob', 'the header pill names the host, never "Stopped"');
+  assert.equal((await pill.textContent()).trim(), 'Hosted by Bob', 'the accessible status names the host, never "Stopped"');
   assert.equal(await pill.evaluate(n => n.classList.contains('is-elsewhere')), true);
-  assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('#server-status .hosting-dot'), '::after').animationName), 'none', 'the same pulsing live ring as Home');
+  assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('#hosted-elsewhere .hosting-dot'), '::after').animationName), 'none', 'the same pulsing live ring as Home');
   const hint = page.locator('#server-action-hint');
   assert.doesNotMatch(await hint.textContent(), /Press Start server to sync/);
   assert.equal((await hint.textContent()).trim(), 'Bob is hosting right now; you can host after they stop.');
   const body = await page.evaluate(() => document.body.innerText);
   assert.doesNotMatch(body, /Recovery evidence could not be read|Relay refused|exact current holder/, 'the expected refusal is not shown as an error');
   assert.match(await page.locator('#nav-server-led').getAttribute('class'), /led-elsewhere/, 'the sidebar dot uses the hosted-elsewhere colour');
-  // Reduced motion also stills the header pill.
+  // Reduced motion also stills the hosted-elsewhere banner dot.
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#server-status .hosting-dot'), '::after').animationName), 'none');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#hosted-elsewhere .hosting-dot'), '::after').animationName), 'none');
   // Bob stops: the header goes back to Stopped with the normal hint.
   await page.evaluate(() => { const f = window.fixture; f.overview = [{ ...f.overview[0], hosting: false, holder: null, holderName: null }];
     f.stats = { ...f.stats, hosting: false, holder: null, holderName: null, hostingForMs: null, endpoint: null, stats: null, statsAgeMs: null };

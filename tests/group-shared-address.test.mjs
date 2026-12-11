@@ -583,8 +583,8 @@ test('the desktop app can rename a server through its own window (validated IPC,
   const renderer = await readFile('apps/desktop/renderer.js', 'utf8');
   assert.match(renderer, /runAction\('renameServer'/);
   assert.doesNotMatch(renderer, /\bprompt\(/, 'renaming uses the app’s own UI, not a native prompt');
-  // Members are not offered a Rename the group's host PC would refuse: only the confirmed group owner sees it.
-  assert.match(renderer, /\$\('rename-server'\)\.hidden = !renameServer \|\| \(Boolean\(renameServer\.group\) && !ownsGroup\)/);
+  // Members are not offered inline rename the group's host PC would refuse: only the confirmed group owner can rename.
+  assert.match(renderer, /renameAllowed = Boolean\(renameServer\) && \(!renameServer\.group \|\| ownsGroup\)/);
   assert.match(renderer, /const ownsGroup = Boolean\([^;]*friends\.owner === state\?\.deviceId\)/);
 });
 
