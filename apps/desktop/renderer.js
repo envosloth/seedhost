@@ -59,7 +59,7 @@
     probeTickHealth: 'Checking server TPS…', searchModpacks: 'Searching Modrinth modpacks…', pickMrpack: 'Inspecting .mrpack file…',
     createServerFromMrpack: 'Installing modpack — downloading server files, loader, Java, and mods… this can take a few minutes.',
     exportClientMrpack: 'Exporting Modrinth .mrpack for friends…', previewServerUpgrade: 'Checking mod compatibility for upgrade…',
-    upgradeServer: 'Creating safety backup and upgrading server… this can take a few minutes.',
+    upgradeServer: 'Switching version: backup, mods, then a test start… this can take a few minutes.', listUpgradeVersions: 'Loading Minecraft versions…',
     renameServer: 'Renaming the server…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
     moveServerFiles: 'Moving this server’s files and backups…',
     sharedInstallLocation: 'Checking storage location and free space…',

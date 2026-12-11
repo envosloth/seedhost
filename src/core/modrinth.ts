@@ -25,7 +25,7 @@ export function compatibleModrinthLoaders(loader: ModLoader): string[] {
   if (loader === 'purpur') return ['purpur', 'paper', 'spigot', 'bukkit'];
   return [loader];
 }
-export const isGameVersion = (value: unknown): value is string => typeof value === 'string' && value.length <= 32 && /^\d+(?:\.\d+){1,2}(?:-[0-9A-Za-z.]+)?$/.test(value);
+export const isGameVersion = (value: unknown): value is string => typeof value === 'string' && value.length <= 32 && /^\d+(?:\.\d+){1,2}(?:-[0-9A-Za-z.]+){0,3}$/.test(value);
 /** Modrinth project ids are base62; slugs are short url-safe names. Both are accepted as a project key. */
 export const isProjectKey = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{2,64}$/.test(value);
 

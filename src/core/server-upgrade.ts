@@ -31,6 +31,48 @@ export interface ServerUpgradePreview {
   incompatibleCount: number;
   manualCount: number;
   mods: UpgradeModCheck[];
+  /** The target is older than the world's current version: going back can damage a world. */
+  downgrade: boolean;
+  /** The name the automatic backup taken before the switch gets in Backups. */
+  backupName: string;
+  /** Titles of the mods/plugins that get a build for the new version. */
+  update: string[];
+  /** Titles of the mods/plugins with no build for the new version: they are turned off (kept, not loaded). */
+  turnOff: string[];
+  /** Titles of files that could not be identified, so they can't be checked; the test start shows whether they load. */
+  unchecked: string[];
+}
+
+const LOADER_NAMES: Record<string, string> = { vanilla: 'Vanilla', fabric: 'Fabric', quilt: 'Quilt', paper: 'Paper', purpur: 'Purpur', forge: 'Forge', neoforge: 'NeoForge' };
+export const switchBackupName = (loader: string, gameVersion: string) => `Before switching to ${LOADER_NAMES[loader] ?? loader} ${gameVersion}`;
+
+/** Snapshot, pre-release and release-candidate builds come before their release: 26.4-snapshot-2 < 26.4-pre-1 < 26.4-rc-1 < 26.4. */
+const SUFFIX_RANK: Array<[RegExp, number]> = [[/^snapshot/i, 0], [/^pre/i, 1], [/^rc/i, 2]];
+function versionKey(id: string): { base: number[]; rank: number; n: number } {
+  const dash = id.indexOf('-');
+  const base = (dash < 0 ? id : id.slice(0, dash)).split('.').map(part => Number.parseInt(part, 10) || 0);
+  if (dash < 0) return { base, rank: 3, n: 0 };
+  const suffix = id.slice(dash + 1);
+  const rank = SUFFIX_RANK.find(([pattern]) => pattern.test(suffix))?.[1] ?? 0;
+  return { base, rank, n: Number.parseInt(/(\d+)\D*$/.exec(suffix)?.[1] ?? '0', 10) };
+}
+/** Orders Minecraft versions (1.21.11 < 26.3 < 26.4-pre-1 < 26.4): negative when `a` is older than `b`. */
+export function compareGameVersions(a: string, b: string): number {
+  const x = versionKey(a), y = versionKey(b);
+  for (let i = 0; i < Math.max(x.base.length, y.base.length); i++) {
+    const d = (x.base[i] ?? 0) - (y.base[i] ?? 0);
+    if (d) return d;
+  }
+  return x.rank - y.rank || x.n - y.n;
+}
+
+export type VersionRelation = 'newer' | 'current' | 'older';
+/** Newest first, each marked newer / current / older than the world's version (all newer when it is unknown). */
+export function annotateVersions<T extends { id: string; test: boolean }>(versions: T[], current: string | null): Array<T & { relation: VersionRelation }> {
+  return [...versions].sort((a, b) => compareGameVersions(b.id, a.id)).map(version => ({
+    ...version,
+    relation: current === null ? 'newer' : version.id === current ? 'current' : compareGameVersions(version.id, current) > 0 ? 'newer' : 'older',
+  }));
 }
 
 async function sha512File(file: string): Promise<string> {
@@ -108,6 +150,7 @@ export async function previewServerUpgrade(
   });
   await Promise.all(workers);
   mods.push(...results);
+  const currentGameVersion = current.gameVersion;
 
   return {
     currentLoader: current.loader ?? 'vanilla',
@@ -119,6 +162,11 @@ export async function previewServerUpgrade(
     incompatibleCount: mods.filter((m) => m.status === 'incompatible').length,
     manualCount: mods.filter((m) => m.status === 'manual').length,
     mods,
+    downgrade: Boolean(currentGameVersion) && compareGameVersions(input.targetGameVersion, currentGameVersion!) < 0,
+    backupName: switchBackupName(targetLoader, input.targetGameVersion),
+    update: mods.filter((m) => m.status === 'upgradable').map((m) => m.title),
+    turnOff: mods.filter((m) => m.status === 'incompatible').map((m) => m.title),
+    unchecked: mods.filter((m) => m.status === 'manual').map((m) => m.title),
   };
 }
 
