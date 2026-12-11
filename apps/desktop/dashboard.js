@@ -346,7 +346,10 @@
     propHelp.textContent = !dashboard ? 'Refresh data to read properties.' : dashboard.settingsError ? `Properties unavailable: ${dashboard.settingsError}.` : `${stopped ? 'Changes apply on next start.' : 'Stop the server to change settings.'}${unknown}`;
     propHelp.dataset.hint = 'Only the settings you edit are written to server.properties. They take effect on the next start.';
     if (groupEditBlocker()) propHelp.textContent = groupEditBlocker();
-    else if (stopped && stoppedGroupCopy() && dashboard && !dashboard.settingsError) propHelp.textContent += ' Shared with your group.';
+    else if (stopped && stoppedGroupCopy() && dashboard && !dashboard.settingsError) {
+      propHelp.textContent += ' Shared with your group.';
+      propHelp.dataset.hint += ' Changes are shared with everyone in your hosting group.';
+    }
     $('properties-save').disabled = blocked || !stopped || !dashboard || Boolean(dashboard.settingsError);
     const unsaved = Object.entries(readProperties()).filter(([field, value]) => value !== propertyValue(field, current)).length;
     $('properties-dirty').textContent = unsaved ? `${unsaved} unsaved change${unsaved === 1 ? '' : 's'}` : '';
@@ -1615,9 +1618,9 @@
       if (led.className !== ledClass) led.className = ledClass;
       if (entry.icon && typeof window.seedServerHeader?.paintIcon === 'function') {
         window.seedServerHeader.paintIcon(iconSlot, entry.icon, '');
-        iconSlot.hidden = !iconSlot.classList.contains('has-photo');
+        iconSlot.hidden = !Boolean(iconSlot.classList?.contains?.('has-photo'));
       } else {
-        if (iconSlot.classList.contains('has-photo')) { iconSlot.classList.remove('has-photo'); iconSlot.replaceChildren(); }
+        if (iconSlot.classList?.contains?.('has-photo')) { iconSlot.classList.remove('has-photo'); iconSlot.replaceChildren(); }
         iconSlot.hidden = true;
       }
       setText(nameEl, displayName);
@@ -1883,7 +1886,7 @@
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'mods', 'tunnels', 'server-settings', 'server-files']) { const tab = $(name + '-tab'); if (tab) tab.disabled = !state?.server; }
     // The signature follows the display record: every visible address/reachability change must redraw the row.
     const listEl = $('server-list');
-    const cardSigs = servers.map(entry => JSON.stringify([entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.playerPort ?? null, entry.configured, Boolean(entry.group), entry.group?.fingerprint ?? null, Boolean(entry.autoStart), pendingDelete === entry.id, entry.icon ?? null, entry.ownership?.state ?? null, entry.ownership?.owner ?? null, entry.publicReservedAddress ?? null, joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
+    const cardSigs = servers.map(entry => JSON.stringify([entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.playerPort ?? null, entry.configured, Boolean(entry.group), entry.group?.fingerprint ?? null, Boolean(entry.autoStart), pendingDelete === entry.id, entry.icon ?? null, entry.ownership?.state ?? null, entry.ownership?.owner ?? null, entry.publicReservedAddress ?? null, deletePlayitLine(entry), joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
     const signature = JSON.stringify(cardSigs);
     const syncRowInteractive = (row, entry) => {
       row.setAttribute('aria-disabled', String(busy || (active && !entry?.active)));

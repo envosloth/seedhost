@@ -27,16 +27,18 @@ function dom() {
     constructor(tag = 'div') {
       this.tagName = tag.toUpperCase(); this.dataset = {}; this.children = []; this.listeners = new Map(); this.attributes = new Map();
       this._text = ''; this._html = ''; this.value = ''; this.disabled = false; this.hidden = false; this.checked = false; this.indeterminate = false;
-      this.classList = { add() {}, remove() {}, toggle() {} };
+      this.classList = { _set: new Set(), add(...c) { for (const x of c) this._set.add(x); }, remove(...c) { for (const x of c) this._set.delete(x); }, toggle(c, force) { if (force === undefined) { if (this._set.has(c)) { this._set.delete(c); return false; } this._set.add(c); return true; } if (force) this._set.add(c); else this._set.delete(c); return Boolean(force); }, contains(c) { return this._set.has(c); } };
     }
     set id(value) { this._id = value; ids.set(value, this); } get id() { return this._id || ''; }
     set textContent(value) { this._text = String(value ?? ''); this.children = []; } get textContent() { return this._text + this.children.map(n => n.textContent || '').join(''); }
     append(...nodes) { for (const node of nodes) { if (!node) throw new Error('null DOM append'); if (node.parentElement) node.parentElement.children = node.parentElement.children.filter(x => x !== node); this.children.push(node); node.parentElement = this; } }
     prepend(...nodes) { this.append(...nodes); this.children = [...nodes, ...this.children.filter(x => !nodes.includes(x))]; }
+    insertBefore(node, ref) { if (!node) return node; if (node.parentElement) node.parentElement.children = node.parentElement.children.filter(x => x !== node); const idx = ref ? this.children.indexOf(ref) : -1; if (idx < 0) this.children.push(node); else this.children.splice(idx, 0, node); node.parentElement = this; return node; }
+    remove() { if (this.parentElement) { this.parentElement.children = this.parentElement.children.filter(x => x !== this); this.parentElement = null; } }
     replaceChildren(...nodes) { this._text = ''; this.children = []; this.append(...nodes); }
     before(...nodes) { (this.parentElement || document.root).append(...nodes); }
     after(...nodes) { (this.parentElement || document.root).append(...nodes); }
-    setAttribute(key, value) { this.attributes.set(key, String(value)); } getAttribute(key) { return this.attributes.get(key) ?? null; }
+    setAttribute(key, value) { this.attributes.set(key, String(value)); } getAttribute(key) { return this.attributes.get(key) ?? null; } removeAttribute(key) { this.attributes.delete(key); }
     addEventListener(name, callback) { if (!this.listeners.has(name)) this.listeners.set(name, []); this.listeners.get(name).push(callback); }
     async fire(name, target = this) { const event = { target, preventDefault() {}, key: null }; for (const cb of this.listeners.get(name) || []) await cb(event); await flush(); }
     querySelector(selector) { if (selector.startsWith('#')) return document.getElementById(selector.slice(1)); const key = this.id + ':' + selector; if (!selectors.has(key)) selectors.set(key, new Node(selector === 'h1' ? 'h1' : 'div')); return selectors.get(key); }

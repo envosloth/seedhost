@@ -468,8 +468,10 @@ export const SCENARIOS = [
     await qa.show('#tick-health-detail'); await qa.shot('hosting-bob-performance');
     await qa.tab('tunnels-tab');
     const scope = await qa.text('#tunnels-scope');
+    const scopeHint = (await page.locator('#tunnels-scope').getAttribute('data-hint')) || '';
     assert.doesNotMatch(scope, /Each server has its own Playit address|do not follow multi-host handoffs/, 'the Tunnels intro does not contradict the group address');
-    assert.match(scope, /hosting group/);
+    assert.match(scope, /Group worlds share one address/);
+    assert.match(scopeHint, /own address below.*whoever hosts/);
     assert.equal(await qa.text('#public-title'), 'Hosted by Bob', 'Tunnels agrees: not “Resting with the group”');
     assert.doesNotMatch(await qa.text('#public-detail'), /Nobody is hosting/);
     // A member sees the group's one shared address in the group panel too (only a remote world's shared address reaches this PC).
@@ -509,12 +511,14 @@ export const SCENARIOS = [
     await qa.reset(f => { groupWorld(f, { role: 'member' }); f.state.server.mods = { server: [{ name: 'Lithium.jar', size: 2048 }], client: [] }; });
     await qa.open(); await qa.tab('mods-tab');
     await page.waitForFunction(() => !document.querySelector('#add-server-mods').disabled);
-    assert.match(await qa.text('#group-edit-hint'), /shared with everyone in your hosting group/);
+    assert.match(await qa.text('#group-edit-hint'), /Shared with your hosting group/);
+    assert.match((await page.locator('#group-edit-hint').getAttribute('data-hint')) || '', /shared with everyone in your hosting group/);
     await qa.audit({ clip: ['#group-edit-hint'], contrast: { '#group-edit-hint': 3.5 } });
     await qa.shot('member-mods');
     await qa.tab('server-settings-tab');
     await page.waitForFunction(() => !document.querySelector('#property-motd').disabled);
-    assert.match(await qa.text('#properties-help'), /shared with everyone in your hosting group/);
+    assert.match(await qa.text('#properties-help'), /Shared with your group/);
+    assert.match((await page.locator('#properties-help').getAttribute('data-hint')) || '', /shared with everyone in your hosting group/);
     await qa.shot('member-settings');
     await qa.reset(f => groupWorld(f, { role: 'member', hosting: 'bob' })); await page.waitForTimeout(300);
     await qa.open(); await qa.tab('mods-tab');
@@ -737,7 +741,7 @@ export const SCENARIOS = [
     assert.equal(await page.locator('#group-address-setup').isVisible(), true, 'the owner can set it up');
     await tunnels(f => groupWorld(f, { role: 'member' }), 'not-set-member');
     assert.equal(await page.locator('#group-address-setup').isHidden(), true, 'members are not offered a setup only the owner can do');
-    assert.match(await qa.text('#group-address-status'), /group owner/);
+    assert.match((await page.locator('#group-address-status').getAttribute('data-hint')) || '', /group owner/);
     // A group world with no shared address keeps this PC's own playit address (0.7.3-test.1 lost it): the overview
     // and the address card show it, and the group panel never presents it as the group's.
     const OWN = 'mossy-hollow.ply.gg';
@@ -752,7 +756,7 @@ export const SCENARIOS = [
     await qa.shot('group-own-address-overview');
     await tunnels(ownAddress('owner'), 'own-address-owner');
     assert.equal(await qa.text('#group-address-value'), '', 'this PC’s own address is never shown as the group’s');
-    assert.match(await qa.text('#group-address-status'), /own address/);
+    assert.match((await page.locator('#group-address-status').getAttribute('data-hint')) || '', /own address/);
     await qa.show('#public-card'); await qa.shot('group-own-address-card-owner');
     assert.equal(await qa.text('#public-value'), OWN, 'the address card keeps this PC’s own address');
     assert.match(await qa.text('#public-detail'), /this PC’s own address/);
@@ -764,10 +768,11 @@ export const SCENARIOS = [
     assert.match(await qa.text('#public-detail'), /group owner can set up one address/);
     await tunnels(f => { groupWorld(f, { role: 'member' }); f.state.servers[0].publicJoinAddress = { address: 'friends-smp.joinmc.link', reachability: 'unverified', source: 'playit', targetServerId: 'alpha', shared: true, hosting: false }; }, 'set-not-live');
     assert.equal(await qa.text('#group-address-value'), 'friends-smp.joinmc.link');
-    assert.match(await qa.text('#group-address-status'), /answers whenever someone is hosting/);
+    assert.match(await qa.text('#group-address-status'), /Reserved for this group/);
+    assert.match((await page.locator('#group-address-status').getAttribute('data-hint')) || '', /whenever someone hosts/);
     assert.equal(await page.locator('#group-address-setup').isHidden(), true, 'no setup once the address exists');
     await tunnels(f => { groupWorld(f, { role: 'member', hosting: 'bob' }); f.state.servers[0].publicJoinAddress = { address: 'friends-smp.joinmc.link', reachability: 'verified', source: 'playit', targetServerId: 'alpha', shared: true, hosting: true }; }, 'set-live');
-    assert.match(await qa.text('#group-address-status'), /Verified: Minecraft answered/);
+    assert.match(await qa.text('#group-address-status'), /Verified: answering now/);
     // The owner's setup while it waits on playit: the panel names the step (here: the new agent coming online).
     const STEP = 'Waiting for playit to see the group’s agent come online (this can take up to a minute)…';
     await tunnels(f => { groupWorld(f, { role: 'owner' }); f.holdCalls = ['groupAddressSetup']; f.state.groupAddressSetup = { serverId: 'alpha', detail: STEP }; }, 'setup-before-click');

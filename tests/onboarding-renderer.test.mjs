@@ -195,7 +195,7 @@ test('real revision list uses native restore API, cancellation retains world and
   await page.locator('#server-list [data-action="open"]').click();
   assert.equal(await page.locator('#snapshot-history').count(), 1, 'history is available in the server workspace');
   await page.waitForFunction(() => document.querySelectorAll('#snapshot-list li').length === 2);
-  assert.match(await page.locator('#snapshot-history').textContent(), /local.*not.*remote/i);
+  assert.match((await page.locator('#snapshot-history-title').getAttribute('data-hint')) || '', /local.*not.*remote/i);
   await page.locator('#backups-tab').click();
   const restore = page.locator('#snapshot-list button[data-snapshot="s0"]');
   await restore.click(); await settled(page);
