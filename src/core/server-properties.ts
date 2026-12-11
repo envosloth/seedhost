@@ -111,6 +111,49 @@ export function patchServerProperties(text: string, input: unknown): string {
   // Hardcore worlds always use Hard difficulty: turning Hardcore on sets Hard, and a Hardcore world cannot be made
   // easier. Only a save that touches Hardcore or difficulty applies it, so unrelated edits never change a world.
   if (('hardcore' in patch || 'difficulty' in patch) && (patch.hardcore ?? readServerProperties(text).hardcore) === 'true') patch.difficulty = 'hard';
+  return writePropertyPatch(text, patch);
+}
+
+/** The server.properties keys Optimize may tune (each with its allowed values). */
+const OPTIMIZATION_KEYS: Record<string, (value: string) => boolean> = {
+  'view-distance': value => /^\d{1,2}$/.test(value) && Number(value) >= 2 && Number(value) <= 32,
+  'simulation-distance': value => /^\d{1,2}$/.test(value) && Number(value) >= 2 && Number(value) <= 32,
+  'sync-chunk-writes': value => value === 'true' || value === 'false',
+  'network-compression-threshold': value => /^-?\d{1,5}$/.test(value) && Number(value) >= -1 && Number(value) <= 65535,
+  'entity-broadcast-range-percentage': value => /^\d{1,3}$/.test(value) && Number(value) >= 10 && Number(value) <= 1000,
+};
+
+/** Optimize's own server.properties edits: only its keys, written in place; every other line kept byte for byte. */
+export function patchOptimizationProperties(text: string, patch: Record<string, string>): string {
+  if (!patch || typeof patch !== 'object' || !Object.keys(patch).length) throw new Error('Invalid optimization settings');
+  for (const [key, value] of Object.entries(patch)) {
+    const valid = OPTIMIZATION_KEYS[key];
+    if (!valid) throw new Error('Unsupported optimization setting: ' + key);
+    if (typeof value !== 'string' || !valid(value)) throw new Error('Invalid value for ' + key);
+  }
+  return writePropertyPatch(text, patch);
+}
+
+/** The values of `keys` in this file (the last of repeated keys wins, as Java reads them); absent keys are left out. */
+export function readPropertyValues(text: string, keys: readonly string[]): Record<string, string> {
+  const wanted = new Set(keys);
+  const result: Record<string, string> = {};
+  const lines = text.split(/\r\n|\r|\n/);
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]!;
+    if (/^[ \t\f]*[#!]/.test(line)) continue;
+    while (continued(line)) {
+      line = line.slice(0, -1);
+      if (++i >= lines.length) break;
+      line += lines[i]!.replace(/^[ \t\f]+/, '');
+    }
+    const row = propertyRow(line);
+    if (row && wanted.has(row.key)) result[row.key] = row.value;
+  }
+  return result;
+}
+
+function writePropertyPatch(text: string, patch: Record<string, string>): string {
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/\r\n|\r|\n/);
   const remaining = new Map(Object.entries(patch));
