@@ -5,8 +5,17 @@
   const $ = id => document.getElementById(id);
   const validIcon = u => typeof u === 'string' && u.length < 200000 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(u);
   const validAddr = v => typeof v === 'string' && v.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(v);
-  const ONLINE_STATES = new Set(['reachable', 'live', 'verified']);
-  const STARTING_STATES = new Set(['downloading', 'awaiting-approval', 'starting', 'connecting', 'verifying', 'checking', 'reserved']);
+  const ONLINE_STATES = new Set(['reachable', 'live', 'verified', 'reserved', 'ready', 'ok', 'running']);
+  const STARTING_STATES = new Set(['downloading', 'awaiting-approval', 'starting', 'connecting', 'verifying', 'checking', 'creating', 'pending']);
+  function keepOnlinePhase(k) {
+    if (!k || k.mode === 'off' || !k.keptByThisPc) return null;
+    if (k.addressPhase === 'online' || k.addressPhase === 'setup' || k.addressPhase === 'needs-setup' || k.addressPhase === 'error') return k.addressPhase;
+    if (ONLINE_STATES.has(k.addressState) && validAddr(k.address)) return 'online';
+    if (k.addressState === 'error') return 'error';
+    if (k.addressState === 'off' || k.addressState === 'none') return 'needs-setup';
+    if (STARTING_STATES.has(k.addressState)) return 'setup';
+    return 'needs-setup';
+  }
   const UNREADABLE = 'Choose a PNG, JPEG or WebP picture.';
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -48,31 +57,41 @@
     let hostAddress = null;
     try { hostAddress = hostedBy ? window.seedHosting?.currentStats?.(server.id)?.reply?.endpoint?.address ?? null : null; } catch { hostAddress = null; }
     const k = ctx.keepOnline;
-    const keepAddr = server.group && k && k.mode !== 'off' && k.keptByThisPc && validAddr(k.address) ? k.address.trim() : null;
+    const keptHere = Boolean(server.group && k && k.mode !== 'off' && k.keptByThisPc);
+    const keepPhase = keptHere ? keepOnlinePhase(k) : null;
+    const keepAddr = keptHere && validAddr(k.address) ? k.address.trim() : null;
     const usableRecord = remote && !record?.shared ? null : record;
     const shown = keepAddr || usableRecord?.address || (validAddr(hostAddress) ? hostAddress.trim() : null);
     const pub = ctx.publicStatus;
     if (!shown) {
-      const settingUp = Boolean((!server.group && pub && STARTING_STATES.has(pub.state)) || (server.group && k && k.mode !== 'off' && STARTING_STATES.has(k.addressState)));
+      if (keptHere) {
+        if (keepPhase === 'setup') return { address: null, stateName: 'starting', label: 'Starting', display: 'Setting up address…', openTarget: 'peers' };
+        if (keepPhase === 'error') return { address: null, stateName: 'problem', label: 'Offline', display: 'Group address offline', openTarget: 'peers' };
+        return { address: null, stateName: 'problem', label: 'Needs setup', display: 'Set up group address', openTarget: 'peers' };
+      }
+      const settingUp = Boolean(!server.group && pub && STARTING_STATES.has(pub.state));
       return settingUp
-        ? { address: null, stateName: 'starting', label: 'Starting', display: 'Setting up address…' }
-        : { address: null, stateName: 'not-set', label: 'Not set up', display: 'No public address' };
+        ? { address: null, stateName: 'starting', label: 'Starting', display: 'Setting up address…', openTarget: 'tunnels' }
+        : { address: null, stateName: 'not-set', label: 'Not set up', display: 'No public address', openTarget: 'tunnels' };
+    }
+    if (keepAddr && keepPhase === 'error') {
+      return { address: shown, stateName: 'problem', label: 'Offline', display: shown, openTarget: 'peers' };
     }
     const isOnline = Boolean(
       usableRecord?.reachability === 'verified'
       || (hostedBy && validAddr(hostAddress))
-      || (keepAddr && ONLINE_STATES.has(k?.addressState))
+      || (keepAddr && keepPhase === 'online')
       || (!server.group && pub && ONLINE_STATES.has(pub.state))
     );
     const isStarting = !isOnline && Boolean(
       server.state === 'starting'
       || (usableRecord?.shared && usableRecord?.hosting)
-      || (keepAddr && STARTING_STATES.has(k?.addressState))
+      || (keepAddr && keepPhase === 'setup')
       || (!server.group && server.state === 'running' && pub && STARTING_STATES.has(pub.state))
     );
     const stateName = isOnline ? 'online' : isStarting ? 'starting' : 'offline';
     const label = isOnline ? 'Online' : isStarting ? 'Starting' : 'Offline';
-    return { address: shown, stateName, label, display: shown };
+    return { address: shown, stateName, label, display: shown, openTarget: keptHere ? 'peers' : 'tunnels' };
   }
 
   function renderAddressBubble(ctx = lastCtx) {
@@ -85,10 +104,11 @@
     const copied = Boolean(info.address && Date.now() < copiedUntil);
     bubble.dataset.state = info.stateName;
     bubble.dataset.address = info.address || '';
-    const hint = info.address ? 'Click to copy address' : 'Click to set up a public address';
+    bubble.dataset.openTarget = info.openTarget || 'tunnels';
+    const hint = info.address ? 'Click to copy address' : info.openTarget === 'peers' ? 'Click to open Sharing → Group' : 'Click to set up a public address';
     bubble.dataset.hint = hint;
     bubble.removeAttribute('title');
-    bubble.setAttribute('aria-label', info.address ? `${info.address}, ${info.label}. Click to copy.` : `Public address ${info.label}. Open Addresses.`);
+    bubble.setAttribute('aria-label', info.address ? `${info.address}, ${info.label}. Click to copy.` : `Public address ${info.label}. Open ${info.openTarget === 'peers' ? 'Group' : 'Addresses'}.`);
     bubble.classList.toggle('is-copied', copied);
     const val = $('header-address-value'), st = $('header-address-status');
     if (val) { val.textContent = info.display; val.classList.toggle('is-missing', !info.address); }
@@ -225,7 +245,7 @@
     const bubble = $('header-address-bubble');
     bubble?.addEventListener('click', async () => {
       const address = bubble.dataset.address;
-      if (!address) { window.seedDashboard?.selectPage('tunnels', true); return; }
+      if (!address) { window.seedDashboard?.selectPage(bubble.dataset.openTarget === 'peers' ? 'peers' : 'tunnels', true); return; }
       try {
         await navigator.clipboard.writeText(address);
         copiedUntil = Date.now() + 1500;
@@ -337,5 +357,9 @@
   }
 
   bind();
-  window.seedServerHeader = Object.freeze({ sync, paintIcon, refreshAddress: () => renderAddressBubble(), openPhotoDialog });
+  function refreshAddress(nextKeepOnline) {
+    if (arguments.length > 0 && lastCtx) lastCtx = { ...lastCtx, keepOnline: nextKeepOnline };
+    renderAddressBubble();
+  }
+  window.seedServerHeader = Object.freeze({ sync, paintIcon, refreshAddress, openPhotoDialog });
 })();

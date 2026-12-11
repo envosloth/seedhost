@@ -22,6 +22,8 @@ export interface AlwaysOnView {
   moving: boolean;
   youKeepItOnline: boolean;
   youOwn: boolean;
+  /** The group owner's name (null from groups on an older version). */
+  ownerName: string | null;
 }
 interface RelayPeer { fingerprint: string; host: string; port: number }
 
@@ -53,6 +55,7 @@ function parseView(reply: Record<string, unknown>): AlwaysOnView {
     alwaysOn: on ? { mode: on.mode as AlwaysOnMode, device: on.device as string, deviceName: friendName(on.deviceName, 100), since: on.since as number, migrated: on.migrated as boolean } : null,
     request: req ? { device: req.device as string, deviceName: friendName(req.deviceName, 100), mode: req.mode as AlwaysOnMode, approved: req.approved as boolean, at: req.at as number } : null,
     moving: reply.moving, youKeepItOnline: reply.youKeepItOnline, youOwn: reply.youOwn,
+    ownerName: typeof reply.ownerName === 'string' && reply.ownerName.trim() ? friendName(reply.ownerName, 100) : null,
   };
 }
 
@@ -63,6 +66,11 @@ export async function relayAlwaysOnStatus(identity: PeerIdentity, relay: RelayPe
 export async function relayKeepOnlineRequest(identity: PeerIdentity, relay: RelayPeer, mode: AlwaysOnMode): Promise<AlwaysOnView> {
   if (!alwaysOnModeOK(mode)) throw new Error('Unknown always-on mode');
   return parseView(await ask(identity, relay, request('keep-online-request', { mode })));
+}
+
+/** This PC no longer asks to keep the group online (its switch was turned off before the owner answered). */
+export async function relayKeepOnlineWithdraw(identity: PeerIdentity, relay: RelayPeer): Promise<AlwaysOnView> {
+  return parseView(await ask(identity, relay, request('keep-online-withdraw')));
 }
 
 export async function relayKeepOnlineApprove(identity: PeerIdentity, relay: RelayPeer, device: string, allow: boolean): Promise<AlwaysOnView> {
@@ -136,6 +144,17 @@ export async function receiveGroupHome(identity: PeerIdentity, relay: RelayPeer,
       await durableWrite(target, data);
     }
     if (!seen.has('relay.json')) throw new Error('Invalid move from the group');
+    // The group's address key arrives in the clear over the pinned channel; it is kept only locked with this PC's own
+    // key store (the copy in relay.json was locked with the old PC's, which this PC can't read).
+    const sharedKey = hello.sharedAddressKey;
+    if (typeof sharedKey === 'string' && /^[a-fA-F0-9]{32,256}$/.test(sharedKey)) {
+      const file = path.join(staging, 'relay.json');
+      const config = JSON.parse(await readFile(file, 'utf8'));
+      if (config?.sharedAddress && typeof config.sharedAddress === 'object') {
+        config.sharedAddress.keyEncrypted = vault.encrypt(sharedKey).toString('base64');
+        await durableWrite(file, Buffer.from(JSON.stringify(config)));
+      }
+    }
     const snapshotId = hello.snapshotId;
     if (snapshotId !== null) {
       if (typeof snapshotId !== 'string' || !/^[a-f0-9]{64}$/.test(snapshotId)) throw new Error('Invalid move from the group');

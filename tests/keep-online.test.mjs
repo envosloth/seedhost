@@ -23,7 +23,8 @@ async function group(t) {
 
 test('off by default; the PC that runs the group turns it on and every member sees who keeps it online', async (t) => {
   const g = await group(t);
-  assert.deepEqual(await relayAlwaysOnStatus(g.member, g.peer), { alwaysOn: null, request: null, moving: false, youKeepItOnline: false, youOwn: false });
+  // Every member also learns the owner's name (0.9.2: "Waiting for <owner>").
+  assert.deepEqual(await relayAlwaysOnStatus(g.member, g.peer), { alwaysOn: null, request: null, moving: false, youKeepItOnline: false, youOwn: false, ownerName: 'Angel' });
   await g.relay.setAlwaysOn(g.owner.fingerprint, 'address');
   const seen = await relayAlwaysOnStatus(g.member, g.peer);
   assert.equal(seen.alwaysOn.mode, 'address');

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Keep this group online
+
+- **Impossible-to-miss requests.** When another PC in a hosting group asks to keep the group online, the group owner now receives a Windows notification (clicking it opens that group), an app-wide banner across the top of the app with **Allow**, **Decline**, and **View**, and red alert badges on that world and on **Friends** in the sidebar. All of them clear as soon as the request is answered, withdrawn, or expires, and survive app restarts while still pending. The asking PC sees a clear *"Waiting for &lt;owner&gt;"* banner with no Allow/Decline controls.
+- **No endless "Setting up address…".** Both the world header address bubble and **Sharing → Group** now report the real address phase (`Online`, `Setting up`, `Set up group address` / `Needs setup`, or `Offline` with **Try again**) and time out stuck setups into an actionable error instead of spinning forever.
+- **Automatic reuse or inline setup when turning on.** Turning **Keep this group online** on automatically reuses the group's existing address (including moving it with the group and sharing its key from the owner's PC once for older groups); when no address exists yet, **Set up the group's address** appears immediately and takes focus right inside the card.
+
 ## 0.9.1-beta
 
 Unsigned portable Windows beta. Much faster server Stop, a flicker-free and calmer interface with hover descriptions instead of long paragraphs, click-to-rename and server photos in the world header, importing a server directly from a .zip, safe Minecraft version switching with a version dropdown and narrower memory recommendations, and automatic playit.gg clean-up and recovery. Keep independent world backups.
