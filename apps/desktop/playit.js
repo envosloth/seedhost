@@ -1,11 +1,12 @@
 (() => {
   const $ = id => document.getElementById(id);
   let busy = false, connected = false, address = '';
+  const setText = (node, next) => { if (node && node.textContent !== next) node.textContent = next; };
   function display(result) {
     connected = result?.connected === true;
     address = typeof result?.address === 'string' ? result.address : '';
-    $('playit-address').textContent = address;
-    $('playit-status').textContent = result?.detail || 'Not checked.';
+    setText($('playit-address'), address);
+    setText($('playit-status'), result?.detail || 'Not checked.');
     controls();
   }
   function controls() {
@@ -16,9 +17,10 @@
   }
   async function action(method, foreground = true) {
     if (busy) return;
-    busy = true; controls();
+    busy = true;
+    if (foreground) controls();
     const finishLoading = foreground ? window.seedLoading?.begin(method === 'playitCheck' ? 'Checking the public address…' : 'Setting up the public address…') : null;
-    if (method !== 'playitSetup') { address = ''; $('playit-address').textContent = ''; $('playit-status').textContent = 'Checking…'; }
+    if (foreground && method !== 'playitSetup') { address = ''; setText($('playit-address'), ''); setText($('playit-status'), 'Checking…'); }
     try {
       const r = await window.seedhost.call(method);
       if (r) display(r);

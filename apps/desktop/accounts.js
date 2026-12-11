@@ -105,112 +105,110 @@
   function renderGroups(){
     const signedIn=Boolean(status?.signedIn),groups=signedIn?hostingGroups:[];
     // Ordinary state polls must not replace cards, restart entry effects, or steal focus.
-    // Busy state changes only the existing controls, not the group's presentation.
-    const snapshot=groups.map(g=>{
+    // Keyed per group: changing one group leaves sibling group cards, menus and confirm prompts intact.
+    const entries=groups.map(g=>{
       const check=groupChecks.get(g.fingerprint)??null;
       const closed=isGroupClosed(g);
       const members=closed?[]:(check?.members??[]).map(m=>[m.name,m.you,m.owner,presence.supported?(m.you||presence.online.has(m.name.replace(/^@/,'').toLowerCase())):null]);
-      return [g.fingerprint,g.name,g.serverId,g.serverName,g.pending,g.localAuthority,closed,check?check.reachable:null,members];
-    });
-    const key=JSON.stringify([signedIn,presence.supported,snapshot]);
-    if(key===renderedGroupsKey){for(const button of $('hosting-group-list').querySelectorAll('button'))button.disabled=working;return;}
-    const nodes=groups.map(g=>{
-      const check=groupChecks.get(g.fingerprint)??null;
-      const closed=isGroupClosed(g);
-      const li=element('li','account-request group-card');
-      li.dataset.hostingGroup=g.fingerprint;
-      li.dataset.groupState=closed?'closed':g.pending?'pending':'ready';
-      const head=element('div','group-card-head');
-      const title=!closed&&g.pending&&g.localAuthority?'Your group — no world yet':g.name;
-      const tile=element('span','group-tile');tile.setAttribute('aria-hidden','true');
-      tile.innerHTML='<svg class="icon"><use href="#i-users"/></svg>';
-      head.append(tile,element('p','group-name',title),element('span','group-pill',closed?'Closed':g.localAuthority?'Your group':'Joined'));
-      li.append(head);
-      const unreachable=!closed&&Boolean(check)&&!check.reachable;
-      const summaryText=closed
-        ?'The owner closed this group, or removed this PC from it.'
-        :g.pending
-          ?(g.localAuthority?(unreachable?'Created on this PC · Choose or create a world for it.':'Created on this PC · Choose or create a world for it, then press Start server to host.'):unreachable?'World not on this PC yet.':'World not on this PC yet · Press Start server to sync the latest world and host it.')
-          :`World: ${g.serverName} · ${g.localAuthority?'Created on this PC':'Joined group'}`;
-      li.append(element('p','field-help group-summary',summaryText));
-      if(!closed&&check&&!check.reachable){
-        li.append(element('p','group-note','Can’t reach this group right now. Ask the owner to keep Seed Hosting open.'));
-      }
-      if(!closed&&check&&check.members.length){
-        const ul=element('ul','group-members');ul.setAttribute('aria-label','Group members');
-        for(const m of check.members){
-          const item=element('li','group-member');
-          const avatar=element('span','profile-avatar');avatar.setAttribute('aria-hidden','true');
-          withLook(avatar,m.you&&status?.username?status.username:m.name);
-          const name=element('span','group-member-name',m.you?`${m.name} (you)`:m.name);
-          item.append(avatar,name);
-          if(m.owner)item.append(element('span','group-member-role','Owner'));
-          if(presence.supported){
-            const online=Boolean(m.you)||presence.online.has(m.name.replace(/^@/,'').toLowerCase());
-            item.append(presenceNode(online,false));
-          }
-          ul.append(item);
+      const sig=JSON.stringify([g.fingerprint,g.name,g.serverId,g.serverName,g.pending,g.localAuthority,closed,check?check.reachable:null,members,presence.supported]);
+      return {key:g.fingerprint,sig,build:()=>{
+        const li=element('li','account-request group-card');
+        li.dataset.hostingGroup=g.fingerprint;
+        li.dataset.groupState=closed?'closed':g.pending?'pending':'ready';
+        const head=element('div','group-card-head');
+        const title=!closed&&g.pending&&g.localAuthority?'Your group — no world yet':g.name;
+        const tile=element('span','group-tile');tile.setAttribute('aria-hidden','true');
+        tile.innerHTML='<svg class="icon"><use href="#i-users"/></svg>';
+        head.append(tile,element('p','group-name',title),element('span','group-pill',closed?'Closed':g.localAuthority?'Your group':'Joined'));
+        li.append(head);
+        const unreachable=!closed&&Boolean(check)&&!check.reachable;
+        const summaryText=closed
+          ?'The owner closed this group, or removed this PC from it.'
+          :g.pending
+            ?(g.localAuthority?(unreachable?'Created on this PC · Choose or create a world for it.':'Created on this PC · Choose or create a world for it, then press Start server to host.'):unreachable?'World not on this PC yet.':'World not on this PC yet · Press Start server to sync the latest world and host it.')
+            :`World: ${g.serverName} · ${g.localAuthority?'Created on this PC':'Joined group'}`;
+        li.append(element('p','field-help group-summary',summaryText));
+        if(!closed&&check&&!check.reachable){
+          li.append(element('p','group-note','Can’t reach this group right now. Ask the owner to keep Seed Hosting open.'));
         }
-        li.append(ul);
-      }
-      const actions=element('div','group-actions');
-      if(closed){
-        const remove=element('button','button button-small','Remove from list');remove.type='button';remove.dataset.groupRemove=g.fingerprint;remove.disabled=working;
-        remove.addEventListener('click',()=>{if(!remove.disabled)void removeClosedGroup(g);});
-        actions.append(remove);
-        li.append(actions);
-      }else if(g.pending&&check&&!check.reachable){
-        // Start needs the group's always-on PC; while it can't be reached, offer a fresh check instead of a Start that
-        // would only fail (and look like a second group to start).
-        const again=element('button','button button-small','Check again');again.type='button';again.dataset.groupRecheck=g.fingerprint;again.disabled=working;
-        again.addEventListener('click',()=>{if(!again.disabled)void checkGroups(true);});
-        actions.append(again);
-        const confirmBox=element('div','group-confirm');confirmBox.hidden=true;
-        const menu=makeMenu(`More options for ${g.name}`,m=>{
-          const leave=element('button','is-danger','Leave group…');leave.type='button';leave.dataset.groupLeave=g.fingerprint;leave.disabled=working;
-          leave.addEventListener('click',()=>{m.open=false;if(!leave.disabled)showGroupConfirm(confirmBox,g,'leave');});
-          return [leave];
-        });
-        actions.append(menu);
-        li.append(actions,confirmBox);
-      }else{
-        const primary=element('button',g.pending?'button button-primary button-small':'button button-small',g.pending?'Start server':'Open');
-        primary.type='button';primary.disabled=working;
-        primary.addEventListener('click',()=>{if(!primary.disabled)window.dispatchEvent(new CustomEvent('seedhost-group-action',{detail:{fingerprint:g.fingerprint,serverId:g.serverId,pending:g.pending}}));});
-        actions.append(primary);
-        const confirmBox=element('div','group-confirm');confirmBox.hidden=true;
-        const menuItems=menu=>{
-          const items=[];
-          if(!g.pending&&g.serverId){
-            const overview=element('button','','Open server overview');overview.type='button';overview.disabled=working;
-            overview.addEventListener('click',()=>{menu.open=false;if(!overview.disabled)window.dispatchEvent(new CustomEvent('seedhost-group-action',{detail:{fingerprint:g.fingerprint,serverId:g.serverId,pending:false,openPage:'operate'}}));});
-            items.push(overview);
-          }
-          if(g.localAuthority){
-            const routeButton=element('button','','Group settings…');routeButton.type='button';routeButton.dataset.controlRoute=g.fingerprint;routeButton.disabled=working;
-            routeButton.addEventListener('click',()=>{menu.open=false;if(!routeButton.disabled)void openControlRoute(g.fingerprint);});
-            items.push(routeButton);
-            if(!g.pending&&g.serverId){
-              const disband=element('button','is-danger','Disband group…');disband.type='button';disband.dataset.groupDisband=g.fingerprint;disband.disabled=working;
-              disband.addEventListener('click',()=>{menu.open=false;if(!disband.disabled)showGroupConfirm(confirmBox,g,'disband');});
-              items.push(disband);
+        if(!closed&&check&&check.members.length){
+          const ul=element('ul','group-members');ul.setAttribute('aria-label','Group members');
+          for(const m of check.members){
+            const item=element('li','group-member');
+            const avatar=element('span','profile-avatar');avatar.setAttribute('aria-hidden','true');
+            withLook(avatar,m.you&&status?.username?status.username:m.name);
+            const name=element('span','group-member-name',m.you?`${m.name} (you)`:m.name);
+            item.append(avatar,name);
+            if(m.owner)item.append(element('span','group-member-role','Owner'));
+            if(presence.supported){
+              const online=Boolean(m.you)||presence.online.has(m.name.replace(/^@/,'').toLowerCase());
+              item.append(presenceNode(online,false));
             }
-          }else{
-            const leave=element('button','is-danger','Leave group…');leave.type='button';leave.dataset.groupLeave=g.fingerprint;leave.disabled=working;
-            leave.addEventListener('click',()=>{menu.open=false;if(!leave.disabled)showGroupConfirm(confirmBox,g,'leave');});
-            items.push(leave);
+            ul.append(item);
           }
-          return items;
-        };
-        const menu=makeMenu(`More options for ${g.name}`,menuItems);
-        if(menu.querySelector('.card-menu-list').childElementCount)actions.append(menu);
-        li.append(actions,confirmBox);
-      }
-      return li;
+          li.append(ul);
+        }
+        const actions=element('div','group-actions');
+        if(closed){
+          const remove=element('button','button button-small','Remove from list');remove.type='button';remove.dataset.groupRemove=g.fingerprint;remove.disabled=working;
+          remove.addEventListener('click',()=>{if(!remove.disabled)void removeClosedGroup(g);});
+          actions.append(remove);
+          li.append(actions);
+        }else if(g.pending&&check&&!check.reachable){
+          // Start needs the group's always-on PC; while it can't be reached, offer a fresh check instead of a Start that
+          // would only fail (and look like a second group to start).
+          const again=element('button','button button-small','Check again');again.type='button';again.dataset.groupRecheck=g.fingerprint;again.disabled=working;
+          again.addEventListener('click',()=>{if(!again.disabled)void checkGroups(true);});
+          actions.append(again);
+          const confirmBox=element('div','group-confirm');confirmBox.hidden=true;
+          const menu=makeMenu(`More options for ${g.name}`,m=>{
+            const leave=element('button','is-danger','Leave group…');leave.type='button';leave.dataset.groupLeave=g.fingerprint;leave.disabled=working;
+            leave.addEventListener('click',()=>{m.open=false;if(!leave.disabled)showGroupConfirm(confirmBox,g,'leave');});
+            return [leave];
+          });
+          actions.append(menu);
+          li.append(actions,confirmBox);
+        }else{
+          const primary=element('button',g.pending?'button button-primary button-small':'button button-small',g.pending?'Start server':'Open');
+          primary.type='button';primary.disabled=working;
+          primary.addEventListener('click',()=>{if(!primary.disabled)window.dispatchEvent(new CustomEvent('seedhost-group-action',{detail:{fingerprint:g.fingerprint,serverId:g.serverId,pending:g.pending}}));});
+          actions.append(primary);
+          const confirmBox=element('div','group-confirm');confirmBox.hidden=true;
+          const menuItems=menu=>{
+            const items=[];
+            if(!g.pending&&g.serverId){
+              const overview=element('button','','Open server overview');overview.type='button';overview.disabled=working;
+              overview.addEventListener('click',()=>{menu.open=false;if(!overview.disabled)window.dispatchEvent(new CustomEvent('seedhost-group-action',{detail:{fingerprint:g.fingerprint,serverId:g.serverId,pending:false,openPage:'operate'}}));});
+              items.push(overview);
+            }
+            if(g.localAuthority){
+              const routeButton=element('button','','Group settings…');routeButton.type='button';routeButton.dataset.controlRoute=g.fingerprint;routeButton.disabled=working;
+              routeButton.addEventListener('click',()=>{menu.open=false;if(!routeButton.disabled)void openControlRoute(g.fingerprint);});
+              items.push(routeButton);
+              if(!g.pending&&g.serverId){
+                const disband=element('button','is-danger','Disband group…');disband.type='button';disband.dataset.groupDisband=g.fingerprint;disband.disabled=working;
+                disband.addEventListener('click',()=>{menu.open=false;if(!disband.disabled)showGroupConfirm(confirmBox,g,'disband');});
+                items.push(disband);
+              }
+            }else{
+              const leave=element('button','is-danger','Leave group…');leave.type='button';leave.dataset.groupLeave=g.fingerprint;leave.disabled=working;
+              leave.addEventListener('click',()=>{menu.open=false;if(!leave.disabled)showGroupConfirm(confirmBox,g,'leave');});
+              items.push(leave);
+            }
+            return items;
+          };
+          const menu=makeMenu(`More options for ${g.name}`,menuItems);
+          if(menu.querySelector('.card-menu-list').childElementCount)actions.append(menu);
+          li.append(actions,confirmBox);
+        }
+        return li;
+      }};
     });
-    $('hosting-group-list').replaceChildren(...(nodes.length?nodes:[friendEmpty(status?.signedIn?'No hosting groups yet. Press New group to make one from a world, or accept an invitation above.':'Sign in to see your hosting groups.')]));
-    $('hosting-groups-card').dataset.hasGroups=String(nodes.length>0);
-    renderedGroupsKey=key;
+    const emptyText=signedIn?'No hosting groups yet. Press New group to make one from a world, or accept an invitation above.':'Sign in to see your hosting groups.';
+    reconcileKeyed($('hosting-group-list'),entries,emptyText);
+    for(const button of $('hosting-group-list').querySelectorAll('button'))button.disabled=working;
+    $('hosting-groups-card').dataset.hasGroups=String(entries.length>0);
+    renderedGroupsKey=JSON.stringify([signedIn,entries.map(e=>e.sig)]);
   }
   // context bumps whenever the signed-in identity/context changes; opToken makes the newest async operation win.
   let context=0, opToken=0, worldContext=0, worldKey=null;
@@ -331,9 +329,35 @@
     if(renderedLists.get(listId)===key&&list.childElementCount)return false;
     renderedLists.set(listId,key);list.replaceChildren(...build());return true;
   }
+  // Keyed reconciliation: unchanged items keep their exact DOM node (preserving open menus, focus, and avoiding
+  // re-playing entry animations); only added, removed or modified items touch the DOM.
+  function reconcileKeyed(list,entries,emptyText){
+    if(!list)return;
+    if(!entries.length){
+      if(list.childElementCount!==1||list.firstElementChild.dataset.cardKey||list.firstElementChild.textContent!==emptyText){
+        list.replaceChildren(friendEmpty(emptyText));
+      }
+      return;
+    }
+    const existing=new Map();
+    for(const node of list.children)if(node.dataset.cardKey)existing.set(node.dataset.cardKey,node);
+    const keep=new Set();
+    const nodes=entries.map(entry=>{
+      const prev=existing.get(entry.key);
+      if(prev&&prev.dataset.cardSig===entry.sig){keep.add(prev);return prev;}
+      const fresh=entry.build();
+      fresh.dataset.cardKey=entry.key;
+      fresh.dataset.cardSig=entry.sig;
+      keep.add(fresh);
+      return fresh;
+    });
+    for(const node of [...list.children])if(!keep.has(node))node.remove();
+    nodes.forEach((node,index)=>{if(list.children[index]!==node)list.insertBefore(node,list.children[index]??null);});
+  }
   function renderProfile(){
     const signedIn=Boolean(status?.signedIn);
-    $('profile-name').textContent=signedIn?'@'+status.username:'';
+    const nextName=signedIn?'@'+status.username:'';
+    if($('profile-name').textContent!==nextName)$('profile-name').textContent=nextName;
     $('profile-open').disabled=working;
     $('profile-status').textContent=status?.detail||'Account directory is not configured. Local hosting still works.';
     $('account-profile-form').hidden=!signedIn;
@@ -459,32 +483,37 @@
     $('friends-count').textContent=friends.length?String(friends.length):'';
     $('friend-requests-refresh').hidden=!signedIn;
     if(!signedIn){
-      renderList('friend-request-list','signed-out',()=>[friendEmpty('Sign in to get friend requests.')]);
-      renderList('account-friends-list','signed-out',()=>[friendEmpty('Sign in to see your friends.')]);
+      reconcileKeyed($('friend-request-list'),[],'Sign in to get friend requests.');
+      reconcileKeyed($('account-friends-list'),[],'Sign in to see your friends.');
       renderHostingLists();
       return;
     }
     if(!friendSeamAvailable){
-      renderList('friend-request-list','no-seam',()=>[friendEmpty(friendSeamNotice)]);
-      renderList('account-friends-list','no-seam',()=>[friendEmpty(friendSeamNotice)]);
+      reconcileKeyed($('friend-request-list'),[],friendSeamNotice);
+      reconcileKeyed($('account-friends-list'),[],friendSeamNotice);
       renderHostingLists();
       return;
     }
-    const requestNodes=(feedbackId,inbox)=>friendRequests.map(r=>{
-      const li=element('li',inbox?'account-request inbox-card':'account-request');
-      li.dataset.friendRequest=r.id; li.dataset.initial=r.from.slice(0,1).toUpperCase(); withLook(li,r.from);
-      const title=element('p','inbox-title');
-      title.append(element('strong','','@'+r.from),document.createTextNode(' wants to be friends'));
-      li.append(title, element('p','field-help','Accepting adds them to your friends list. It never shares your worlds or hosting.'));
-      const actions=element('div',inbox?'inbox-actions':'account-input-row');
-      const accept=element('button',inbox?'button button-primary':'button button-primary button-small','Accept'); accept.type='button'; accept.dataset.friendAccept=r.id;
-      accept.addEventListener('click',()=>{ if(!accept.disabled) void acceptFriendRequest(r,feedbackId); });
-      const decline=element('button',inbox?'button':'text-button','Decline'); decline.type='button'; decline.dataset.friendDecline=r.id;
-      decline.addEventListener('click',()=>{ if(!decline.disabled) void declineFriendRequest(r,feedbackId); });
-      actions.append(accept,decline); li.append(actions); return li;
-    });
-    const requestsKey=JSON.stringify(friendRequests.map(r=>[r.id,r.from]));
-    for(const [list,feedback,inbox] of [['friend-request-list','account-friends-feedback',true],['setup-friend-request-list','setup-friend-feedback',false]])renderList(list,requestsKey,()=>{const nodes=requestNodes(feedback,inbox);return nodes.length?nodes:[friendEmpty('No friend requests waiting.')];});
+    const requestEntries=(feedbackId,inbox)=>friendRequests.map(r=>({
+      key:r.id,
+      sig:JSON.stringify([r.id,r.from,inbox]),
+      build:()=>{
+        const li=element('li',inbox?'account-request inbox-card':'account-request');
+        li.dataset.friendRequest=r.id; li.dataset.initial=r.from.slice(0,1).toUpperCase(); withLook(li,r.from);
+        const title=element('p','inbox-title');
+        title.append(element('strong','','@'+r.from),document.createTextNode(' wants to be friends'));
+        li.append(title, element('p','field-help','Accepting adds them to your friends list. It never shares your worlds or hosting.'));
+        const actions=element('div',inbox?'inbox-actions':'account-input-row');
+        const accept=element('button',inbox?'button button-primary':'button button-primary button-small','Accept'); accept.type='button'; accept.dataset.friendAccept=r.id;
+        accept.addEventListener('click',()=>{ if(!accept.disabled) void acceptFriendRequest(r,feedbackId); });
+        const decline=element('button',inbox?'button':'text-button','Decline'); decline.type='button'; decline.dataset.friendDecline=r.id;
+        decline.addEventListener('click',()=>{ if(!decline.disabled) void declineFriendRequest(r,feedbackId); });
+        actions.append(accept,decline); li.append(actions); return li;
+      },
+    }));
+    for(const [list,feedback,inbox] of [['friend-request-list','account-friends-feedback',true],['setup-friend-request-list','setup-friend-feedback',false]]){
+      reconcileKeyed($(list),requestEntries(feedback,inbox),'No friend requests waiting.');
+    }
     const invitable=openGroups();
     const sortedFriends=[...friends].sort((a,b)=>{
       if(presence.supported){
@@ -493,51 +522,62 @@
       }
       return a.username.localeCompare(b.username);
     });
-    const friendsKey=JSON.stringify([presence.supported,sortedFriends.map(f=>[f.username,f.since,presence.supported?presence.online.has(f.username.toLowerCase()):null]),invitable.map(g=>[g.fingerprint,g.name,g.serverId])]);
-    renderList('account-friends-list',friendsKey,()=>{const friendNodes=sortedFriends.map(f=>{
-      const li=element('li','friend-item'); li.dataset.friendUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase(); withLook(li,f.username);
-      const copy=element('div','friend-copy');
-      copy.append(element('span','friend-name','@'+f.username));
-      const when=friendWhen(f.since); if(when) copy.append(element('span','subtle-label',when));
-      li.append(copy);
-      if(presence.supported)li.append(presenceNode(presence.online.has(f.username.toLowerCase()),true));
-      const menu=makeMenu(`More options for @${f.username}`,m=>{
-        const items=[];
-        if(invitable.length){
-          for(const g of invitable){
-            const inv=element('button','',`Invite to “${g.name}”`);inv.type='button';inv.dataset.friendInvite=g.fingerprint;
-            inv.addEventListener('click',()=>{m.open=false;if(!inv.disabled)void inviteFriendToGroup(f.username,g);});
-            items.push(inv);
-          }
-        }else{
-          items.push(element('p','','Make a hosting group from a world (New group, or the world’s Sharing → Group) to invite friends.'));
-        }
-        const remove=element('button','is-danger','Remove friend'); remove.type='button'; remove.dataset.friendRemove=f.username;
-        remove.setAttribute('aria-label','Remove @'+f.username+' from your friends');
-        remove.addEventListener('click',()=>{m.open=false;if(!remove.disabled)void removeFriend(f.username);});
-        items.push(remove);
-        return items;
-      });
-      li.append(menu); return li;
+    const invitableKey=invitable.map(g=>[g.fingerprint,g.name,g.serverId]);
+    const friendEntries=sortedFriends.map(f=>{
+      const online=presence.supported?presence.online.has(f.username.toLowerCase()):null;
+      return {
+        key:f.username,
+        sig:JSON.stringify([f.username,f.since,presence.supported,online,invitableKey]),
+        build:()=>{
+          const li=element('li','friend-item'); li.dataset.friendUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase(); withLook(li,f.username);
+          const copy=element('div','friend-copy');
+          copy.append(element('span','friend-name','@'+f.username));
+          const when=friendWhen(f.since); if(when) copy.append(element('span','subtle-label',when));
+          li.append(copy);
+          if(presence.supported)li.append(presenceNode(Boolean(online),true));
+          const menu=makeMenu(`More options for @${f.username}`,m=>{
+            const items=[];
+            if(invitable.length){
+              for(const g of invitable){
+                const inv=element('button','',`Invite to “${g.name}”`);inv.type='button';inv.dataset.friendInvite=g.fingerprint;
+                inv.addEventListener('click',()=>{m.open=false;if(!inv.disabled)void inviteFriendToGroup(f.username,g);});
+                items.push(inv);
+              }
+            }else{
+              items.push(element('p','','Make a hosting group from a world (New group, or the world’s Sharing → Group) to invite friends.'));
+            }
+            const remove=element('button','is-danger','Remove friend'); remove.type='button'; remove.dataset.friendRemove=f.username;
+            remove.setAttribute('aria-label','Remove @'+f.username+' from your friends');
+            remove.addEventListener('click',()=>{m.open=false;if(!remove.disabled)void removeFriend(f.username);});
+            items.push(remove);
+            return items;
+          });
+          li.append(menu); return li;
+        },
+      };
     });
-    return friendNodes.length?friendNodes:[friendEmpty('No friends yet. Add someone by username above.')];});
+    reconcileKeyed($('account-friends-list'),friendEntries,'No friends yet. Add someone by username above.');
     renderHostingLists();
   }
   function renderHostingLists(){
     const signedIn=Boolean(status?.signedIn);
     $('hosting-requests-refresh').hidden=!signedIn;
     // Invite buttons only appear for accepted friends and only once a hosting group exists.
-    renderList('hosting-friend-list',JSON.stringify([signedIn,hasGroup,serverName,friends.map(f=>f.username)]),()=>{const inviteNodes=friends.map(f=>{
-      const li=element('li','friend-item'); li.dataset.hostInviteUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase(); withLook(li,f.username);
-      li.append(element('span','friend-name','@'+f.username));
-      const invite=element('button','button button-small','Invite');
-      invite.type='button'; invite.dataset.hostInvite=f.username; invite.disabled=!hasGroup||working;
-      invite.setAttribute('aria-label',`Invite @${f.username} to host ${serverName||'this server'}`);
-      invite.title=hasGroup?`Invite @${f.username} to host ${serverName||'this server'}`:'Create your hosting group first';
-      invite.addEventListener('click',()=>{ if(!invite.disabled) void inviteToHost(f.username); });
-      li.append(invite); return li;
-    });
-    return inviteNodes.length?inviteNodes:[friendEmpty(signedIn?'No friends yet. Add a friend by username above.':'Sign in to invite friends to host.')];});
+    const inviteEntries=signedIn?friends.map(f=>({
+      key:f.username,
+      sig:JSON.stringify([f.username,hasGroup,serverName]),
+      build:()=>{
+        const li=element('li','friend-item'); li.dataset.hostInviteUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase(); withLook(li,f.username);
+        li.append(element('span','friend-name','@'+f.username));
+        const invite=element('button','button button-small','Invite');
+        invite.type='button'; invite.dataset.hostInvite=f.username; invite.disabled=!hasGroup||working;
+        invite.setAttribute('aria-label',`Invite @${f.username} to host ${serverName||'this server'}`);
+        invite.title=hasGroup?`Invite @${f.username} to host ${serverName||'this server'}`:'Create your hosting group first';
+        invite.addEventListener('click',()=>{ if(!invite.disabled) void inviteToHost(f.username); });
+        li.append(invite); return li;
+      },
+    })):[];
+    reconcileKeyed($('hosting-friend-list'),inviteEntries,signedIn?'No friends yet. Add a friend by username above.':'Sign in to invite friends to host.');
     // Hosting invitations stay separate from ordinary friend requests and keep the endpoint/consent explanations.
     renderHostingRequests(signedIn,Boolean(status?.online));
     syncInboxAndAlerts();

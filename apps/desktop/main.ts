@@ -1,8 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, safeStorage, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { appendFile, lstat, mkdir, rename, stat } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { loadAccountServiceConfig } from '../../src/core/account-service-config.js';
 import { AccountIntegration } from '../../src/core/account-integration.js';
 import { directoryRouteFallback } from '../../src/core/directory-relay.js';
@@ -165,6 +165,27 @@ if(!app.isPackaged){try{const version=JSON.parse(readFileSync(fileURLToPath(new 
 const html=fileURLToPath(new URL('../../../apps/desktop/index.html',import.meta.url));
 const rendererUrl=pathToFileURL(html).href;
 function show(){if(window&&!window.isDestroyed()){if(window.isMinimized())window.restore();window.show();window.focus();}}
+const WINDOW_THEME_BG = Object.freeze({ dark: '#0B0D0C', light: '#F6F7F6' });
+let savedWindowTheme: 'dark' | 'light' | 'system' = 'dark';
+function resolveWindowBackground(theme: 'dark' | 'light' | 'system'): string {
+  const effective = theme === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : theme;
+  return WINDOW_THEME_BG[effective];
+}
+function readWindowTheme(dir: string): 'dark' | 'light' | 'system' {
+  try {
+    const raw = JSON.parse(readFileSync(path.join(dir, 'window-theme.json'), 'utf8'));
+    if (raw?.theme === 'dark' || raw?.theme === 'light' || raw?.theme === 'system') return raw.theme;
+  } catch { /* Default to dark when no theme preference has been saved yet. */ }
+  return 'dark';
+}
+function saveWindowTheme(dir: string, theme: 'dark' | 'light' | 'system'): void {
+  savedWindowTheme = theme;
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'window-theme.json'), JSON.stringify({ theme }), 'utf8');
+  } catch { /* Best-effort preference persistence only. */ }
+  if (window && !window.isDestroyed()) window.setBackgroundColor(resolveWindowBackground(theme));
+}
 // Borderless = the frameless window; fullscreen = the window owning the whole display, taskbar hidden.
 function windowState(){return {fullScreen:window.isFullScreen(),maximized:window.isMaximized()};}
 async function confirm(message:string,detail:string,action='Continue'):Promise<boolean>{return (await dialog.showMessageBox(window,{type:'question',message,detail,buttons:['Cancel',action],defaultId:0,cancelId:0,noLink:true})).response===1;}
@@ -202,8 +223,12 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     const selectionEpochNow=()=>publicSelectionEpoch;
     const image=nativeImage.createFromPath(fileURLToPath(new URL('../../../apps/desktop/icon.png',import.meta.url)));
     if(image.isEmpty())throw new Error('App icon could not be loaded');
-    // Open the window immediately so the UI paints on frame 1 while backend/relay restore runs in parallel.
-    window=new BrowserWindow({width:1280,height:820,minWidth:960,minHeight:660,title:'Seed Hosting',icon:image,frame:false,fullscreen:false,resizable:true,fullscreenable:true,backgroundColor:'#0c0e12',show:!startMinimized,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+    // Start hidden with the saved theme's canvas colour and show on ready-to-show so no white/wrong-theme frame flashes.
+    savedWindowTheme = readWindowTheme(root);
+    window=new BrowserWindow({width:1280,height:820,minWidth:960,minHeight:660,title:'Seed Hosting',icon:image,frame:false,fullscreen:false,resizable:true,fullscreenable:true,backgroundColor:resolveWindowBackground(savedWindowTheme),show:false,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+    nativeTheme.on('updated', () => {
+      if (savedWindowTheme === 'system' && window && !window.isDestroyed()) window.setBackgroundColor(resolveWindowBackground('system'));
+    });
     window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     window.webContents.on('will-navigate',event=>event.preventDefault());
     window.on('close',event=>{if(!quitAllowed){event.preventDefault();window.hide();}});
@@ -237,9 +262,15 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     window.on('unmaximize',pushWindowState);
     window.on('enter-full-screen',pushWindowState);
     window.on('leave-full-screen',pushWindowState);
+    window.once('ready-to-show',()=>{
+      if(restartedAfterUpdate){
+        // Lift the restarted app above other windows even when relaunched by the hidden update helper.
+        window.setAlwaysOnTop(true);show();window.setAlwaysOnTop(false);
+      }else if(!startMinimized){
+        show();
+      }
+    });
     if(restartedAfterUpdate){
-      // Lift the restarted app above other windows even when relaunched by the hidden update helper.
-      window.once('ready-to-show',()=>{window.setAlwaysOnTop(true);show();window.setAlwaysOnTop(false);});
       window.webContents.once('did-finish-load',()=>pushToRenderer({type:'updated',version:app.getVersion()}));
     }
     let accounts!:AccountIntegration;let playit!:PlayitIntegration;let updater!:Updater;let identity!:Awaited<ReturnType<typeof loadIdentity>>;
@@ -1029,6 +1060,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'claimFromRelay':return backend.claimFromRelay();
         case 'cleanUp':return backend.cleanUp();
         case 'getWindowState':return windowState();
+        case 'setWindowTheme':if(typeof saveWindowTheme==='function')saveWindowTheme(root,p.theme);return {theme:p.theme};
         case 'updateStatus':return updater.status();
         case 'updateCheck':{const status=await updater.check();pushToRenderer({type:'update',status});return status;}
         case 'updateDownload':{const status=await updater.download();pushToRenderer({type:'update',status});return status;}

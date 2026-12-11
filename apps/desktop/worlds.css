@@ -215,6 +215,7 @@ body:has(#operate-panel:not([hidden])) .hosted-elsewhere-stats { display: none; 
 .overview-fact dd { color: var(--c-text); font: var(--t-heading); font-family: var(--font-display); font-variant-numeric: tabular-nums; }
 .overview-fact dd.is-missing, .overview-fact dd .overview-missing { color: var(--c-text-3); font: var(--t-body); font-weight: 500; }
 /* The join address is a copy field: full value (wraps, never "…"), copy button that turns into a check. */
+.overview-fact dd#overview-address { min-height: 36px; display: flex; align-items: center; }
 .overview-fact dd#overview-address.copy-field { display: flex; align-items: center; gap: var(--s-3); margin: 0; padding: var(--s-1) var(--s-1) var(--s-1) var(--s-4); overflow: visible; white-space: normal; }
 .overview-fact dd#overview-address.copy-field code { flex: 1; min-width: 0; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; white-space: normal; color: var(--c-text); font: var(--t-mono); font-weight: 500; }
 .copy-button { position: relative; display: inline-grid; place-items: center; flex: none; color: var(--c-text-2); border: 1px solid transparent; background: transparent; cursor: pointer; }

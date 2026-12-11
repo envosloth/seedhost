@@ -32,6 +32,7 @@ test('slow actions display an animated loading status until verified completion'
   await set({state:f.state,holdGroupOp:true}); await click('#server-list [data-action="open"][data-id="alpha"]');await click('#sharing-tab'); await click('#peers-tab');
   try {
     await click('#disband-group');await click('#disband-confirm-yes');await page.waitForFunction(()=>window.dashboardFixture.read().groupHeld);
+    await page.locator('#action-loading').waitFor({state:'visible',timeout:2000});
     assert.equal(await page.locator('#action-loading').isVisible(),true,'a held real renderer action has visible progress');
     assert.match(await page.locator('#action-loading').textContent(), /disband|working/i);
     assert.equal(await page.locator('#action-loading').getAttribute('role'),'status');
@@ -48,6 +49,7 @@ test('account actions show progress inside the setup modal and clear it after a 
   await page.locator('#setup-friend-username').fill('taylor');
   try {
     await click('#setup-friend-send');await page.waitForFunction(()=>window.dashboardFixture.read().heldFriend);
+    await page.locator('#setup-dialog [data-loading-context="dialog"]').waitFor({state:'visible',timeout:2000});
     assert.equal(await page.locator('#setup-dialog [data-loading-context="dialog"]').isVisible(),true,'native modal progress cannot live behind the inert backdrop');
     assert.equal(await page.locator('#setup-friend-send').isDisabled(),true);
   } finally {await page.evaluate(()=>window.dashboardFixture.release());}
@@ -61,6 +63,7 @@ test('overlapping metadata loads keep progress visible until every load settles'
   await reset();await page.evaluate(()=>window.dashboardFixture.set({holdCalls:['listServerVersions','discoverJava']}));
   try {
     await click('#nav-setup');await page.waitForFunction(()=>Object.keys(window.dashboardFixture.read().heldCalls||{}).length===2);
+    await page.locator('#setup-dialog [data-loading-context="dialog"]').waitFor({state:'visible',timeout:2000});
     assert.equal(await page.locator('#setup-dialog [data-loading-context="dialog"]').isVisible(),true);
     await page.evaluate(()=>window.dashboardFixture.releaseCall('listServerVersions'));
     await page.waitForFunction(()=>!window.dashboardFixture.read().heldCalls?.listServerVersions);
@@ -80,6 +83,7 @@ test('manual performance refresh shows loading while automatic sampling stays qu
   await page.evaluate(()=>window.dashboardFixture.set({holdCalls:['getServerDashboard']}));
   try {
     await click('#dashboard-refresh');await page.waitForFunction(()=>window.dashboardFixture.read().heldCalls?.getServerDashboard);
+    await page.locator('#action-loading').waitFor({state:'visible',timeout:2000});
     assert.equal(await page.locator('#action-loading').isVisible(),true);
   } finally {await page.evaluate(()=>window.dashboardFixture.releaseCall('getServerDashboard'));}
   await page.waitForFunction(()=>document.querySelector('#action-loading').hidden);
@@ -90,6 +94,7 @@ test('public-address actions keep a loading animation while the backend is pendi
   await page.evaluate(()=>window.dashboardFixture.set({holdCalls:['publicAddressEnable']}));
   try {
     await click('#public-go');await page.waitForFunction(()=>window.dashboardFixture.read().heldCalls?.publicAddressEnable);
+    await page.locator('#action-loading').waitFor({state:'visible',timeout:2000});
     assert.equal(await page.locator('#action-loading').isVisible(),true);
     assert.match(await page.locator('#action-loading').textContent(),/public address/i);
   } finally {await page.evaluate(()=>window.dashboardFixture.releaseCall('publicAddressEnable'));}
@@ -103,6 +108,7 @@ test('manual friend-inbox refresh has progress without animating routine account
   await page.evaluate(()=>window.dashboardFixture.set({holdCalls:['accountFriendRequests']}));
   try {
     await click('#friend-requests-refresh');await page.waitForFunction(()=>window.dashboardFixture.read().heldCalls?.accountFriendRequests);
+    await page.locator('#action-loading').waitFor({state:'visible',timeout:2000});
     assert.equal(await page.locator('#action-loading').isVisible(),true);
   } finally {await page.evaluate(()=>window.dashboardFixture.releaseCall('accountFriendRequests'));}
   await page.waitForFunction(()=>document.querySelector('#action-loading').hidden);

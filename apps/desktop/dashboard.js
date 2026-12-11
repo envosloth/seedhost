@@ -3,6 +3,31 @@
 (() => {
   const $ = id => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  const setText = (node, next) => { if (node && node.textContent !== next) node.textContent = next; };
+  // Keyed list reconciliation: reuses unchanged DOM nodes in place (preserving focus, images, menus, and animations).
+  function reconcileKeyed(list, entries, emptyText, emptyClass = 'field-help') {
+    if (!list) return;
+    if (!entries.length) {
+      if (list.childElementCount !== 1 || list.firstElementChild.dataset.rowKey || list.firstElementChild.textContent !== emptyText) {
+        list.replaceChildren(el('li', emptyClass, emptyText));
+      }
+      return;
+    }
+    const existing = new Map();
+    for (const node of list.children) if (node.dataset.rowKey) existing.set(node.dataset.rowKey, node);
+    const keep = new Set();
+    const nodes = entries.map(entry => {
+      const prev = existing.get(entry.key);
+      if (prev && prev.dataset.rowSig === entry.sig) { keep.add(prev); return prev; }
+      const fresh = entry.build(prev);
+      fresh.dataset.rowKey = entry.key;
+      fresh.dataset.rowSig = entry.sig;
+      keep.add(fresh);
+      return fresh;
+    });
+    for (const node of [...list.children]) if (!keep.has(node)) node.remove();
+    nodes.forEach((node, index) => { if (list.children[index] !== node) list.insertBefore(node, list.children[index] ?? null); });
+  }
   const processLabels = { offline: 'Stopped', failed: 'Failed', running: 'Running', starting: 'Starting', stopping: 'Stopping' };
   const pages = ['home', 'operate', 'console', 'peers', 'settings'];
   let state = null, blocked = true, currentPage = 'home', hooks = null, selectionGeneration = 0;
@@ -62,47 +87,58 @@
       })();
     $('players-help').textContent = p?.error || 'Minecraft lists up to 12 online players, so a busy server may not show everyone. Kick, ban and the actions below work while this PC runs the world; the whitelist button also works while it is stopped.';
     const canManage = canManagePlayers();
-    const signature = JSON.stringify([p?.sample, canManage, state?.server?.state ?? null]);
-    if ($('players-list').dataset.signature !== signature) {
-      $('players-list').dataset.signature = signature;
-      const list = Array.isArray(p?.sample) ? p.sample : [];
-      $('players-list').replaceChildren(...(list.length ? list.map(player => {
+    const list = Array.isArray(p?.sample) ? p.sample : [];
+    const emptyPlayers = state?.server?.state !== 'running' ? 'Start the server to see who’s online.' : p?.online === 0 ? 'No players online.' : 'No player names reported.';
+    reconcileKeyed($('players-list'), list.map(player => ({
+      key: player.name,
+      sig: player.name,
+      build: () => {
         const item = el('li', 'dashboard-list-row'); item.append(el('strong', '', player.name));
         const acts = el('div', 'page-actions');
-        const kick = button('Kick'); kick.dataset.player = player.name; kick.disabled = !canManage;
-        const ban = button('Ban', 'button button-small button-danger'); ban.dataset.banPlayer = player.name; ban.disabled = !canManage;
+        const kick = button('Kick'); kick.dataset.player = player.name;
+        const ban = button('Ban', 'button button-small button-danger'); ban.dataset.banPlayer = player.name;
         acts.append(kick, ban); item.append(acts); return item;
-      }) : [el('li', 'field-help', state?.server?.state !== 'running' ? 'Start the server to see who’s online.' : p?.online === 0 ? 'No players online.' : 'No player names reported.')]));
-    }
+      },
+    })), emptyPlayers);
+    for (const b of $('players-list').querySelectorAll('button')) b.disabled = !canManage;
     for (const id of ['player-name', 'player-action', 'player-submit', 'operator-name', 'operator-action', 'operator-submit']) $(id).disabled = !canManage;
     renderWhitelistState(canManage);
     if (!canManage && pendingOperator) clearOperatorConfirm();
     const lists = dashboard?.playerLists;
-    const listsSig = JSON.stringify([lists, canManage]);
-    if ($('player-lists-card').dataset.signature !== listsSig) {
-      $('player-lists-card').dataset.signature = listsSig;
-      const wl = Array.isArray(lists?.whitelist) ? lists.whitelist : [];
-      const ops = Array.isArray(lists?.ops) ? lists.ops : [];
-      const banned = Array.isArray(lists?.banned) ? lists.banned : [];
-      $('whitelist-count').textContent = String(wl.length);
-      $('ops-count').textContent = String(ops.length);
-      $('banned-count').textContent = String(banned.length);
-      $('whitelist-entries').replaceChildren(...(wl.length ? wl.map(entry => {
+    const wl = Array.isArray(lists?.whitelist) ? lists.whitelist : [];
+    const ops = Array.isArray(lists?.ops) ? lists.ops : [];
+    const banned = Array.isArray(lists?.banned) ? lists.banned : [];
+    setText($('whitelist-count'), String(wl.length));
+    setText($('ops-count'), String(ops.length));
+    setText($('banned-count'), String(banned.length));
+    reconcileKeyed($('whitelist-entries'), wl.map(entry => ({
+      key: entry.name,
+      sig: entry.name,
+      build: () => {
         const li = el('li', 'dashboard-list-row'); li.append(el('span', '', entry.name));
-        const rem = button('Remove', 'text-button'); rem.dataset.listAction = 'whitelist-remove'; rem.dataset.listName = entry.name; rem.disabled = !canManage; li.append(rem); return li;
-      }) : [el('li', 'field-help', 'Whitelist empty.')]));
-      $('ops-entries').replaceChildren(...(ops.length ? ops.map(entry => {
+        const rem = button('Remove', 'text-button'); rem.dataset.listAction = 'whitelist-remove'; rem.dataset.listName = entry.name; li.append(rem); return li;
+      },
+    })), 'Whitelist empty.');
+    reconcileKeyed($('ops-entries'), ops.map(entry => ({
+      key: entry.name,
+      sig: `${entry.name}\0${entry.level ?? ''}`,
+      build: () => {
         const li = el('li', 'dashboard-list-row'); li.append(el('span', '', `${entry.name}${entry.level ? ` (Lv.${entry.level})` : ''}`));
-        const rev = button('Deop…', 'text-button'); rev.dataset.opAction = 'deop'; rev.dataset.listName = entry.name; rev.disabled = !canManage; li.append(rev); return li;
-      }) : [el('li', 'field-help', 'No operators.')]));
-      $('banned-entries').replaceChildren(...(banned.length ? banned.map(entry => {
+        const rev = button('Deop…', 'text-button'); rev.dataset.opAction = 'deop'; rev.dataset.listName = entry.name; li.append(rev); return li;
+      },
+    })), 'No operators.');
+    reconcileKeyed($('banned-entries'), banned.map(entry => ({
+      key: entry.name,
+      sig: `${entry.name}\0${entry.reason ?? ''}`,
+      build: () => {
         const li = el('li', 'dashboard-list-row');
         const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', entry.name));
         if (entry.reason) copy.append(el('span', 'field-help', entry.reason));
         li.append(copy);
-        const pardon = button('Unban', 'text-button'); pardon.dataset.listAction = 'pardon'; pardon.dataset.listName = entry.name; pardon.disabled = !canManage; li.append(pardon); return li;
-      }) : [el('li', 'field-help', 'No banned players.')]));
-    }
+        const pardon = button('Unban', 'text-button'); pardon.dataset.listAction = 'pardon'; pardon.dataset.listName = entry.name; li.append(pardon); return li;
+      },
+    })), 'No banned players.');
+    for (const b of $('player-lists-card').querySelectorAll('button')) b.disabled = !canManage;
   }
   // The whitelist state comes from server.properties (new worlds start with it off). One button turns it on or off:
   // through the running server's own command, or saved into the stopped server's settings.
@@ -965,22 +1001,29 @@
   function renderSchedules() {
     const jobs = Array.isArray(dashboard?.schedules) ? dashboard.schedules : [];
     const unavailable = !dashboard || Boolean(dashboard.scheduleError);
-    $('scheduler-help').textContent = dashboard?.scheduleError ? `Scheduling unavailable: ${dashboard.scheduleError}. Repair the schedule metadata and refresh before trying again.` : 'Schedules run only while this app is open on this PC. Backups need the world stopped here; restart, stop and command schedules need it running here.';
-    const signature = JSON.stringify([jobs, blocked, locallyOwned(), state?.server?.state, unavailable]);
-    if ($('schedule-list').dataset.signature !== signature) {
-      $('schedule-list').dataset.signature = signature;
-      $('schedule-list').replaceChildren(...(jobs.length ? jobs.map(job => {
+    setText($('scheduler-help'), dashboard?.scheduleError ? `Scheduling unavailable: ${dashboard.scheduleError}. Repair the schedule metadata and refresh before trying again.` : 'Schedules run only while this app is open on this PC. Backups need the world stopped here; restart, stop and command schedules need it running here.');
+    const jobById = new Map(jobs.map(job => [job.id, job]));
+    reconcileKeyed($('schedule-list'), jobs.map(job => ({
+      key: job.id,
+      sig: JSON.stringify(job),
+      build: () => {
         const item = el('li', 'dashboard-list-row'); const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', job.name));
         const cadenceText = job.dailyTime ? `daily at ${job.dailyTime}` : `every ${job.intervalMinutes} minutes`;
         const warnText = job.action === 'restart' && typeof job.warnSeconds === 'number' ? (job.warnSeconds > 0 ? ` · ${job.warnSeconds}s warning` : ' · immediate') : '';
         copy.append(el('p', 'field-help', `${SCHEDULE_ACTIONS[job.action] || job.action}${warnText} · ${cadenceText} · ${job.enabled ? 'On' : 'Paused'}`));
         copy.append(el('p', 'field-help', `Next: ${dateLabel(job.nextRunAt)} · Last: ${job.lastRunAt ? dateLabel(job.lastRunAt) : 'Never'} · ${job.lastOutcome == null ? 'No outcome yet' : typeof job.lastOutcome === 'string' ? job.lastOutcome : JSON.stringify(job.lastOutcome)}`));
         const actions = el('div', 'page-actions');
-        for (const [action, text] of [['edit', 'Edit'], ['run', 'Run now'], ['delete', 'Delete']]) { const b = button(text); b.dataset.jobAction = action; b.dataset.jobId = job.id; b.disabled = blocked || unavailable || !locallyOwned() || (action === 'run' && !(job.action === 'backup' ? stoppedOwned() : canManagePlayers())); if (action === 'run' && b.disabled) b.title = job.action === 'backup' ? 'Stop this owned server before saving a backup' : 'Start this owned server before running this job'; actions.append(b); }
+        for (const [action, text] of [['edit', 'Edit'], ['run', 'Run now'], ['delete', 'Delete']]) { const b = button(text); b.dataset.jobAction = action; b.dataset.jobId = job.id; actions.append(b); }
         item.append(copy, actions); return item;
-      }) : [el('li', 'field-help empty-line', dashboard ? 'No schedules yet. Add one below.' : 'Refresh data to load schedules.')]));
+      },
+    })), dashboard ? 'No schedules yet. Add one below.' : 'Refresh data to load schedules.', 'field-help empty-line');
+    const owned = locallyOwned(), stopped = stoppedOwned(), canManage = canManagePlayers();
+    for (const b of $('schedule-list').querySelectorAll('button[data-job-action]')) {
+      const job = jobById.get(b.dataset.jobId), action = b.dataset.jobAction;
+      b.disabled = blocked || unavailable || !owned || (action === 'run' && !(job?.action === 'backup' ? stopped : canManage));
+      b.title = action === 'run' && b.disabled ? (job?.action === 'backup' ? 'Stop this owned server before saving a backup' : 'Start this owned server before running this job') : '';
     }
-    for (const n of $('schedule-form').querySelectorAll('input,select,button')) n.disabled = blocked || !locallyOwned() || unavailable;
+    for (const n of $('schedule-form').querySelectorAll('input,select,button')) n.disabled = blocked || !owned || unavailable;
   }
   async function panelAction(method, payload, feedback, verify, success) {
     const id = selectedId(), generation = selectionGeneration; $(feedback).textContent = 'Saving / checking server data…';
@@ -1260,11 +1303,17 @@
       address.title = !record ? `${elsewhere}’s PC is publishing this address while they host.` : record.reachability === 'verified' ? 'Reachability verified' : 'Reachability unverified';
     }
     else {
-      address.classList.remove('copy-field'); delete address.dataset.shown;
+      address.classList.remove('copy-field');
       // A group world has one shared address, set up once by the group owner (Tunnels explains it to members).
       // A missing address is a muted value, not a green (success/link) button; solo worlds get the setup link.
-      if (entry?.group) { address.replaceChildren(el('span', 'overview-missing', 'No group address yet')); address.title = 'Sharing → Addresses explains the group’s shared address.'; }
-      else { const setUp = button('Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels')); address.replaceChildren(setUp); address.title = ''; }
+      // Guarded by dataset.shown so routine state polls never replace the missing-address control or steal focus.
+      const missingKey = entry?.group ? '__missing:group' : '__missing:solo';
+      if (address.dataset.shown !== missingKey) {
+        address.dataset.shown = missingKey;
+        if (entry?.group) address.replaceChildren(el('span', 'overview-missing', 'No group address yet'));
+        else { const setUp = button('Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels')); address.replaceChildren(setUp); }
+      }
+      address.title = entry?.group ? 'Sharing → Addresses explains the group’s shared address.' : '';
     }
     // The port players connect to: the core reads it from server.properties; the dashboard read is the fallback.
     const port = Number.isInteger(server?.playerPort) ? server.playerPort : Number.isInteger(dashboard?.settings?.['server-port']) ? dashboard.settings['server-port'] : null;
@@ -1371,11 +1420,19 @@
   function consoleAtBottom() { const out = $('console-output'); return !out || out.scrollTop + out.clientHeight >= out.scrollHeight - 8; }
   function paintConsoleCounts() {
     const counts = $('console-counts'); if (!counts) return;
-    const pills = [];
-    if (consoleErrs > 0) pills.push(el('span', 'console-pill console-pill-error', `${consoleErrs} error${consoleErrs === 1 ? '' : 's'}`));
-    if (consoleWarns > 0) pills.push(el('span', 'console-pill console-pill-warn', `${consoleWarns} warn${consoleWarns === 1 ? '' : 's'}`));
-    counts.replaceChildren(...pills);
-    counts.hidden = pills.length === 0;
+    let errPill = counts.querySelector('.console-pill-error');
+    if (consoleErrs > 0) {
+      const text = `${consoleErrs} error${consoleErrs === 1 ? '' : 's'}`;
+      if (!errPill) { errPill = el('span', 'console-pill console-pill-error', text); counts.prepend(errPill); }
+      else setText(errPill, text);
+    } else if (errPill) errPill.remove();
+    let warnPill = counts.querySelector('.console-pill-warn');
+    if (consoleWarns > 0) {
+      const text = `${consoleWarns} warn${consoleWarns === 1 ? '' : 's'}`;
+      if (!warnPill) { warnPill = el('span', 'console-pill console-pill-warn', text); counts.append(warnPill); }
+      else setText(warnPill, text);
+    } else if (warnPill) warnPill.remove();
+    counts.hidden = consoleErrs === 0 && consoleWarns === 0;
   }
   function renderConsole() {
     const logs = logsFor(state);
@@ -1512,28 +1569,60 @@
     const signature = JSON.stringify([servers.map(e => [e.id, e.name, e.state, e.active, e.icon ?? null]), blocked, runningServer, inWorkspace]);
     if (signature === railSignature) return; railSignature = signature;
     $('rail-empty').hidden = servers.length > 0;
-    railList.replaceChildren(...servers.map(entry => {
-      const item = el('li'); const open = button('', 'rail-server'); open.dataset.serverId = entry.id;
-      open.dataset.initial = Array.from((entry.name || 'Untitled server').trim())[0]?.toUpperCase() || '?'; // collapsed sidebar shows this
-      const led = el('span', 'led' + (entry.state === 'running' ? ' is-on' : ['starting', 'stopping'].includes(entry.state) ? ' is-busy' : entry.state === 'failed' ? ' is-failed' : '')); led.setAttribute('aria-hidden', 'true');
-      open.append(led);
-      if (entry.icon && typeof window.seedServerHeader?.paintIcon === 'function') {
-        const iconSlot = el('span', 'rail-server-icon'); iconSlot.setAttribute('aria-hidden', 'true');
-        window.seedServerHeader.paintIcon(iconSlot, entry.icon, '');
-        if (iconSlot.classList.contains('has-photo')) open.append(iconSlot);
+    // Keyed in-place updates: changing one world's state never recreates sibling rail items, icons or focus.
+    const existing = new Map();
+    for (const li of railList.children) if (li.dataset.railId) existing.set(li.dataset.railId, li);
+    const keep = new Set();
+    const items = servers.map(entry => {
+      let item = existing.get(entry.id);
+      let open, led, iconSlot, nameEl, stateEl;
+      if (!item) {
+        item = el('li'); item.dataset.railId = entry.id;
+        open = button('', 'rail-server'); open.dataset.serverId = entry.id;
+        led = el('span', 'led'); led.setAttribute('aria-hidden', 'true');
+        iconSlot = el('span', 'rail-server-icon'); iconSlot.setAttribute('aria-hidden', 'true'); iconSlot.hidden = true;
+        nameEl = el('span', 'rail-server-name');
+        stateEl = el('span', 'rail-server-state'); stateEl.hidden = true;
+        open.append(led, iconSlot, nameEl, stateEl);
+        open.addEventListener('click', async () => {
+          if (open.disabled || !hooks) return;
+          if (!state.servers.some(s => s.id === entry.id && s.active)) { if (!await hooks.runAction('selectServer', { id: entry.id })) return; }
+          selectPage('operate');
+        });
+        item.append(open);
+      } else {
+        open = item.querySelector('.rail-server');
+        led = open.querySelector('.led');
+        iconSlot = open.querySelector('.rail-server-icon');
+        nameEl = open.querySelector('.rail-server-name');
+        stateEl = open.querySelector('.rail-server-state');
       }
-      open.append(el('span', 'rail-server-name', entry.name || 'Untitled server'));
-      if (entry.state && entry.state !== 'offline') open.append(el('span', 'rail-server-state', processLabels[entry.state] || ''));
+      const displayName = entry.name || 'Untitled server';
+      const initial = Array.from(displayName.trim())[0]?.toUpperCase() || '?';
+      if (open.dataset.initial !== initial) open.dataset.initial = initial;
+      const ledClass = 'led' + (entry.state === 'running' ? ' is-on' : ['starting', 'stopping'].includes(entry.state) ? ' is-busy' : entry.state === 'failed' ? ' is-failed' : '');
+      if (led.className !== ledClass) led.className = ledClass;
+      if (entry.icon && typeof window.seedServerHeader?.paintIcon === 'function') {
+        window.seedServerHeader.paintIcon(iconSlot, entry.icon, '');
+        iconSlot.hidden = !iconSlot.classList.contains('has-photo');
+      } else {
+        if (iconSlot.classList.contains('has-photo')) { iconSlot.classList.remove('has-photo'); iconSlot.replaceChildren(); }
+        iconSlot.hidden = true;
+      }
+      setText(nameEl, displayName);
+      const stateText = entry.state && entry.state !== 'offline' ? (processLabels[entry.state] || '') : '';
+      setText(stateEl, stateText);
+      stateEl.hidden = !stateText;
       const locked = blocked || (runningServer && !entry.active);
-      open.disabled = locked; open.title = runningServer && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name || 'server'}`;
+      open.disabled = locked;
+      open.title = runningServer && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name || 'server'}`;
       if (entry.active && inWorkspace) open.setAttribute('aria-current', 'page');
-      open.addEventListener('click', async () => {
-        if (open.disabled || !hooks) return;
-        if (!state.servers.some(s => s.id === entry.id && s.active)) { if (!await hooks.runAction('selectServer', { id: entry.id })) return; }
-        selectPage('operate');
-      });
-      item.append(open); return item;
-    }));
+      else open.removeAttribute('aria-current');
+      keep.add(item);
+      return item;
+    });
+    for (const node of [...railList.children]) if (!keep.has(node)) node.remove();
+    items.forEach((node, index) => { if (railList.children[index] !== node) railList.insertBefore(node, railList.children[index] ?? null); });
   }
   $('rail-add-server')?.addEventListener('click', () => { if (!$('add-server').disabled) $('add-server').click(); else selectPage('home'); });
   function syncRoute() {
@@ -1782,23 +1871,39 @@
     // Sections that render one selected server are disabled until this PC actually has one.
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'mods', 'tunnels', 'server-settings', 'server-files']) { const tab = $(name + '-tab'); if (tab) tab.disabled = !state?.server; }
     // The signature follows the display record: every visible address/reachability change must redraw the row.
-    const signature = JSON.stringify(servers.map(entry => [entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.configured, Boolean(entry.autoStart), entry.icon ?? null, joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
-    if ($('server-list').dataset.signature === signature) {
-      for (const row of $('server-list').querySelectorAll('.server-row')) {
-        const entry = servers.find(s => s.id === row.dataset.serverId);
-        row.setAttribute('aria-disabled', String(busy || (active && !entry?.active)));
-        row.title = active && !entry?.active ? `Stop ${state.server.name} before switching` : `Open ${entry?.name}`;
-        const remove = row.querySelector('button[data-action="delete"]'); if (remove) remove.disabled = busy || active;
-        const go = row.querySelector('.delete-confirm-go'); if (go) go.disabled = busy || active;
-      }
+    const listEl = $('server-list');
+    const cardSigs = servers.map(entry => JSON.stringify([entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.playerPort ?? null, entry.configured, Boolean(entry.group), Boolean(entry.autoStart), pendingDelete === entry.id, entry.icon ?? null, entry.ownership?.state ?? null, entry.ownership?.owner ?? null, entry.publicReservedAddress ?? null, joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
+    const signature = JSON.stringify(cardSigs);
+    const syncRowInteractive = (row, entry) => {
+      row.setAttribute('aria-disabled', String(busy || (active && !entry?.active)));
+      row.title = active && !entry?.active ? `Stop ${state.server.name} before switching` : `Open ${entry?.name}`;
+      const remove = row.querySelector('button[data-action="delete"]'); if (remove) remove.disabled = busy || active;
+      const go = row.querySelector('.delete-confirm-go'); if (go) go.disabled = busy || active;
+    };
+    if (listEl.dataset.signature === signature) {
+      for (const row of listEl.querySelectorAll('.server-row')) syncRowInteractive(row, servers.find(s => s.id === row.dataset.serverId));
       return;
     }
-    $('server-list').dataset.signature = signature;
-    $('server-list').replaceChildren(...servers.map(entry => {
-      const row = el('li', entry.active ? 'server-row is-current' : 'server-row'); row.dataset.serverId = entry.id; row.dataset.action = 'open'; row.dataset.id = entry.id;
+    listEl.dataset.signature = signature;
+    // Keyed per-card reconciliation: updating one world never replaces sibling cards, reloads their icons or drops focus.
+    const existing = new Map();
+    for (const node of listEl.children) if (node.dataset.serverId) existing.set(node.dataset.serverId, node);
+    const keep = new Set();
+    const rows = servers.map((entry, idx) => {
+      const cardSig = cardSigs[idx];
+      const prev = existing.get(entry.id);
+      if (prev && prev.dataset.cardSignature === cardSig) {
+        syncRowInteractive(prev, entry);
+        keep.add(prev);
+        return prev;
+      }
+      const hadFocus = Boolean(prev && document.activeElement === prev);
+      const prevImg = prev?.querySelector('img.server-photo-img');
+      const row = el('li', entry.active ? 'server-row is-current' : 'server-row'); row.dataset.serverId = entry.id; row.dataset.action = 'open'; row.dataset.id = entry.id; row.dataset.cardSignature = cardSig;
       const top = el('div', 'server-card-top');
       const art = el('span', 'server-card-art'); art.setAttribute('aria-hidden', 'true');
-      if (typeof window.seedServerHeader?.paintIcon === 'function') window.seedServerHeader.paintIcon(art, entry.icon ?? null, '<svg class="icon"><use href="#i-cube"/></svg>');
+      if (entry.icon && prevImg && prevImg.getAttribute('src') === entry.icon) { art.classList.add('has-photo'); art.append(prevImg); }
+      else if (typeof window.seedServerHeader?.paintIcon === 'function') window.seedServerHeader.paintIcon(art, entry.icon ?? null, '<svg class="icon"><use href="#i-cube"/></svg>');
       else art.innerHTML = '<svg class="icon"><use href="#i-cube"/></svg>';
       const hosting = hostingFor(entry);
       top.append(art, hostingIndicator(hosting));
@@ -1820,8 +1925,16 @@
       row.title = active && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name}`;
       const remove = button('Delete…', 'button button-small button-danger'); remove.dataset.action = 'delete'; remove.dataset.id = entry.id; remove.disabled = busy || active;
       remove.setAttribute('aria-expanded', String(pendingDelete === entry.id)); remove.setAttribute('aria-controls', 'delete-confirm-' + entry.id);
-      a.append(remove); row.append(top, copy, a, deleteConfirm(entry, busy || active)); return row;
-    }));
+      a.append(remove); row.append(top, copy, a, deleteConfirm(entry, busy || active));
+      if (hadFocus) row.__restoreFocus = true;
+      keep.add(row);
+      return row;
+    });
+    for (const node of [...listEl.children]) if (!keep.has(node)) node.remove();
+    rows.forEach((node, index) => {
+      if (listEl.children[index] !== node) listEl.insertBefore(node, listEl.children[index] ?? null);
+      if (node.__restoreFocus) { delete node.__restoreFocus; node.focus({ preventScroll: true }); }
+    });
   }
   // Delete is confirmed in the card itself: what goes, what stays, Cancel first. The main process still asks the
   // operating system for the final consent, so a compromised page can never delete a world on its own.

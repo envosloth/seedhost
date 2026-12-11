@@ -63,7 +63,7 @@
     createServerFromMrpack: 'Installing modpack — downloading server files, loader, Java, and mods… this can take a few minutes.',
     exportClientMrpack: 'Exporting Modrinth .mrpack for friends…', previewServerUpgrade: 'Checking mod compatibility for upgrade…',
     upgradeServer: 'Switching version: backup, mods, then a test start… this can take a few minutes.', listUpgradeVersions: 'Loading Minecraft versions…',
-    renameServer: 'Renaming the server…', setServerIcon: 'Saving server photo…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
+    renameServer: 'Renaming the server…', setServerIcon: 'Saving server photo…', setWindowTheme: 'Updating theme…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
     moveServerFiles: 'Moving this server’s files and backups…',
     sharedInstallLocation: 'Checking storage location and free space…',
     serverMoveInfo: 'Checking server size and drive space…',
@@ -204,6 +204,32 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
+  // Keyed list reconciliation: reuses unchanged DOM nodes in place (preserving images, open menus, focus, and animations).
+  function reconcileKeyed(list, entries, emptyNodeFactory = null) {
+    if (!list) return;
+    if (!entries.length) {
+      if (!emptyNodeFactory) { if (list.childElementCount) list.replaceChildren(); return; }
+      const emptySpec = emptyNodeFactory();
+      if (list.childElementCount !== 1 || list.firstElementChild.dataset.itemKey || list.firstElementChild.textContent !== emptySpec.textContent) {
+        list.replaceChildren(emptySpec);
+      }
+      return;
+    }
+    const existing = new Map();
+    for (const node of list.children) if (node.dataset.itemKey) existing.set(node.dataset.itemKey, node);
+    const keep = new Set();
+    const nodes = entries.map(entry => {
+      const prev = existing.get(entry.key);
+      if (prev && prev.dataset.itemSig === entry.sig) { keep.add(prev); return prev; }
+      const fresh = entry.build(prev);
+      fresh.dataset.itemKey = entry.key;
+      fresh.dataset.itemSig = entry.sig;
+      keep.add(fresh);
+      return fresh;
+    });
+    for (const node of [...list.children]) if (!keep.has(node)) node.remove();
+    nodes.forEach((node, index) => { if (list.children[index] !== node) list.insertBefore(node, list.children[index] ?? null); });
+  }
   const setLed = (id, kind) => { $(id).className = kind ? `led led-${kind}` : 'led'; };
   const PROCESS_LABELS = { offline: 'Stopped', failed: 'Failed', running: 'Running', starting: 'Starting', stopping: 'Stopping' };
   const serverStatusDot = Object.assign(document.createElement('span'), { className: 'status-dot' }); serverStatusDot.setAttribute('aria-hidden', 'true');
@@ -1547,23 +1573,30 @@
       if (token !== snapshotRequest || context !== snapshotContext) return;
       if (!Array.isArray(result) || result.some(item => typeof item.id !== 'string' || typeof item.current !== 'boolean' || !Number.isSafeInteger(item.fileCount) || !Number.isSafeInteger(item.bytes))) throw new Error('Invalid snapshot history.');
       snapshots = result;
-      $('snapshot-list').replaceChildren(...result.map(snapshot => {
-        const item = element('li', 'snapshot-item' + (snapshot.pinned ? ' is-pinned' : ''));
-        const content = element('div');
-        const titleRow = element('div', 'snapshot-title-row');
-        titleRow.append(element('strong', 'snapshot-title', snapshot.current ? 'Latest backup' : `Backup ${result.length - result.indexOf(snapshot)}`));
-        if (snapshot.pinned) titleRow.append(element('span', 'badge is-running snapshot-badge', 'Pinned'));
-        if (snapshot.manual) titleRow.append(element('span', 'badge snapshot-badge', 'Manual'));
-        const code = element('code', 'snapshot-identifier', snapshot.id.slice(0, 12)); code.title = snapshot.id;
-        const meta = element('p', 'field-help', `${formatBytes(snapshot.bytes)} · ${snapshot.fileCount} files · `); meta.append(code);
-        content.append(titleRow, meta);
-        const actions = element('div', 'snapshot-actions');
-        const pinBtn = element('button', 'button button-small' + (snapshot.pinned ? ' is-pinned' : ''), snapshot.pinned ? 'Unpin' : 'Pin');
-        pinBtn.type = 'button'; pinBtn.dataset.pinSnapshot = snapshot.id; pinBtn.dataset.pinned = String(Boolean(snapshot.pinned));
-        const button = element('button', 'button button-small', snapshot.current ? 'Current' : 'Restore…');
-        button.type = 'button'; button.dataset.snapshot = snapshot.id; button.dataset.current = String(snapshot.current); button.setAttribute('aria-label', snapshot.current ? 'Current backup' : `Restore backup ${snapshot.id}`);
-        actions.append(pinBtn, button);
-        item.append(content, actions); return item;
+      reconcileKeyed($('snapshot-list'), result.map((snapshot, idx) => {
+        const title = snapshot.current ? 'Latest backup' : `Backup ${result.length - idx}`;
+        return {
+          key: snapshot.id,
+          sig: JSON.stringify([snapshot.id, title, snapshot.current, snapshot.bytes, snapshot.fileCount, Boolean(snapshot.pinned), Boolean(snapshot.manual)]),
+          build: () => {
+            const item = element('li', 'snapshot-item' + (snapshot.pinned ? ' is-pinned' : ''));
+            const content = element('div');
+            const titleRow = element('div', 'snapshot-title-row');
+            titleRow.append(element('strong', 'snapshot-title', title));
+            if (snapshot.pinned) titleRow.append(element('span', 'badge is-running snapshot-badge', 'Pinned'));
+            if (snapshot.manual) titleRow.append(element('span', 'badge snapshot-badge', 'Manual'));
+            const code = element('code', 'snapshot-identifier', snapshot.id.slice(0, 12)); code.title = snapshot.id;
+            const meta = element('p', 'field-help', `${formatBytes(snapshot.bytes)} · ${snapshot.fileCount} files · `); meta.append(code);
+            content.append(titleRow, meta);
+            const actions = element('div', 'snapshot-actions');
+            const pinBtn = element('button', 'button button-small' + (snapshot.pinned ? ' is-pinned' : ''), snapshot.pinned ? 'Unpin' : 'Pin');
+            pinBtn.type = 'button'; pinBtn.dataset.pinSnapshot = snapshot.id; pinBtn.dataset.pinned = String(Boolean(snapshot.pinned));
+            const button = element('button', 'button button-small', snapshot.current ? 'Current' : 'Restore…');
+            button.type = 'button'; button.dataset.snapshot = snapshot.id; button.dataset.current = String(snapshot.current); button.setAttribute('aria-label', snapshot.current ? 'Current backup' : `Restore backup ${snapshot.id}`);
+            actions.append(pinBtn, button);
+            item.append(content, actions); return item;
+          },
+        };
       }));
     } catch (error) { if (token === snapshotRequest) { snapshots = null; snapshotNotice = `Couldn’t load backups: ${errorMessage(error)}. Press Refresh to try again.`; } }
     finally { if (token === snapshotRequest) { snapshotLoading = false; renderHistory(); } }
@@ -1722,16 +1755,24 @@
     // offered there (the app asks that PC to hand the world over, docs/always-on.md). Any other host blocks Start.
     const keeperRuns = typeof keepOnlineRunsIt === 'function' && keepOnlineRunsIt(hostedBy);
     if (hostedBy) {
-      const dot = document.createElement('span'); dot.className = 'hosting-dot'; dot.setAttribute('aria-hidden', 'true');
-      // The host's photo or colour sits next to their name (drawn by CSS: the status text stays the same).
-      const face = document.createElement('span'); face.className = 'profile-avatar profile-avatar-small'; face.setAttribute('aria-hidden', 'true');
-      if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(face, hostedBy);
-      $('server-status').replaceChildren(dot, face, document.createTextNode('Hosted by ' + hostedBy));
-      $('server-status').classList.add('is-elsewhere');
+      const pill = $('server-status');
+      const label = 'Hosted by ' + hostedBy;
+      // Reuse the existing dot, avatar, and text node across routine polls so the live region never churns.
+      if (pill.dataset.hostedBy !== hostedBy || pill.childNodes.length !== 3 || !pill.firstElementChild?.classList.contains('hosting-dot')) {
+        const dot = document.createElement('span'); dot.className = 'hosting-dot'; dot.setAttribute('aria-hidden', 'true');
+        const face = document.createElement('span'); face.className = 'profile-avatar profile-avatar-small'; face.setAttribute('aria-hidden', 'true');
+        if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(face, hostedBy);
+        pill.replaceChildren(dot, face, document.createTextNode(label));
+        pill.dataset.hostedBy = hostedBy;
+      } else if (pill.lastChild?.nodeType === 3 && pill.lastChild.nodeValue !== label) {
+        pill.lastChild.nodeValue = label;
+      }
+      pill.classList.add('is-elsewhere');
     } else {
       // One status model (seed · sprout · leaf · failed). The same dot node stays in place across renders, so its
       // colour morphs (CSS transition) instead of being replaced; only the label text changes.
       const pill = $('server-status');
+      delete pill.dataset.hostedBy;
       serverStatusDot.dataset.state = !server ? 'seed' : stopRecovery || finishingStop || ['starting', 'stopping'].includes(server.state) ? 'sprout' : server.state === 'running' ? 'leaf' : server.state === 'failed' ? 'failed' : 'seed';
       if (pill.firstChild === serverStatusDot && pill.childNodes.length === 2 && pill.lastChild.nodeType === 3) { if (pill.lastChild.nodeValue !== statusText) pill.lastChild.nodeValue = statusText; }
       else pill.replaceChildren(serverStatusDot, document.createTextNode(statusText));
@@ -1901,7 +1942,7 @@
     document.querySelector('.server-workspace-header')?.setAttribute('data-phase', phase);
   }
 
-  let renderedMods = null;
+  let renderedMods = null, renderedModsServerId = null;
   $('installed-mod-query').addEventListener('input', renderMods);
 
   // Installed-mod details (icon, summary, newer compatible version) come from a read-only Modrinth lookup.
@@ -2045,7 +2086,9 @@
     const query = $('installed-mod-query').value.trim().toLocaleLowerCase();
     const signature = JSON.stringify([server?.id, mods, query, modDetailsState, modDetailsKey, modDetailsError, isPlugins]);
     if (signature !== renderedMods) {
-      const firstPaint = renderedMods === null || !String(renderedMods).startsWith(JSON.stringify([server?.id]).slice(0, -1));
+      const nextServerId = server?.id ?? null;
+      const firstPaint = renderedModsServerId !== nextServerId;
+      renderedModsServerId = nextServerId;
       renderedMods = signature;
       for (const kind of ['server', 'client']) {
         $(`${kind}-mods-count`).textContent = String(mods[kind].length);
@@ -2055,12 +2098,28 @@
         });
         const list = $(`${kind}-mods`);
         list.classList.toggle('is-entering', firstPaint);
-        list.replaceChildren(...filtered.map((mod, index) => modCard(kind, mod, index)));
-        if (!filtered.length) {
-          const empty = element('li', 'field-help mod-empty', query ? `No installed ${extPlural} match this search.`
-            : kind === 'server' ? (isPlugins ? 'No server plugins yet. Browse Modrinth plugins below or add a .jar file.' : 'No server mods yet. Browse Modrinth below or add a .jar file.') : 'No client-only mods yet. Add shaders, minimaps or other player-side mods here.');
-          list.append(empty);
-        }
+        const emptyText = query ? `No installed ${extPlural} match this search.`
+          : kind === 'server' ? (isPlugins ? 'No server plugins yet. Browse Modrinth plugins below or add a .jar file.' : 'No server mods yet. Browse Modrinth below or add a .jar file.') : 'No client-only mods yet. Add shaders, minimaps or other player-side mods here.';
+        reconcileKeyed(list, filtered.map((mod, index) => {
+          const detail = modDetails.get(`${kind}/${mod.name}`) ?? null;
+          const loading = !detail && modDetailsState === 'loading';
+          return {
+            key: `${kind}/${mod.name}`,
+            sig: JSON.stringify([mod, detail, loading, modDetailsError, isPlugins]),
+            build: (prev) => {
+              const card = modCard(kind, mod, index);
+              // Reuse an already-loaded Modrinth icon <img> when only metadata around the card updated.
+              const prevImg = prev?.querySelector('.mod-card-icon img');
+              const nextIcon = card.querySelector('.mod-card-icon');
+              const nextImg = nextIcon?.querySelector('img');
+              if (prevImg && nextImg && prevImg.getAttribute('src') === nextImg.getAttribute('src')) {
+                if (prev.querySelector('.mod-card-icon')?.classList.contains('has-image')) nextIcon.classList.add('has-image');
+                nextImg.replaceWith(prevImg);
+              }
+              return card;
+            },
+          };
+        }), () => element('li', 'field-help mod-empty', emptyText));
       }
     }
     for (const button of document.querySelectorAll('.mod-list button')) button.disabled = !editable;
@@ -2135,43 +2194,56 @@
     let chooser = null;
     if (signature !== renderedCatalogue) {
       renderedCatalogue = signature;
-      $('mod-results').replaceChildren(...modHits.map((hit) => {
-        const item = element('li', 'mod-project');
-        item.dataset.projectId = hit.projectId;
-        const icon = element('div', 'mod-icon', hit.title?.slice(0, 1) || 'M');
-        try {
-          const url = new URL(hit.iconUrl);
-          if (url.protocol === 'https:' && url.host === 'cdn.modrinth.com' && !url.username && !url.password) {
-            const image = element('img');
-            image.src = url.href; image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
-            image.addEventListener('error', () => image.remove(), { once: true });
-            icon.append(image);
-          }
-        } catch { /* A missing or untrusted icon leaves a local text fallback. */ }
-        const content = element('div', 'mod-project-content');
-        content.append(element('h3', 'mod-project-title', hit.title), element('p', 'mod-project-author', `by ${hit.author || 'Unknown author'} · ${Number(hit.downloads || 0).toLocaleString()} downloads`), element('p', 'mod-project-description', hit.description));
-        const suggested = isPlugins ? 'server' : modPicker.placementChoices(hit).selected;
-        const actions = element('div', 'mod-project-actions');
-        const page = element('button', 'text-button', 'View on Modrinth ↗');
-        page.type = 'button'; page.dataset.slug = hit.slug;
-        page.setAttribute('aria-label', `View ${hit.title} on Modrinth`);
-        // Provenance on either side is not proof that every side/dependency is
-        // present. Reuse the installer to review and safely repair partial installs.
-        const installLabel = projectInstalled(hit) ? 'Repair / check' : 'Install';
-        const install = element('button', 'button button-small', installLabel);
-        install.type = 'button'; install.dataset.install = hit.projectId;
-        install.setAttribute('aria-label', `${installLabel} ${hit.title}`);
-        actions.append(element('span', 'mod-placement', suggested ? `Suggested: ${modPicker.placeLabel(suggested)}` : 'Review placement at install'), page, install);
-        content.append(actions); item.append(icon, content);
-        if (modChoosing?.id === hit.projectId && !projectInstalled(hit)) {
-          install.setAttribute('aria-expanded', 'true');
-          chooser = modPicker.createPlacementChooser({ hit, value: modChoosing.value, actionLabel: 'Install',
-            onPick: value => { if (modChoosing) modChoosing.value = value; },
-            onConfirm: value => void installChosen(hit.projectId, value),
-            onCancel: () => { modChoosing = null; renderModBrowser(); focusModInstall(hit.projectId); } });
-          content.append(chooser);
-        }
-        return item;
+      reconcileKeyed($('mod-results'), modHits.map((hit) => {
+        const installed = projectInstalled(hit);
+        const choosing = modChoosing?.id === hit.projectId && !installed;
+        return {
+          key: hit.projectId,
+          sig: JSON.stringify([hit, installed, choosing, choosing ? modChoosing.value : null, isPlugins]),
+          build: (prev) => {
+            const item = element('li', 'mod-project');
+            item.dataset.projectId = hit.projectId;
+            const icon = element('div', 'mod-icon', hit.title?.slice(0, 1) || 'M');
+            const prevImg = prev?.querySelector('.mod-icon img');
+            try {
+              const url = new URL(hit.iconUrl);
+              if (url.protocol === 'https:' && url.host === 'cdn.modrinth.com' && !url.username && !url.password) {
+                if (prevImg && prevImg.getAttribute('src') === url.href) {
+                  icon.append(prevImg);
+                } else {
+                  const image = element('img');
+                  image.src = url.href; image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
+                  image.addEventListener('error', () => image.remove(), { once: true });
+                  icon.append(image);
+                }
+              }
+            } catch { /* A missing or untrusted icon leaves a local text fallback. */ }
+            const content = element('div', 'mod-project-content');
+            content.append(element('h3', 'mod-project-title', hit.title), element('p', 'mod-project-author', `by ${hit.author || 'Unknown author'} · ${Number(hit.downloads || 0).toLocaleString()} downloads`), element('p', 'mod-project-description', hit.description));
+            const suggested = isPlugins ? 'server' : modPicker.placementChoices(hit).selected;
+            const actions = element('div', 'mod-project-actions');
+            const page = element('button', 'text-button', 'View on Modrinth ↗');
+            page.type = 'button'; page.dataset.slug = hit.slug;
+            page.setAttribute('aria-label', `View ${hit.title} on Modrinth`);
+            // Provenance on either side is not proof that every side/dependency is
+            // present. Reuse the installer to review and safely repair partial installs.
+            const installLabel = installed ? 'Repair / check' : 'Install';
+            const install = element('button', 'button button-small', installLabel);
+            install.type = 'button'; install.dataset.install = hit.projectId;
+            install.setAttribute('aria-label', `${installLabel} ${hit.title}`);
+            actions.append(element('span', 'mod-placement', suggested ? `Suggested: ${modPicker.placeLabel(suggested)}` : 'Review placement at install'), page, install);
+            content.append(actions); item.append(icon, content);
+            if (choosing) {
+              install.setAttribute('aria-expanded', 'true');
+              chooser = modPicker.createPlacementChooser({ hit, value: modChoosing.value, actionLabel: 'Install',
+                onPick: value => { if (modChoosing) modChoosing.value = value; },
+                onConfirm: value => void installChosen(hit.projectId, value),
+                onCancel: () => { modChoosing = null; renderModBrowser(); focusModInstall(hit.projectId); } });
+              content.append(chooser);
+            }
+            return item;
+          },
+        };
       }));
     }
     for (const button of $('mod-results').querySelectorAll('.mod-placement-confirm')) button.disabled = !modsEditable() || modTargetDirty || modLoading;
@@ -2306,28 +2378,36 @@
     $('friend-holder').textContent = !context ? 'Join a group to see its members.' : friendError ? `Members unavailable: ${friendError} Refresh to try again.` : friendsLoading ? 'Checking members…' : friends ? custodyLabels[friends.custody] || custodyLabels.unknown : 'Not checked yet';
     $('nav-friend-count').hidden = !friends?.members?.length;
     $('nav-friend-count').textContent = String(friends?.members?.length || 0);
-    const signature = JSON.stringify(friends);
+    const members = friends?.members || [];
+    const signature = JSON.stringify([members, friends?.owner ?? null, Boolean(friends?.canManage)]);
     if (signature !== renderedFriends) {
       renderedFriends = signature;
-      $('friend-list').replaceChildren(...(friends?.members || []).map((member) => {
-        const item = element('li', 'friend-item');
-        // Members show their photo and colour (or initial) the same way as on the Friends page.
-        item.dataset.initial = String(member.name || '?').slice(0, 1).toUpperCase();
-        // "You" is this PC: it wears this account's own look.
-        if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(item, member.you ? (window.seedProfiles.me?.() || member.name) : member.name);
-        item.append(element('span', 'friend-name', member.name), element('span', 'subtle-label', member.fingerprint === friends.owner ? (member.you ? 'You · group owner' : 'Group owner') : member.you ? 'You' : 'Can host'));
-        if (friends.canManage && !member.you && member.fingerprint !== friends.owner) {
-          const remove = element('button', 'text-button friend-remove', 'Remove');
-          remove.type = 'button'; remove.dataset.removeFriend = member.fingerprint;
-          remove.setAttribute('aria-label', `Remove ${member.name} from group`);
-          remove.disabled = !bridgeReady || isBusy();
-          remove.addEventListener('click', () => runAction('removeFriend', { fingerprint: member.fingerprint }, async result => {
-            if (result?.removed) { await refreshFriends(); $('friend-feedback').textContent = `${member.name} was removed from your group.`; }
-          }));
-          item.append(remove);
-        }
-
-        return item;
+      reconcileKeyed($('friend-list'), members.map((member) => {
+        const isOwner = member.fingerprint === friends?.owner;
+        const canRemove = Boolean(friends?.canManage && !member.you && !isOwner);
+        return {
+          key: member.fingerprint || member.name,
+          sig: JSON.stringify([member.name, Boolean(member.you), isOwner, canRemove]),
+          build: () => {
+            const item = element('li', 'friend-item');
+            // Members show their photo and colour (or initial) the same way as on the Friends page.
+            item.dataset.initial = String(member.name || '?').slice(0, 1).toUpperCase();
+            // "You" is this PC: it wears this account's own look.
+            if (typeof window.seedProfiles?.paint === 'function') window.seedProfiles.paint(item, member.you ? (window.seedProfiles.me?.() || member.name) : member.name);
+            item.append(element('span', 'friend-name', member.name), element('span', 'subtle-label', isOwner ? (member.you ? 'You · group owner' : 'Group owner') : member.you ? 'You' : 'Can host'));
+            if (canRemove) {
+              const remove = element('button', 'text-button friend-remove', 'Remove');
+              remove.type = 'button'; remove.dataset.removeFriend = member.fingerprint;
+              remove.setAttribute('aria-label', `Remove ${member.name} from group`);
+              remove.disabled = !bridgeReady || isBusy();
+              remove.addEventListener('click', () => runAction('removeFriend', { fingerprint: member.fingerprint }, async result => {
+                if (result?.removed) { await refreshFriends(); $('friend-feedback').textContent = `${member.name} was removed from your group.`; }
+              }));
+              item.append(remove);
+            }
+            return item;
+          },
+        };
       }));
     }
     for (const button of $('friend-list').querySelectorAll('[data-remove-friend]')) button.disabled = !bridgeReady || isBusy();
@@ -2538,10 +2618,18 @@
       $('keep-online-mode-label').textContent = KEEP_ONLINE_MODES[k.mode];
       const online = $('keep-online-online');
       const stateName = offline ? 'offline' : !k.keptByThisPc ? 'online' : ADDRESS_ONLINE.has(k.addressState) ? 'online' : ADDRESS_SETUP.has(k.addressState) || !k.addressState ? 'setup' : 'offline';
-      online.dataset.state = stateName;
-      const dot = element('span', 'status-dot'); dot.dataset.state = stateName === 'online' ? 'leaf' : stateName === 'setup' ? 'sprout' : 'failed'; dot.setAttribute('aria-hidden', 'true');
-      online.replaceChildren(document.createTextNode(stateName === 'online' ? 'Online' : stateName === 'setup' ? 'Setting up the address' : 'Offline'), dot);
-      online.prepend(dot);
+      if (online.dataset.state !== stateName) online.dataset.state = stateName;
+      const nextLabel = stateName === 'online' ? 'Online' : stateName === 'setup' ? 'Setting up the address' : 'Offline';
+      const nextDotState = stateName === 'online' ? 'leaf' : stateName === 'setup' ? 'sprout' : 'failed';
+      // Reuse the existing status dot and text node across polls so the pulsing ring never restarts.
+      let dot = online.firstElementChild;
+      if (!dot || !dot.classList.contains('status-dot') || online.childNodes.length !== 2 || online.lastChild?.nodeType !== 3) {
+        dot = element('span', 'status-dot'); dot.setAttribute('aria-hidden', 'true');
+        online.replaceChildren(dot, document.createTextNode(nextLabel));
+      } else if (online.lastChild.nodeValue !== nextLabel) {
+        online.lastChild.nodeValue = nextLabel;
+      }
+      if (dot.dataset.state !== nextDotState) dot.dataset.state = nextDotState;
       const address = $('keep-online-address');
       if (k.keptByThisPc && k.address) {
         if (address.dataset.shown !== k.address) {
@@ -2553,8 +2641,13 @@
         }
         address.classList.add('copy-field'); address.classList.remove('is-missing');
       } else {
-        delete address.dataset.shown; address.classList.remove('copy-field'); address.classList.add('is-missing');
-        address.textContent = k.keptByThisPc ? 'Not set up yet' : `Shown on ${keeper}`;
+        const missingText = k.keptByThisPc ? 'Not set up yet' : `Shown on ${keeper}`;
+        const missingKey = '__missing:' + missingText;
+        if (address.dataset.shown !== missingKey) {
+          address.dataset.shown = missingKey;
+          address.textContent = missingText;
+        }
+        address.classList.remove('copy-field'); address.classList.add('is-missing');
       }
       const host = keepOnlineHost(k);
       $('keep-online-host').textContent = host ?? 'Nobody right now';
@@ -2730,45 +2823,52 @@
     const peers = state?.peers || [];
     const offer = pendingOffer();
     if (!offer) pendingWithdraw = null;
-    const signature = JSON.stringify([peers, state?.relay?.fingerprint ?? null, offer?.target ?? null, pendingWithdraw]);
+    const relayFp = state?.relay?.fingerprint ?? null;
+    const signature = JSON.stringify([peers, relayFp]);
     $('peers-empty').hidden = peers.length > 0;
     $('peer-count').textContent = peers.length ? `${peers.length} SAVED` : 'NONE ADDED';
     if (signature !== renderedPeers) {
       renderedPeers = signature;
-      const nodes = peers.map((peer) => {
-        const item = element('li', 'peer-item well');
-        const heading = element('div', 'peer-item-main');
-        const avatar = element('span', 'peer-avatar', (Array.from(peer.name.trim())[0] || '?').toUpperCase());
-        avatar.setAttribute('aria-hidden', 'true');
-        const text = element('div', 'peer-text');
-        text.append(element('span', 'peer-name', peer.name), element('code', 'peer-endpoint', formatEndpoint(peer.host, peer.port)));
-        heading.append(avatar, text);
-        const actions = element('div', 'peer-actions');
-        const button = element('button', 'button button-small', 'Send snapshot');
-        button.type = 'button';
-        button.dataset.fingerprint = peer.fingerprint;
-        button.dataset.method = 'sendSnapshot';
-        button.setAttribute('aria-label', `Send snapshot to ${peer.name}`);
-        const handoff = element('button', 'button button-small', 'Hand off');
-        handoff.type = 'button';
-        handoff.dataset.fingerprint = peer.fingerprint;
-        handoff.dataset.method = 'handoff';
-        handoff.setAttribute('aria-label', `Hand off hosting to ${peer.name}`);
-        // Confirming release of a direct hand-off the peer never answered; hidden unless this peer is that target.
-        const takeBack = element('button', 'button button-small button-stop', 'Take the world back');
-        takeBack.type = 'button';
-        takeBack.dataset.fingerprint = peer.fingerprint;
-        takeBack.dataset.method = 'withdraw';
-        takeBack.setAttribute('aria-label', `Take the world back from ${peer.name}`);
-        takeBack.hidden = true;
-        if (peer.fingerprint === state?.relay?.fingerprint) actions.append(element('span', 'subtle-label', 'RELAY · MANAGED FROM THE MULTI-HOST CARD'));
-        else actions.append(button, handoff, takeBack);
-        const pin = element('details', 'peer-pin');
-        pin.append(element('summary', '', 'Verified fingerprint'), element('code', 'peer-fingerprint', peer.fingerprint));
-        item.append(heading, actions, pin);
-        return item;
-      });
-      $('peer-list').replaceChildren(...nodes);
+      reconcileKeyed($('peer-list'), peers.map((peer) => {
+        const isRelay = peer.fingerprint === relayFp;
+        return {
+          key: peer.fingerprint,
+          sig: JSON.stringify([peer.name, peer.host, peer.port, peer.fingerprint, isRelay]),
+          build: () => {
+            const item = element('li', 'peer-item well');
+            const heading = element('div', 'peer-item-main');
+            const avatar = element('span', 'peer-avatar', (Array.from(peer.name.trim())[0] || '?').toUpperCase());
+            avatar.setAttribute('aria-hidden', 'true');
+            const text = element('div', 'peer-text');
+            text.append(element('span', 'peer-name', peer.name), element('code', 'peer-endpoint', formatEndpoint(peer.host, peer.port)));
+            heading.append(avatar, text);
+            const actions = element('div', 'peer-actions');
+            const button = element('button', 'button button-small', 'Send snapshot');
+            button.type = 'button';
+            button.dataset.fingerprint = peer.fingerprint;
+            button.dataset.method = 'sendSnapshot';
+            button.setAttribute('aria-label', `Send snapshot to ${peer.name}`);
+            const handoff = element('button', 'button button-small', 'Hand off');
+            handoff.type = 'button';
+            handoff.dataset.fingerprint = peer.fingerprint;
+            handoff.dataset.method = 'handoff';
+            handoff.setAttribute('aria-label', `Hand off hosting to ${peer.name}`);
+            // Confirming release of a direct hand-off the peer never answered; hidden unless this peer is that target.
+            const takeBack = element('button', 'button button-small button-stop', 'Take the world back');
+            takeBack.type = 'button';
+            takeBack.dataset.fingerprint = peer.fingerprint;
+            takeBack.dataset.method = 'withdraw';
+            takeBack.setAttribute('aria-label', `Take the world back from ${peer.name}`);
+            takeBack.hidden = true;
+            if (isRelay) actions.append(element('span', 'subtle-label', 'RELAY · MANAGED FROM THE MULTI-HOST CARD'));
+            else actions.append(button, handoff, takeBack);
+            const pin = element('details', 'peer-pin');
+            pin.append(element('summary', '', 'Verified fingerprint'), element('code', 'peer-fingerprint', peer.fingerprint));
+            item.append(heading, actions, pin);
+            return item;
+          },
+        };
+      }));
     }
     const idleStopped = bridgeReady && !isBusy() && isStopped();
     for (const button of $('peer-list').querySelectorAll('button')) {
@@ -3530,8 +3630,15 @@
     $('window-close').setAttribute('aria-label', closeLabel);
     $('window-close').title = closeLabel;
   }
+  let syncedWindowTheme = null;
+  function syncWindowTheme() {
+    if (syncedWindowTheme === appearance.theme) return;
+    syncedWindowTheme = appearance.theme;
+    if (typeof window.seedhost?.call === 'function') void window.seedhost.call('setWindowTheme', { theme: appearance.theme }).catch(() => {});
+  }
   function saveAppearance() {
     try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance)); } catch { /* Applies for this session only. */ }
+    syncWindowTheme();
   }
   for (const key of Object.keys(appearanceChoices)) {
     $(`appearance-${key}`).addEventListener('change', (event) => {
@@ -3549,6 +3656,7 @@
   });
   systemDark.addEventListener('change', () => { if (appearance.theme === 'system') applyAppearance(); });
   applyAppearance();
+  syncWindowTheme();
 
   // Window chrome. Resizable borderless window with minimize, maximize/restore, and fullscreen (F11).
   const hasBridge = () => typeof window.seedhost?.call === 'function';

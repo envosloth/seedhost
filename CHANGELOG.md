@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Smoother, flicker-free interface
+
+- **No flicker on live updates.** World cards on Home, the sidebar list, Friends, hosting groups, installed mods,
+  Modrinth search results, online players, backups, schedules, and status indicators now update only the item that
+  changed instead of rebuilding whole lists — keeping images, open menus, scroll positions, and keyboard focus steady.
+- **No spinner flashes on fast actions.** The top-bar and dialog loading spinners now wait 300 ms before appearing so
+  quick actions finish cleanly without flashing in and out.
+- **Steady layout when live stats arrive.** Overview facts, Performance metrics, and the "hosted by a friend" banner
+  reserve their space while loading so cards don't jump up and down when live numbers or addresses arrive.
+- **No startup theme flash.** The window now opens with your saved dark or light theme background on the very first
+  frame instead of flashing the wrong theme at startup.
+
 ### Cleaner world header and server photo
 
 - **Click the server name to rename it.** The separate Rename button and the Stopped/Online pill next to it are gone;
