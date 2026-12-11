@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { SeedHostApplication } from '../src/core/application.js';
+import { createIdentity } from '../src/core/peer-transport.js';
+import { PhaseTimer } from '../src/core/phase-timer.js';
+
+const fixture = path.resolve('tools/fake-java-server.mjs');
+
+test('a phase timer reports the total and every phase in plain words', async () => {
+  let now = 0;
+  const timer = new PhaseTimer(() => now);
+  await timer.phase('Minecraft saved in', async () => { now += 2100; });
+  await timer.phase('safety copy', async () => { now += 6800; });
+  now += 500; // unlabelled time still counts toward the total
+  assert.equal(timer.summary('Stopped'), 'Stopped in 9.4 s: Minecraft saved in 2.1 s, safety copy 6.8 s, other steps 0.5 s.');
+});
+
+test('a phase that fails is still timed, and the failure passes through unchanged', async () => {
+  let now = 0;
+  const timer = new PhaseTimer(() => now);
+  await assert.rejects(timer.phase('safety copy', async () => { now += 1200; throw new Error('disk full'); }), /disk full/);
+  assert.equal(timer.summary('Stop failed'), 'Stop failed in 1.2 s: safety copy 1.2 s.');
+});
+
+test('repeated phases add up under one name', async () => {
+  let now = 0;
+  const timer = new PhaseTimer(() => now);
+  await timer.phase('checks', async () => { now += 300; });
+  await timer.phase('checks', async () => { now += 200; });
+  assert.equal(timer.summary('Started'), 'Started in 0.5 s: checks 0.5 s.');
+});
+
+test('Start and Stop log how long each step took', { timeout: 60_000 }, async (t) => {
+  await mkdir('.test-data', { recursive: true });
+  const root = await mkdtemp(path.resolve('.test-data/start-stop-timing-'));
+  const app = new SeedHostApplication(path.join(root, 'profile'), await createIdentity());
+  t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }); });
+  const lines: string[] = [];
+  app.onEvent((event) => { if (event.type === 'log') lines.push(event.line); });
+  const source = path.join(root, 'source');
+  await mkdir(source);
+  await writeFile(path.join(source, 'eula.txt'), 'eula=true\n');
+  await writeFile(path.join(source, 'world.bin'), 'world');
+  await app.open();
+  await app.importExisting(source, true);
+  await app.saveProfile({ executable: process.execPath, args: [fixture, '--lifetime-ms=20000'], stopTimeoutSeconds: 5 });
+  await app.startServer(true);
+  const started = lines.find((line) => line.startsWith('Started in '));
+  assert.match(started ?? '', /^Started in \d+\.\d s: checks \d+\.\d s, Minecraft loaded in \d+\.\d s(, .*)?\.$/);
+  await app.stopServer();
+  const stopped = lines.find((line) => line.startsWith('Stopped in '));
+  assert.match(stopped ?? '', /^Stopped in \d+\.\d s: (public address \d+\.\d s, )?Minecraft saved in \d+\.\d s, safety copy \d+\.\d s, .*tidying old backups \d+\.\d s.*\.$/);
+});
