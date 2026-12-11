@@ -53,3 +53,30 @@ test('Start and Stop log how long each step took', { timeout: 60_000 }, async (t
   const stopped = lines.find((line) => line.startsWith('Stopped in '));
   assert.match(stopped ?? '', /^Stopped in \d+\.\d s: (public address \d+\.\d s, )?Minecraft saved in \d+\.\d s, safety copy \d+\.\d s, .*tidying old backups \d+\.\d s.*\.$/);
 });
+
+test('Stop gets the file-safety checker ready while Minecraft is still saving, so the safety copy never waits for it', { timeout: 60_000 }, async (t) => {
+  await mkdir('.test-data', { recursive: true });
+  const root = await mkdtemp(path.resolve('.test-data/start-stop-warm-'));
+  const warmed: Array<{ busy: string | null; javaRunning: boolean }> = [];
+  // eslint-disable-next-line prefer-const
+  let app: SeedHostApplication;
+  app = new SeedHostApplication(path.join(root, 'profile'), await createIdentity(), {
+    warmFileChecks: () => {
+      const inner = app as unknown as { busy: string | null; process?: { pid?: number } };
+      warmed.push({ busy: inner.busy, javaRunning: inner.process?.pid !== undefined });
+    },
+  });
+  t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }); });
+  const source = path.join(root, 'source');
+  await mkdir(source);
+  await writeFile(path.join(source, 'eula.txt'), 'eula=true\n');
+  await writeFile(path.join(source, 'world.bin'), 'world');
+  await app.open();
+  await app.importExisting(source, true);
+  await app.saveProfile({ executable: process.execPath, args: [fixture, '--lifetime-ms=20000'], stopTimeoutSeconds: 5 });
+  await app.startServer(true);
+  warmed.length = 0;
+  await app.stopServer();
+  assert.ok(warmed.some((call) => call.busy?.startsWith('stopServer') && call.javaRunning),
+    `the checker is started during Stop before the server has exited (calls: ${JSON.stringify(warmed)})`);
+});

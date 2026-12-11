@@ -152,6 +152,8 @@ interface ApplicationOptions {
   serverMoveHooks?: { afterCopy?: () => Promise<void>; afterSwitch?: () => Promise<void> };
   /** Free space a server-files move must leave on the destination drive. Default 1 GiB. */
   serverMoveReserveBytes?: number;
+  /** Gets the file-safety checker ready ahead of a copy (tests count the calls). Default: start the Windows probe. */
+  warmFileChecks?: () => void;
 }
 
 /** A server-files move in progress, for the Files tab's progress bar. */
@@ -3271,6 +3273,11 @@ export class SeedHostApplication {
     }
   }
 
+  private warmFileChecks(): void {
+    if (this.options.warmFileChecks) this.options.warmFileChecks();
+    else warmWindowsProbe();
+  }
+
   /** The Start or Stop being timed right now (steps deeper in the call chain add their own timings to it). */
   private stepTimer?: PhaseTimer;
 
@@ -3310,6 +3317,7 @@ export class SeedHostApplication {
         this.assertStopped();
         if (!server.group) throw new Error('No owned process is running');
         this.setBusy('stopServer: retrying publication');
+        this.warmFileChecks();
         await this.timed('group address', () => this.stopGroupSharedAddress());
         await this.publishStoppedGroupWorld(server);
         await this.timed('tidying old backups', () => this.retainCompletedBackup(server));
@@ -3321,6 +3329,9 @@ export class SeedHostApplication {
       this.controlledProcess = process;
       try {
         this.setBusy('stopServer: stopping');
+        // The safety copy checks every folder with the Windows file checker, which takes about half a second to start
+        // when it has gone idle. Start it now, while Minecraft is still saving, so the copy never waits for it.
+        this.warmFileChecks();
         try { await this.timed('Minecraft saved in', () => process.stop()); }
         catch (error) {
           if (process.pid !== undefined) this.failedStop = { serverId: server.id, attemptId: randomUUID(), process };
