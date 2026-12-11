@@ -101,3 +101,16 @@ test('stopping selected Minecraft immediately removes a cached Live claim',async
  const ctx={state:{server:{id:'a',state:'offline'}},bridgeReady:true,isBusy:()=>false,$:get,setInterval:()=>1,clearInterval(){},setTimeout(){},window:{seedhost:{call:async()=>({state:'reachable',address:'a.tun.ply.gg',detail:'Live.',approveUrl:null})}},navigator:{clipboard:{}}};vm.createContext(ctx);vm.runInContext(block,ctx);
  await vm.runInContext('refreshPublicAddress()',ctx);assert.equal(get('public-card').dataset.state,'reserved');assert.match(get('public-detail').textContent,/Start the server so friends can join/);assert.doesNotMatch(get('public-title').textContent,/open to friends/i);
 });
+
+// "The dead key heals itself in the same press": the Turn on button asks the core to re-approve a deleted agent once.
+test('desktop Turn on asks for the one automatic re-approval (heal); automatic starts never do',async()=>{
+ const source=await readFile(new URL('../dist/apps/desktop/main.js',import.meta.url),'utf8');
+ const begin=source.indexOf("case 'publicAddressStatus':"),end=source.indexOf("case 'pairAlwaysOn':",begin);
+ const a={id:'a',playerPort:25565,state:'running'};const seen=[];
+ const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+ const run=new AsyncFunction('method','p','backend','helpers','publicAddress','shell','showPlayitApproval',`const syncHolderEndpoint=()=>{};let publicSelectionEpoch=0;switch(method){${source.slice(begin,end)}}`);
+ await run('publicAddressEnable',{id:'a'},{getState:async()=>({server:a,servers:[a]})},{runningGamePorts:async()=>[]},{enable:async(server,servers,options)=>{seen.push(options);return {state:'reachable',approveUrl:null};},refresh:async()=>({state:'reachable'})},{},()=>{});
+ assert.deepEqual(seen,[{heal:true}]);
+ const other=source.slice(0,begin)+source.slice(end);
+ assert.doesNotMatch(other,/heal:\s*true/,'only the button press heals');
+});

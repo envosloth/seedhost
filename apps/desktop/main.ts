@@ -742,7 +742,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const ownership=(selected as any).ownership;
             if(selected.group&&ownership&&!(ownership.owner===(latest as any).deviceId&&['owned','hosting'].includes(ownership.state)))
               throw new Error('This shared world is not held by this PC right now. Its address is set up automatically on whichever PC starts it.');
-            let status=await publicAddress.enable(selected,latest.servers);
+            // The user pressed Turn on: a deleted playit agent is re-approved in this same press (once), never a dead end.
+            let status=await publicAddress.enable(selected,latest.servers,{heal:true});
             // First-use provider approval is inline in this one action: give the background flow a bounded
             // moment to surface its approval URL, open it once, and keep the second button as a fallback.
             for(let attempt=0;attempt<10&&!status.approveUrl&&['starting','downloading'].includes(status.state);attempt++){

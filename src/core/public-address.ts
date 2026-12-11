@@ -273,7 +273,8 @@ export class PublicAddress {
     const saved = await this.read();
     if (!saved) return { state: 'none', agentId: null };
     const key = this.deps.vault.decrypt(Buffer.from(saved.encryptedKey, 'base64'));
-    try { await this.deps.api(key, '/v1/agents/rundata'); return { state: 'ok', agentId: saved.agentId }; }
+    // playit's rundata can still answer for a deleted agent for a while; the tunnel list refuses its key at once.
+    try { await this.deps.api(key, '/v1/agents/rundata'); await this.deps.api(key, '/v1/tunnels/list'); return { state: 'ok', agentId: saved.agentId }; }
     catch (error) { if (missingAgent(error)) return { state: 'missing', agentId: saved.agentId }; throw error; }
   }
   /** playit no longer has the saved agent: stop it and forget its key and binding here, so the next enable approves
@@ -664,7 +665,7 @@ export type PerServerPublicDeps = Omit<PublicAddressDeps, 'target' | 'agentOnly'
 /** One approved agent, independent pinned local-server tunnels. Never infers a world from a group/port. */
 export class PerServerPublicAddresses {
   private readonly owner: PublicAddress;
-  private readonly bindings = new Map<string, { port: number; public: PublicAddress; pending?: Promise<void>; error?: string; generation: number; attemptAt?: number; retryable?: boolean }>();
+  private readonly bindings = new Map<string, { port: number; public: PublicAddress; pending?: Promise<void>; error?: string; generation: number; attemptAt?: number; retryable?: boolean; healing?: boolean }>();
   private key?: Promise<string>;
   private closed = false;
   private reservationRevision = 0;
@@ -810,7 +811,7 @@ export class PerServerPublicAddresses {
     if (status.address && [...this.bindings.entries()].some(([id, other]) => id !== server.id && other.public.status().address === status.address)) {
       return { state: 'error', address: null, detail: 'playit returned the same address for different server tunnels. No conflicting address is advertised. Check the provider bindings.', approveUrl: null };
     }
-    if (binding.pending && status.state === 'off') {
+    if (binding.pending && (status.state === 'off' || binding.healing)) {
       status = this.owner.status();
       return { ...status, address: null, state: status.state === 'reserved' || status.state === 'off' ? 'starting' : status.state };
     }
@@ -818,7 +819,13 @@ export class PerServerPublicAddresses {
     if (status.state === 'reserved') return { ...status, detail: 'Address reserved, but this server is not reachable through it. Start Minecraft on this PC and check again.' };
     return status;
   }
-  async enable(server: PublicServer, servers: PublicServer[]): Promise<PublicStatus> {
+  /**
+   * `heal`: the user pressed the button. When playit no longer accepts this PC's saved agent (deleted on playit.gg),
+   * the dead key is thrown away and the approval opens again in this same press, once; the world then gets its
+   * address from the new agent. Without `heal` (automatic starts) the explicit “Approve a new playit agent” action is
+   * offered instead, so no playit window ever opens on its own.
+   */
+  async enable(server: PublicServer, servers: PublicServer[], options: { heal?: boolean } = {}): Promise<PublicStatus> {
     if (this.closed) throw new Error('Public address manager is closed');
     // A group with its one shared address: this PC's own address for the world is retired (stopped and switched off,
     // its tunnel kept in the playit account), so the group never advertises two addresses.
@@ -838,14 +845,24 @@ export class PerServerPublicAddresses {
     ++this.reservationRevision;
     binding.error = undefined; binding.attemptAt = Date.now(); binding.retryable = false;
     binding.pending = (async () => {
-      await binding.public.validateSaved();
-      if (this.closed || binding.generation !== generation) return;
-      await this.agentKey();
-      if (this.closed || binding.generation !== generation) return;
-      await binding.public.enable(); await binding.public.settled();
-      const settled = binding.public.status();
-      // A transient provider/network failure inside the background flow surfaces as an error state; retry it.
-      if (settled.state === 'error' && binding.public.retryableFailure) binding.retryable = true;
+      for (let healed = false; ;) {
+        await binding.public.validateSaved();
+        if (this.closed || binding.generation !== generation) return;
+        await this.agentKey();
+        if (this.closed || binding.generation !== generation) return;
+        await binding.public.enable(); await binding.public.settled();
+        const settled = binding.public.status();
+        if (options.heal && !healed && settled.state === 'error' && settled.repairAction === 'approve-new-agent' && !this.closed && binding.generation === generation) {
+          healed = true; binding.healing = true;
+          try { if (await this.forgetDeadAgent(server.id).catch(() => false)) continue; }
+          finally { binding.healing = false; }
+        }
+        // A transient provider/network failure inside the background flow surfaces as an error state; retry it.
+        if (settled.state === 'error' && binding.public.retryableFailure) binding.retryable = true;
+        // Bedrock tunnels the deleted agent took with it are set up again on the new one.
+        if (healed && settled.state !== 'error') void this.retryBedrock(true).catch(() => undefined);
+        return;
+      }
     })().catch(error => {
       if (binding.generation !== generation) return;
       binding.error = String((error as Error).message).slice(0, 300);
@@ -867,8 +884,25 @@ export class PerServerPublicAddresses {
     const binding = this.binding(server);
     const [owner, own] = [await this.owner.agentCheck(), await binding.public.agentCheck()];
     if (owner.state !== 'missing' && own.state !== 'missing') throw new Error('playit still has this PC’s agent, so nothing was reset. Press Try again instead.');
-    const dead = new Set([owner, own].filter((check) => check.state === 'missing').map((check) => check.agentId!));
     ++binding.generation; binding.pending = undefined; binding.error = undefined;
+    await this.forgetDead(owner, own, null);
+    // This PC's agent still works (only this server's record was from an older, deleted agent): a new tunnel is enough.
+    if (owner.state === 'ok') return this.enable(server, servers);
+    await this.markPending(server.id);
+    return this.connectAgent();
+  }
+  /** The heal step of a pressed enable: forget the dead agent (and records made with it), keeping `keep`'s binding
+   *  object so its running flow continues. False when playit still has the agent (nothing is forgotten). */
+  private async forgetDeadAgent(keep: string): Promise<boolean> {
+    const binding = this.bindings.get(keep);
+    const [owner, own] = [await this.owner.agentCheck(), binding ? await binding.public.agentCheck() : { state: 'none' as const, agentId: null }];
+    if (owner.state !== 'missing' && own.state !== 'missing') return false;
+    await this.forgetDead(owner, own, keep);
+    if (binding) await binding.public.forgetMissingAgent();
+    return true;
+  }
+  private async forgetDead(owner: { state: string; agentId: string | null }, own: { state: string; agentId: string | null }, keep: string | null): Promise<void> {
+    const dead = new Set([owner, own].filter((check) => check.state === 'missing').map((check) => check.agentId!));
     if (owner.state === 'missing') {
       await this.owner.forgetMissingAgent(); this.key = undefined;
       // The deleted agent took this PC's Bedrock tunnels with it: they are set up again on the new agent once it is
@@ -887,16 +921,12 @@ export class PerServerPublicAddresses {
       const agentId = await readFile(file, 'utf8').then((text) => JSON.parse(text)?.agentId).catch(() => null);
       if (!dead.has(agentId)) continue;
       for (const [id, other] of this.bindings) {
-        if (createHash('sha256').update(id).digest('hex') !== entry.name) continue;
+        if (id === keep || createHash('sha256').update(id).digest('hex') !== entry.name) continue;
         ++other.generation; other.pending = undefined; await other.public.close(); this.bindings.delete(id);
       }
       await rm(file, { force: true });
     }
     ++this.reservationRevision;
-    // This PC's agent still works (only this server's record was from an older, deleted agent): a new tunnel is enough.
-    if (owner.state === 'ok') return this.enable(server, servers);
-    await this.markPending(server.id);
-    return this.connectAgent();
   }
   async refresh(server: PublicServer, force = false): Promise<PublicStatus> {
     // A failed Bedrock address heals the same way (in the background, so the address card never waits on it).
