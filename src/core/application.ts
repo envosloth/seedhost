@@ -7,7 +7,7 @@ import { defaultSettings, validateSettings, type Settings } from './settings.js'
 import { PhaseTimer } from './phase-timer.js';
 import { importServer, createSnapshot, folderMatchesSnapshot, materializeSnapshot, readSnapshot, assertSafeStore, loadManifest, pruneStore, pruneBackupHistory, syncDirectory, isEphemeralServerFile, guardOversizedServerLog, type SnapshotManifest } from './snapshots.js';
 import { warmWindowsProbe } from './windows-probe.js';
-import { discardFailedAotRecording, resolveJavaAotArgs, type JavaAotPlan } from './java-aot.js';
+import { resolveJavaAotArgs } from './java-aot.js';
 import { ServerProcess } from './launcher.js';
 import { preflightMinecraftPort } from './port-preflight.js';
 import { readAdmission, saveAdmission, type AdmissionJournal } from './recovery-journal.js';
@@ -2953,7 +2953,6 @@ export class SeedHostApplication {
       let admissionAttempted = false;
       let admitted = false;
       let spawned = false;
-      let aotPlan: JavaAotPlan | undefined;
       let revision: { generation: number; snapshotId: string; lineage: string; reservation: string } | undefined;
       try {
         revalidate();
@@ -2990,7 +2989,6 @@ export class SeedHostApplication {
         if (logGuard.rotated) {
           this.log(`Trimmed oversized logs/latest.log (${((logGuard.originalBytes ?? 0) / (1024 * 1024)).toFixed(1)} MiB) before launch; tail preserved in ${logGuard.tailFile}.`, server.id);
         }
-        aotPlan = aot;
         if (aot.mode === 'use') {
           this.log('Using Java 25 AOT cache for faster startup.', server.id);
         }
@@ -3065,8 +3063,6 @@ export class SeedHostApplication {
         }
         await this.timed('public address', () => this.startGameGateway());
       } catch (error) {
-        // A start that never reached "running" still made the JVM write an AOT cache at exit: drop that training run.
-        if (spawned && this.process?.state !== 'running') await discardFailedAotRecording(aotPlan);
         if (!spawned && (!admissionAttempted || admitted)) {
           try {
             // Only acknowledged exact admission and proven no-spawn permits cancellation.

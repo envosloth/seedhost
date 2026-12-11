@@ -202,17 +202,19 @@ test('resolveJavaAotArgs skips non-Java executables and manages Java 25 AOT cach
   assert.equal(nodePlan.mode, 'none');
   assert.deepEqual(nodePlan.args, ['-jar', 'server.jar', 'nogui']);
 
-  // If a real Java 25+ runtime is present on this host, verify record -> use -> mod-change invalidation.
+  // If a real Java 25+ runtime is present on this host, verify: never record -> use an existing cache -> mod change.
   const java25 = 'C:/Users/angel/AppData/Roaming/SeedHost/runtimes/java-runtime-epsilon/bin/java.exe';
   const hasJava25 = await stat(java25).then(() => true, () => false);
   if (hasJava25) {
+    // Recording a cache makes Java write it at exit, which made that Stop 5-19 s slower: launches never record one.
     const first = await resolveJavaAotArgs({ cacheRoot, serverDir, executable: java25, args: ['-Xmx1G', '-jar', 'server.jar', 'nogui'] });
-    assert.equal(first.mode, 'record');
+    assert.equal(first.mode, 'none');
+    assert.deepEqual(first.args, ['-Xmx1G', '-jar', 'server.jar', 'nogui']);
     assert.ok(first.aotPath && first.aotPath.startsWith(cacheRoot));
-    assert.ok(first.args.includes(`-XX:AOTCacheOutput=${first.aotPath}`));
-    assert.ok(first.args.indexOf(`-XX:AOTCacheOutput=${first.aotPath}`) < first.args.indexOf('-jar'));
+    assert.ok(!first.args.some((arg) => /AOTCacheOutput|AOTMode=record|AOTConfiguration/.test(arg)));
 
-    // Once the cache file exists, subsequent launches use AOTMode=auto + AOTCache.
+    // A cache that already exists (made by an earlier version) is still used: AOTMode=auto + AOTCache.
+    await mkdir(cacheRoot, { recursive: true });
     await writeFile(first.aotPath, 'cached-bytes');
     const second = await resolveJavaAotArgs({ cacheRoot, serverDir, executable: java25, args: ['-Xmx1G', '-jar', 'server.jar', 'nogui'] });
     assert.equal(second.mode, 'use');
@@ -220,11 +222,12 @@ test('resolveJavaAotArgs skips non-Java executables and manages Java 25 AOT cach
     assert.ok(second.args.includes('-XX:AOTMode=auto'));
     assert.ok(second.args.includes(`-XX:AOTCache=${first.aotPath}`));
 
-    // Adding a mod changes the cache fingerprint so stale classes are never loaded.
+    // Adding a mod changes the cache fingerprint so stale classes are never loaded (and nothing new is recorded).
     await writeFile(path.join(serverDir, 'mods', 'lithium.jar'), 'mod-v1');
     const third = await resolveJavaAotArgs({ cacheRoot, serverDir, executable: java25, args: ['-Xmx1G', '-jar', 'server.jar', 'nogui'] });
-    assert.equal(third.mode, 'record');
+    assert.equal(third.mode, 'none');
     assert.notEqual(third.aotPath, first.aotPath);
+    assert.deepEqual(third.args, ['-Xmx1G', '-jar', 'server.jar', 'nogui']);
   }
 });
 

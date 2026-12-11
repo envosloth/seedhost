@@ -67,7 +67,7 @@ class FailingJava25 {
   return executable;
 }
 
-test('a Start that fails before the server is running keeps no AOT cache, and the error shows the real reason', async (t) => {
+test('a Start never asks Java to record an AOT cache, and a failed start still shows the real reason', async (t) => {
   const dir = await root(t);
   const java = await failingJava25(dir);
   const source = path.join(dir, 'source');
@@ -83,9 +83,10 @@ test('a Start that fails before the server is running keeps no AOT cache, and th
   await app.saveProfile({ executable: java, args: ['-Xmx1G', '-jar', 'server.jar', 'nogui'] });
   const failure = await app.startServer(true).then(() => null, (error) => error);
   assert.ok(failure, 'the start fails');
-  assert.ok((await app.getState()).logs.some((line) => line.includes('AOTCache creation is complete')), 'the stand-in really recorded a cache');
+  // Java writes a recorded cache when it exits, which made that Stop 5-19 s slower: no launch records one.
+  assert.ok(!(await app.getState()).logs.some((line) => line.includes('AOTCache creation is complete')), 'no training run was asked for');
   const cached = (await readdir(path.join(appRoot, 'aot-cache')).catch(() => [])).filter((name) => name.endsWith('.aot'));
-  assert.deepEqual(cached, [], 'the training run of a failed start is thrown away');
+  assert.deepEqual(cached, [], 'no AOT cache is written');
   assert.match(failure.message, /Clumps needs a newer Fabric Loader \(0\.20\.1 or later\); this server has 0\.19\.5/);
   assert.doesNotMatch(failure.message, /AOTCache|AOTConfiguration|\[warning\]\[aot\]/);
 });
@@ -101,8 +102,12 @@ test('the AOT cache key covers the server libraries, so a loader update never re
   await writeFile(path.join(serverDir, 'libraries', 'lib-6.jar'), 'fabric-loader 0.19.5');
   const args = ['-Xmx1G', '-jar', 'fabric-server-launch.jar', 'nogui'];
   const first = await resolveJavaAotArgs({ cacheRoot, serverDir, executable: java25, args });
-  assert.equal(first.mode, 'record');
+  // A cache an earlier version made for these exact files is used …
+  await mkdir(cacheRoot, { recursive: true });
+  await writeFile(first.aotPath, 'cache made by an earlier version');
+  assert.equal((await resolveJavaAotArgs({ cacheRoot, serverDir, executable: java25, args })).mode, 'use');
   await writeFile(path.join(serverDir, 'libraries', 'lib-6.jar'), 'fabric-loader 0.20.1!');
   const second = await resolveJavaAotArgs({ cacheRoot, serverDir, executable: java25, args });
   assert.notEqual(second.aotPath, first.aotPath, 'a different loader library gives a different cache');
+  assert.equal(second.mode, 'none', '… and never one made for a different loader');
 });
