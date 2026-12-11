@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### playit.gg addresses
+
+- **A deleted playit agent no longer leaves you stuck.** When playit says it no longer knows a saved agent (you deleted
+  it on playit.gg), pressing **Set up the group’s address…** or **Turn on** forgets the dead approval, opens the playit
+  approval window again by itself and finishes the address in that same press. It tries this once per press, never in
+  a loop. If playit then turns the new agent off because the account has too many agents, the message comes with a
+  **Manage agents on playit.gg** button.
+- **A group address deleted on playit.gg says so.** If the group’s playit agent or address was deleted on playit.gg,
+  starting the world now says the address stopped working, and the group owner gets **Set up the group’s address
+  again…**. Pressing it while hosting sets up a new address and starts it straight away.
+- **Deleting a world cleans up playit.gg.** Its address is removed from playit.gg. When no other world on this PC uses
+  this PC’s playit agent, the agent is stopped and forgotten here too, and a **Manage agents on playit.gg** button shows
+  where to remove it (playit doesn’t let apps delete agents). For a group you own, closing the group (or deleting the
+  group’s world from your PC) removes the group’s address as well. A friend deleting their copy never touches the
+  group’s address. The delete confirmation says what goes from playit.gg.
+- **playit unreachable during a delete?** The world is still deleted, and Seed Hosting keeps retrying the playit.gg
+  clean-up in the background (also after a restart) until playit confirms it.
+
 ## 0.9.0-beta
 
 Unsigned portable Windows beta. A redesigned app that is easier to find your way around, one switch to keep a hosting

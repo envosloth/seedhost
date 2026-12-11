@@ -10,6 +10,7 @@ import { SeedHostApplication } from '../dist/src/core/application.js';
 import { RelayNode, STUCK_HOST_TIMEOUT_MS } from '../dist/src/core/relay.js';
 import { PerServerPublicAddresses } from '../dist/src/core/public-address.js';
 import * as client from '../dist/src/core/relay-client.js';
+import { PlayitApiRefusal } from '../dist/src/core/playit-network.js';
 
 // One public playit.gg address per hosting group: the group owner approves ONE dedicated agent, the worlds born
 // from that group address are the same everywhere, and the agent itself runs only on the PC that currently holds
@@ -38,7 +39,7 @@ function provider() {
       origin: { type: 'agent', details: { agent_id: AGENT, config_data: { fields: [{ name: 'local_ip', value: '127.0.0.1' }, { name: 'local_port', value: String(PORT) }] } } },
       connect_addresses: [{ value: { address: ADDRESS } }],
     }],
-    creates: 0, adopted: 0, routes: [], approvals: 0, memberApprovals: 0, updates: [], reachable: true, probes: [],
+    creates: 0, adopted: 0, routes: [], approvals: 0, memberApprovals: 0, updates: [], reachable: true, probes: [], deletes: [],
   };
 }
 
@@ -77,11 +78,25 @@ function playitDeps(state, binary, { approves = false } = {}) {
     api: async (key, route, payload) => {
       assert.equal(typeof key, 'string');
       state.routes.push(route);
+      if (state.offline) throw new Error('getaddrinfo ENOTFOUND api.playit.gg');
+      // The group's agent was deleted on playit.gg (`agentDeletedAt` approvals ago): its key is refused until a new
+      // agent is approved. playit's rundata still answers for a deleted agent for a while.
+      if (state.agentDeletedAt !== undefined && state.approvals <= state.agentDeletedAt && route !== '/v1/agents/rundata') {
+        throw new PlayitApiRefusal('playit no longer accepts this PC’s agent (InvalidAgentKey)', 'InvalidAgentKey');
+      }
       if (route === '/v1/agents/rundata') return { agent_id: AGENT };
       if (route === '/v1/tunnels/list') return { tunnels: state.tunnels };
       if (route === '/tunnels/create') {
         state.creates++;
+        if (!state.tunnels.some((entry) => entry.id === TUNNEL)) state.tunnels.push({ ...provider().tunnels[0], connect_addresses: [{ value: { address: ADDRESS } }] });
         return { id: TUNNEL };
+      }
+      if (route === '/tunnels/delete') {
+        state.deletes.push(payload?.tunnel_id);
+        const index = state.tunnels.findIndex((entry) => entry.id === payload?.tunnel_id);
+        if (index < 0) throw new PlayitApiRefusal('missing', 'TunnelNotFound');
+        state.tunnels.splice(index, 1);
+        return null;
       }
       if (route === '/tunnels/update') {
         assert.equal(key, KEY, 'only the group agent key re-points the group tunnel');
@@ -204,7 +219,7 @@ async function fixture(t, { memberOptions = {} } = {}) {
   await owner.importExisting(source, true);
   await owner.saveRelay({ fingerprint: peer.fingerprint, parkOnStop: false });
   const overlap = overlapWatch(t, root);
-  return { root, relay, owner, member, peer, state, overlap };
+  return { root, relay, owner, member, peer, state, overlap, ownerDeps };
 }
 
 test('the group has one playit address: the owner sets it up once and every member sees the same name and address', async (t) => {
@@ -716,4 +731,103 @@ test('while the owner sets the group address up, getState says which step it is 
   assert.ok([...steps].some((detail) => /playit/i.test(detail)), `a step was shown (${[...steps].join(' / ')})`);
   assert.equal((await owner.getState()).groupAddressSetup, null, 'no step is shown once the setup ended');
   assert.deepEqual(await keyFiles(path.join(root, 'owner', 'group-address')), [], 'the setup’s approved key is gone once the group holds it');
+});
+
+
+// ---- "When the user deletes a server it should also delete the playit.gg agent and tunnel." The user's rule for a
+// group: "For a group world I own, the group's address and agent as well". playit's API cannot delete an agent, so the
+// group's tunnels are deleted with the group's key and the key is forgotten; a member deleting a copy changes nothing.
+const groupTunnelGone = (state) => !state.tunnels.some((entry) => entry.id === TUNNEL);
+const cleanupJobs = (root) => readFile(path.join(root, 'owner', 'playit-cleanup.json'), 'utf8').then((text) => JSON.parse(text).jobs, () => []);
+
+test('closing the group (Disband) removes the group’s address from playit.gg and keeps no key for it', async (t) => {
+  const { root, owner, relay, peer, state } = await fixture(t);
+  await owner.setUpGroupAddress();
+  await owner.parkAtRelay(); await relay.settled();
+  const result = await owner.disbandGroup((await owner.getState()).server.id, peer.fingerprint);
+  assert.equal(result.disbanded, true);
+  assert.equal(result.playit?.groupAddress, 'removed');
+  assert.ok(groupTunnelGone(state), 'the group’s tunnel was deleted at playit');
+  assert.deepEqual(state.deletes, [TUNNEL]);
+  assert.deepEqual(await keyFiles(path.join(root, 'owner', 'group-address')).catch(() => []), []);
+  assert.deepEqual(await cleanupJobs(root), []);
+});
+
+test('playit unreachable while closing the group: the group still closes, and its address is removed after a restart', async (t) => {
+  const { root, owner, relay, peer, state, ownerDeps } = await fixture(t);
+  await owner.setUpGroupAddress();
+  await owner.parkAtRelay(); await relay.settled();
+  state.offline = true;
+  const result = await owner.disbandGroup((await owner.getState()).server.id, peer.fingerprint);
+  assert.equal(result.disbanded, true, 'the group still closes');
+  assert.equal(result.playit?.groupAddress, 'pending');
+  assert.equal(groupTunnelGone(state), false);
+  assert.equal((await cleanupJobs(root)).length, 1, 'the removal is saved for later');
+  assert.equal((await readFile(path.join(root, 'owner', 'playit-cleanup.json'), 'utf8')).includes(KEY), false, 'its key is stored encrypted');
+  await owner.close();
+  // Seed Hosting opens again later, with playit reachable.
+  state.offline = false;
+  const again = new SeedHostApplication(path.join(root, 'owner'), owner.identity, { groupAddress: ownerDeps });
+  try {
+    await again.open();
+    assert.deepEqual(await again.retryPlayitCleanup(), { removed: 1, waiting: 0 });
+    assert.ok(groupTunnelGone(state));
+    assert.deepEqual(await cleanupJobs(root), []);
+  } finally { await again.close(); }
+});
+
+test('a member deleting their copy of a group world never touches the group’s address', async (t) => {
+  const { owner, member, relay, peer, state } = await fixture(t);
+  await owner.setUpGroupAddress();
+  await owner.parkAtRelay(); await relay.settled();
+  await member.joinHostingGroup({ code: (await owner.createInvite()).code, name: 'Member', serverId: null });
+  await member.claimPendingGroup(peer.fingerprint); await relay.settled();
+  await member.parkAtRelay(); await relay.settled();
+  const before = state.routes.length;
+  await member.deleteServer((await member.getState()).server.id);
+  assert.equal(state.routes.slice(before).includes('/tunnels/delete'), false);
+  assert.equal(groupTunnelGone(state), false);
+  assert.equal((await owner.groupAddressStatus()).address, ADDRESS, 'the group keeps its address');
+});
+
+test('the owner deleting a group world held on this PC removes the group’s address too', async (t) => {
+  const { owner, relay, state } = await fixture(t);
+  await owner.setUpGroupAddress();
+  await owner.parkAtRelay(); await relay.settled();
+  await owner.claimFromRelay(); await relay.settled(); // the world is back on the owner's PC
+  assert.equal((await owner.getState()).server.ownership.state, 'owned');
+  const result = await owner.deleteServer((await owner.getState()).server.id);
+  assert.equal(result?.playit?.groupAddress, 'removed');
+  assert.ok(groupTunnelGone(state));
+});
+
+test('when the group won’t hand over its address key, deleting the owner’s world says the address was kept', async (t) => {
+  const { owner, state } = await fixture(t);
+  await owner.setUpGroupAddress();
+  // Never handed to the group yet, so the group gives this PC no key for its address: nothing is guessed or removed.
+  const result = await owner.deleteServer((await owner.getState()).server.id);
+  assert.equal(result?.playit?.groupAddress, 'unknown');
+  assert.equal(groupTunnelGone(state), false);
+});
+
+// "The same self-healing applies when a dead key is discovered while hosting starts": the group's agent was deleted
+// on playit.gg, so the group's saved address can never start again. Before, the owner's Set up button was hidden for
+// good (the group "has" an address) and hosting only wrote a log line.
+test('the group’s agent deleted on playit.gg: hosting says so, and one owner press sets the address up again and runs it', async (t) => {
+  const { root, owner, relay, peer, state } = await fixture(t);
+  await owner.setUpGroupAddress();
+  await owner.parkAtRelay(); await relay.settled();
+  state.agentDeletedAt = state.approvals; state.tunnels.length = 0;
+  await owner.startGroup(peer.fingerprint, true);
+  t.after(() => owner.stopServer().catch(() => undefined));
+  const view = await owner.groupAddressStatus();
+  assert.equal(view.needsSetup, true);
+  assert.match(view.detail, /deleted on playit\.gg/);
+  assert.deepEqual((await running(root)).up, []);
+  const set = await owner.setUpGroupAddress();
+  assert.equal(state.approvals, 2, 'one new approval');
+  assert.equal(set.address, ADDRESS);
+  assert.equal(Boolean(set.needsSetup), false);
+  assert.deepEqual((await running(root)).up, ['owner'], 'the address runs from the hosting PC again, with no second press');
+  await owner.stopServer(); await relay.settled();
 });

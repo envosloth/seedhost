@@ -81,6 +81,12 @@ export class KeepOnlineService {
     return found;
   }
 
+  /** Whether this PC keeps any group online (its group address runs on this PC's own playit agent). */
+  keepsAGroupOnline(): boolean {
+    for (const { relay } of this.localGroups().values()) if (relay.alwaysOn?.device === this.me) return true;
+    return false;
+  }
+
   private async peer(fingerprint: string) {
     const peer = (await this.deps.app.getState()).peers.find(entry => entry.fingerprint === fingerprint);
     if (!peer) throw new Error('This PC is not in that hosting group');

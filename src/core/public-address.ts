@@ -288,6 +288,17 @@ export class PublicAddress {
     this.running = undefined; this.cancelled = false;
     this.progress = { state: 'off', address: null, detail: 'The deleted playit agent was forgotten on this PC. Approve a new one to get an address.', approveUrl: null };
   }
+  /** Nothing on this PC uses the agent any more: stop it and delete its key and every agent file here (the verified
+   *  playit download in `bin` holds no secret and is kept). Returns the forgotten agent's id, or null if none was saved. */
+  async retire(): Promise<string | null> {
+    const saved = await this.read().catch(() => null);
+    await this.forgetMissingAgent();
+    for (const name of await readdir(this.dir).catch(() => [] as string[])) {
+      if (name !== 'bin') await rm(path.join(this.dir, name), { recursive: true, force: true });
+    }
+    this.progress = { state: 'off', address: null, detail: 'No playit agent is set up on this PC.', approveUrl: null };
+    return saved?.agentId ?? null;
+  }
   /** Host session/process/route changed: no cached sample or older check may advertise readiness. */
   invalidateVerification(readiness: PublicReadiness = 'game-failure'): void {
     ++this.checkGeneration;
@@ -623,17 +634,22 @@ export class PublicAddress {
       const key = this.deps.vault.decrypt(Buffer.from(saved.encryptedKey, 'base64'));
       const owned = (tunnels: any[]) => tunnels.filter((t: any) => uuid(t?.id) && t.origin?.details?.agent_id === saved.agentId &&
         (t.id === saved.tunnelId || (saved.tunnelName !== undefined && t.name === saved.tunnelName)));
-      let remaining = owned(await this.listTunnels(key));
-      for (const tunnel of remaining) {
-        try { await this.deps.api(key, '/tunnels/delete', { tunnel_id: tunnel.id }); }
-        catch (error) { if (!(error instanceof PlayitApiRefusal && error.code === 'TunnelNotFound')) throw error; }
+      try {
+        let remaining = owned(await this.listTunnels(key));
+        for (const tunnel of remaining) {
+          try { await this.deps.api(key, '/tunnels/delete', { tunnel_id: tunnel.id }); }
+          catch (error) { if (!(error instanceof PlayitApiRefusal && error.code === 'TunnelNotFound')) throw error; }
+        }
+        // The list lags a few seconds behind mutations; confirm the absence before forgetting the reservation.
+        for (let attempt = 0; remaining.length && attempt < 10; attempt++) {
+          if (attempt) await sleep(this.deps.pollMs ?? 1500);
+          remaining = owned(await this.listTunnels(key));
+        }
+        if (remaining.length) return { released: false, detail: 'playit still lists this server’s address. Seed Hosting keeps trying automatically.' };
+      } catch (error) {
+        // The agent was deleted on playit.gg: its tunnels went with it, so there is nothing left to remove.
+        if (!missingAgent(error)) throw error;
       }
-      // The list lags a few seconds behind mutations; confirm the absence before forgetting the reservation.
-      for (let attempt = 0; remaining.length && attempt < 10; attempt++) {
-        if (attempt) await sleep(this.deps.pollMs ?? 1500);
-        remaining = owned(await this.listTunnels(key));
-      }
-      if (remaining.length) return { released: false, detail: 'playit still lists this server’s address. Seed Hosting removes it automatically next time it opens.' };
     }
     await rm(this.savedFile, { force: true });
     return { released: true, detail: 'The server’s playit address was deleted.' };
@@ -977,9 +993,33 @@ export class PerServerPublicAddresses {
         const pending = await this.readPending();
         if (pending.includes(serverId)) await this.writePending(pending.filter(id => id !== serverId));
       }
-      if (bedrockFailure) return { released: false, detail: `The server’s Bedrock address could not be removed from playit yet (${bedrockFailure}). Seed Hosting retries automatically next time it opens.` };
+      if (bedrockFailure) return { released: false, detail: `The server’s Bedrock address could not be removed from playit yet (${bedrockFailure}). Seed Hosting keeps trying automatically.` };
       return result;
     } finally { ++this.reservationRevision; }
+  }
+  /**
+   * The last world on this PC was deleted: stop this PC's playit agent and forget its key and files here, so nothing
+   * of it stays behind. Only when nothing still needs it: no world left in `liveServerIds` (every world, group worlds
+   * included, can use this agent), no address whose removal playit has not confirmed yet (its key is needed to retry),
+   * no "Keep this group online" address and no Bedrock address. playit's API cannot delete an agent, so the caller
+   * asks the user to remove it at playit.gg/account/agents. Anything uncertain keeps the agent.
+   */
+  async retireAgentIfUnused(liveServerIds: Iterable<string>): Promise<{ retired: boolean; agentId: string | null; detail: string }> {
+    const kept = (detail: string) => ({ retired: false, agentId: null, detail });
+    if (this.closed) return kept('Seed Hosting is closing.');
+    if ([...liveServerIds].length) return kept('Other worlds on this PC still use its playit agent.');
+    if ([...this.bindings.values()].some((binding) => binding.pending) || this.connecting) return kept('A playit address is being set up on this PC.');
+    try {
+      const servers = await readdir(path.join(this.root, 'public-servers')).catch((error) => { if (error.code === 'ENOENT') return [] as string[]; throw error; });
+      if (servers.length) return kept('A playit address on this PC is still to be removed or still in use.');
+      const bedrock = await readdir(path.join(this.root, 'public-bedrock')).catch((error) => { if (error.code === 'ENOENT') return [] as string[]; throw error; });
+      if (bedrock.some((name) => name.endsWith('.json'))) return kept('A Bedrock address on this PC is still to be removed.');
+    } catch { return kept('Seed Hosting could not check which playit addresses this PC still has.'); }
+    if (!await this.owner.hasSaved()) return kept('No playit agent is saved on this PC.');
+    const agentId = await this.owner.retire();
+    this.key = undefined;
+    await rm(this.pendingFile, { force: true }).catch(() => undefined);
+    return { retired: true, agentId, detail: 'This PC’s playit agent was stopped and forgotten here.' };
   }
   /**
    * "Keep this group online": the group's one address, a tunnel on this PC's own approved agent to the loopback player
