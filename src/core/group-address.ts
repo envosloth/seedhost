@@ -213,8 +213,22 @@ export class GroupSharedAddress {
     const trace = (line: string) => { try { this.deps.trace?.('group address: ' + line); } catch { /* tracing never breaks the setup */ } };
     try {
       trace('setup started');
-      const { key, agentId } = await this.setupAgent(port, trace);
-      const { tunnel, reservation } = await this.setupTunnel(key, agentId, port, trace);
+      let key: string, agentId: string, tunnel: any, reservation: SetupReservation;
+      // A saved approval playit no longer knows (the agent was deleted on playit.gg) can still pass playit's agent
+      // check for a while and only fail when the tunnel is made. Wherever that shows, the dead approval is thrown away
+      // and the approval window opens again in the same press: at most once, so a press never loops.
+      for (let attempt = 0; ; attempt++) {
+        const reused = await this.setupCredentialFor(port).hasSaved();
+        try {
+          ({ key, agentId } = await this.setupAgent(port, trace));
+          ({ tunnel, reservation } = await this.setupTunnel(key, agentId, port, trace));
+          break;
+        } catch (error) {
+          if (!reused || attempt > 0 || !playitAgentMissing(error)) throw error;
+          trace('playit no longer knows the agent approved earlier; approving a new one');
+          await this.clearSetup();
+        }
+      }
       const { hostname } = tunnelEndpoints(tunnel);
       const record = validateSharedAddressRecord({ version: 1, agentId, tunnelId: tunnel.id, tunnelName: reservation.tunnelName, address: hostname, port: reservation.port });
       await this.stopSetupAgent();
@@ -264,29 +278,21 @@ export class GroupSharedAddress {
 
   /**
    * Start the group's agent for the setup: the one the owner already approved (an earlier attempt), else a new one
-   * approved in the playit window. One that playit no longer knows (deleted on playit.gg) is replaced once.
+   * approved in the playit window. provision() replaces one that playit no longer knows (deleted on playit.gg) once.
    */
   private async setupAgent(port: number, trace: (line: string) => void): Promise<{ key: string; agentId: string }> {
-    for (let attempt = 0; ; attempt++) {
-      const credential = this.setupCredentialFor(port);
-      const reused = await credential.hasSaved();
-      this.step(reused ? 'Starting the group’s playit agent again (your earlier approval is reused)…'
-        : 'Waiting for you to approve the group’s agent in the playit.gg window: sign in, then press Create agent…');
-      if (reused) trace('reusing the agent approved earlier');
-      const key = await credential.approvedKey();
-      trace(reused ? 'agent started' : 'approved; key received');
-      this.step('Checking the group’s new agent with playit…');
-      try {
-        const data = await this.deps.api(key, '/v1/agents/rundata');
-        if (!uuid(data?.agent_id)) throw new Error('playit did not return a valid agent');
-        trace('playit knows the new agent');
-        return { key, agentId: data.agent_id };
-      } catch (error) {
-        if (!reused || attempt > 0 || !playitAgentMissing(error)) throw error;
-        trace('playit no longer knows the agent approved earlier; approving a new one');
-        await this.clearSetup();
-      }
-    }
+    const credential = this.setupCredentialFor(port);
+    const reused = await credential.hasSaved();
+    this.step(reused ? 'Starting the group’s playit agent again (your earlier approval is reused)…'
+      : 'Waiting for you to approve the group’s agent in the playit.gg window: sign in, then press Create agent…');
+    if (reused) trace('reusing the agent approved earlier');
+    const key = await credential.approvedKey();
+    trace(reused ? 'agent started' : 'approved; key received');
+    this.step('Checking the group’s new agent with playit…');
+    const data = await this.deps.api(key, '/v1/agents/rundata');
+    if (!uuid(data?.agent_id)) throw new Error('playit did not return a valid agent');
+    trace('playit knows the new agent');
+    return { key, agentId: data.agent_id };
   }
 
   /**

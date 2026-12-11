@@ -35,6 +35,10 @@
   // A hosting group has ONE public address. The owner approves the group's own playit agent here once; after that
   // whoever holds the hosting lease publishes the address from their own PC, and every member sees the same name.
   const groupSection = $('group-address'), groupButton = $('group-address-setup'), groupStatus = $('group-address-status'), groupValue = $('group-address-value');
+  // playit turned the group's agent off for the account's agent limit: the way out is playit's own Agents page.
+  const groupAgents = $('group-address-agents');
+  const overLimit = text => typeof text === 'string' && /more agents than its plan allows|over the agent limit|AgentDisabledOverLimit/i.test(text);
+  const showAgentsButton = text => { if (groupAgents) groupAgents.hidden = !overLimit(text); };
   let groupNotice = null; // { serverId, text }: the last setup error stays until another world is opened or it is retried.
   let groupWorking = false;
   const GROUP_BUTTON_TEXT = 'Set up the group’s address…';
@@ -54,6 +58,7 @@
       groupValue.textContent = shared?.address ?? ''; groupValue.hidden = !shared?.address;
       groupButton.hidden = Boolean(shared) || !owner;
       if (groupNotice && groupNotice.serverId !== row.id) groupNotice = null;
+      showAgentsButton(groupWorking ? null : groupNotice?.text ?? null);
       // While the setup runs, the step it is on (waiting for the approval, for playit to see the agent, for the address).
       if (groupWorking) { groupStatus.textContent = typeof live?.groupAddressSetup?.detail === 'string' && live.groupAddressSetup.detail ? live.groupAddressSetup.detail : GROUP_WORKING_TEXT; groupButton.hidden = false; return; }
       groupStatus.textContent = shared ? (shared.reachability === 'verified' ? 'Verified: Minecraft answered through this address just now.'
@@ -67,7 +72,7 @@
   if (groupButton) {
     groupButton.addEventListener('click', async () => {
       if (groupButton.disabled) return;
-      groupButton.disabled = true; groupNotice = null;
+      groupButton.disabled = true; groupNotice = null; showAgentsButton(null);
       // The setup takes a while (sign in, Create agent, then the tunnel): keep showing what is happening until it
       // ends, even while state reads re-render this section.
       groupWorking = true; groupButton.textContent = 'Waiting for playit…';
@@ -85,14 +90,18 @@
       } catch (error) {
         groupWorking = false;
         // Electron wraps main-process errors ("Error invoking remote method 'seedhost:call': Error: …"): show the reason only.
-        const text = String(error?.message || error).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '').replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 240);
+        const text = String(error?.message || error).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '').replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 400);
         if (groupSection) groupSection.dataset.state = 'error';
         groupStatus.textContent = text;
+        showAgentsButton(text);
         window.seedToast?.(`The group’s address wasn’t set up: ${text}`, 'error', 8000);
         const live = await window.seedhost.call('getState').catch(() => null);
         groupNotice = { serverId: live?.servers?.find?.(entry => entry.active)?.id ?? null, text };
       }
       finally { groupWorking = false; finishLoading?.(); groupButton.disabled = false; groupButton.textContent = GROUP_BUTTON_TEXT; }
+    });
+    groupAgents?.addEventListener('click', async () => {
+      try { await window.seedhost.call('openSetupLink', { page: 'playit-agents' }); } catch { /* the message names the page too */ }
     });
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('focus', () => { void showGroupAddress(); });
