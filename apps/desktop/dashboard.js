@@ -322,19 +322,30 @@
   const RAM_MIN = 512, RAM_STEP = 512, RAM_FALLBACK_MAX = 65536, RAM_ENOUGH = 2048;
   const ramGB = mib => mib % 1024 === 0 ? String(mib / 1024) : (mib / 1024).toFixed(1);
   const RAM_ZONE_NAMES = { low: 'Too little', good: 'Recommended', high: 'Too much' };
-  function memoryGuide(system, fallbackMax = RAM_FALLBACK_MAX) {
+  // `advice` (a world's dashboard.memoryAdvice) narrows the recommended zone to what this world needs on this PC.
+  function memoryGuide(system, fallbackMax = RAM_FALLBACK_MAX, advice = null) {
     const total = system?.totalMemoryMiB;
-    if (!Number.isSafeInteger(total) || total < RAM_MIN + RAM_STEP) return { total: null, max: fallbackMax, low: RAM_ENOUGH, high: null };
+    if (!Number.isSafeInteger(total) || total < RAM_MIN + RAM_STEP) return { total: null, max: fallbackMax, low: RAM_ENOUGH, high: null, advice: null };
     const max = Math.floor(total / RAM_STEP) * RAM_STEP;
+    if (advice && Number.isSafeInteger(advice.low) && Number.isSafeInteger(advice.high) && advice.low >= RAM_MIN && advice.low <= advice.high && typeof advice.reason === 'string') {
+      const high = Math.min(max, advice.high);
+      return { total, max, low: Math.min(advice.low, high), high, advice };
+    }
     const high = Math.min(max, Math.max(RAM_MIN, Math.round(total / 2 / RAM_STEP) * RAM_STEP));
-    return { total, max, low: Math.min(RAM_ENOUGH, high), high };
+    return { total, max, low: Math.min(RAM_ENOUGH, high), high, advice: null };
   }
   const memoryZone = (guide, mib) => guide.high === null ? null : mib < guide.low ? 'low' : mib > guide.high ? 'high' : 'good';
   const memoryRange = guide => guide.low === guide.high ? `${ramGB(guide.low)} GB` : `${ramGB(guide.low)}–${ramGB(guide.high)} GB`;
   function memoryHelp(guide) {
+    if (guide.advice) return `Recommended: ${memoryRange(guide)} for ${guide.advice.reason}.${guide.advice.note ? ' ' + guide.advice.note : ''}`;
     return guide.total === null ? null : `This PC has ${ramGB(guide.total)} GB. Recommended: ${memoryRange(guide)}, which leaves the rest for this PC and your own game.`;
   }
   function memoryZoneText(guide, zone) {
+    if (guide.advice) {
+      if (zone === 'low') return `Too little · this world can lag under ${ramGB(guide.low)} GB`;
+      if (zone === 'high') return `More than this world needs · ${memoryRange(guide)} is enough`;
+      return `Recommended · ${memoryRange(guide)}`;
+    }
     if (zone === 'low') return `Too little · under ${ramGB(guide.low)} GB a server can lag or run out of memory`;
     if (zone === 'high') return `Too much · leaves too little memory for this PC (${ramGB(guide.total)} GB in total)`;
     return `Recommended · ${memoryRange(guide)} on this PC`;
@@ -375,7 +386,7 @@
     if (bedrockSwitch) seedBedrock.render(bedrockSwitch, state?.server ?? null, { editable: stoppedShared(), blocker: groupEditBlocker(), busy: blocked, group: Boolean(state?.server?.group) });
   }
   const memoryCard = el('section', 'card dashboard-card'); memoryCard.id = 'server-memory-card';
-  memoryCard.innerHTML = '<div class="memory-card-head"><h2>Memory allocation</h2><output id="settings-memory-value" class="ram-value-readout" for="settings-memory-slider">2 GB (2,048 MiB)</output></div><p id="settings-memory-help" class="field-help">Adjust Java heap (-Xmx). 4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.</p><label class="sr-only" for="settings-memory-slider">Server memory allocation</label><input id="settings-memory-slider" class="ram-slider" type="range" min="512" max="32768" step="512" value="2048" aria-describedby="settings-memory-help settings-memory-zone"><p id="settings-memory-zone" class="ram-zone" hidden></p><div id="settings-memory-presets" class="ram-presets" role="group" aria-label="Memory presets"><button type="button" class="button button-small ram-preset" data-ram="2048">2 GB</button><button type="button" class="button button-small ram-preset" data-ram="4096">4 GB</button><button type="button" class="button button-small ram-preset" data-ram="6144">6 GB</button><button type="button" class="button button-small ram-preset" data-ram="8192">8 GB</button><button type="button" class="button button-small ram-preset" data-ram="12288">12 GB</button></div><div class="memory-card-actions"><span id="settings-memory-feedback" class="field-help" role="status"></span><button id="settings-memory-save" type="button" class="button button-small button-primary" disabled>Save memory</button></div>';
+  memoryCard.innerHTML = '<div class="memory-card-head"><h2 data-hint="Java heap (-Xmx). The range fits this world and this PC.">Memory allocation</h2><output id="settings-memory-value" class="ram-value-readout" for="settings-memory-slider">2 GB (2,048 MiB)</output></div><p id="settings-memory-help" class="field-help">Adjust Java heap (-Xmx). 4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.</p><label class="sr-only" for="settings-memory-slider">Server memory allocation</label><input id="settings-memory-slider" class="ram-slider" type="range" min="512" max="32768" step="512" value="2048" aria-describedby="settings-memory-help settings-memory-zone"><p id="settings-memory-zone" class="ram-zone" hidden></p><div id="settings-memory-presets" class="ram-presets" role="group" aria-label="Memory presets"><button type="button" class="button button-small ram-preset" data-ram="2048">2 GB</button><button type="button" class="button button-small ram-preset" data-ram="4096">4 GB</button><button type="button" class="button button-small ram-preset" data-ram="6144">6 GB</button><button type="button" class="button button-small ram-preset" data-ram="8192">8 GB</button><button type="button" class="button button-small ram-preset" data-ram="12288">12 GB</button></div><div class="memory-card-actions"><span id="settings-memory-feedback" class="field-help" role="status"></span><button id="settings-memory-save" type="button" class="button button-small button-primary" disabled>Save memory</button></div>';
   settingsBody.append(memoryCard);
   let memoryDirty = false;
   const formatRam = mib => mib % 1024 === 0 ? `${mib / 1024} GB` : `${(mib / 1024).toFixed(1)} GB`;
@@ -385,7 +396,7 @@
     return m ? Number(m[1]) * (m[2].toLowerCase() === 'g' ? 1024 : 1) : null;
   }
   const SETTINGS_RAM_FALLBACK_MAX = 32768, settingsMemoryHelp = 'Adjust Java heap (-Xmx). ';
-  const settingsGuide = () => memoryGuide(state?.system, SETTINGS_RAM_FALLBACK_MAX);
+  const settingsGuide = () => memoryGuide(state?.system, SETTINGS_RAM_FALLBACK_MAX, dashboard?.serverId === state?.server?.id ? dashboard?.memoryAdvice ?? null : null);
   function paintMemorySlider(mib) {
     const slider = $('settings-memory-slider'), guide = settingsGuide();
     if (slider.max !== String(guide.max)) slider.max = String(guide.max);
@@ -402,7 +413,7 @@
     const label = `${formatRam(shown)} (${shown.toLocaleString()} MiB)`;
     $('settings-memory-value').textContent = label; $('settings-memory-value').classList.toggle('is-over', over);
     slider.setAttribute('aria-valuetext', over ? `${label}, more than this PC has` : zone ? `${label}, ${RAM_ZONE_NAMES[zone].toLowerCase()}` : label);
-    $('settings-memory-help').textContent = settingsMemoryHelp + (memoryHelp(guide) ?? '4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.');
+    $('settings-memory-help').textContent = guide.advice ? memoryHelp(guide) : settingsMemoryHelp + (memoryHelp(guide) ?? '4 GB suits vanilla and light mods; 6–8 GB suits larger modpacks.');
     for (const btn of $('settings-memory-presets').querySelectorAll('[data-ram]')) btn.classList.toggle('is-selected', !over && Number(btn.dataset.ram) === clamped);
   }
   function renderMemoryCard() {
@@ -433,9 +444,13 @@
     if (ok) { memoryDirty = false; renderMemoryCard(); $('settings-memory-feedback').textContent = `Saved · ${formatRam(memoryMiB)} allocated.`; window.seedToast?.(`Memory set to ${formatRam(memoryMiB)}`, 'success'); }
     else $('settings-memory-feedback').textContent = 'Could not save memory. Check the error above.';
   });
-  settingsBody.insertAdjacentHTML('beforeend', '<section id="hosting-prefs-card" class="card dashboard-card"><h2>Automation &amp; crash recovery</h2><p class="field-help">Control unattended startup and automatic recovery for this server.</p><div class="prefs-stack"><label class="inline-check"><input id="pref-autostart" type="checkbox" disabled> <span>Auto-start this world when Seed Hosting opens <span class="field-help inline-note">(solo worlds only; one server at a time)</span></span></label><label class="inline-check"><input id="pref-autorestart" type="checkbox" disabled> <span>Auto-restart if Minecraft crashes <span class="field-help inline-note">(on by default; up to 3 retries in 10 minutes with backoff)</span></span></label></div><p id="pref-crash-status" class="field-help" hidden></p><p id="hosting-prefs-feedback" class="field-help" role="status"></p></section><section id="server-upgrade-card" class="card dashboard-card"><h2>Upgrade Minecraft or loader</h2><p id="upgrade-current" class="field-help">Stop this owned server to check mod compatibility and upgrade safely.</p><form id="upgrade-form" class="dashboard-inline-form"><div><label for="upgrade-version">Target Minecraft version</label><input id="upgrade-version" type="text" maxlength="32" placeholder="e.g. 1.21.4" autocomplete="off" spellcheck="false" required></div><div><label for="upgrade-loader">Server loader</label><select id="upgrade-loader"><option value="">Keep current</option><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option><option value="paper">Paper (plugins)</option><option value="purpur">Purpur (plugins)</option><option value="neoforge">NeoForge</option><option value="forge">Forge</option></select></div><button id="upgrade-check" type="submit" class="button">Check compatibility</button></form><div id="upgrade-preview" class="upgrade-preview" hidden><p id="upgrade-preview-summary" class="field-help"></p><ul id="upgrade-mod-list" class="dashboard-list compact-list" aria-label="Mod compatibility check"></ul><label class="inline-check"><input id="upgrade-update-mods" type="checkbox" checked> Update compatible Modrinth mods/plugins during upgrade</label><div class="page-actions"><button id="upgrade-apply" type="button" class="button button-primary">Back up &amp; upgrade</button><button id="upgrade-clear" type="button" class="button">Cancel</button></div></div><p id="upgrade-feedback" class="field-help" role="status"></p></section>');
+  settingsBody.insertAdjacentHTML('beforeend', '<section id="hosting-prefs-card" class="card dashboard-card"><h2>Automation &amp; crash recovery</h2><p class="field-help">Control unattended startup and automatic recovery for this server.</p><div class="prefs-stack"><label class="inline-check"><input id="pref-autostart" type="checkbox" disabled> <span>Auto-start this world when Seed Hosting opens <span class="field-help inline-note">(solo worlds only; one server at a time)</span></span></label><label class="inline-check"><input id="pref-autorestart" type="checkbox" disabled> <span>Auto-restart if Minecraft crashes <span class="field-help inline-note">(on by default; up to 3 retries in 10 minutes with backoff)</span></span></label></div><p id="pref-crash-status" class="field-help" hidden></p><p id="hosting-prefs-feedback" class="field-help" role="status"></p></section><section id="server-upgrade-card" class="card dashboard-card"><h2 data-hint="Backs up first, updates mods, then checks the server starts.">Minecraft version</h2><p id="upgrade-current" class="field-help">Stop the server to switch versions.</p><form id="upgrade-form" class="dashboard-inline-form upgrade-form"><div><label for="upgrade-version">Version</label><select id="upgrade-version" required></select></div><div><label for="upgrade-loader">Server type</label><select id="upgrade-loader"><option value="">Keep current</option><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option><option value="paper">Paper (plugins)</option><option value="purpur">Purpur (plugins)</option><option value="neoforge">NeoForge</option><option value="forge">Forge</option></select></div><button id="upgrade-check" type="submit" class="button">Review switch</button></form><div class="upgrade-list-tools"><label id="upgrade-test-versions-label" class="inline-check" data-hint="Snapshots and pre-releases. They can break worlds."><input id="upgrade-show-test" type="checkbox"> Show test versions</label><span id="upgrade-versions-status" class="field-help" role="status" hidden></span><button id="upgrade-versions-retry" type="button" class="button button-small" hidden>Try again</button></div><div id="upgrade-preview" class="upgrade-preview" hidden><p id="upgrade-preview-summary" class="field-help"></p><ul id="upgrade-plan" class="upgrade-plan" aria-label="What the switch does"></ul><div id="upgrade-downgrade" class="upgrade-warning" role="alert" hidden><p id="upgrade-downgrade-text"></p><label class="inline-check"><input id="upgrade-downgrade-ok" type="checkbox"> I understand</label></div><details id="upgrade-details" class="upgrade-details"><summary>Details</summary><ul id="upgrade-mod-list" class="dashboard-list compact-list" aria-label="Mod check"></ul></details><label class="inline-check" data-hint="Each mod gets its build for the new version; mods without one are turned off."><input id="upgrade-update-mods" type="checkbox" checked> Update mods</label><div class="page-actions"><button id="upgrade-apply" type="button" class="button button-primary">Back up &amp; switch</button><button id="upgrade-clear" type="button" class="button">Cancel</button></div></div><div id="upgrade-result" class="upgrade-result" role="status" hidden><h3 id="upgrade-result-title"></h3><ul id="upgrade-result-list"></ul></div><p id="upgrade-feedback" class="field-help" role="status"></p></section>');
   let upgradePreview = null, upgradeBusy = false;
-  function resetUpgrade() { upgradePreview = null; upgradeBusy = false; $('upgrade-preview').hidden = true; $('upgrade-feedback').textContent = ''; }
+  // Version lists, per world and server type, for this session: { versions, at } or { error, at }.
+  const upgradeVersionCache = new Map(); let upgradeVersionsLoading = null;
+  const LOADER_TITLES = { vanilla: 'Vanilla', fabric: 'Fabric', quilt: 'Quilt', paper: 'Paper', purpur: 'Purpur', neoforge: 'NeoForge', forge: 'Forge' };
+  const loaderTitle = loader => LOADER_TITLES[loader] ?? (loader ? loader.charAt(0).toUpperCase() + loader.slice(1) : 'Unknown type');
+  function resetUpgrade() { upgradePreview = null; upgradeBusy = false; $('upgrade-loader').value = ''; $('upgrade-preview').hidden = true; $('upgrade-result').hidden = true; $('upgrade-downgrade-ok').checked = false; $('upgrade-feedback').textContent = ''; }
   function renderHostingPrefs() {
     const server = state?.server;
     const prefs = dashboard?.hostingPrefs || server?.hostingPrefs;
@@ -476,56 +491,136 @@
   }
   $('pref-autostart').addEventListener('change', () => void saveHostingToggle({ autoStart: $('pref-autostart').checked }, $('pref-autostart').checked ? 'Enabled auto-start on launch (cleared on other servers).' : 'Disabled auto-start on launch.'));
   $('pref-autorestart').addEventListener('change', () => void saveHostingToggle({ autoRestartOnCrash: $('pref-autorestart').checked }, $('pref-autorestart').checked ? 'Enabled automatic crash restart.' : 'Disabled automatic crash restart.'));
-  function renderUpgradeCard() {
-    const server = state?.server;
-    const loader = server?.mods?.loader || null, mc = server?.mods?.gameVersion || null;
-    $('upgrade-current').textContent = loader || mc ? `Current: ${loader ? loader.charAt(0).toUpperCase() + loader.slice(1) : 'Unknown loader'}${mc ? ` · Minecraft ${mc}` : ''}. A pinned safety backup is created automatically before upgrading.` : 'Stop this owned server to check compatibility and upgrade its Minecraft version or loader. A pinned safety backup is created first.';
-    const editable = stoppedShared() && Boolean(server?.profile?.executable) && !upgradeBusy;
-    for (const id of ['upgrade-version', 'upgrade-loader', 'upgrade-check']) $(id).disabled = !editable;
-    $('upgrade-apply').disabled = !editable || !upgradePreview;
-    $('upgrade-update-mods').disabled = !editable;
-    $('upgrade-clear').disabled = upgradeBusy;
+  // Versions are fetched once Settings → Server is open, so opening the app never waits on version servers.
+  window.addEventListener('seedhost-page-changed', () => { if (currentPage === 'server-settings') renderUpgradeCard(); });
+  const upgradeKey = () => `${selectedId() ?? ''}|${$('upgrade-loader').value}`;
+  // The list for this world's server type (or the type picked in Server type), newest first, from the main process.
+  async function loadUpgradeVersions(force = false) {
+    const id = selectedId(); if (!id || !window.seedhost) return;
+    const key = upgradeKey(), cached = upgradeVersionCache.get(key);
+    if (!force && (upgradeVersionsLoading === key || (cached && Date.now() - cached.at < 10 * 60 * 1000))) return;
+    upgradeVersionsLoading = key; renderUpgradeCard();
+    const loader = $('upgrade-loader').value;
+    let entry;
+    try {
+      const list = await window.seedhost.call('listUpgradeVersions', { id, ...(loader ? { loader } : {}) });
+      entry = Array.isArray(list?.versions) ? { list, at: Date.now() } : { error: 'No versions came back', at: Date.now() };
+    } catch (error) { entry = { error: reason(error), at: Date.now() }; }
+    upgradeVersionCache.set(key, entry);
+    if (upgradeVersionsLoading === key) upgradeVersionsLoading = null;
+    if (upgradeKey() === key) { fillUpgradeVersions(); renderUpgradeCard(); }
   }
+  // Newer, current and older versions in their own groups; test versions only when asked for.
+  function fillUpgradeVersions() {
+    const select = $('upgrade-version'), entry = upgradeVersionCache.get(upgradeKey()), list = entry?.list;
+    const previous = select.value, showTest = $('upgrade-show-test').checked;
+    const versions = (list?.versions ?? []).filter(v => typeof v?.id === 'string' && (showTest || !v.test || v.relation === 'current'));
+    const groups = [['newer', 'Newer versions'], ['current', 'Current version'], ['older', 'Older versions (may damage your world)']];
+    select.replaceChildren(...groups.map(([relation, label]) => {
+      const rows = versions.filter(v => v.relation === relation); if (!rows.length) return null;
+      const group = document.createElement('optgroup'); group.label = label;
+      group.append(...rows.map(v => { const option = document.createElement('option'); option.value = v.id; option.textContent = v.id + (relation === 'current' ? ' (current)' : v.test ? ' (test)' : ''); return option; }));
+      return group;
+    }).filter(Boolean));
+    const ids = versions.map(v => v.id);
+    select.value = ids.includes(previous) ? previous : (versions.find(v => v.relation === 'newer' && !v.test) ?? versions.find(v => v.relation === 'current') ?? versions[0])?.id ?? '';
+  }
+  const UPGRADE_STEPS = { 'backing up the world': 'Backing up the world…', 'updating mods': 'Updating mods…', 'test-starting the server': 'Test-starting the server…' };
+  function renderUpgradeCard() {
+    const server = state?.server, entry = upgradeVersionCache.get(upgradeKey()), list = entry?.list ?? null;
+    const loader = server?.mods?.loader || list?.loader || null, mc = server?.mods?.gameVersion || list?.current || null;
+    const stoppedHere = stoppedShared() && Boolean(server?.profile?.executable);
+    $('upgrade-current').textContent = `${loader || mc ? `${loaderTitle(loader)}${mc ? ` · Minecraft ${mc}` : ''}` : 'Version unknown'}${stoppedHere ? '' : ' · Stop the server to switch'}`;
+    const loading = upgradeVersionsLoading === upgradeKey();
+    const status = loading && !list ? 'Loading versions…' : entry?.error ? `Couldn’t load versions: ${entry.error}` : '';
+    $('upgrade-versions-status').textContent = status; $('upgrade-versions-status').hidden = !status;
+    $('upgrade-versions-retry').hidden = !entry?.error || loading;
+    const editable = stoppedHere && !upgradeBusy;
+    const chosen = $('upgrade-version').value, sameAsNow = chosen && chosen === mc && !$('upgrade-loader').value;
+    $('upgrade-loader').disabled = !editable; $('upgrade-show-test').disabled = !list;
+    $('upgrade-version').disabled = !editable || !list;
+    $('upgrade-check').disabled = !editable || !list || !chosen || sameAsNow;
+    $('upgrade-check').title = sameAsNow ? 'This world already runs this version.' : '';
+    const older = Boolean(upgradePreview?.downgrade);
+    $('upgrade-apply').disabled = !editable || !upgradePreview || (older && !$('upgrade-downgrade-ok').checked);
+    $('upgrade-update-mods').disabled = !editable; $('upgrade-downgrade-ok').disabled = !editable;
+    $('upgrade-clear').disabled = upgradeBusy;
+    const step = upgradeBusy && /^upgradeServer: (.+)$/.exec(String(state?.busy ?? ''))?.[1];
+    if (step) $('upgrade-feedback').textContent = UPGRADE_STEPS[step] ?? (/^downloading /.test(step) ? step.charAt(0).toUpperCase() + step.slice(1) + '…' : 'Switching…');
+    if (server?.id && !entry && !loading && currentPage === 'server-settings') void loadUpgradeVersions();
+  }
+  $('upgrade-loader').addEventListener('change', () => { upgradePreview = null; $('upgrade-preview').hidden = true; fillUpgradeVersions(); renderUpgradeCard(); void loadUpgradeVersions(); });
+  $('upgrade-show-test').addEventListener('change', () => { fillUpgradeVersions(); renderUpgradeCard(); });
+  $('upgrade-version').addEventListener('change', () => { if (upgradePreview) { upgradePreview = null; $('upgrade-preview').hidden = true; } renderUpgradeCard(); });
+  $('upgrade-versions-retry').addEventListener('click', () => { upgradeVersionCache.delete(upgradeKey()); void loadUpgradeVersions(true); });
+  $('upgrade-downgrade-ok').addEventListener('change', () => renderUpgradeCard());
+  const listLine = (label, names, hint) => { const li = el('li', '', `${label}: ${names.join(', ')}`); if (hint) li.dataset.hint = hint; return li; };
   $('upgrade-form').addEventListener('submit', async event => {
     event.preventDefault(); if ($('upgrade-check').disabled) return;
     const id = selectedId(), generation = selectionGeneration;
-    const targetGameVersion = $('upgrade-version').value.trim();
+    const targetGameVersion = $('upgrade-version').value;
     const targetLoader = $('upgrade-loader').value || undefined;
     if (!targetGameVersion) return;
-    upgradeBusy = true; renderUpgradeCard(); $('upgrade-feedback').textContent = 'Checking Modrinth compatibility…';
+    upgradeBusy = true; $('upgrade-result').hidden = true; renderUpgradeCard(); $('upgrade-feedback').textContent = 'Checking your mods…';
     try {
       const preview = await window.seedhost.call('previewServerUpgrade', { id, targetGameVersion, ...(targetLoader ? { targetLoader } : {}) });
       if (selectedId() !== id || generation !== selectionGeneration) return;
       upgradePreview = preview;
       const mods = Array.isArray(preview?.mods) ? preview.mods : [];
-      $('upgrade-preview-summary').textContent = `Target: ${preview.targetLoader} ${preview.targetGameVersion} · ${preview.compatibleCount} compatible · ${preview.upgradableCount} upgradable · ${preview.incompatibleCount} incompatible · ${preview.manualCount} manual`;
+      const titles = status => mods.filter(m => m.status === status).map(m => m.title || m.name);
+      const update = Array.isArray(preview.update) ? preview.update : titles('upgradable');
+      const turnOff = Array.isArray(preview.turnOff) ? preview.turnOff : titles('incompatible');
+      const unchecked = Array.isArray(preview.unchecked) ? preview.unchecked : titles('manual');
+      $('upgrade-preview-summary').textContent = `${loaderTitle(preview.currentLoader)} ${preview.currentGameVersion ?? '?'} → ${loaderTitle(preview.targetLoader)} ${preview.targetGameVersion}`;
+      const plan = [];
+      if (preview.backupName) plan.push(el('li', '', `Backup: ${preview.backupName}`));
+      if (update.length) plan.push(listLine('Updates', update));
+      if (turnOff.length) plan.push(listLine('Turned off', turnOff, `No build for ${preview.targetGameVersion}. Kept in the mods-turned-off folder.`));
+      if (unchecked.length) plan.push(listLine('Not checked', unchecked, 'Not from Modrinth, so the test start shows whether they load.'));
+      plan.push(el('li', '', 'Then a test start checks it works.'));
+      $('upgrade-plan').replaceChildren(...plan);
+      $('upgrade-downgrade').hidden = !preview.downgrade; $('upgrade-downgrade-ok').checked = false;
+      $('upgrade-downgrade-text').textContent = preview.downgrade ? `Going back can damage your world. Backup: ${preview.backupName || 'taken first'}` : '';
+      const badge = m => m.status === 'upgradable' && m.targetVersion ? `Update → ${m.targetVersion}` : m.status === 'compatible' ? 'Ready' : m.status === 'incompatible' ? 'Turned off' : 'Not checked';
       $('upgrade-mod-list').replaceChildren(...(mods.length ? mods.map(m => {
         const li = el('li', 'dashboard-list-row');
         const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', m.title || m.name));
         if (m.reason) copy.append(el('span', 'field-help', m.reason));
-        const badge = el('span', 'badge' + (m.status === 'compatible' || m.status === 'upgradable' ? ' is-running' : m.status === 'incompatible' ? ' is-failed' : ''), m.status === 'upgradable' && m.targetVersion ? `Update -> ${m.targetVersion}` : m.status);
-        li.append(copy, badge); return li;
-      }) : [el('li', 'field-help', 'No installed mods/plugins to check. Server files will be upgraded cleanly.')]));
+        li.append(copy, el('span', 'badge' + (m.status === 'compatible' || m.status === 'upgradable' ? ' is-running' : m.status === 'incompatible' ? ' is-failed' : ''), badge(m))); return li;
+      }) : [el('li', 'field-help', 'No mods or plugins.')]));
+      $('upgrade-details').hidden = !mods.length; $('upgrade-details').open = false;
       $('upgrade-preview').hidden = false;
-      $('upgrade-feedback').textContent = preview.incompatibleCount > 0 ? 'Some mods/plugins have no compatible build for the target version. Review them before upgrading.' : 'Compatibility check complete. Ready to back up and upgrade.';
+      $('upgrade-feedback').textContent = '';
     } catch (error) {
-      if (selectedId() === id && generation === selectionGeneration) $('upgrade-feedback').textContent = `Compatibility check failed: ${reason(error)}`;
+      if (selectedId() === id && generation === selectionGeneration) $('upgrade-feedback').textContent = `Couldn’t check the mods: ${reason(error)}`;
     } finally { upgradeBusy = false; renderUpgradeCard(); }
   });
   $('upgrade-clear').addEventListener('click', () => { resetUpgrade(); renderUpgradeCard(); });
+  function showUpgradeResult(result, preview) {
+    const version = result?.targetGameVersion ?? preview.targetGameVersion, type = loaderTitle(result?.targetLoader ?? preview.targetLoader);
+    $('upgrade-result-title').textContent = `Switched to ${type} ${version}`;
+    const lines = [], test = result?.testStart;
+    lines.push(el('li', test?.ok ? 'is-ok' : 'is-warn', test?.ok ? `Test start: started and stopped normally${test.seconds ? ` (${test.seconds} s)` : ''}` : `Test start skipped: ${test?.skipped || 'not tried'}`));
+    if (result?.modsUpdated?.length) lines.push(listLine('Updated', result.modsUpdated));
+    if (result?.modsTurnedOff?.length) lines.push(listLine('Turned off', result.modsTurnedOff, 'No build for this version. Kept in the mods-turned-off folder.'));
+    lines.push(el('li', '', `Backup: ${result?.backupName ?? preview.backupName ?? 'saved in Backups'}`));
+    $('upgrade-result-list').replaceChildren(...lines);
+    $('upgrade-result').hidden = false;
+  }
   $('upgrade-apply').addEventListener('click', async () => {
     if (!upgradePreview || $('upgrade-apply').disabled) return;
-    const id = selectedId(), generation = selectionGeneration;
-    const payload = { id, targetGameVersion: upgradePreview.targetGameVersion, updateMods: $('upgrade-update-mods').checked, ...(upgradePreview.targetLoader ? { targetLoader: upgradePreview.targetLoader } : {}) };
-    upgradeBusy = true; renderUpgradeCard(); $('upgrade-feedback').textContent = 'Creating safety backup and upgrading server files…';
-    const ok = await hooks.runAction('upgradeServer', payload);
+    const id = selectedId(), generation = selectionGeneration, preview = upgradePreview;
+    const payload = { id, targetGameVersion: preview.targetGameVersion, updateMods: $('upgrade-update-mods').checked, ...(preview.targetLoader ? { targetLoader: preview.targetLoader } : {}), ...(preview.downgrade ? { allowOlder: true } : {}) };
+    upgradeBusy = true; renderUpgradeCard(); $('upgrade-feedback').textContent = 'Backing up the world…';
+    let result = null, failure = null;
+    const ok = await hooks.runAction('upgradeServer', payload, value => { result = value; }, why => { failure = why; });
     upgradeBusy = false;
     if (selectedId() !== id || generation !== selectionGeneration) return;
+    for (const key of [...upgradeVersionCache.keys()]) if (key.startsWith(id + '|')) upgradeVersionCache.delete(key);
     if (ok) {
-      resetUpgrade(); renderUpgradeCard();
-      $('upgrade-feedback').textContent = `Upgraded to ${payload.targetLoader || ''} ${payload.targetGameVersion}. Your previous world was saved as a pinned backup.`;
-      window.seedToast?.(`Upgraded to Minecraft ${payload.targetGameVersion}`, 'success');
-    } else { renderUpgradeCard(); $('upgrade-feedback').textContent = 'Upgrade did not complete. Check the error above; your pinned backup is safe.'; }
+      resetUpgrade(); showUpgradeResult(result, preview); renderUpgradeCard();
+      window.seedToast?.(`Switched to Minecraft ${payload.targetGameVersion}`, 'success');
+    } else { renderUpgradeCard(); $('upgrade-feedback').textContent = failure || 'The switch didn’t finish. Your backup is in Backups.'; }
   });
   settingsBody.append($('profile-details'));
   settingsBody.append(el('p', 'warning-copy', 'The launch profile (Java path and arguments) is unchanged and remains the only way to change how the server starts. Memory and Java are also reachable from the setup guide.'));

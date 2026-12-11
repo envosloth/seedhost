@@ -104,8 +104,6 @@ async function worldLockHeld(serverDir: string): Promise<boolean> {
 }
 /** Physical memory of this PC in MiB: the ceiling for any server's Java heap on it. */
 export function systemMemoryMiB(): number { return Math.floor(totalmem() / 1048576); }
-/** The memory range suggested for a brand-new world (vanilla, the default 20 players and view distance 10). */
-const NEW_WORLD_ADVICE = () => adviseMemory({ totalMiB: systemMemoryMiB(), freeMiB: null, loader: 'vanilla', modCount: 0, modBytes: 0, maxPlayers: 20, viewDistance: 10 });
 function assertMemoryFitsThisPC(memoryMiB: unknown): void {
   const total = systemMemoryMiB();
   if (typeof memoryMiB !== 'number' || !Number.isFinite(memoryMiB) || total <= 0 || memoryMiB <= total) return;
@@ -501,7 +499,7 @@ export class SeedHostApplication {
       deviceId: this.identity.fingerprint,
       settings: { ...this.saved.settings },
       appPrefs: { startMinimizedToTray: this.hostingPrefs.startMinimizedToTray },
-      system: { totalMemoryMiB: systemMemoryMiB(), memoryAdvice: NEW_WORLD_ADVICE() },
+      system: { totalMemoryMiB: systemMemoryMiB() },
       server,
       servers: await Promise.all(this.saved.servers.map(async (entry) => {
         let ownerName: string | null = null;

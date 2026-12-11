@@ -188,6 +188,7 @@ contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
   if (method === 'pickMrpack') return clone(fixture.pickedMrpack ?? null);
   if (method === 'createServerFromMrpack') return { id: 'mrpack-server', name: payload.name };
   if (method === 'exportClientMrpack') return { path: 'C:\\fixture\\client-pack.mrpack', fileCount: 1 };
+  if (method === 'listUpgradeVersions') return clone(fixture.upgradeVersions ?? { loader: payload.loader || 'fabric', current: '1.21.1', versions: [{ id: '1.21.4', test: false, relation: 'newer' }, { id: '1.21.1', test: false, relation: 'current' }, { id: '1.20.1', test: false, relation: 'older' }] });
   if (method === 'previewServerUpgrade') return clone(fixture.upgradePreview ?? { currentLoader: 'fabric', currentGameVersion: '1.21.1', targetLoader: payload.targetLoader || 'fabric', targetGameVersion: payload.targetGameVersion, compatibleCount: 0, upgradableCount: 0, incompatibleCount: 0, manualCount: 0, mods: [] });
   if (method === 'upgradeServer') return clone(fixture.upgradeResult ?? { upgraded: true, backupSnapshotId: 'pre-upgrade-backup', targetGameVersion: payload.targetGameVersion });
   if (method === 'listFriends') return clone(fixture.friends ?? (fixture.state.relay ? { members: [{name:'Fixture owner',fingerprint:fixture.state.deviceId,you:true}],canManage:true,owner:fixture.state.deviceId,custody:'unknown',holder:null } : { members: [], custody: 'unknown', holder: null }));

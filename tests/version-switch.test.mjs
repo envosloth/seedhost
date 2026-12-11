@@ -240,11 +240,9 @@ test('RAM recommendation is a narrow range for this PC, loader, mods, players an
   assert.equal(adviseMemory({ totalMiB: null, freeMiB: null, loader: 'vanilla', modCount: 0, modBytes: 0, maxPlayers: 20, viewDistance: 10 }), null, 'no reading, no advice');
 });
 
-test('the world dashboard carries its memory advice; the app state carries one for a new world', async t => {
+test('the world dashboard carries its memory advice', async t => {
   const { app, id } = await moddedWorld(t);
   const dashboard = await app.getServerDashboard(id);
   assert.match(dashboard.memoryAdvice.reason, /^Fabric with 2 mods, 10 players, view distance 12$/);
   assert.ok(dashboard.memoryAdvice.high - dashboard.memoryAdvice.low <= 2048);
-  const state = await app.getState();
-  assert.match(state.system.memoryAdvice.reason, /^Vanilla, 20 players, view distance 10$/);
 });

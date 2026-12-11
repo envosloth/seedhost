@@ -182,7 +182,7 @@
     listCrashReports: 'Couldn’t read crash reports', readCrashReport: 'Couldn’t open the crash report', manageOperator: 'Couldn’t update operator permissions',
     probeTickHealth: 'Couldn’t check server tick health', searchModpacks: 'Couldn’t search modpacks', pickMrpack: 'Couldn’t inspect the .mrpack file',
     createServerFromMrpack: 'Couldn’t install the modpack', exportClientMrpack: 'Couldn’t export the .mrpack',
-    previewServerUpgrade: 'Couldn’t check upgrade compatibility', upgradeServer: 'Couldn’t upgrade the server',
+    previewServerUpgrade: 'Couldn’t check upgrade compatibility', upgradeServer: 'Couldn’t switch version',
     startGroup: 'Couldn’t start the shared world', leaveGroup: 'Couldn’t leave the group',
     moveServerFiles: 'Couldn’t move this server’s files',
     disbandGroup: 'Couldn’t disband the group', checkRelay: 'Couldn’t check the always-on PC',
