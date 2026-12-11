@@ -30,7 +30,8 @@ import { findAlwaysOnPC, normalizePairingCode, pairingInvite, type FoundAlwaysOn
 import { readGameGateway, saveGameGatewayConfig, validateGameGateway } from './game-gateway-config.js';
 import { gatewayStatus, startHostGameGateway } from './game-gateway.js';
 import { privateLanAddresses, readServerPort } from './network-info.js';
-import { GroupSharedAddress, groupAddressDir, groupMembershipRefused, type SharedAddressDeps, type SharedAddressStatus } from './group-address.js';
+import { GROUP_ADDRESS_DELETED, GroupSharedAddress, groupAddressDir, groupAddressGoneAtPlayit, groupMembershipRefused, type SharedAddressDeps, type SharedAddressRecord, type SharedAddressStatus } from './group-address.js';
+import { PlayitCleanupJobs } from './playit-cleanup.js';
 import { GeyserDownloads, bedrockSupport, chooseBedrockPort, preferredBedrockPort, disableBedrock, enableBedrock, readBedrock, saveBedrockGroupAddress, withBedrockPort, type BedrockState } from './bedrock.js';
 import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
 import { freemem, hostname, totalmem } from 'node:os';
@@ -838,7 +839,7 @@ export class SeedHostApplication {
   }
 
   /** Remove one server from this PC. Only this app's managed copies go; a server whose custody is not safely held here is refused. */
-  async deleteServer(id: string): Promise<void> {
+  async deleteServer(id: string): Promise<{ deleted: true; serverId: string; playit: { groupAddress: 'removed' | 'pending' | 'unknown' | 'none' } }> {
     this.assertStopped();
     if (!isServerId(id)) throw new Error('Invalid server id');
     // A group world this PC handed back is only an outdated copy of the group's world: deleting it means leaving the
@@ -855,10 +856,11 @@ export class SeedHostApplication {
           if (/owner cannot leave/i.test(said(error))) throw new Error('You own this group, so this world can’t be deleted while the group is open. Disband the group first (Sharing → Group → Disband group…), then delete the world.', { cause: error });
           throw error;
         }
-        return;
+        // A member's copy: the group keeps its address (only the owner closing the group removes it).
+        return { deleted: true, serverId: id, playit: { groupAddress: 'none' } };
       }
     }
-    await this.operation('deleteServer', async () => {
+    return this.operation('deleteServer', async () => {
       const entry = this.saved.servers.find((candidate) => candidate.id === id);
       if (!entry) throw new Error('That server is no longer in the library. Refresh and try again.');
       const index = this.saved.servers.indexOf(entry);
@@ -873,6 +875,13 @@ export class SeedHostApplication {
       // is), so dropping the only local reference would orphan it with no way to leave, disband or restart it.
       // Keep it as a non-adoptable pending group, which is exactly "a group with no local world on this PC".
       const group = entry.group;
+      // The owner deleting the group's world here: the group's address goes from playit.gg too (fetched now, while
+      // this PC still holds the world). A member's PC never gets here with a group address to remove.
+      let groupAddress: { record: SharedAddressRecord; key: string } | null = null, addressUnknown = false;
+      if (group) {
+        try { groupAddress = await this.groupAddressToRemove(group.fingerprint); }
+        catch (error) { addressUnknown = true; this.log('The group’s playit.gg address could not be looked up, so it was kept: ' + String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 200)); }
+      }
       if (group && !this.saved.servers.some((other) => other !== entry && other.group?.fingerprint === group.fingerprint)
           && !this.saved.pendingGroups.some((pending) => pending.fingerprint === group.fingerprint)) {
         this.assertCapacity(0, 1);
@@ -886,6 +895,14 @@ export class SeedHostApplication {
       if (this.saved.activeServerId === id) this.saved.activeServerId = this.saved.servers[0]?.id ?? null;
       await this.persist();
       await this.removeServerFiles(entry);
+      let removal: 'removed' | 'pending' | 'unknown' | 'none' = addressUnknown ? 'unknown' : 'none';
+      if (group && groupAddress) {
+        removal = await this.removeGroupAddressFromPlayit(groupAddress).catch(() => 'unknown' as const);
+        // The group outlives this world: whoever hosts next is told its address is gone, and the owner can set one up.
+        this.groupAddressGone.add(group.fingerprint);
+        this.staleGroupAddressView(group.fingerprint);
+      }
+      return { deleted: true as const, serverId: id, playit: { groupAddress: removal } };
     });
   }
 
@@ -1111,6 +1128,8 @@ export class SeedHostApplication {
     this.noteGroupAddressConfigured(fingerprint, Boolean(remote.configured && remote.address));
     if (!remote.configured || !remote.address) return { configured: false, address: null, port: null, hosting: false, detail: 'No public address is shared with this group yet.', verifiedAt: null };
     // "Someone is hosting" is not proof that players get in: only a real Minecraft answer through the address is.
+    // Its agent or tunnel was deleted on playit.gg (found when hosting started here): it can't answer until set up again.
+    if (this.groupAddressGone.has(fingerprint)) return { configured: true, address: remote.address, port: remote.port, hosting: remote.hosting, verifiedAt: null, needsSetup: true, detail: GROUP_ADDRESS_DELETED };
     const verifiedAt = remote.hosting && await this.answersThrough(remote.address) ? Date.now() : null;
     return { configured: true, address: remote.address, port: remote.port, hosting: remote.hosting, verifiedAt,
       detail: !remote.hosting ? 'Reserved for this group. It answers whenever someone is hosting.'
@@ -1174,10 +1193,13 @@ export class SeedHostApplication {
    * once the group holds the key this PC keeps no copy of its own.
    */
   async setUpGroupAddress(serverId?: string | null): Promise<SharedAddressStatus> {
-    this.assertStopped();
     const server = serverId ? this.selectedServer(serverId) : this.requireActive();
     const group = server.group;
     if (!group) throw new Error('Join a hosting group before setting up its public address');
+    // Setting up again an address that was deleted on playit.gg also works while this PC hosts the world: the new
+    // address then starts right here, so hosting carries on with no second press.
+    const again = this.groupAddressGone.has(group.fingerprint);
+    if (!again) this.assertStopped();
     const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
     if (!peer) throw new Error('The group’s host PC is not saved on this PC anymore.');
     const port = await readServerPort(server.serverDir);
@@ -1185,7 +1207,7 @@ export class SeedHostApplication {
       this.staleGroupAddressView(group.fingerprint);
       const existing = await relaySharedAddress(this.identity, peer);
       this.noteGroupAddressConfigured(group.fingerprint, Boolean(existing.configured));
-      if (existing.configured) return this.groupAddressStatus(server.id);
+      if (existing.configured && !this.groupAddressGone.has(group.fingerprint)) return this.groupAddressStatus(server.id);
       if ((await relayFriends(this.identity, peer)).owner !== this.identity.fingerprint) throw new Error('Only the group owner can set up the group’s public address');
       const address = this.groupAddressFor(group.fingerprint);
       let provisioned: Awaited<ReturnType<GroupSharedAddress['provision']>>;
@@ -1193,10 +1215,13 @@ export class SeedHostApplication {
       const { record, key } = provisioned;
       await relaySetSharedAddress(this.identity, peer, record, key);
       this.noteGroupAddressConfigured(group.fingerprint, true);
+      this.groupAddressGone.delete(group.fingerprint);
       // The group holds the key now; keep no copy here (this PC fetches it again whenever it hosts).
       await address.forget().catch(() => undefined);
       await address.clearSetup().catch(() => undefined);
       this.log(`The group’s public address is set: ${record.address}. Whoever hosts publishes it from their own PC.`, server.id);
+      // Set up again while this PC hosts the world: the address starts here now.
+      if (this.process?.pid && this.activeServer() === server && !address.hosting) await this.startGroupSharedAddress(server);
       return this.groupAddressStatus(server.id);
     });
   }
@@ -1240,9 +1265,19 @@ export class SeedHostApplication {
         throw new Error('This PC no longer holds the group’s world');
       }
       this.armGroupLease(server.id, group.fingerprint, confirmedAt);
+      if (this.groupAddressGone.delete(group.fingerprint)) this.emitStateEvent();
       this.log(`The group’s public address ${record.address} is live from this PC.`, server.id);
       return true;
     } catch (error) {
+      // The group's agent or tunnel was deleted on playit.gg: the saved address can never start again. Say so where
+      // the address is shown, so the owner sets it up again (one press) instead of the start failing silently.
+      if (groupAddressGoneAtPlayit(error)) {
+        this.groupAddressGone.add(group.fingerprint);
+        this.staleGroupAddressView(group.fingerprint);
+        this.emitStateEvent();
+        this.log(GROUP_ADDRESS_DELETED, server.id);
+        return false;
+      }
       this.log('The group’s shared public address could not start on this PC: ' + String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300), server.id);
       return false;
     }
@@ -1380,6 +1415,48 @@ export class SeedHostApplication {
     } catch (error) {
       this.log('The group’s playit agent could not be stopped on this PC: ' + String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300) + ' Press Stop before anyone else hosts.', lease.serverId);
     }
+  }
+
+  // ---------------------------------------------------------------- removing a group's address from playit.gg
+
+  /** Groups whose address playit no longer has (its agent or tunnel was deleted on playit.gg), found while hosting. */
+  private readonly groupAddressGone = new Set<string>();
+  private cleanupJobs?: PlayitCleanupJobs;
+
+  private playitCleanup(): PlayitCleanupJobs | null {
+    const deps = this.options.groupAddress;
+    if (!deps) return null;
+    return this.cleanupJobs ??= new PlayitCleanupJobs(this.root, { vault: deps.vault, api: deps.api, pollMs: deps.pollMs });
+  }
+
+  /** Retry the playit.gg removals that could not finish earlier (playit was unreachable). Safe to call any time. */
+  async retryPlayitCleanup(): Promise<{ removed: number; waiting: number }> {
+    const jobs = this.playitCleanup();
+    return jobs ? jobs.run() : { removed: 0, waiting: 0 };
+  }
+
+  /**
+   * The group's address and key, fetched before its owner closes the group or deletes its world on this PC (after a
+   * group closes nobody can get the key any more). Only for the group owner, and only when the group has an address;
+   * null otherwise. Throws when the group can't be asked.
+   */
+  private async groupAddressToRemove(fingerprint: string): Promise<{ record: SharedAddressRecord; key: string } | null> {
+    if (!this.options.groupAddress) return null;
+    const peer = this.saved.peers.find((entry) => entry.fingerprint === fingerprint);
+    if (!peer) return null;
+    // Only a confirmed owner ever removes the group's address: when the group can't say who owns it, nothing is claimed.
+    const owner = await relayFriends(this.identity, peer).then((friends) => friends.owner, () => null);
+    if (owner !== this.identity.fingerprint) return null;
+    if (!(await relaySharedAddress(this.identity, peer)).configured) return null;
+    return relaySharedAddressKey(this.identity, peer);
+  }
+
+  /** Remove the group's address from playit.gg now; when playit can't be reached, the saved removal is retried later. */
+  private async removeGroupAddressFromPlayit(taken: { record: SharedAddressRecord; key: string }): Promise<'removed' | 'pending'> {
+    const jobs = this.playitCleanup()!;
+    const { removed } = await jobs.run(await jobs.add(taken.record, taken.key));
+    this.log(removed ? 'The group’s address was removed from playit.gg.' : 'The group’s address could not be removed from playit.gg yet (playit can’t be reached). Seed Hosting keeps trying.');
+    return removed ? 'removed' : 'pending';
   }
 
   /** Leaving or being removed from the group deletes this PC's every copy of the group credential. */
@@ -4728,7 +4805,12 @@ export class SeedHostApplication {
       }
       const status = await this.checkGroupDisband(id, fingerprint);
       const server = this.selectedServer(id), previous = server.group;
+      // The group's address goes from playit.gg with the group. Its key is fetched while the group still exists (once
+      // it is closed nobody can get it); nothing is removed unless the group really closes.
+      let groupAddress: { record: SharedAddressRecord; key: string } | null = null, addressUnknown = false;
       if (!status.disbanded) {
+        try { groupAddress = await this.groupAddressToRemove(fingerprint); }
+        catch (error) { addressUnknown = true; this.log('The group’s playit.gg address could not be looked up before closing the group: ' + String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 200)); }
         try { await relayDisbandGroup(this.identity, this.requireRelay()); }
         catch (error) { throw new Error('Disband was not verified. The group may already be revoked; check its status before retrying. The local association and all world files are retained.', { cause: error }); }
       }
@@ -4743,7 +4825,9 @@ export class SeedHostApplication {
       // withdrawing the group's invitations). A leftover credential is never used and is deleted at the next start.
       await this.purgeGroupAddress(fingerprint).catch((error) => this.log('The group is disbanded, but its saved playit credential could not be deleted yet: ' + String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300)));
       await this.closeGameGateway();
-      return { disbanded: true, serverId: id, fingerprint };
+      const playit = { groupAddress: groupAddress ? await this.removeGroupAddressFromPlayit(groupAddress).catch(() => 'unknown' as const) : addressUnknown ? 'unknown' as const : 'none' as const };
+      // Only a group that had an address reports what happened to it.
+      return { disbanded: true, serverId: id, fingerprint, ...(playit.groupAddress === 'none' ? {} : { playit }) };
     });
   }
 

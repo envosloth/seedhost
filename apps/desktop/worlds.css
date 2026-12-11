@@ -72,7 +72,7 @@
   background: var(--c-danger-soft); animation: seed-rise var(--d-base) var(--ease-out); cursor: default; }
 .delete-confirm[hidden] { display: none; }
 .delete-confirm-title { color: var(--c-text); font: var(--t-label); }
-.delete-confirm-detail { margin: 0; color: var(--c-text-2); font: var(--t-small); }
+.delete-confirm-detail, .delete-confirm-playit { margin: 0; color: var(--c-text-2); font: var(--t-small); }
 .delete-confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-3); margin-top: var(--s-2); }
 .button-danger-solid { background: var(--c-danger); border-color: transparent; color: var(--c-canvas); box-shadow: var(--e-1); }
 :root[data-theme="light"] .button-danger-solid { color: var(--c-surface-1); }

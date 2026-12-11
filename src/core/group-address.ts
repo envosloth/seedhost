@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { IdentityVault } from './identity-store.js';
 import { AGENT_CHECK_IN_MS, PublicAddress, agentLogRefusal, createOnceAgentCheckedIn, playitAgentMissing, tunnelEndpoints, type PublicAddressDeps, type PublicStatus } from './public-address.js';
 import { ensureBedrockTunnel, removeBedrockTunnels, type BedrockEndpoint } from './bedrock-tunnel.js';
+import { PlayitApiRefusal } from './playit-network.js';
 
 /** The group's one Bedrock (UDP) tunnel, on the group's own agent next to its Java tunnel. */
 export const GROUP_BEDROCK_TUNNEL = 'Seed Hosting Bedrock group';
@@ -46,6 +47,8 @@ export interface SharedAddressStatus {
   detail: string;
   /** When Minecraft last answered through the address (a real status ping from this PC), else null. */
   verifiedAt?: number | null;
+  /** The group's agent or tunnel was deleted on playit.gg: the owner sets the address up again (one press). */
+  needsSetup?: boolean;
 }
 
 /**
@@ -67,7 +70,8 @@ export const SHARED_VERIFIED_MS = 30_000;
 export function sharedJoinRecord(serverId: string, view: SharedAddressStatus, now = Date.now()) {
   const verified = view.hosting && typeof view.verifiedAt === 'number' && view.verifiedAt > 0 && now - view.verifiedAt <= SHARED_VERIFIED_MS;
   return { address: view.address, reachability: verified ? 'verified' as const : 'unverified' as const, source: 'playit' as const,
-    targetServerId: serverId, numericAddress: null, nameReady: null, shared: true as const, hosting: view.hosting };
+    targetServerId: serverId, numericAddress: null, nameReady: null, shared: true as const, hosting: view.hosting,
+    ...(view.needsSetup ? { needsSetup: true as const, detail: view.detail } : {}) };
 }
 export interface SharedAddressDeps {
   vault: IdentityVault;
@@ -118,6 +122,45 @@ export function validateSharedAddressRecord(value: unknown): SharedAddressRecord
 export function groupAddressDir(root: string, fingerprint: string): string {
   if (!fingerprintOK(fingerprint)) throw new Error('Invalid hosting group');
   return path.join(root, 'group-address', createHash('sha256').update(fingerprint).digest('hex').slice(0, 32));
+}
+
+/** The group's address stopped working because its playit agent or tunnel was deleted on playit.gg. */
+export const GROUP_ADDRESS_DELETED = 'The group’s address stopped working: its playit agent or tunnel was deleted on playit.gg. The group owner can set it up again.';
+
+/** Whether starting the group's address failed because playit no longer has the group's agent or its tunnel. */
+export function groupAddressGoneAtPlayit(error: unknown): boolean {
+  return playitAgentMissing(error) || /^The group’s playit tunnel is gone\b/.test(String((error as Error)?.message ?? error));
+}
+
+/**
+ * The group was closed (or its owner deleted the group's world): delete the group's Java tunnel and its Bedrock tunnel
+ * from playit.gg with the group's own key. Resolves once playit no longer lists them, or when playit no longer knows
+ * the group's agent at all (its tunnels went with it). Throws when playit can't be reached or still lists them, so
+ * the caller retries later. playit's API cannot delete an agent itself; the owner removes it on playit.gg.
+ */
+export async function removeGroupAddress(api: SharedAddressDeps['api'], key: string, target: { agentId: string; tunnelId: string }, pollMs = 1500): Promise<void> {
+  if (!uuid(target.agentId) || !uuid(target.tunnelId)) throw new Error('Invalid group public address');
+  const listed = async (): Promise<boolean> => {
+    const answer = await api(key, '/v1/tunnels/list');
+    if (!Array.isArray(answer?.tunnels) || answer.tunnels.length > 1000) throw new Error('Unexpected playit tunnel list');
+    return answer.tunnels.some((entry: any) => entry?.id === target.tunnelId && entry?.origin?.details?.agent_id === target.agentId);
+  };
+  try {
+    if (await listed()) {
+      try { await api(key, '/tunnels/delete', { tunnel_id: target.tunnelId }); }
+      catch (error) { if (!(error instanceof PlayitApiRefusal && error.code === 'TunnelNotFound')) throw error; }
+    }
+    await removeBedrockTunnels(api, key, { agentId: target.agentId, name: GROUP_BEDROCK_TUNNEL, pollMs });
+    // The list lags a few seconds behind a deletion: confirm it before the job is dropped.
+    for (let attempt = 0; ; attempt++) {
+      if (!await listed()) return;
+      if (attempt >= 10) throw new Error('playit still lists the group’s address. Seed Hosting tries again later.');
+      await new Promise((resolve) => setTimeout(resolve, Math.max(1, pollMs)));
+    }
+  } catch (error) {
+    if (playitAgentMissing(error)) return;
+    throw error;
+  }
 }
 
 export class GroupSharedAddress {
@@ -213,8 +256,22 @@ export class GroupSharedAddress {
     const trace = (line: string) => { try { this.deps.trace?.('group address: ' + line); } catch { /* tracing never breaks the setup */ } };
     try {
       trace('setup started');
-      const { key, agentId } = await this.setupAgent(port, trace);
-      const { tunnel, reservation } = await this.setupTunnel(key, agentId, port, trace);
+      let key: string, agentId: string, tunnel: any, reservation: SetupReservation;
+      // A saved approval playit no longer knows (the agent was deleted on playit.gg) can still pass playit's agent
+      // check for a while and only fail when the tunnel is made. Wherever that shows, the dead approval is thrown away
+      // and the approval window opens again in the same press: at most once, so a press never loops.
+      for (let attempt = 0; ; attempt++) {
+        const reused = await this.setupCredentialFor(port).hasSaved();
+        try {
+          ({ key, agentId } = await this.setupAgent(port, trace));
+          ({ tunnel, reservation } = await this.setupTunnel(key, agentId, port, trace));
+          break;
+        } catch (error) {
+          if (!reused || attempt > 0 || !playitAgentMissing(error)) throw error;
+          trace('playit no longer knows the agent approved earlier; approving a new one');
+          await this.clearSetup();
+        }
+      }
       const { hostname } = tunnelEndpoints(tunnel);
       const record = validateSharedAddressRecord({ version: 1, agentId, tunnelId: tunnel.id, tunnelName: reservation.tunnelName, address: hostname, port: reservation.port });
       await this.stopSetupAgent();
@@ -264,29 +321,21 @@ export class GroupSharedAddress {
 
   /**
    * Start the group's agent for the setup: the one the owner already approved (an earlier attempt), else a new one
-   * approved in the playit window. One that playit no longer knows (deleted on playit.gg) is replaced once.
+   * approved in the playit window. provision() replaces one that playit no longer knows (deleted on playit.gg) once.
    */
   private async setupAgent(port: number, trace: (line: string) => void): Promise<{ key: string; agentId: string }> {
-    for (let attempt = 0; ; attempt++) {
-      const credential = this.setupCredentialFor(port);
-      const reused = await credential.hasSaved();
-      this.step(reused ? 'Starting the group’s playit agent again (your earlier approval is reused)…'
-        : 'Waiting for you to approve the group’s agent in the playit.gg window: sign in, then press Create agent…');
-      if (reused) trace('reusing the agent approved earlier');
-      const key = await credential.approvedKey();
-      trace(reused ? 'agent started' : 'approved; key received');
-      this.step('Checking the group’s new agent with playit…');
-      try {
-        const data = await this.deps.api(key, '/v1/agents/rundata');
-        if (!uuid(data?.agent_id)) throw new Error('playit did not return a valid agent');
-        trace('playit knows the new agent');
-        return { key, agentId: data.agent_id };
-      } catch (error) {
-        if (!reused || attempt > 0 || !playitAgentMissing(error)) throw error;
-        trace('playit no longer knows the agent approved earlier; approving a new one');
-        await this.clearSetup();
-      }
-    }
+    const credential = this.setupCredentialFor(port);
+    const reused = await credential.hasSaved();
+    this.step(reused ? 'Starting the group’s playit agent again (your earlier approval is reused)…'
+      : 'Waiting for you to approve the group’s agent in the playit.gg window: sign in, then press Create agent…');
+    if (reused) trace('reusing the agent approved earlier');
+    const key = await credential.approvedKey();
+    trace(reused ? 'agent started' : 'approved; key received');
+    this.step('Checking the group’s new agent with playit…');
+    const data = await this.deps.api(key, '/v1/agents/rundata');
+    if (!uuid(data?.agent_id)) throw new Error('playit did not return a valid agent');
+    trace('playit knows the new agent');
+    return { key, agentId: data.agent_id };
   }
 
   /**

@@ -216,7 +216,7 @@
         </div>
       </div>
       <!-- App-wide notices sit under the title bar, with the update and error banners. -->
-      <div id="app-notices" class="app-notices"><p id="app-notice" class="warning-copy" role="status" aria-live="polite" hidden></p><section id="incoming-handoff" class="well" aria-label="Incoming world handoff" hidden><h2>Incoming world hand-off</h2><p id="incoming-handoff-copy" class="field-help"></p><p id="incoming-handoff-expiry" class="field-help" role="status" aria-live="polite"></p><p class="warning-copy">Accept only a world from someone you trust. Accepting copies the world to this PC; nothing starts until you press Start server.</p><div class="page-actions"><button id="incoming-handoff-decline" type="button" class="button">Decline</button><button id="incoming-handoff-accept" type="button" class="button button-primary">Accept world files</button></div><p id="incoming-handoff-feedback" class="field-help" role="status"></p></section></div>
+      <div id="app-notices" class="app-notices"><p id="app-notice" class="warning-copy" role="status" aria-live="polite" hidden></p><button id="app-notice-agents" type="button" class="button button-small" hidden>Manage agents on playit.gg</button><section id="incoming-handoff" class="well" aria-label="Incoming world handoff" hidden><h2>Incoming world hand-off</h2><p id="incoming-handoff-copy" class="field-help"></p><p id="incoming-handoff-expiry" class="field-help" role="status" aria-live="polite"></p><p class="warning-copy">Accept only a world from someone you trust. Accepting copies the world to this PC; nothing starts until you press Start server.</p><div class="page-actions"><button id="incoming-handoff-decline" type="button" class="button">Decline</button><button id="incoming-handoff-accept" type="button" class="button button-primary">Accept world files</button></div><p id="incoming-handoff-feedback" class="field-help" role="status"></p></section></div>
       <div id="update-banner" class="notice update-banner" role="status" aria-live="polite" hidden>
         <div class="update-banner-main">
           <span id="update-banner-pill" class="update-pill">Update available</span>
@@ -288,7 +288,7 @@
                 <h3 id="group-address-title" data-hint="One public address for the whole group. Whoever hosts publishes it; your personal key is never shared.">Group address</h3>
                 <code id="group-address-value" class="mono group-address-value" hidden></code>
                 <p class="field-help" id="group-address-status" role="status"></p>
-                <div class="playit-actions"><button id="group-address-setup" type="button" class="button" hidden>Set up group address…</button></div>
+                <div class="playit-actions"><button id="group-address-setup" type="button" class="button" hidden>Set up the group’s address…</button><button id="group-address-agents" type="button" class="button" hidden>Manage agents on playit.gg</button></div>
               </section>
               <div id="group-address-kept" class="well keep-online-pointer" hidden><p id="group-address-kept-text" class="field-help"></p><button id="group-address-kept-open" type="button" class="text-button">Open Sharing → Group</button></div>
               <details class="well" id="playit-panel">

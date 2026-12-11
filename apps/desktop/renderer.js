@@ -1514,6 +1514,9 @@
     if ($('public-agents').disabled) return;
     try { await window.seedhost.call('openSetupLink', { page: 'playit-agents' }); } catch { /* the browser could not open; the text names the page */ }
   });
+  $('app-notice-agents')?.addEventListener('click', async () => {
+    try { await window.seedhost.call('openSetupLink', { page: 'playit-agents' }); } catch { /* the notice names the page too */ }
+  });
   $('public-copy').addEventListener('click', async () => {
     if ($('public-copy').disabled) return;
     const value = $('public-value').textContent; if (!value) return;
@@ -1689,6 +1692,9 @@
     const publishNotice = publishPending && !document.body.classList.contains('in-workspace') ? publishPending.message : '';
     const notice = (typeof state?.appNotice === 'string' && state.appNotice) || handoffExpiredNotice || publishNotice;
     $('app-notice').hidden = !notice; $('app-notice').textContent = notice;
+    // Something is left to remove on playit.gg (its API can't delete agents): one button opens playit's Agents page.
+    const agentsButton = $('app-notice-agents');
+    if (agentsButton) agentsButton.hidden = !(notice && notice === state?.appNotice && state?.appNoticeAction === 'playit-agents');
     $('incoming-handoff').hidden = !valid;
     if (valid) {
       const remaining = handoffDeadline(offer) - now;

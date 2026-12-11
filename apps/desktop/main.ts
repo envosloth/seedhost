@@ -27,6 +27,7 @@ import { KeepOnlineService } from '../../src/core/keep-online-service.js';
 import { createFriendAlerts, paintBadge } from './friend-alerts.js';
 import { InlineHandoffConsent } from './inline-consent.js';
 import { PerServerPublicAddresses, playitClaim } from '../../src/core/public-address.js';
+import { playitCleanupNotice } from '../../src/core/playit-cleanup.js';
 import { sharedJoinRecord, type SharedAddressStatus } from '../../src/core/group-address.js';
 import { closeWindowsProbe } from '../../src/core/windows-probe.js';
 import { inspectMrpack } from '../../src/core/mrpack.js';
@@ -63,7 +64,7 @@ function resolvePickedLocation(token: string): string {
   return folder;
 }
 let window:BrowserWindow;let tray:Tray;let backend:SeedHostApplication;let helpers:GroupHelpers;let publicAddress:PerServerPublicAddresses;let keepOnline:KeepOnlineService|undefined;let quitAllowed=false;let quitting=false;
-let appNotice:string|null=null;const incomingHandoff=new InlineHandoffConsent();
+let appNotice:string|null=null;let appNoticeAction:{notice:string;page:'playit-agents'}|null=null;const incomingHandoff=new InlineHandoffConsent();
 // playit.gg's one-time approval opens inside Seed Hosting: a sandboxed window with its own cookie jar, no preload and
 // no Node, that closes itself once playit hands over the agent key. Only playit's exact claim URL is ever loaded first.
 const PLAYIT_CLAIM=/^https:\/\/playit\.gg\/claim\/[a-f0-9]{10}$/;
@@ -414,12 +415,23 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         const withdrawn=results.reduce((total,result)=>total+(result.retracted??0),0);
         if(withdrawn)console.log('Withdrew '+withdrawn+' invitation(s) for closed hosting groups.');
       }).catch(error=>console.log('Closed-group invitation cleanup: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200)));
-      // Addresses of servers deleted earlier (or whose deletion playit could not confirm) are removed in the
-      // background, freeing their playit tunnel slots and Minecraft ports. Failures retry on the next launch.
-      if(process.env.SEEDHOST_TEST_LOOPBACK!=='1')void publicAddress.releaseOrphans(initialState.servers.map(entry=>entry.id)).then(results=>{
+      // playit.gg leftovers of deleted worlds and closed groups (removals playit could not confirm, or from builds
+      // before automatic clean-up) are removed in the background, freeing tunnel slots and Minecraft ports. What is
+      // still left is retried every 15 minutes and at the next launch.
+      let playitCleanupRun:Promise<void>|null=null;
+      const cleanUpPlayit=()=>playitCleanupRun??=(async()=>{
+        const results=await publicAddress.releaseOrphans((await backend.getState()).servers.map(entry=>entry.id));
         const failed=results.filter(result=>!result.released);
-        if(failed.length)console.log('Public address cleanup: '+failed.length+' leftover address(es) not removed yet; retrying next launch.');
-      }).catch(error=>console.log('Public address cleanup: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200)));
+        if(failed.length)console.log('Public address cleanup: '+failed.length+' leftover address(es) not removed yet; retrying later.');
+        // A deleted world's address removed only now: this PC's agent goes too once nothing here uses it any more.
+        if(results.length&&!failed.length&&!keepOnline?.keepsAGroupOnline()&&(await publicAddress.retireAgentIfUnused((await backend.getState()).servers.map(entry=>entry.id))).retired){
+          const notice=playitCleanupNotice('The playit.gg addresses of deleted worlds were removed.',{agentRetired:true});
+          if(notice){appNotice=notice.text;appNoticeAction={notice:notice.text,page:'playit-agents'};pushToRenderer({type:'state',state:null});}
+        }
+        const groups=await backend.retryPlayitCleanup();
+        if(groups.waiting)console.log('Group address cleanup: '+groups.waiting+' not removed from playit.gg yet; retrying later.');
+      })().catch(error=>console.log('Public address cleanup: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200))).finally(()=>{playitCleanupRun=null;});
+      if(process.env.SEEDHOST_TEST_LOOPBACK!=='1'){void cleanUpPlayit();setInterval(()=>{void cleanUpPlayit();},15*60*1000).unref();}
       // In-app updates: checks the official GitHub releases, downloads and verifies the Windows package,
       // and stages the swap that runs after this app exits. SEEDHOST_UPDATE_ORIGIN redirects it for tests.
       updater=new Updater({root:path.join(root,'updates'),currentVersion:app.getVersion(),packaged:app.isPackaged,platform:process.platform,arch:process.arch,apiOrigin:process.env.SEEDHOST_UPDATE_ORIGIN||undefined,...(profileArgument?{profileRoot:root}:{})});
@@ -576,7 +588,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
               const release=await publicAddress.release(p.id);
               if(!release.released)appNotice='You left the group and this PC’s copy was deleted. '+release.detail;
             }catch(error){
-              appNotice='You left the group and this PC’s copy was deleted, but its playit address could not be removed yet ('+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200)+'). Seed Hosting retries automatically next time it opens.';
+              appNotice='You left the group and this PC’s copy was deleted, but its playit address could not be removed yet ('+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200)+'). Seed Hosting keeps trying automatically.';
             }
           }
           return left;
@@ -590,7 +602,11 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           const latest=await backend.getState();
           if(epoch!==publicSelectionEpoch||latest.server?.id!==p.id||latest.relay?.fingerprint!==p.fingerprint)throw new Error('The selected server or group changed. Refresh before continuing.');
           // Verified disband, then a bounded best-effort withdrawal of the invitations already delivered for that group.
-          return accounts.disbandGroup(p.id,p.fingerprint);
+          const closed=await accounts.disbandGroup(p.id,p.fingerprint);
+          // The group's address went from playit.gg with it (or is removed once playit can be reached).
+          const notice=typeof playitCleanupNotice==='function'?playitCleanupNotice('The group was closed.',{groupAddress:(closed as any)?.playit?.groupAddress}):null;
+          if(notice){appNotice=notice.text;appNoticeAction=notice.agents?{notice:notice.text,page:'playit-agents'}:null;}
+          return closed;
         }
         case 'removeFriend':{
           const friends=await backend.listFriends(),target=friends.members.find(m=>m.fingerprint===p.fingerprint);
@@ -624,16 +640,22 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           if(!target)throw new Error('That server is no longer in the library. Refresh and try again.');
           const handedBack=Boolean(target.group)&&(target as any).ownership?.state==='transferred'&&(target as any).ownership?.owner!==(state as any).deviceId;
           if(!await confirm('Delete “'+target.name+'” from this PC?',handedBack
-            ?'This PC leaves the hosting group and deletes its copy of this world, its saved backups and its playit.gg address. The group keeps the world with every change you handed back (if the group was closed, this copy is simply removed). This cannot be undone.'
-            :'This permanently deletes this app’s managed copy of that server, its saved backups, its ownership record on this PC and its playit.gg address (so the address slot and port can be reused). Other servers, your group and the folder you originally imported are not touched. This cannot be undone.','Delete server'))return null;
+            ?'This PC leaves the hosting group and deletes its copy of this world, its saved backups and this copy’s playit.gg address. The group keeps the world with every change you handed back, and its own playit.gg address (if the group was closed, this copy is simply removed). This cannot be undone.'
+            :'This permanently deletes this app’s managed copy of that server, its saved backups and its ownership record on this PC. Also removed from playit.gg: its address, this PC’s playit agent once no other world here uses it, and the group’s address if you own the group. Other servers and the folder you originally imported are not touched. This cannot be undone.','Delete server'))return null;
           const deleted=await backend.deleteServer(p.id);
-          // A deleted world keeps no playit tunnel: it would use one of the account's tunnel slots and block its port.
+          // A deleted world keeps nothing on playit.gg: its tunnel goes, and this PC's agent too once no other world here
+          // uses it (playit's API can't delete an agent, so it is stopped and forgotten here and the user removes it on
+          // playit.gg). A removal playit can't confirm now is retried automatically.
+          let tunnel:'removed'|'later'='later',agentRetired=false;
           try{
-            const release=await publicAddress.release(p.id);
-            if(!release.released)appNotice='“'+target.name+'” was deleted. '+release.detail;
-          }catch(error){
-            appNotice='“'+target.name+'” was deleted, but its playit address could not be removed yet ('+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200)+'). Seed Hosting retries automatically next time it opens.';
-          }
+            if((await publicAddress.release(p.id)).released){
+              tunnel='removed';
+              const remaining=(await backend.getState()).servers.map(entry=>entry.id);
+              agentRetired=!keepOnline?.keepsAGroupOnline()&&(await publicAddress.retireAgentIfUnused(remaining)).retired;
+            }
+          }catch{/* kept for the automatic retry */}
+          const notice=typeof playitCleanupNotice==='function'?playitCleanupNotice('“'+target.name+'” was deleted.',{tunnel,agentRetired,groupAddress:(deleted as any)?.playit?.groupAddress}):null;
+          if(notice){appNotice=notice.text;appNoticeAction=notice.agents?{notice:notice.text,page:'playit-agents'}:null;}
           return deleted;
         }
         case 'getServerDashboard':return backend.getServerDashboard(p.id);
@@ -698,7 +720,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             return status.state==='off'?null:status;
           };
           const server=state.server?{...state.server,bedrock:{...state.server.bedrock,public:bedrockPublic(state.server)}}:null;
-          return {...state,server,appNotice:appNotice??publicAddress.bedrockNotice?.()??null,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
+          return {...state,server,appNotice:appNotice??publicAddress.bedrockNotice?.()??null,appNoticeAction:appNotice&&appNoticeAction?.notice===appNotice?appNoticeAction.page:null,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
             onboarding:{...state.onboarding,checks,completed:checks.ready==='complete'}};
         }
         case 'groupAddressSetup':return backend.setUpGroupAddress(null);
@@ -776,7 +798,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const ownership=(selected as any).ownership;
             if(selected.group&&ownership&&!(ownership.owner===(latest as any).deviceId&&['owned','hosting'].includes(ownership.state)))
               throw new Error('This shared world is not held by this PC right now. Its address is set up automatically on whichever PC starts it.');
-            let status=await publicAddress.enable(selected,latest.servers);
+            // The user pressed Turn on: a deleted playit agent is re-approved in this same press (once), never a dead end.
+            let status=await publicAddress.enable(selected,latest.servers,{heal:true});
             // First-use provider approval is inline in this one action: give the background flow a bounded
             // moment to surface its approval URL, open it once, and keep the second button as a fallback.
             for(let attempt=0;attempt<10&&!status.approveUrl&&['starting','downloading'].includes(status.state);attempt++){

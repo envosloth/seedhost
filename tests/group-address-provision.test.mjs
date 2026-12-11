@@ -247,3 +247,77 @@ test('playit turned the group’s new agent off for being over the account’s a
   assert.equal(account.tunnels.length, 0, 'nothing was created');
   assert.equal(account.approvals, 1, 'the approval is kept for the retry');
 });
+
+/**
+ * The user's real sequence (0.9.0-test.4, playit-approval.log): press 1 → playit turned the group's new agent off
+ * (over the account's agent limit); the user deleted agents on playit.gg; press 2 → "reusing the agent approved
+ * earlier" → "playit knows the new agent" (playit's rundata still answered for the deleted agent) → the tunnel create
+ * failed AgentNotFound; press 3 → InvalidAgentKey. Every press reused the dead key and never reopened the approval.
+ */
+function deadKeySequence(t, extra = {}) {
+  let fakeApi, logRoot, overLimit = true;
+  const logFile = async () => path.join((await import('../dist/src/core/group-address.js')).groupAddressDir(logRoot, FINGERPRINT), 'setup', 'public-address', 'agent.log');
+  const api = async (key, route, payload) => {
+    if (route === '/v1/agents/rundata' && overLimit) {
+      const now = Date.now(), at = (ms) => new Date(ms).toISOString(), file = await logFile();
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, [`${at(now - 2000)}  INFO playitd::daemon: Starting playitd version=1.0.10`,
+        `${at(now - 500)}  WARN playitd::daemon: agent disabled because the account is over the agent limit error=ApiFail("\\"AgentDisabledOverLimit\\"")`].join('\r\n') + '\r\n');
+    }
+    return fakeApi(key, route, payload);
+  };
+  return owner(t, { checkInMs: 1e9 }, { agentReadyMs: 30_000, api, ...extra }).then((fixture) => {
+    fakeApi = async (key, route, payload) => {
+      const agent = fixture.account.agents[fixture.account.agents.length - 1];
+      // A deleted agent: playit's rundata still answers for it for a while, but nothing can be made with it.
+      if (agent?.gone) {
+        fixture.account.routes.push(route);
+        if (route === '/v1/agents/rundata') return { agent_id: agent.id, tunnels: [], pending: [], notices: [], permissions: {} };
+        if (route === '/v1/tunnels/list') return { tunnels: [] };
+        throw refuse('AgentNotFound');
+      }
+      return fixture.api(key, route, payload);
+    };
+    logRoot = fixture.root;
+    return { ...fixture, stopOverLimit: () => { overLimit = false; } };
+  });
+}
+
+test('a saved group key playit no longer knows is thrown away and the approval reopens in the SAME press, ending with a working address', async (t) => {
+  const { GROUP_AGENT_OVER_LIMIT } = await import('../dist/src/core/group-address.js');
+  const { address, account, lines, stopOverLimit } = await deadKeySequence(t);
+  const first = await address.provision(PORT).then(() => null, (failure) => failure);
+  assert.equal(first?.message, GROUP_AGENT_OVER_LIMIT, 'press 1: over the agent limit');
+  // The user deletes agents on playit.gg, the group's new one included.
+  account.agents[0].gone = true;
+  stopOverLimit();
+  account.checkInMs = 0;
+  const { record } = await address.provision(PORT); // press 2: no third press needed
+  assert.equal(account.approvals, 2, 'exactly one new approval replaced the deleted agent');
+  assert.equal(record.agentId, account.agents[1].id);
+  assert.equal(record.address, 'group-1.tun.ply.gg');
+  assert.match(lines.join('\n'), /no longer knows the agent approved earlier; approving a new one/);
+});
+
+test('a dead group key is replaced at most once per press: no approval loop', async (t) => {
+  const { address, account, stopOverLimit } = await deadKeySequence(t, { agentReadyMs: 400 });
+  stopOverLimit();
+  await assert.rejects(address.provision(PORT)); // the agent never checks in (over limit gone, checkInMs huge)
+  account.agents[0].gone = true;
+  const approve = account.agents.push.bind(account.agents);
+  account.agents.push = (agent) => approve({ ...agent, gone: true }); // every new agent is dead too
+  const error = await address.provision(PORT).then(() => null, (failure) => failure);
+  assert.ok(error, 'the press ends with an error instead of looping');
+  assert.equal(account.approvals, 2, 'one automatic re-approval, never more');
+  assert.match(error.message, /AgentNotFound|approve/i);
+});
+
+test('a re-approved group agent that playit turns off again shows the over-limit message', async (t) => {
+  const { GROUP_AGENT_OVER_LIMIT } = await import('../dist/src/core/group-address.js');
+  const { address, account } = await deadKeySequence(t);
+  await assert.rejects(address.provision(PORT));
+  account.agents[0].gone = true; // still over the limit: the new agent is turned off as well
+  const error = await address.provision(PORT).then(() => null, (failure) => failure);
+  assert.equal(error?.message, GROUP_AGENT_OVER_LIMIT);
+  assert.equal(account.approvals, 2);
+});

@@ -1882,7 +1882,7 @@
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'mods', 'tunnels', 'server-settings', 'server-files']) { const tab = $(name + '-tab'); if (tab) tab.disabled = !state?.server; }
     // The signature follows the display record: every visible address/reachability change must redraw the row.
     const listEl = $('server-list');
-    const cardSigs = servers.map(entry => JSON.stringify([entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.playerPort ?? null, entry.configured, Boolean(entry.group), Boolean(entry.autoStart), pendingDelete === entry.id, entry.icon ?? null, entry.ownership?.state ?? null, entry.ownership?.owner ?? null, entry.publicReservedAddress ?? null, joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
+    const cardSigs = servers.map(entry => JSON.stringify([entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.playerPort ?? null, entry.configured, Boolean(entry.group), entry.group?.fingerprint ?? null, Boolean(entry.autoStart), pendingDelete === entry.id, entry.icon ?? null, entry.ownership?.state ?? null, entry.ownership?.owner ?? null, entry.publicReservedAddress ?? null, joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
     const signature = JSON.stringify(cardSigs);
     const syncRowInteractive = (row, entry) => {
       row.setAttribute('aria-disabled', String(busy || (active && !entry?.active)));
@@ -1956,12 +1956,23 @@
     const name = entry.name || 'this world';
     const title = el('strong', 'delete-confirm-title', `Delete ${name} from this PC?`); title.id = 'delete-confirm-title-' + entry.id;
     const detail = el('p', 'delete-confirm-detail', handedBack(entry)
-      ? 'This PC leaves the hosting group and deletes its copy of the world, its backups and its public address. The group keeps the world. Other worlds are not touched. This cannot be undone.'
-      : 'This deletes the world, its backups and its public address from this PC. Other worlds and the folder you imported from are not touched. This cannot be undone.');
+      ? 'This PC leaves the hosting group and deletes its copy of the world and its backups. The group keeps the world. Other worlds are not touched. This cannot be undone.'
+      : 'This deletes the world and its backups from this PC. Other worlds and the folder you imported from are not touched. This cannot be undone.');
+    const playit = el('p', 'delete-confirm-playit', deletePlayitLine(entry));
     const cancel = button('Cancel', 'button button-small delete-confirm-cancel'); cancel.dataset.deleteCancel = entry.id;
     const go = button('Delete world', 'button button-small button-danger-solid delete-confirm-go'); go.dataset.action = 'delete-confirmed'; go.dataset.id = entry.id; go.disabled = disabled;
     const actions = el('div', 'delete-confirm-actions'); actions.append(cancel, go);
-    box.append(title, detail, actions); return box;
+    box.append(title, detail, playit, actions); return box;
+  }
+  // What also goes from playit.gg: the world's address; this PC's playit agent when no other world here uses it; the
+  // group's address when the user owns the group (a member's copy never touches it).
+  function deletePlayitLine(entry) {
+    if (handedBack(entry)) return 'Also removed from playit.gg: its address on this PC. The group keeps its own address.';
+    const lastWorld = !(state?.servers ?? []).some(other => other.id !== entry.id);
+    const agent = lastWorld ? ' This PC’s playit agent stops too (no other world uses it).' : '';
+    if (!entry.group) return 'Also removed from playit.gg: its address.' + agent;
+    const owner = entry.active && $('group-address')?.dataset?.groupOwner === 'true';
+    return (owner ? 'Also removed from playit.gg: its address and the group’s address.' : 'Also removed from playit.gg: its address, and the group’s address if you own the group.') + agent;
   }
   function openDeleteConfirm(id) {
     if (pendingDelete && pendingDelete !== id) closeDeleteConfirm(false);
