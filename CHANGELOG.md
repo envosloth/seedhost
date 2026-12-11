@@ -15,6 +15,15 @@
 - **Less clutter in Sharing → Group.** The "Address + hand-offs" and "Address + server" choices stay hidden while
   **Keep this group online** is turned off.
 
+### Importing a server from a .zip
+
+- **Import a server from a .zip.** Drop a zipped server folder on Home or the setup guide, or press **Import .zip…**.
+  Seed Hosting unzips it safely, finds the server (even inside one folder), recognises Vanilla, Fabric, Quilt, Paper,
+  Purpur, Forge and NeoForge and the Minecraft version, sets up the right Java and start command, keeps your settings,
+  mods, configs and world, and opens the new world's Overview ready to Start. Progress shows while it unzips. Zips that
+  aren't a whole server, or that are unsafe (paths outside the folder, links, zip bombs), are refused with a short
+  reason and leave nothing behind. The .zip itself isn't changed.
+
 ## 0.9.0-beta
 
 Unsigned portable Windows beta. A redesigned app that is easier to find your way around, one switch to keep a hosting

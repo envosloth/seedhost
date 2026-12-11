@@ -117,7 +117,7 @@
 .server-name-row > #server-toolbar[hidden] { display: none; }
 .server-name-row > .rename-server-form { flex: 1 1 240px; min-width: 0; margin: 0; }
 .server-workspace-header .server-identity-actions { display: contents; }
-.server-workspace-header .server-identity-actions > #import-server { display: none; }
+.server-workspace-header .server-identity-actions > #import-server, .server-workspace-header .server-identity-actions > #import-server-zip { display: none; }
 /* Accessible screen-reader-only live status (replaces the old visible Stopped/Online pill). */
 .sr-only, #server-status.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 /* Server photo button in header, Home cards, and sidebar rail. */

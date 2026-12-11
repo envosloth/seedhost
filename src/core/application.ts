@@ -51,6 +51,7 @@ import { currentModIssues, issueKey, runModPreflight, refusedChangeMessage, type
 import { captureModSet, restoreModSet, rememberWorkingMods, workingModsUndo, LAST_WORKING_DIR } from './mod-guard.js';
 import { describeBlockingIssues } from './mod-preflight.js';
 import { readTextTail } from './fabric-loader.js';
+import { detectServer, extractZip, findServerRoot, type ZipLimits } from './server-zip.js';
 import { mirrorSnapshotToFolder, validateMirrorDir, type MirrorResult } from './backup-mirror.js';
 import { buildOperatorPlayerCommand, buildRoutinePlayerCommand, isOperatorPlayerAction, isRoutinePlayerAction, readServerPlayerLists, requiresPlayerName } from './player-admin.js';
 import { TICK_PROBE_COMMANDS, TickHealthTracker, isTickProbeLine, type TickHealthSample } from './tick-health.js';
@@ -150,10 +151,14 @@ interface ApplicationOptions {
   groupHandbackWaitMs?: number;
   /** TEST-ONLY pauses inside a server-files move: after the verified copy, and right after the library is switched. */
   serverMoveHooks?: { afterCopy?: () => Promise<void>; afterSwitch?: () => Promise<void> };
+  /** TEST-ONLY tighter limits for unpacking a server .zip. */
+  zipLimits?: Partial<ZipLimits>;
   /** Free space a server-files move must leave on the destination drive. Default 1 GiB. */
   serverMoveReserveBytes?: number;
 }
 
+/** A server .zip import in progress, for the import dialog's progress bar. */
+export interface ZipImportProgress { phase: 'extracting' | 'checking' | 'java' | 'copying'; doneBytes: number; totalBytes: number; doneFiles: number; totalFiles: number }
 /** A server-files move in progress, for the Files tab's progress bar. */
 export interface ServerMoveProgress { serverId: string; phase: 'checking' | 'copying' | 'switching' | 'cleaning'; doneBytes: number; totalBytes: number; doneFiles: number; totalFiles: number }
 export interface ServerMoveResult { serverId: string; serverDir: string; storeDir: string; chosenFolder: string | null; files: number; snapshots: number; bytes: number; oldFolderRemoved: boolean; oldStoreRemoved: boolean; leftover: string | null }
@@ -316,6 +321,9 @@ export class SeedHostApplication {
   private readonly installs = new Map<string, Promise<void>>();
   /** The server-files move in progress, if any (read by getState for the Files tab). */
   private serverMove: ServerMoveProgress | null = null;
+  /** The server .zip import in progress, if any (read by getState for the import dialog). */
+  private zipImport: ZipImportProgress | null = null;
+  private zipImportEmittedAt = 0;
   private serverMoveEmittedAt = 0;
   private legacyOnboardingScope: { id: string; ledgerKey: string } | null = null;
   private process?: ServerProcess;
@@ -524,6 +532,7 @@ export class SeedHostApplication {
       peerEndpoint: this.listener ? { host: this.listener.host, port: this.listener.port } : null,
       busy: this.busy,
       serverMove: this.serverMove ? { ...this.serverMove } : null,
+      zipImport: this.zipImport ? { ...this.zipImport } : null,
       onboarding: await readOnboarding(this.root, Boolean(active), this.onboardingServerScope(active)),
       newServerOnboarding: await readOnboarding(this.root, false, null),
       gateway: { ...gateway, ...this.gatewayState, ...(gateway.error ? {state: 'error', detail: gateway.error} : {}) },
@@ -2639,6 +2648,103 @@ export class SeedHostApplication {
         modsFailed,
       };
     }));
+  }
+
+  private reportZipImport(update: Partial<ZipImportProgress>): void {
+    if (!this.zipImport) return;
+    this.zipImport = { ...this.zipImport, ...update };
+    const now = Date.now();
+    if (update.phase || now - this.zipImportEmittedAt >= 250) { this.zipImportEmittedAt = now; this.emitStateEvent(); }
+  }
+
+  /**
+   * Create a ready-to-start server from a .zip of a whole server folder: unpack it safely into a private folder in
+   * the app's storage, find the server inside (even under one wrapping folder), detect its loader and Minecraft
+   * version, pick Java and the launch command, then keep a managed copy exactly like a folder import. The server's
+   * own settings, mods, configs and world are kept; only a port another world already uses is changed. The unpack
+   * folder is always removed, and a failure leaves no server behind. The .zip itself is never changed.
+   */
+  async importServerZip(archive: string, input: { name: string; eulaAccepted: boolean; memoryMiB?: number }): Promise<{ serverId: string; loader: string; gameVersion: string; mods: number }> {
+    this.assertStopped();
+    if (typeof archive !== 'string' || !path.isAbsolute(archive) || !/\.zip$/i.test(archive)) throw new Error('Choose a .zip file of a whole server folder');
+    const name = typeof input?.name === 'string' ? input.name.trim() : '';
+    if (!name || Buffer.byteLength(name) > 100 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('Enter a server name of up to 100 characters');
+    if (typeof input.eulaAccepted !== 'boolean') throw new Error('Invalid EULA choice');
+    if (input.memoryMiB !== undefined && (!Number.isInteger(input.memoryMiB) || input.memoryMiB < 512 || input.memoryMiB > 1048576)) throw new Error('Choose 512 MiB or more memory');
+    assertMemoryFitsThisPC(input.memoryMiB);
+    const captured = { name, eulaAccepted: input.eulaAccepted, memoryMiB: input.memoryMiB };
+    return this.operation('importServerZip', async () => {
+      this.assertCapacity(1);
+      const staging = await mkdtemp(path.join(this.root, 'zip-import-'));
+      let imported: { serverDir: string; storeDir: string } | null = null, ledgerFile: string | null = null, added = false;
+      this.zipImport = { phase: 'extracting', doneBytes: 0, totalBytes: 0, doneFiles: 0, totalFiles: 0 };
+      this.emitStateEvent();
+      try {
+        const unpacked = path.join(staging, 'files');
+        await mkdir(unpacked);
+        await extractZip(archive, unpacked, { limits: this.options.zipLimits, onProgress: progress => this.reportZipImport(progress) });
+        this.reportZipImport({ phase: 'checking' });
+        const root = await findServerRoot(unpacked);
+        const detected = await detectServer(root);
+        if (!detected.gameVersion || !isGameVersion(detected.gameVersion)) throw new Error('Couldn’t tell which Minecraft version this server runs. Include the server .jar in the zip.');
+        const eulaFile = path.join(root, 'eula.txt');
+        const eula = await readFile(eulaFile, 'utf8').catch(() => '');
+        if (!/^\s*eula\s*=\s*true\s*$/im.test(eula)) {
+          if (!captured.eulaAccepted) throw new Error('Accept the Minecraft EULA to import this server.');
+          await writeFile(eulaFile, 'eula=true\n', 'utf8');
+        }
+        this.reportZipImport({ phase: 'java' });
+        const java = await (this.options.serverSetup ?? new ServerSetupClient()).javaForRelease(detected.gameVersion, path.join(this.root, 'runtimes'));
+        const total = systemMemoryMiB();
+        const preferred = captured.memoryMiB ?? (detected.mods > 0 && detected.loader !== 'paper' && detected.loader !== 'purpur' ? 4096 : 2048);
+        const memoryMiB = captured.memoryMiB ?? (total > 0 ? Math.max(1024, Math.min(preferred, Math.floor(total / 2 / 512) * 512)) : preferred);
+        if (isModLoader(detected.loader)) {
+          const index = await readModIndex(root);
+          await writeModIndex(root, { ...index, target: { loader: detected.loader, gameVersion: detected.gameVersion } });
+        }
+        // Keep the server's own port unless another world on this PC already uses it.
+        const serverId = newServerId();
+        const occupied = await Promise.all(this.saved.servers.map(server => readServerPort(server.serverDir)));
+        const propertiesFile = path.join(root, 'server.properties');
+        const previous = await readFile(propertiesFile, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+        const ownPort = await readServerPort(root);
+        if (previous === null || occupied.includes(ownPort)) {
+          let port = ownPort;
+          if (occupied.includes(port)) {
+            if (this.options.chooseServerPort) port = await this.options.chooseServerPort(serverId, occupied);
+            else { port = 25565; while (occupied.includes(port) && port < 65535) port++; }
+            if (!Number.isInteger(port) || port < 1 || port > 65535 || occupied.includes(port)) throw new Error('No distinct Minecraft port is available for this server');
+          }
+          await writeFile(propertiesFile, previous === null ? newServerProperties('', port !== 25565 ? { 'server-port': port } : {}) : patchServerProperties(previous, { 'server-port': port }), 'utf8');
+        }
+        this.reportZipImport({ phase: 'copying' });
+        const result = await importServer(root, path.join(this.root, 'managed'), SNAPSHOT_OPTIONS);
+        imported = result;
+        ledgerFile = path.join(this.root, `ownership-${randomUUID()}.sqlite`);
+        await new OwnershipLedger(ledgerFile, this.identity.fingerprint).initialize(result.snapshot.id);
+        this.addServer({
+          id: serverId, name: captured.name, serverDir: result.serverDir, storeDir: result.storeDir, snapshotId: result.snapshot.id,
+          profile: validateLaunchProfile({ executable: java.executable, args: [`-Xms${Math.min(1024, memoryMiB)}M`, `-Xmx${memoryMiB}M`, ...detected.args] }), ledgerFile, group: null,
+        });
+        added = true;
+        await this.persist();
+        this.log(`Imported “${captured.name}” from a .zip (${detected.loader} ${detected.gameVersion}, Java ${java.major}). The .zip was not changed.`, serverId);
+        return { serverId, loader: detected.loader, gameVersion: detected.gameVersion, mods: detected.mods };
+      } catch (error) {
+        // Never leave a half-imported server: undo the library entry and remove the copy this import made.
+        if (added) {
+          this.saved.servers = this.saved.servers.filter(server => server.serverDir !== imported?.serverDir);
+          if (!this.saved.servers.some(server => server.id === this.saved.activeServerId)) this.saved.activeServerId = this.saved.servers[0]?.id ?? null;
+        }
+        if (imported) await rm(imported.serverDir, { recursive: true, force: true }).catch(() => undefined);
+        if (ledgerFile) await rm(ledgerFile, { force: true }).catch(() => undefined);
+        throw error;
+      } finally {
+        this.zipImport = null;
+        await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        this.emitStateEvent();
+      }
+    });
   }
 
   async importExisting(source: string, confirmedStopped: boolean): Promise<void> {

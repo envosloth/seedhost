@@ -19,7 +19,7 @@
   inner.append(homeHeader);
   const library = $('server-library'); inner.append(library); library.classList.add('card', 'home-library');
   $('add-server').classList.add('button-primary');
-  const actions = el('div', 'home-actions'); actions.append($('add-server'), $('import-server')); homeHeader.append(actions);
+  const actions = el('div', 'home-actions'); actions.append(...[$('add-server'), $('import-server'), $('import-server-zip')].filter(Boolean)); homeHeader.append(actions);
   const limit = library.querySelector('.field-help'); limit.id = 'home-concurrency'; limit.textContent = 'One server can run at a time on this PC. Stop the server before switching; each world keeps its own settings and backups.';
   library.append($('server-empty'));
   // The one running world is the most important thing on Home: a strip above the library, not a stray button below it.

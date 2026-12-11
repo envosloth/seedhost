@@ -16,6 +16,8 @@
   let pendingWithdraw = null;
 
   let errorKind = null;
+  // Server .zip import (see “Import a server from a .zip” below): the chosen file's token, and whether it is importing.
+  let zipChoice = null, zipImporting = false, zipDragDepth = 0;
   let settingsCategory = 'appearance';
 
   const busyLabels = {
@@ -23,6 +25,7 @@
     searchSetupMods: 'Searching available mods…', searchMods: 'Searching available mods…',
     listSnapshots: 'Loading backups…', updateCheck: 'Checking for updates…', updateDownload: 'Downloading and verifying the update…', updateInstall: 'Preparing to restart and install the update…',
     importServer: 'Choosing / copying your server…', createSnapshot: 'Saving a backup…',
+    chooseServerZip: 'Opening the server .zip…', importServerZip: 'Importing the server .zip…',
     saveProfile: 'Saving launch settings…', startGroup: 'Syncing the latest stopped server, acquiring exclusive hosting and starting…', startServer: 'Syncing / acquiring / starting server…', stopServer: 'Stopping server, saving and publishing the latest world…',
     createServer: 'Setting up your world — downloading and checking the official files (and Java, if needed)… this can take a few minutes.', saveOnboarding: 'Saving…',
     configureSimpleProfile: 'Saving Java and memory…', pickJava: 'Checking the Java you chose…', restoreSnapshot: 'Restoring backup…',
@@ -163,7 +166,7 @@
   // Electron wraps main-process errors as "Error invoking remote method 'seedhost:call': Error: <reason>"; show the reason.
   const errorMessage = (error) => (typeof error?.message === 'string' ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '');
   const ACTION_FAILURES = {
-    createServer: 'Couldn’t create the server', importServer: 'Couldn’t import the server', startServer: 'Couldn’t start the server',
+    createServer: 'Couldn’t create the server', importServer: 'Couldn’t import the server', importServerZip: 'Couldn’t import the server .zip', startServer: 'Couldn’t start the server',
     forceStopServer: 'Couldn’t confirm the server stopped', stopServer: 'Couldn’t stop the server', createSnapshot: 'Couldn’t save a backup', restoreSnapshot: 'Couldn’t restore the backup',
     saveProfile: 'Couldn’t save the launch settings', configureSimpleProfile: 'Couldn’t save Java and memory', pickJava: 'Couldn’t use that Java',
     saveSettings: 'Couldn’t save your settings', saveRelay: 'Couldn’t save the relay', addPeer: 'Couldn’t save the trusted peer',
@@ -452,7 +455,7 @@
   function renderSetup() {
     const blocked = !bridgeReady || isBusy();
     $('nav-setup').disabled = !bridgeReady;
-    for (const id of ['create-server-empty', 'import-server-empty', 'setup-open-friends']) $(id).disabled = blocked;
+    for (const id of ['create-server-empty', 'import-server-empty', 'import-zip-empty', 'setup-open-friends']) $(id).disabled = blocked;
     if (!setupAutoChecked && bridgeReady) {
       setupAutoChecked = true;
       if (!state.server && state.onboarding && !state.onboarding.dismissed && !state.onboarding.completed) queueMicrotask(() => openSetup());
@@ -479,6 +482,7 @@
     // Server stage: a plain choice first; the creation or modpack form appears only once the user picks it.
     $('setup-intro').hidden = Boolean(server) || setupMode !== 'choose';
     $('setup-choices').hidden = Boolean(server) || setupMode !== 'choose';
+    $('setup-zip-drop').hidden = $('setup-choices').hidden;
     $('setup-create-form').hidden = Boolean(server) || setupMode !== 'create';
     if ($('setup-modpack-form')) $('setup-modpack-form').hidden = Boolean(server) || setupMode !== 'modpack';
     $('setup-name').disabled = blocked || Boolean(server);
@@ -488,6 +492,7 @@
     $('setup-existing').hidden = !server;
     $('setup-existing').textContent = server ? `✓ “${server.name}” is ready on this PC. Continue to set up its public address and memory.` : '';
     $('setup-import').disabled = blocked || Boolean(server);
+    $('setup-import-zip').disabled = blocked || Boolean(server);
     $('setup-choose-create').disabled = blocked || Boolean(server);
     if ($('setup-choose-modpack')) $('setup-choose-modpack').disabled = blocked || Boolean(server);
     $('setup-choose-join').disabled = blocked;
@@ -806,6 +811,114 @@
     if (!setupDraft || isBusy() || !setupDraft.skipped.includes(setupDraft.step)) return;
     setupDraft.skipped = setupDraft.skipped.filter(name => name !== setupDraft.step);
     return saveSetup(setupDraft.step);
+  });
+  // ------------------------------------------------------------ Import a server from a .zip (drop or pick)
+  // A dropped or picked .zip is handed to the main process, which keeps its path; this page only holds a token.
+  const ZIP_PHASES = { extracting: 'Unzipping…', checking: 'Checking the server…', java: 'Getting Java ready…', copying: 'Setting up the world…' };
+  const zipDefaultName = (filename) => String(filename || '').replace(/\.zip$/i, '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100) || 'Imported server';
+  function renderZipImport() {
+    if (!$('zip-import-dialog')) return;
+    const progress = state?.zipImport;
+    $('zip-import-progress').hidden = !zipImporting;
+    if (zipImporting) {
+      const phase = progress?.phase || 'extracting';
+      const pct = phase === 'extracting' && progress?.totalBytes ? Math.min(100, Math.floor(progress.doneBytes / progress.totalBytes * 100)) : phase === 'extracting' ? 0 : 100;
+      if ($('zip-import-phase').textContent !== ZIP_PHASES[phase]) $('zip-import-phase').textContent = ZIP_PHASES[phase] || 'Importing…';
+      $('zip-import-percent').textContent = phase === 'extracting' ? `${pct}%` : '';
+      $('zip-import-percent').hidden = phase !== 'extracting';
+      if (phase === 'extracting') $('zip-import-bar').value = pct; else $('zip-import-bar').removeAttribute('value');
+    }
+    $('zip-import-name').disabled = zipImporting;
+    $('zip-import-cancel').disabled = zipImporting;
+    $('zip-import-close').disabled = zipImporting;
+    $('zip-import-go').disabled = zipImporting || !zipChoice || !$('zip-import-name').value.trim();
+    $('zip-import-go').textContent = zipImporting ? 'Importing…' : 'Import';
+  }
+  async function chooseServerZip(payload) {
+    if (!bridgeReady || isBusy() || zipImporting || $('zip-import-dialog').open) return;
+    let picked;
+    try { picked = await trackedCall('chooseServerZip', payload); }
+    catch (error) { window.seedToast?.(errorMessage(error), 'error'); return; }
+    if (!picked || typeof picked.token !== 'string') return;
+    if ($('setup-dialog').open && !closeSetup()) return;
+    zipChoice = picked;
+    $('zip-import-file').textContent = picked.filename || 'server.zip';
+    $('zip-import-size').textContent = Number.isFinite(picked.bytes) ? formatBytes(picked.bytes) : '';
+    $('zip-import-name').value = zipDefaultName(picked.filename);
+    $('zip-import-error').hidden = true; $('zip-import-error').textContent = '';
+    renderZipImport();
+    $('zip-import-dialog').showModal();
+    $('zip-import-name').focus(); $('zip-import-name').select();
+  }
+  function closeZipImport() {
+    if (zipImporting) return;
+    zipChoice = null;
+    if ($('zip-import-dialog').open) $('zip-import-dialog').close();
+  }
+  async function runZipImport() {
+    if (!zipChoice || zipImporting || $('zip-import-go').disabled) return;
+    const name = $('zip-import-name').value.trim();
+    if (!name) { $('zip-import-name').focus(); return; }
+    zipImporting = true; $('zip-import-error').hidden = true; renderZipImport();
+    try {
+      // The dialog shows its own progress, so the app-wide activity line isn't repeated inside it.
+      const result = await window.seedhost.call('importServerZip', { token: zipChoice.token, name, eulaAccepted: true });
+      zipChoice = null;
+      if (refreshInFlight) await refreshInFlight;
+      await refresh();
+      zipImporting = false;
+      $('zip-import-dialog').close();
+      window.seedSounds?.action('importServer');
+      // The new world is already selected: open its Overview, ready to Start.
+      if (state?.server && (!result?.serverId || state.server.id === result.serverId)) window.seedDashboard?.selectPage('operate');
+      window.seedToast?.(`${name} is ready. Press Start.`, 'success');
+    } catch (error) {
+      zipImporting = false;
+      const reason = errorMessage(error);
+      $('zip-import-error').textContent = reason; $('zip-import-error').hidden = false;
+      if (/choose the server \.zip again/i.test(reason)) zipChoice = null;
+      if (refreshInFlight) await refreshInFlight;
+      await refresh();
+    } finally { zipImporting = false; renderZipImport(); }
+  }
+  $('zip-import-name').addEventListener('input', renderZipImport);
+  $('zip-import-name').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); void runZipImport(); } });
+  $('zip-import-go').addEventListener('click', () => void runZipImport());
+  $('zip-import-cancel').addEventListener('click', closeZipImport);
+  $('zip-import-close').addEventListener('click', closeZipImport);
+  $('zip-import-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeZipImport(); });
+  for (const id of ['import-server-zip', 'import-zip-empty', 'setup-import-zip']) $(id).addEventListener('click', () => { if (!$(id).disabled) void chooseServerZip({}); });
+  // Drag and drop: a file dragged over Home or the setup guide shows the drop target; a dropped .zip opens the dialog.
+  const zipDropAllowed = () => bridgeReady && !isBusy() && !zipImporting && !$('zip-import-dialog').open && ($('home-panel')?.hidden === false || $('setup-dialog').open);
+  const draggingFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
+  const hideZipDrop = () => { zipDragDepth = 0; $('zip-drop-overlay').hidden = true; };
+  window.addEventListener('dragenter', (event) => {
+    if (!draggingFiles(event) || !zipDropAllowed()) return;
+    zipDragDepth++;
+    $('zip-drop-overlay').hidden = false;
+  });
+  window.addEventListener('dragover', (event) => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault(); // Never let Electron navigate to a dropped file.
+    if (event.dataTransfer) event.dataTransfer.dropEffect = zipDropAllowed() ? 'copy' : 'none';
+  });
+  window.addEventListener('dragleave', (event) => {
+    if ($('zip-drop-overlay').hidden) return;
+    zipDragDepth = Math.max(0, zipDragDepth - 1);
+    if (!zipDragDepth || (event.clientX <= 0 && event.clientY <= 0)) hideZipDrop();
+  });
+  window.addEventListener('drop', (event) => {
+    if (!draggingFiles(event)) return;
+    event.preventDefault();
+    const shown = !$('zip-drop-overlay').hidden;
+    hideZipDrop();
+    if (!shown || !zipDropAllowed()) return;
+    const files = [...(event.dataTransfer?.files || [])];
+    const zip = files.find(file => /\.zip$/i.test(file.name));
+    if (!zip) { window.seedToast?.(files.some(file => /\.mrpack$/i.test(file.name)) ? 'For a .mrpack, use Install a modpack.' : 'Drop a .zip of a whole server folder.', 'error'); return; }
+    const filePath = window.seedhost.pathForFile?.(zip) || '';
+    if (!filePath) { window.seedToast?.('Couldn’t read that file. Use Import .zip… instead.', 'error'); return; }
+    void chooseServerZip({ path: filePath });
   });
   $('setup-import').addEventListener('click', async () => {
     const generation = setupGeneration;
@@ -1568,6 +1681,7 @@
   function render() {
     const server = state?.server;
     const blocked = !bridgeReady || isBusy();
+    renderZipImport();
     if (publicStatus) renderPublicCard();
     renderGroupRecovery();
     renderAppNotices(blocked);
@@ -1624,6 +1738,7 @@
     }
     $('server-status').dataset.state = hostedBy ? 'elsewhere' : server?.state || 'none';
     $('import-server').disabled = blocked || active;
+    $('import-server-zip').disabled = blocked || active;
     // Who may rename is decided in renderFriends for group worlds (a group server's name belongs to the group owner).
     if (!server?.group) { renameAllowed = Boolean(server); renameOwnerDenied = false; }
     syncRenameNameControl(blocked);
