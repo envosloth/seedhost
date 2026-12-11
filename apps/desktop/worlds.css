@@ -208,16 +208,48 @@ dialog#server-photo-dialog::backdrop { background: rgba(0, 0, 0, 0.68); }
 body:has(#operate-panel:not([hidden])) .hosted-elsewhere-stats { display: none; }
 
 /* ======================================================================== Overview */
-/* At a glance: sentence-case labels, real values in the text colour, missing values muted. */
-.overview-facts { border: 1px solid var(--c-border-subtle); border-radius: var(--r-lg); background: var(--c-border-subtle); }
+/* At a glance: 5 balanced tiles (address lives in the header bubble). Missing values muted. */
+.overview-facts { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.45fr) minmax(0, 1.45fr) minmax(0, .7fr) minmax(0, .85fr); gap: 1px; overflow: hidden; border: 1px solid var(--c-border-subtle); border-radius: var(--r-lg); background: var(--c-border-subtle); }
+@media (max-width: 1080px) {
+  .overview-facts { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .overview-fact:nth-child(-n+3) { grid-column: span 2; }
+  .overview-fact:nth-child(n+4) { grid-column: span 3; }
+}
+@media (max-width: 640px) {
+  .overview-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-fact:nth-child(-n+3), .overview-fact:nth-child(n+4) { grid-column: auto; }
+  .overview-fact:last-child { grid-column: 1 / -1; }
+}
 .overview-fact { gap: var(--s-3); padding: var(--s-5) var(--s-6); background: var(--c-surface-1); }
 .overview-fact dt { color: var(--c-text-3); font: var(--t-small); letter-spacing: 0; text-transform: none; }
-.overview-fact dd { color: var(--c-text); font: var(--t-heading); font-family: var(--font-display); font-variant-numeric: tabular-nums; }
+.overview-fact dd { color: var(--c-text); font: var(--t-heading); font-family: var(--font-display); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .overview-fact dd.is-missing, .overview-fact dd .overview-missing { color: var(--c-text-3); font: var(--t-body); font-weight: 500; }
-/* The join address is a copy field: full value (wraps, never "…"), copy button that turns into a check. */
-.overview-fact dd#overview-address { min-height: 36px; display: flex; align-items: center; }
-.overview-fact dd#overview-address.copy-field { display: flex; align-items: center; gap: var(--s-3); margin: 0; padding: var(--s-1) var(--s-1) var(--s-1) var(--s-4); overflow: visible; white-space: normal; }
-.overview-fact dd#overview-address.copy-field code { flex: 1; min-width: 0; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; white-space: normal; color: var(--c-text); font: var(--t-mono); font-weight: 500; }
+
+/* ======================================================================== Players tab redesign */
+.players-heading-copy { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); min-width: 0; }
+.players-heading-copy h2 { margin: 0; }
+.whitelist-state { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--r-full); font: var(--t-micro); color: var(--c-text-3); background: var(--c-surface-2); border: 1px solid var(--c-border-subtle); }
+.whitelist-state:empty { display: none; }
+.whitelist-state[data-state="on"] { color: var(--c-running); background: var(--c-running-soft); border-color: color-mix(in srgb, var(--c-running) 30%, transparent); }
+.player-rows { list-style: none; margin: var(--s-4) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.player-rows .dashboard-empty { margin: var(--s-2) 0 0; color: var(--c-text-3); font: var(--t-body); }
+.player-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); padding: var(--s-3) var(--s-4); border: 1px solid var(--c-border-subtle); border-radius: var(--r-md); background: var(--c-surface-2); transition: border-color var(--d-fast) ease; }
+.player-row:hover { border-color: var(--c-border); }
+.player-row-identity { display: flex; align-items: center; gap: var(--s-4); min-width: 0; flex: 1 1 auto; }
+.player-head { width: 32px; height: 32px; flex: none; border-radius: var(--r-sm); background: var(--c-inset); border: 1px solid var(--c-border-subtle); image-rendering: pixelated; object-fit: cover; }
+.player-row-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.player-name-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); min-width: 0; }
+.player-name { font: var(--t-label); font-weight: 600; color: var(--c-text); overflow-wrap: anywhere; }
+.player-badge-op { color: var(--c-attention); background: var(--c-attention-soft); border-color: color-mix(in srgb, var(--c-attention) 32%, transparent); }
+.player-badge-wl { color: var(--c-info); background: var(--c-info-soft); border-color: color-mix(in srgb, var(--c-info) 32%, transparent); }
+.player-ban-reason { margin: 0; font: var(--t-small); color: var(--c-text-3); overflow-wrap: anywhere; }
+.player-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); flex: none; }
+.player-add-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-top: var(--s-5); padding-top: var(--s-5); border-top: 1px solid var(--c-border-subtle); }
+.player-add-bar input[type="text"] { flex: 1 1 200px; min-width: 0; height: var(--h-sm); min-height: var(--h-sm); padding: 0 var(--s-4); font: var(--t-body); }
+.player-add-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); flex: none; }
+.inline-confirm-reason { margin-top: var(--s-3); }
+.inline-confirm-reason input[type="text"] { width: min(360px, 100%); height: var(--h-sm); min-height: var(--h-sm); }
+#players-panel #player-feedback:empty, #players-panel #operator-feedback:empty { display: none; }
 .copy-button { position: relative; display: inline-grid; place-items: center; flex: none; color: var(--c-text-2); border: 1px solid transparent; background: transparent; cursor: pointer; }
 .copy-button .icon { grid-area: 1 / 1; transition: opacity var(--d-fast) var(--ease-standard), transform var(--d-fast) var(--ease-spring); }
 .copy-button .copy-check { opacity: 0; transform: scale(.5); color: var(--c-running); }

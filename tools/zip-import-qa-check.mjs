@@ -69,8 +69,9 @@ for (const size of sizes) for (const theme of themes) {
 
   // Ready to import: picked .zip, name and EULA.
   await reset(size, theme, f => { empty(f); f.responses = { chooseServerZip: { value: ZIP } }; f.holdCalls = ['importServerZip']; f.createdServer = created; });
-  await page.locator('#import-zip-empty').click();
+  await page.locator('#import-server-empty').click();
   await page.waitForSelector('#zip-import-dialog[open]');
+  await page.locator('#import-pick-zip').click(); await page.waitForFunction(() => !document.querySelector('#import-details').hidden);
   check(await page.locator('#zip-import-name').inputValue() === 'Survival SMP (Fabric 1.21.1)', 'name prefilled from the file name');
   check(await fits('#zip-import-file'), `${theme} ${size}: file name cut off`);
   check(await page.locator('#zip-import-go').isEnabled(), 'Import is ready once a name is there');
@@ -102,21 +103,23 @@ for (const size of sizes) for (const theme of themes) {
 
   // Refused zip: a plain error in the dialog, form kept.
   await reset(size, theme, f => { empty(f); f.responses = { chooseServerZip: { value: ZIP }, importServerZip: { error: 'This .zip holds a world save, not a whole server folder.' } }; });
-  await page.locator('#import-zip-empty').click();
+  await page.locator('#import-server-empty').click();
   await page.waitForSelector('#zip-import-dialog[open]');
+  await page.locator('#import-pick-zip').click(); await page.waitForFunction(() => !document.querySelector('#import-details').hidden);
   await page.locator('#zip-import-go').click();
   await page.waitForTimeout(800);
   check(await page.locator('#zip-import-error').isVisible(), 'error shown in the dialog');
   check(!/Error invoking/.test(await page.locator('#zip-import-error').textContent()), 'Electron prefix stripped');
   await shot(size, theme, 'dialog-error');
 
-  // Setup guide: the .zip choice opens the same dialog.
+  // Setup guide: its import choice opens the same chooser, and the .zip option the name step.
   await reset(size, theme, f => { empty(f); f.responses = { chooseServerZip: { value: ZIP } }; });
   await page.locator('#nav-setup').click(); await page.waitForTimeout(300); await page.locator('[data-setup-step="server"]').click(); await page.waitForTimeout(300); if (!(await page.locator('#setup-choices').isVisible())) { await page.locator('#setup-back').click(); await page.waitForTimeout(300); }
-  check(await page.locator('#setup-import-zip').isVisible(), 'setup guide offers the .zip import');
-  await page.locator('#setup-import-zip').hover(); await shot(size, theme, 'setup-choices-hover');
-  await page.locator('#setup-import-zip').click(); await page.waitForTimeout(400);
-  check(await page.locator('#zip-import-dialog').evaluate(d => d.open), 'setup .zip choice opens the import dialog');
+  check(await page.locator('#setup-import').isVisible(), 'setup guide offers the import');
+  await page.locator('#setup-import').hover(); await shot(size, theme, 'setup-choices-hover');
+  await page.locator('#setup-import').click(); await page.waitForTimeout(400);
+  await page.locator('#import-pick-zip').click(); await page.waitForTimeout(400);
+  check(await page.locator('#zip-import-dialog').evaluate(d => d.open), 'setup import choice opens the import dialog');
   await shot(size, theme, 'setup-zip-dialog');
 }
 check(!errors.length, 'page errors: ' + errors.join(' | '));

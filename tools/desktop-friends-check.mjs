@@ -43,7 +43,8 @@ async function enterWorkspace(page, app, tab) {
     const source = path.join(root, 'workspace-' + workspaceSequence++);
     await mkdir(source, { recursive: true }); await writeFile(path.join(source, 'eula.txt'), 'eula=true\n');
     await app.evaluate(({ dialog }, source) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [source] }); }, source);
-    await click(page, '#import-server'); await idle(page);
+    // NOT Minecraft, so not through the Import chooser's server checks: the copy-only folder import directly.
+    await page.evaluate(() => window.seedhost.call('importServer')); await idle(page);
     await wait(page, () => document.querySelector('#server-list .is-current[data-action="open"]'));
   }
   // A remembered selection is not an opened workspace: use the real library action.

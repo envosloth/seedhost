@@ -55,9 +55,9 @@ import { currentModIssues, issueKey, runModPreflight, refusedChangeMessage, type
 import { captureModSet, restoreModSet, rememberWorkingMods, workingModsUndo, LAST_WORKING_DIR } from './mod-guard.js';
 import { describeBlockingIssues } from './mod-preflight.js';
 import { readTextTail } from './fabric-loader.js';
-import { detectServer, extractZip, findServerRoot, type ZipLimits } from './server-zip.js';
+import { detectServer, extractZip, findServerRoot, type DetectedServer, type ZipLimits } from './server-zip.js';
 import { mirrorSnapshotToFolder, validateMirrorDir, type MirrorResult } from './backup-mirror.js';
-import { buildOperatorPlayerCommand, buildRoutinePlayerCommand, isOperatorPlayerAction, isRoutinePlayerAction, readServerPlayerLists, requiresPlayerName } from './player-admin.js';
+import { buildOperatorPlayerCommand, buildRoutinePlayerCommand, editOfflineOperatorList, editOfflinePlayerList, isOperatorPlayerAction, isRoutinePlayerAction, parsePlayerLogLine, readServerPlayerLists, requiresPlayerName, sanitizePlayerReason } from './player-admin.js';
 import { TICK_PROBE_COMMANDS, TickHealthTracker, isTickProbeLine, type TickHealthSample } from './tick-health.js';
 import { exportClientMrpack, inspectMrpack, parseMrpackArchive, populateServerDirFromMrpack, type MrpackInspection } from './mrpack.js';
 import { annotateVersions, applyPreparedServerUpgrade, compareGameVersions, previewServerUpgrade, switchBackupName, type ServerUpgradePreview } from './server-upgrade.js';
@@ -241,6 +241,8 @@ export const GROUP_PUBLISH_PENDING = 'GROUP_PUBLISH_PENDING';
 
 export type AppPushEvent =
   | { type: 'log'; serverId: string; line: string }
+  | { type: 'log-clear'; serverId: string }
+  | { type: 'players'; serverId: string; online: Array<{ name: string; id?: string }> }
   | { type: 'state'; serverId: string | null; serverState: string; busy: string | null }
   | { type: 'crash'; serverId: string; diagnosis: CrashDiagnosis };
 
@@ -347,6 +349,9 @@ export class SeedHostApplication {
   private readonly metrics = new ServerMetrics();
   private hostingPrefs: HostingPrefsFile = defaultHostingPrefs();
   private readonly tickHealth = new TickHealthTracker();
+  private readonly livePlayersByServer = new Map<string, Map<string, { name: string; id?: string }>>();
+  private readonly recentUuidByServer = new Map<string, Map<string, string>>();
+  private readonly overviewCache = new Map<string, { at: number; worldBytes: number | null; loaderVersion: string | null }>();
   private readonly crashRestartTimes = new Map<string, number[]>();
   private readonly crashRestartPaused = new Set<string>();
   private readonly lastCrashByServer = new Map<string, CrashDiagnosis & { at: number; filename: string | null }>();
@@ -1547,6 +1552,18 @@ export class SeedHostApplication {
     return this.serverLogRings.get(id)?.toArray() ?? [];
   }
 
+  /** Empty one world's console (what the window shows). Server log files on disk are never touched. */
+  private clearServerLogs(id: string): void {
+    this.serverLogRings.delete(id);
+    this.emitEvent({ type: 'log-clear', serverId: id });
+  }
+
+  /** The console's Clear button: works any time, running or not, and changes nothing else. */
+  async clearConsole(serverId: string): Promise<void> {
+    if (!this.saved.servers.some(server => server.id === serverId)) throw new Error('Unknown server');
+    this.clearServerLogs(serverId);
+  }
+
   /** Atomically replace state.json: write and flush a temporary, rename it, then flush the directory entry. */
   private async persist(): Promise<void> {
     // Last line of defence: never durably replace state.json with a shape `open()` would refuse.
@@ -1634,11 +1651,12 @@ export class SeedHostApplication {
     let settingsError: string | null = null;
     try { settings = readServerProperties((await readManagedText(this.root, server.serverDir, 'server.properties', false)).text); }
     catch (error) { settingsError = String((error as Error).message).slice(0, 300); }
-    const playerLists = await readServerPlayerLists(server.serverDir).catch(() => ({ whitelist: [], ops: [], banned: [] }));
+    const playerLists = await readServerPlayerLists(server.serverDir).catch(() => ({ whitelist: [], ops: [], banned: [], known: [] }));
     const hostingPrefs = this.serverHostingPrefs(id);
     const crashAutoRestart = this.crashAutoRestartState(id);
     const lastCrash = this.lastCrashByServer.get(id) ?? null;
     const memoryAdvice = await this.memoryAdviceFor(server, settings).catch(() => null);
+    const overview = await this.overviewFor(server, settings).catch(() => null);
     assertCurrent();
     if (sampledState === 'running' && sampledPid !== undefined) {
       const performancePending = this.metrics.sample(sampledPid);
@@ -1650,19 +1668,158 @@ export class SeedHostApplication {
       }
       catch { players = { online: null, max: null, sample: [], error: 'Minecraft server status unavailable' }; }
       if (players.online === 0 && players.max === null && players.error === null) players = { online: null, max: null, sample: [], error: 'Minecraft status is unavailable: the running process is not accepting loopback status requests.' };
+      const liveMap = this.livePlayersByServer.get(server.id);
+      if (liveMap && liveMap.size > 0) {
+        const merged = new Map<string, { name: string; id?: string }>();
+        for (const p of players.sample) merged.set(p.name.toLowerCase(), { ...p });
+        for (const [k, lp] of liveMap) {
+          const prev = merged.get(k);
+          if (!prev) merged.set(k, { ...lp });
+          else if (!prev.id && lp.id) prev.id = lp.id;
+        }
+        players = {
+          online: Math.max(players.online ?? 0, merged.size),
+          max: players.max ?? (typeof (settings as Record<string, unknown>)['max-players'] === 'number' ? (settings as Record<string, unknown>)['max-players'] as number : null),
+          sample: [...merged.values()],
+          error: null,
+        };
+      }
       const raw = await performancePending;
       assertCurrent();
       // CPU as the server's share of the whole PC (0..100), the same number the Performance tab and group viewers get.
       const performance = { ...raw, cpuPercent: serverCpuShare(raw.cpuPercent, this.machineCores()), memoryMaxMiB: this.launchHeapOf(sampledProcess) };
-      return { serverId: id, state: sampledState, performance, players, playerLists,
+      return { serverId: id, state: sampledState, performance, players, playerLists, overview,
         tickHealth: this.tickHealth.snapshot(true), hostingPrefs, crashAutoRestart, lastCrash, memoryAdvice,
         settings, settingsError, schedules: this.schedules.filter(job => job.serverId === id).map(job => ({ ...job })), scheduleError: this.scheduleError, logs: this.serverLogs(id) };
     }
     return { serverId: id, state: this.process?.state ?? 'offline',
       performance: { pid: null, cpuPercent: null, memoryMiB: null, uptimeSeconds: null, sampledAt: Date.now(), error: 'Server is not running' },
       players: { online: null, max: null, sample: [], error: 'Server is not running' },
-      playerLists, tickHealth: this.tickHealth.snapshot(false), hostingPrefs, crashAutoRestart, lastCrash, memoryAdvice,
+      playerLists, overview, tickHealth: this.tickHealth.snapshot(false), hostingPrefs, crashAutoRestart, lastCrash, memoryAdvice,
       settings, settingsError, schedules: this.schedules.filter(job => job.serverId === id).map(job => ({ ...job })), scheduleError: this.scheduleError, logs: this.serverLogs(id) };
+  }
+
+  private clearLivePlayers(serverId: string): void {
+    const had = (this.livePlayersByServer.get(serverId)?.size ?? 0) > 0;
+    this.livePlayersByServer.delete(serverId);
+    this.recentUuidByServer.delete(serverId);
+    if (had) this.emitEvent({ type: 'players', serverId, online: [] });
+  }
+
+  private ingestPlayerLog(serverId: string, line: string): void {
+    const ev = parsePlayerLogLine(line);
+    if (!ev) return;
+    if (ev.kind === 'uuid') {
+      let uuids = this.recentUuidByServer.get(serverId);
+      if (!uuids) { uuids = new Map(); this.recentUuidByServer.set(serverId, uuids); }
+      uuids.set(ev.name.toLowerCase(), ev.uuid);
+      if (uuids.size > 200) { const first = uuids.keys().next().value; if (first) uuids.delete(first); }
+      return;
+    }
+    let live = this.livePlayersByServer.get(serverId);
+    if (!live) { live = new Map(); this.livePlayersByServer.set(serverId, live); }
+    const key = ev.name.toLowerCase();
+    if (ev.kind === 'join') {
+      const uuid = this.recentUuidByServer.get(serverId)?.get(key);
+      live.set(key, uuid ? { name: ev.name, id: uuid } : { name: ev.name });
+      this.emitEvent({ type: 'players', serverId, online: [...live.values()] });
+    } else if (ev.kind === 'leave') {
+      if (live.delete(key)) {
+        this.emitEvent({ type: 'players', serverId, online: [...live.values()] });
+      }
+    }
+  }
+
+  private async dirBytes(dir: string, budget = { left: 4000 }): Promise<number> {
+    if (budget.left <= 0) return 0;
+    let total = 0;
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return 0; }
+    for (const entry of entries) {
+      if (budget.left <= 0) break;
+      budget.left--;
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) total += await this.dirBytes(full, budget);
+      else if (entry.isFile()) {
+        try { total += (await lstat(full)).size; } catch { /* skip unreadable */ }
+      }
+    }
+    return total;
+  }
+
+  private async overviewFor(server: SavedServer, settings: Record<string, unknown>) {
+    let lastBackupAt: number | null = null;
+    let lastBackupBytes: number | null = null;
+    if (server.snapshotId) {
+      try {
+        const snapFile = path.join(server.storeDir, 'snapshots', `${server.snapshotId}.json`);
+        const info = await lstat(snapFile);
+        if (info.isFile() && !info.isSymbolicLink()) {
+          lastBackupAt = Math.round(info.mtimeMs);
+          const manifest = await loadManifest(server.storeDir, server.snapshotId);
+          lastBackupBytes = manifest.files.reduce((sum, f) => sum + f.size, 0);
+        }
+      } catch { /* no snapshot manifest readable */ }
+    }
+    const target = await modTarget(server.serverDir, await readModIndex(server.serverDir).catch(() => undefined)).catch(() => ({ loader: null, gameVersion: null, detected: false }));
+    const cached = this.overviewCache.get(server.id);
+    let worldBytes: number | null;
+    let loaderVersion: string | null;
+    if (cached && Date.now() - cached.at < 15_000) {
+      worldBytes = cached.worldBytes;
+      loaderVersion = cached.loaderVersion;
+    } else {
+      const levelName = typeof settings['level-name'] === 'string' && /^[A-Za-z0-9._ -]{1,64}$/.test(settings['level-name']) ? settings['level-name'] : 'world';
+      const worldDirs = [levelName, `${levelName}_nether`, `${levelName}_the_end`];
+      let bytes = 0;
+      const budget = { left: 4000 };
+      for (const wd of worldDirs) bytes += await this.dirBytes(path.join(server.serverDir, wd), budget);
+      worldBytes = bytes > 0 ? bytes : lastBackupBytes;
+      loaderVersion = await this.detectLoaderVersion(server.serverDir, target.loader);
+      this.overviewCache.set(server.id, { at: Date.now(), worldBytes, loaderVersion });
+    }
+    return {
+      lastBackupAt,
+      lastBackupBytes,
+      worldBytes,
+      loader: target.loader,
+      loaderVersion,
+      gameVersion: target.gameVersion,
+    };
+  }
+
+  private async detectLoaderVersion(serverDir: string, loader: string | null): Promise<string | null> {
+    try {
+      if (loader === 'fabric') {
+        const libs = await readdir(path.join(serverDir, 'libraries', 'net', 'fabricmc', 'fabric-loader')).catch(() => []);
+        const ver = libs.find((name) => /^\d+\.\d+(?:\.\d+)?/.test(name));
+        if (ver) return ver;
+      } else if (loader === 'quilt') {
+        const libs = await readdir(path.join(serverDir, 'libraries', 'org', 'quiltmc', 'quilt-loader')).catch(() => []);
+        const ver = libs.find((name) => /^\d+\.\d+(?:\.\d+)?/.test(name));
+        if (ver) return ver;
+      } else if (loader === 'neoforge') {
+        const libs = await readdir(path.join(serverDir, 'libraries', 'net', 'neoforged', 'neoforge')).catch(() => []);
+        const ver = libs.find((name) => /^\d+\.\d+(?:\.\d+)?/.test(name));
+        if (ver) return ver;
+      } else if (loader === 'forge') {
+        const libs = await readdir(path.join(serverDir, 'libraries', 'net', 'minecraftforge', 'forge')).catch(() => []);
+        const ver = libs.find((name) => /^\d+\.\d+/.test(name));
+        if (ver) return ver.split('-')[1] ?? ver;
+      }
+    } catch { /* best-effort only */ }
+    return null;
+  }
+
+  async isOnlineMode(id: string): Promise<boolean> {
+    const server = this.selectedServer(id);
+    try {
+      const { text } = await readManagedText(this.root, server.serverDir, 'server.properties', false);
+      return !/^\s*online-mode\s*=\s*false\s*$/im.test(text);
+    } catch {
+      return true;
+    }
   }
 
   async resolveServerFolder(id: string): Promise<string> {
@@ -2191,20 +2348,30 @@ export class SeedHostApplication {
     });
   }
 
-  async managePlayer(id: string, action: string, name: string) {
+  async managePlayer(id: string, action: string, name: string, reason?: string) {
     if (!isRoutinePlayerAction(action)) throw new Error('Invalid player action or Minecraft name');
     const cleanName = typeof name === 'string' ? name : '';
     if (requiresPlayerName(action) ? !/^[A-Za-z0-9_]{1,16}$/.test(cleanName) : cleanName !== '') {
       throw new Error('Invalid player action or Minecraft name');
     }
+    const cleanReason = sanitizePlayerReason(reason);
     this.selectedServer(id);
     return this.operation('managePlayer', async () => {
       const server = this.selectedServer(id);
       const ownership = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).status();
-      if (this.process?.state !== 'running' || ownership.state !== 'hosting' || ownership.owner !== this.identity.fingerprint) throw new Error('Player actions require this owned server running on this PC');
-      const command = buildRoutinePlayerCommand(action, cleanName);
-      this.process.sendCommand(command);
-      return { serverId: id, sent: true, command };
+      const command = buildRoutinePlayerCommand(action, cleanName, cleanReason);
+      if (this.process?.state === 'running' && ownership.state === 'hosting' && ownership.owner === this.identity.fingerprint) {
+        this.process.sendCommand(command);
+        return { serverId: id, sent: true, command };
+      }
+      const stoppedHere = (!this.process || ['offline', 'failed'].includes(this.process.state)) && ownership.state === 'owned' && ownership.owner === this.identity.fingerprint;
+      if (stoppedHere && ['ban', 'pardon', 'whitelist-add', 'whitelist-remove'].includes(action)) {
+        await editOfflinePlayerList(server.serverDir, action, cleanName, cleanReason);
+        this.log(`Updated player list offline: ${command}`, server.id);
+        return { serverId: id, sent: true, offlineEdit: true, command };
+      }
+      if (stoppedHere) throw new Error('That player action only works while the server is running on this PC.');
+      throw new Error('Player actions require this owned server running or held stopped on this PC');
     });
   }
 
@@ -2217,11 +2384,19 @@ export class SeedHostApplication {
     return this.operation('manageOperator', async () => {
       const server = this.selectedServer(id);
       const ownership = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).status();
-      if (this.process?.state !== 'running' || ownership.state !== 'hosting' || ownership.owner !== this.identity.fingerprint) throw new Error('Operator actions require this owned server running on this PC');
       const command = buildOperatorPlayerCommand(action, name);
-      this.process.sendCommand(command);
-      this.log(`Operator command sent: ${command}`, server.id);
-      return { serverId: id, sent: true, command };
+      if (this.process?.state === 'running' && ownership.state === 'hosting' && ownership.owner === this.identity.fingerprint) {
+        this.process.sendCommand(command);
+        this.log(`Operator command sent: ${command}`, server.id);
+        return { serverId: id, sent: true, command };
+      }
+      const stoppedHere = (!this.process || ['offline', 'failed'].includes(this.process.state)) && ownership.state === 'owned' && ownership.owner === this.identity.fingerprint;
+      if (stoppedHere) {
+        await editOfflineOperatorList(server.serverDir, action, name);
+        this.log(`Updated ops.json offline: ${command}`, server.id);
+        return { serverId: id, sent: true, offlineEdit: true, command };
+      }
+      throw new Error('Operator actions require this owned server running or held stopped on this PC');
     });
   }
 
@@ -2460,6 +2635,7 @@ export class SeedHostApplication {
           if (job.warnSeconds && job.warnSeconds > 0) await this.runRestartCountdown(server.id, job.warnSeconds);
           await this.stopServerInsideOperation();
           if (server.group) await this.claimBoundServer(this.requireRelay(), token);
+          this.clearServerLogs(server.id);
           await this.launchInsideOperation(async () => true);
           running.lastOutcome = 'Completed graceful restart and backup';
           this.log('Scheduled restart completed for ' + server.name, server.id);
@@ -2819,6 +2995,85 @@ export class SeedHostApplication {
     if (update.phase || now - this.zipImportEmittedAt >= 250) { this.zipImportEmittedAt = now; this.emitStateEvent(); }
   }
 
+  /** The name, EULA choice and memory an import was asked for, checked before any work starts. */
+  private importInput(input: { name: string; eulaAccepted: boolean; memoryMiB?: number }): { name: string; eulaAccepted: boolean; memoryMiB: number | undefined } {
+    const name = typeof input?.name === 'string' ? input.name.trim() : '';
+    if (!name || Buffer.byteLength(name) > 100 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('Enter a server name of up to 100 characters');
+    if (typeof input.eulaAccepted !== 'boolean') throw new Error('Invalid EULA choice');
+    if (input.memoryMiB !== undefined && (!Number.isInteger(input.memoryMiB) || input.memoryMiB < 512 || input.memoryMiB > 1048576)) throw new Error('Choose 512 MiB or more memory');
+    assertMemoryFitsThisPC(input.memoryMiB);
+    return { name, eulaAccepted: input.eulaAccepted, memoryMiB: input.memoryMiB };
+  }
+
+  /** Read-only: which server `root` holds, the Java for its Minecraft version, and the memory to give it. */
+  private async planImport(root: string, from: 'zip' | 'folder', memoryMiB: number | undefined, eulaAccepted: boolean) {
+    const detected = await detectServer(root, from);
+    // Refuse a missing EULA before fetching Java, which can be a download.
+    if (!eulaAccepted && !/^\s*eula\s*=\s*true\s*$/im.test(await readFile(path.join(root, 'eula.txt'), 'utf8').catch(() => ''))) throw new Error('Accept the Minecraft EULA to import this server.');
+    if (!detected.gameVersion || !isGameVersion(detected.gameVersion)) throw new Error(from === 'zip' ? 'Couldn’t tell which Minecraft version this server runs. Include the server .jar in the zip.' : 'Couldn’t tell which Minecraft version this server runs. Make sure the server .jar is in the folder.');
+    this.reportZipImport({ phase: 'java' });
+    const java = await (this.options.serverSetup ?? new ServerSetupClient()).javaForRelease(detected.gameVersion, path.join(this.root, 'runtimes'));
+    const total = systemMemoryMiB();
+    const preferred = memoryMiB ?? (detected.mods > 0 && detected.loader !== 'paper' && detected.loader !== 'purpur' ? 4096 : 2048);
+    const memory = memoryMiB ?? (total > 0 ? Math.max(1024, Math.min(preferred, Math.floor(total / 2 / 512) * 512)) : preferred);
+    return { detected, java, memoryMiB: memory };
+  }
+
+  /**
+   * Make `dir` (Seed Hosting's own copy, never the user's files) ready to start: accept the EULA when the user did,
+   * record the loader and version for the Mods tab, and keep the server's own port unless another world on this PC
+   * already uses it. Returns whether any file changed.
+   */
+  private async prepareImportedFiles(dir: string, detected: DetectedServer & { gameVersion: string }, serverId: string, eulaAccepted: boolean): Promise<boolean> {
+    let changed = false;
+    const eulaFile = path.join(dir, 'eula.txt');
+    const eula = await readFile(eulaFile, 'utf8').catch(() => '');
+    if (!/^\s*eula\s*=\s*true\s*$/im.test(eula)) {
+      if (!eulaAccepted) throw new Error('Accept the Minecraft EULA to import this server.');
+      await writeFile(eulaFile, 'eula=true\n', 'utf8');
+      changed = true;
+    }
+    if (isModLoader(detected.loader)) {
+      const index = await readModIndex(dir);
+      await writeModIndex(dir, { ...index, target: { loader: detected.loader, gameVersion: detected.gameVersion } });
+      changed = true;
+    }
+    const occupied = await Promise.all(this.saved.servers.map(server => readServerPort(server.serverDir)));
+    const propertiesFile = path.join(dir, 'server.properties');
+    const previous = await readFile(propertiesFile, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+    const ownPort = await readServerPort(dir);
+    if (previous === null || occupied.includes(ownPort)) {
+      let port = ownPort;
+      if (occupied.includes(port)) {
+        if (this.options.chooseServerPort) port = await this.options.chooseServerPort(serverId, occupied);
+        else { port = 25565; while (occupied.includes(port) && port < 65535) port++; }
+        if (!Number.isInteger(port) || port < 1 || port > 65535 || occupied.includes(port)) throw new Error('No distinct Minecraft port is available for this server');
+      }
+      await writeFile(propertiesFile, previous === null ? newServerProperties('', port !== 25565 ? { 'server-port': port } : {}) : patchServerProperties(previous, { 'server-port': port }), 'utf8');
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Add an imported copy to the library and select it. The caller undoes this on a later failure. */
+  private async addImportedServer(serverId: string, name: string, copy: { serverDir: string; storeDir: string; snapshotId: string }, plan: { detected: DetectedServer; java: { executable: string }; memoryMiB: number }, ledgerFile: string): Promise<void> {
+    await new OwnershipLedger(ledgerFile, this.identity.fingerprint).initialize(copy.snapshotId);
+    this.addServer({
+      id: serverId, name, serverDir: copy.serverDir, storeDir: copy.storeDir, snapshotId: copy.snapshotId,
+      profile: validateLaunchProfile({ executable: plan.java.executable, args: [`-Xms${Math.min(1024, plan.memoryMiB)}M`, `-Xmx${plan.memoryMiB}M`, ...plan.detected.args] }), ledgerFile, group: null,
+    });
+  }
+
+  /** Never leave a half-imported server: undo the library entry and remove the copy and ownership record an import made. */
+  private async undoImport(serverDir: string | null, ledgerFile: string | null, added: boolean): Promise<void> {
+    if (added) {
+      this.saved.servers = this.saved.servers.filter(server => server.serverDir !== serverDir);
+      if (!this.saved.servers.some(server => server.id === this.saved.activeServerId)) this.saved.activeServerId = this.saved.servers[0]?.id ?? null;
+    }
+    if (serverDir) await rm(serverDir, { recursive: true, force: true }).catch(() => undefined);
+    if (ledgerFile) await rm(ledgerFile, { force: true }).catch(() => undefined);
+  }
+
   /**
    * Create a ready-to-start server from a .zip of a whole server folder: unpack it safely into a private folder in
    * the app's storage, find the server inside (even under one wrapping folder), detect its loader and Minecraft
@@ -2829,12 +3084,7 @@ export class SeedHostApplication {
   async importServerZip(archive: string, input: { name: string; eulaAccepted: boolean; memoryMiB?: number }): Promise<{ serverId: string; loader: string; gameVersion: string; mods: number }> {
     this.assertStopped();
     if (typeof archive !== 'string' || !path.isAbsolute(archive) || !/\.zip$/i.test(archive)) throw new Error('Choose a .zip file of a whole server folder');
-    const name = typeof input?.name === 'string' ? input.name.trim() : '';
-    if (!name || Buffer.byteLength(name) > 100 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('Enter a server name of up to 100 characters');
-    if (typeof input.eulaAccepted !== 'boolean') throw new Error('Invalid EULA choice');
-    if (input.memoryMiB !== undefined && (!Number.isInteger(input.memoryMiB) || input.memoryMiB < 512 || input.memoryMiB > 1048576)) throw new Error('Choose 512 MiB or more memory');
-    assertMemoryFitsThisPC(input.memoryMiB);
-    const captured = { name, eulaAccepted: input.eulaAccepted, memoryMiB: input.memoryMiB };
+    const captured = this.importInput(input);
     return this.operation('importServerZip', async () => {
       this.assertCapacity(1);
       const staging = await mkdtemp(path.join(this.root, 'zip-import-'));
@@ -2847,63 +3097,72 @@ export class SeedHostApplication {
         await extractZip(archive, unpacked, { limits: this.options.zipLimits, onProgress: progress => this.reportZipImport(progress) });
         this.reportZipImport({ phase: 'checking' });
         const root = await findServerRoot(unpacked);
-        const detected = await detectServer(root);
-        if (!detected.gameVersion || !isGameVersion(detected.gameVersion)) throw new Error('Couldn’t tell which Minecraft version this server runs. Include the server .jar in the zip.');
-        const eulaFile = path.join(root, 'eula.txt');
-        const eula = await readFile(eulaFile, 'utf8').catch(() => '');
-        if (!/^\s*eula\s*=\s*true\s*$/im.test(eula)) {
-          if (!captured.eulaAccepted) throw new Error('Accept the Minecraft EULA to import this server.');
-          await writeFile(eulaFile, 'eula=true\n', 'utf8');
-        }
-        this.reportZipImport({ phase: 'java' });
-        const java = await (this.options.serverSetup ?? new ServerSetupClient()).javaForRelease(detected.gameVersion, path.join(this.root, 'runtimes'));
-        const total = systemMemoryMiB();
-        const preferred = captured.memoryMiB ?? (detected.mods > 0 && detected.loader !== 'paper' && detected.loader !== 'purpur' ? 4096 : 2048);
-        const memoryMiB = captured.memoryMiB ?? (total > 0 ? Math.max(1024, Math.min(preferred, Math.floor(total / 2 / 512) * 512)) : preferred);
-        if (isModLoader(detected.loader)) {
-          const index = await readModIndex(root);
-          await writeModIndex(root, { ...index, target: { loader: detected.loader, gameVersion: detected.gameVersion } });
-        }
-        // Keep the server's own port unless another world on this PC already uses it.
+        const plan = await this.planImport(root, 'zip', captured.memoryMiB, captured.eulaAccepted);
+        const detected = plan.detected as DetectedServer & { gameVersion: string };
         const serverId = newServerId();
-        const occupied = await Promise.all(this.saved.servers.map(server => readServerPort(server.serverDir)));
-        const propertiesFile = path.join(root, 'server.properties');
-        const previous = await readFile(propertiesFile, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-        const ownPort = await readServerPort(root);
-        if (previous === null || occupied.includes(ownPort)) {
-          let port = ownPort;
-          if (occupied.includes(port)) {
-            if (this.options.chooseServerPort) port = await this.options.chooseServerPort(serverId, occupied);
-            else { port = 25565; while (occupied.includes(port) && port < 65535) port++; }
-            if (!Number.isInteger(port) || port < 1 || port > 65535 || occupied.includes(port)) throw new Error('No distinct Minecraft port is available for this server');
-          }
-          await writeFile(propertiesFile, previous === null ? newServerProperties('', port !== 25565 ? { 'server-port': port } : {}) : patchServerProperties(previous, { 'server-port': port }), 'utf8');
-        }
+        // The unpacked files are Seed Hosting's own, so they are made ready before the first backup is taken.
+        await this.prepareImportedFiles(root, detected, serverId, captured.eulaAccepted);
         this.reportZipImport({ phase: 'copying' });
         const result = await importServer(root, path.join(this.root, 'managed'), SNAPSHOT_OPTIONS);
         imported = result;
         ledgerFile = path.join(this.root, `ownership-${randomUUID()}.sqlite`);
-        await new OwnershipLedger(ledgerFile, this.identity.fingerprint).initialize(result.snapshot.id);
-        this.addServer({
-          id: serverId, name: captured.name, serverDir: result.serverDir, storeDir: result.storeDir, snapshotId: result.snapshot.id,
-          profile: validateLaunchProfile({ executable: java.executable, args: [`-Xms${Math.min(1024, memoryMiB)}M`, `-Xmx${memoryMiB}M`, ...detected.args] }), ledgerFile, group: null,
-        });
+        await this.addImportedServer(serverId, captured.name, { serverDir: result.serverDir, storeDir: result.storeDir, snapshotId: result.snapshot.id }, plan, ledgerFile);
         added = true;
         await this.persist();
-        this.log(`Imported “${captured.name}” from a .zip (${detected.loader} ${detected.gameVersion}, Java ${java.major}). The .zip was not changed.`, serverId);
+        this.log(`Imported “${captured.name}” from a .zip (${detected.loader} ${detected.gameVersion}, Java ${plan.java.major}). The .zip was not changed.`, serverId);
         return { serverId, loader: detected.loader, gameVersion: detected.gameVersion, mods: detected.mods };
       } catch (error) {
-        // Never leave a half-imported server: undo the library entry and remove the copy this import made.
-        if (added) {
-          this.saved.servers = this.saved.servers.filter(server => server.serverDir !== imported?.serverDir);
-          if (!this.saved.servers.some(server => server.id === this.saved.activeServerId)) this.saved.activeServerId = this.saved.servers[0]?.id ?? null;
-        }
-        if (imported) await rm(imported.serverDir, { recursive: true, force: true }).catch(() => undefined);
-        if (ledgerFile) await rm(ledgerFile, { force: true }).catch(() => undefined);
+        await this.undoImport(imported?.serverDir ?? null, ledgerFile, added);
         throw error;
       } finally {
         this.zipImport = null;
         await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        this.emitStateEvent();
+      }
+    });
+  }
+
+  /**
+   * Create a ready-to-start server from a server folder on this PC, through the same steps as a .zip: find the
+   * server (even one folder down), detect its loader and Minecraft version, pick Java and the launch command, and
+   * keep a managed copy under the name the user chose. Only that copy is made ready (EULA, a port another world
+   * uses); the user's own folder is never changed. A failure leaves no server behind.
+   */
+  async importServerFolder(source: string, input: { name: string; eulaAccepted: boolean; memoryMiB?: number }): Promise<{ serverId: string; loader: string; gameVersion: string; mods: number }> {
+    this.assertStopped();
+    if (typeof source !== 'string' || !path.isAbsolute(source)) throw new Error('Choose a server folder');
+    const captured = this.importInput(input);
+    const info = await lstat(source).catch(() => null);
+    if (!info?.isDirectory() || info.isSymbolicLink()) throw new Error('Choose a server folder');
+    return this.operation('importServerFolder', async () => {
+      this.assertCapacity(1);
+      let imported: { serverDir: string; storeDir: string } | null = null, ledgerFile: string | null = null, added = false;
+      this.zipImport = { phase: 'checking', doneBytes: 0, totalBytes: 0, doneFiles: 0, totalFiles: 0 };
+      this.emitStateEvent();
+      try {
+        const root = await findServerRoot(source);
+        const plan = await this.planImport(root, 'folder', captured.memoryMiB, captured.eulaAccepted);
+        const detected = plan.detected as DetectedServer & { gameVersion: string };
+        const serverId = newServerId();
+        this.reportZipImport({ phase: 'copying' });
+        const result = await importServer(root, path.join(this.root, 'managed'), SNAPSHOT_OPTIONS);
+        imported = result;
+        let snapshotId = result.snapshot.id;
+        // The copy is made ready, then backed up again so a restore of the first backup still starts.
+        if (await this.prepareImportedFiles(result.serverDir, detected, serverId, captured.eulaAccepted)) {
+          snapshotId = (await createSnapshot(result.serverDir, result.storeDir, snapshotId, SNAPSHOT_OPTIONS)).id;
+        }
+        ledgerFile = path.join(this.root, `ownership-${randomUUID()}.sqlite`);
+        await this.addImportedServer(serverId, captured.name, { serverDir: result.serverDir, storeDir: result.storeDir, snapshotId }, plan, ledgerFile);
+        added = true;
+        await this.persist();
+        this.log(`Imported “${captured.name}” from a folder (${detected.loader} ${detected.gameVersion}, Java ${plan.java.major}). The original folder was not changed.`, serverId);
+        return { serverId, loader: detected.loader, gameVersion: detected.gameVersion, mods: detected.mods };
+      } catch (error) {
+        await this.undoImport(imported?.serverDir ?? null, ledgerFile, added);
+        throw error;
+      } finally {
+        this.zipImport = null;
         this.emitStateEvent();
       }
     });
@@ -3113,10 +3372,13 @@ export class SeedHostApplication {
     await this.startServerWithApproval(async () => true);
   }
 
-  async startServerWithApproval(confirm: (approval: LaunchApproval) => Promise<boolean>): Promise<void> {
+  /** `keepConsole` keeps the earlier output on screen (an automatic restart after a crash); every other start clears it. */
+  async startServerWithApproval(confirm: (approval: LaunchApproval) => Promise<boolean>, options: { keepConsole?: boolean } = {}): Promise<void> {
     this.assertStopped();
     const group = this.activeServer()?.group;
-    if (group) return this.startGroupWithApproval(group.fingerprint, confirm);
+    if (group) return this.startGroupWithApproval(group.fingerprint, confirm, { keepConsole: options.keepConsole === true });
+    const active = this.activeServer();
+    if (active && !options.keepConsole) this.clearServerLogs(active.id);
     const since = Date.now();
     await this.operation('startServer', async () => {
       try { await this.withStepTimer('Started', 'Start failed', () => this.launchInsideOperation(confirm)); }
@@ -3144,9 +3406,10 @@ export class SeedHostApplication {
    * null / absent for Seed Hosting's own folder. It is checked before anything is asked of the group, and ignored when
    * the world is already on this PC.
    */
-  async startGroupWithApproval(fingerprint: string, confirm: (approval: LaunchApproval) => Promise<boolean>, options: SharedInstallOptions = {}): Promise<void> {
+  async startGroupWithApproval(fingerprint: string, confirm: (approval: LaunchApproval) => Promise<boolean>, options: SharedInstallOptions & { keepConsole?: boolean } = {}): Promise<void> {
     if (!fingerprintOK(fingerprint)) throw new Error('Invalid hosting group');
     this.assertStopped();
+    if (!options.keepConsole) for (const server of this.saved.servers) if (server.group?.fingerprint === fingerprint) this.clearServerLogs(server.id);
     await this.operation('startGroup: syncing', token => this.withStepTimer('Started', 'Start failed', async () => {
       const endSync = this.stepTimer?.begin('group sync');
       // A world stranded in a group that doesn't store it goes back to the group that does, before anything else.
@@ -3354,6 +3617,7 @@ export class SeedHostApplication {
         const launchArgs = withBedrockPort(aot.args, bedrockPort, approval.profile.executable);
         revalidate();
         this.tickHealth.reset();
+        this.clearLivePlayers(server.id);
         this.cancelPendingCrashRestart();
         this.crashRestartPaused.delete(server.id);
         const launched = new ServerProcess({
@@ -3367,10 +3631,12 @@ export class SeedHostApplication {
         if (bedrockPort !== null) this.log(`Bedrock players can join on UDP port ${bedrockPort}${bedrockPort === wantedBedrockPort ? '' : ` (${wantedBedrockPort} is in use on this PC)`}.`, server.id);
         launched.on('line', (line: string) => {
           this.tickHealth.ingestLine(line);
+          this.ingestPlayerLog(server.id, line);
           if (this.hideTickProbeReply(launched, line)) return;
           this.log(line, server.id);
         });
         launched.on('state', (state: string) => {
+          if (state === 'offline' || state === 'failed') this.clearLivePlayers(server.id);
           // 'starting' is emitted synchronously after spawn; even a child that immediately exits
           // counts as launched. ENOENT with no child PID is provably pre-spawn.
           if (launched.pid !== undefined) spawned = true;
@@ -3508,7 +3774,8 @@ export class SeedHostApplication {
           if (ownership.state === 'uncertain' && ownership.owner === this.identity.fingerprint && !ownership.offer) {
             await this.recoverStopped(true);
           }
-          await this.startServer(true);
+          // The crash output stays on screen: this start keeps the console.
+          await this.startServerWithApproval(async () => true, { keepConsole: true });
           this.log('Auto-restart succeeded.', serverId);
         } catch (error) {
           this.log(`Auto-restart failed: ${String((error as Error).message).slice(0, 220)}`, serverId);

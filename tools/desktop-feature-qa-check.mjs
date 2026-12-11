@@ -452,10 +452,10 @@ export const SCENARIOS = [
     assert.equal(await page.evaluate(() => new Set([...document.querySelectorAll('#hosted-elsewhere-stats .metric')].map(m => Math.round(m.getBoundingClientRect().top))).size), 1, 'the five live stats sit on one row, so the banner does not push the page down');
     await qa.audit({ clip: ['#hosted-elsewhere strong', '#hosted-elsewhere dd', '#hosted-elsewhere dt', '#hosted-elsewhere-updated', '#server-status'], contrast: { '#hosted-elsewhere dd': 4.5, '#hosted-elsewhere dt': 3.5, '#hosted-elsewhere strong': 4.5, '#hosted-elsewhere-updated': 3.5 } });
     await openTab(page, 'operate-tab');
-    const address = await qa.whole('#overview-address');
+    const address = await qa.whole('#header-address-value');
     assert.equal(address.text, 'friends-smp.joinmc.link');
     assert.equal(address.fits, true, 'the join address is shown in full, never cut off with “…”');
-    const oneLine = await page.waitForFunction(() => document.querySelector('#overview-address code')?.getClientRects().length === 1, null, { timeout: 3000 }).then(() => true, () => false);
+    const oneLine = await page.waitForFunction(() => document.querySelector('#header-address-value')?.getClientRects().length === 1, null, { timeout: 3000 }).then(() => true, () => false);
     assert.equal(oneLine, true, 'a typical playit address fits on one line, not split at its hyphen');
     assert.doesNotMatch(await qa.text('#tick-health-detail'), /Start the server/, 'Tick health does not ask you to start a world Bob is hosting');
     assert.match(await qa.text('#tick-health-detail'), /Bob is hosting/);
@@ -497,10 +497,9 @@ export const SCENARIOS = [
     await page.locator('#hosted-elsewhere-message').filter({ hasText: /unavailable/ }).waitFor({ timeout: 10000 });
     assert.equal(await qa.text('#hosted-elsewhere-updated'), 'Stats unavailable');
     assert.notEqual(await qa.text('#overview-players'), 'Offline', 'the overview does not call a world Bob is hosting offline');
-    assert.equal(await qa.text('#overview-address'), 'No group address yet', 'members are not sent to set up a personal address for a group world');
-    const none = await qa.look('#overview-address');
+    assert.equal(await qa.text('#header-address-value'), 'No public address', 'members without a group address see muted missing address in the header bubble');
+    const none = await qa.look('#header-address-value');
     assert.notEqual(none.colour, none.accent, 'a missing address is muted, not the success/link colour');
-    assert.equal(none.button, false, 'a missing address is a value, not a green link');
     assert.equal(await page.locator('#hosted-elsewhere-stats').isHidden(), true, 'no stale numbers when the host does not answer');
     assert.equal(await page.locator('#start-server').isDisabled(), true);
     await qa.audit({ clip: ['#hosted-elsewhere strong', '#hosted-elsewhere-updated', '#hosted-elsewhere-message'], contrast: { '#hosted-elsewhere-message': 3.5, '#hosted-elsewhere-updated': 3 } });
@@ -706,10 +705,10 @@ export const SCENARIOS = [
     const long = 'mossy-hollow-survival-smp.gl.joinmc.link';
     await qa.reset(f => { solo(f); f.state.servers[0].publicJoinAddress = { address: long, reachability: 'verified', source: 'playit', targetServerId: 'alpha' }; });
     await qa.open();
-    const address = await qa.whole('#overview-address');
+    const address = await qa.whole('#header-address-value');
     assert.equal(address.text, long);
-    assert.equal(address.fits, true, 'a long join address wraps instead of being cut off');
-    await qa.audit({ clip: ['#overview-address', '#overview-facts dt'], contrast: { '#overview-address code': 4.5 } });
+    assert.equal(address.fits, true, 'a long join address fits cleanly in the header bubble');
+    await qa.audit({ clip: ['#header-address-value', '#overview-facts dt'], contrast: { '#header-address-value': 4.5 } });
     await qa.shot('overview-long-address');
   } },
   { name: 'bedrock-setup-guide-bob-hosting', async run(qa) {
@@ -752,7 +751,7 @@ export const SCENARIOS = [
       f.state.server.playerPort = 25570; // a new port is a new address context: the card reads publicAddressStatus again
     };
     await qa.reset(ownAddress('owner')); await qa.open();
-    assert.equal(await qa.text('#overview-address'), OWN, 'the overview shows this PC’s own address, not “No group address yet”');
+    assert.equal(await qa.text('#header-address-value'), OWN, 'the header address bubble shows this PC’s own address, not “No public address”');
     await qa.shot('group-own-address-overview');
     await tunnels(ownAddress('owner'), 'own-address-owner');
     assert.equal(await qa.text('#group-address-value'), '', 'this PC’s own address is never shown as the group’s');

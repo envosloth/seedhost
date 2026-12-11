@@ -448,7 +448,7 @@ test('no layout shift when async values arrive on Overview and hosted-elsewhere 
     window.dashboardFixture.set({ state: f.state, publicStatus: f.publicStatus });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await page.waitForFunction(() => document.querySelector('#overview-address-value')?.textContent === 'mossy-hollow.playit.gg:25565');
+  await page.waitForFunction(() => document.querySelector('#header-address-value')?.textContent === 'mossy-hollow.playit.gg:25565');
   const afterPerfTop = await page.evaluate(() => ({
     perfTop: document.querySelector('#performance-card').getBoundingClientRect().top,
     startLeft: document.querySelector('#start-server').getBoundingClientRect().left,

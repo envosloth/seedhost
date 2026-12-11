@@ -190,10 +190,19 @@
 .location-picker-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .location-dialog-note { margin: 10px 0 0; }
 /* Import a server from a .zip: the setup guide's drop strip, the whole-window drop target and the import dialog. */
-.setup-zip-drop { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px 14px; border: 1px dashed var(--c-border-strong); border-radius: var(--r-lg); color: var(--c-text-2); font: var(--t-body); }
-.setup-zip-drop > span { flex: 1 1 auto; min-width: 0; }
-.setup-zip-drop .icon { flex: none; color: var(--accent-text); }
-.setup-zip-drop.is-drop-ready { border-color: var(--accent); background: var(--accent-soft); }
+/* One Import button: the chooser's two options (folder or .zip), then the name. */
+.import-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+.import-pick-option { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--raised); color: var(--text); font: var(--t-label); text-align: left; cursor: pointer; transition: border-color var(--d-fast) ease, background-color var(--d-fast) ease, transform var(--d-fast) ease; }
+.import-pick-option .icon { flex: none; width: 20px; height: 20px; color: var(--accent-text); }
+.import-pick-option:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: var(--accent-soft); }
+.import-pick-option:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
+.import-pick-option:active:not(:disabled) { transform: scale(.98); }
+.import-pick-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.import-pick-option:disabled { opacity: .55; cursor: not-allowed; }
+.import-pick-drop { margin: 8px 0 0; color: var(--c-text-3); text-align: center; }
+.import-details[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .import-pick-option { transition: none; } .import-pick-option:active:not(:disabled) { transform: none; } }
+.zip-drop-card > span { color: var(--c-text-2); font: var(--t-body); }
 .zip-drop-overlay { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 32px; background: var(--c-overlay); pointer-events: none; animation: zip-drop-in 160ms ease-out; }
 .zip-drop-overlay[hidden] { display: none; }
 .zip-drop-card { display: flex; flex-direction: column; align-items: center; gap: 12px; width: min(420px, 100%); padding: 36px 28px; border: 2px dashed var(--accent); border-radius: var(--r-xl); background: var(--c-surface-1); color: var(--c-text); font: var(--t-heading); box-shadow: var(--e-1); }

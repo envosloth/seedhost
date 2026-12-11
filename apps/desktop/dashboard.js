@@ -44,7 +44,7 @@
   inner.append(homeHeader);
   const library = $('server-library'); inner.append(library); library.classList.add('card', 'home-library');
   $('add-server').classList.add('button-primary');
-  const actions = el('div', 'home-actions'); actions.append(...[$('add-server'), $('import-server'), $('import-server-zip')].filter(Boolean)); homeHeader.append(actions);
+  const actions = el('div', 'home-actions'); actions.append(...[$('add-server'), $('import-server')].filter(Boolean)); homeHeader.append(actions);
   const limit = library.querySelector('.field-help'); limit.id = 'home-concurrency'; limit.textContent = 'One server can run at a time.'; limit.dataset.hint = 'Stop the running server before switching; each world keeps its own settings and backups.';
   library.append($('server-empty'));
   // The one running world is the most important thing on Home: a strip above the library, not a stray button below it.
@@ -71,74 +71,206 @@
     const body = el('div', 'page-inner'); const heading = el('header', 'page-header'); heading.append(el('h1', '', title)); body.append(heading); panel.append(body); $('settings-panel').before(panel); pages.splice(pages.length - 1, 0, name); return body;
   }
   let pendingOperator = null; // in-app OP confirmation state (see requestOperatorConfirm)
+  let pendingPlayerConfirm = null; // in-app Kick/Ban confirmation state
+  const DEFAULT_HEAD_SVG = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8" shape-rendering="crispEdges">'
+    + '<rect width="8" height="8" fill="#5e6b66"/>'
+    + '<rect width="8" height="2" fill="#3b4541"/>'
+    + '<rect x="0" y="2" width="1" height="1" fill="#3b4541"/><rect x="7" y="2" width="1" height="1" fill="#3b4541"/>'
+    + '<rect x="1" y="4" width="2" height="1" fill="#e8efec"/><rect x="2" y="4" width="1" height="1" fill="#23302b"/>'
+    + '<rect x="5" y="4" width="2" height="1" fill="#e8efec"/><rect x="5" y="4" width="1" height="1" fill="#23302b"/>'
+    + '<rect x="3" y="5" width="2" height="1" fill="#495651"/>'
+    + '<rect x="2" y="6" width="4" height="1" fill="#36403c"/>'
+    + '</svg>'
+  );
+  const headCache = new Map();
+  const headPending = new Set();
+  function requestPlayerHead(serverId, name, uuid, img) {
+    if (!serverId || !name || !img) return;
+    const key = `${serverId}:${(uuid || name).toLowerCase()}`;
+    if (headCache.has(key)) {
+      const cached = headCache.get(key);
+      if (cached && img.getAttribute('src') !== cached) img.src = cached;
+      return;
+    }
+    if (headPending.has(key) || typeof window.seedhost?.call !== 'function') return;
+    headPending.add(key);
+    void window.seedhost.call('getPlayerHead', uuid ? { id: serverId, name, uuid } : { id: serverId, name })
+      .then(res => {
+        const url = typeof res?.dataUrl === 'string' && res.dataUrl.startsWith('data:image/png;base64,') ? res.dataUrl : null;
+        headCache.set(key, url);
+        if (!url) return;
+        for (const elImg of document.querySelectorAll(`img.player-head[data-head-key="${CSS?.escape ? CSS.escape(key) : key}"]`)) {
+          if (elImg.getAttribute('src') !== url) elImg.src = url;
+        }
+      })
+      .catch(() => { headCache.set(key, null); })
+      .finally(() => { headPending.delete(key); });
+  }
   const playersBody = addPage('players', 'Players', 'Online, whitelist & moderation', 'i-friends');
-  playersBody.innerHTML += '<section class="card dashboard-card"><div class="compact-heading"><h2 id="players-count" data-hint="Minecraft lists up to 12 online players. Kick, ban, and actions work while running here; whitelist also works while stopped.">Unavailable</h2><div class="page-actions"><button id="whitelist-toggle" type="button" class="button button-small" disabled>Turn whitelist on</button></div></div><p id="whitelist-state" class="whitelist-state" data-state="unknown" role="status">Whitelist status unavailable.</p><p id="players-help" class="field-help"></p><ul id="players-list" class="dashboard-list" aria-label="Sampled online players"></ul><form id="player-form" class="dashboard-inline-form"><div><label for="player-name">Minecraft name</label><input type="text" id="player-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="player-action">Action</label><select id="player-action"><option value="whitelist-add">Add to whitelist</option><option value="whitelist-remove">Remove from whitelist</option><option value="kick">Kick player</option><option value="ban">Ban player</option><option value="pardon">Unban (pardon) player</option><option value="gamemode-survival">Gamemode: Survival</option><option value="gamemode-creative">Gamemode: Creative</option><option value="gamemode-adventure">Gamemode: Adventure</option><option value="gamemode-spectator">Gamemode: Spectator</option></select></div><button id="player-submit" type="submit" class="button">Send action</button></form><p id="player-feedback" class="field-help" role="status"></p></section><section id="operator-card" class="card dashboard-card"><h2 data-hint="Operators can run admin commands in-game. Granting or revoking Op asks for confirmation.">Server operators (Op)</h2><form id="operator-form" class="dashboard-inline-form"><div><label for="operator-name">Minecraft name</label><input type="text" id="operator-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}"></div><div><label for="operator-action">Privilege</label><select id="operator-action"><option value="op">Grant operator (Op)</option><option value="deop">Revoke operator (Deop)</option></select></div><button id="operator-submit" type="submit" class="button">Apply…</button></form><div id="operator-confirm" class="inline-confirm" role="alertdialog" aria-labelledby="operator-confirm-title" aria-describedby="operator-confirm-text" hidden><strong id="operator-confirm-title" class="inline-confirm-title"></strong><p id="operator-confirm-text" class="field-help"></p><div class="inline-confirm-actions"><button id="operator-confirm-yes" type="button" class="button button-danger"></button><button id="operator-confirm-cancel" type="button" class="button button-small">Cancel</button></div></div><p id="operator-feedback" class="field-help" role="status"></p></section><section id="player-lists-card" class="card dashboard-card"><h2 data-hint="Read from whitelist.json, ops.json, and banned-players.json in this server folder.">Saved server lists</h2><div class="player-lists-grid"><div><h3>Whitelist <span id="whitelist-count" class="mods-count">0</span></h3><ul id="whitelist-entries" class="dashboard-list compact-list" aria-label="Whitelisted players"></ul></div><div><h3>Operators <span id="ops-count" class="mods-count">0</span></h3><ul id="ops-entries" class="dashboard-list compact-list" aria-label="Server operators"></ul></div><div><h3>Banned <span id="banned-count" class="mods-count">0</span></h3><ul id="banned-entries" class="dashboard-list compact-list" aria-label="Banned players"></ul></div></div></section>';
+  playersBody.innerHTML += '<section id="players-online-card" class="card dashboard-card"><div class="compact-heading"><div class="players-heading-copy"><h2 id="players-count" data-hint="Players currently on this server. OP, Kick, and Ban update live.">Server offline</h2><span id="whitelist-state" class="whitelist-state" data-state="unknown" role="status"></span></div><div class="page-actions"><button id="whitelist-toggle" type="button" class="button button-small" data-hint="When on, only whitelisted players can join." disabled>Turn whitelist on</button></div></div><p id="players-help" class="field-help" hidden></p><div id="player-confirm" class="inline-confirm" role="alertdialog" aria-labelledby="player-confirm-title" aria-describedby="player-confirm-text" hidden><strong id="player-confirm-title" class="inline-confirm-title"></strong><p id="player-confirm-text" class="field-help"></p><div id="player-confirm-reason-row" class="inline-confirm-reason" hidden><label for="player-confirm-reason" class="sr-only">Reason (optional)</label><input id="player-confirm-reason" type="text" maxlength="120" autocomplete="off" placeholder="Optional reason…"></div><div class="inline-confirm-actions"><button id="player-confirm-yes" type="button" class="button button-danger"></button><button id="player-confirm-cancel" type="button" class="button button-small">Cancel</button></div></div><div id="operator-confirm" class="inline-confirm" role="alertdialog" aria-labelledby="operator-confirm-title" aria-describedby="operator-confirm-text" hidden><strong id="operator-confirm-title" class="inline-confirm-title"></strong><p id="operator-confirm-text" class="field-help"></p><div class="inline-confirm-actions"><button id="operator-confirm-yes" type="button" class="button button-danger"></button><button id="operator-confirm-cancel" type="button" class="button button-small">Cancel</button></div></div><ul id="players-list" class="player-rows" aria-label="Online players"></ul><p id="player-feedback" class="field-help" role="status"></p><p id="operator-feedback" class="field-help" role="status"></p></section><section id="players-previous-card" class="card dashboard-card"><div class="compact-heading"><h2 data-hint="Everyone who joined before or is on a server list. OP, Ban, and Whitelist work while stopped too.">Played before <span id="players-previous-count" class="mods-count">0</span></h2></div><ul id="players-previous-list" class="player-rows" aria-label="Players who played before"></ul><form id="player-form" class="player-add-bar" aria-label="Add player by username"><label for="player-name" class="sr-only">Minecraft username</label><input type="text" id="player-name" maxlength="16" autocomplete="off" spellcheck="false" required pattern="[A-Za-z0-9_]{1,16}" placeholder="Add player by username…" data-hint="Type a Minecraft username (1–16 letters, numbers, or underscores)."><div class="player-add-actions"><button id="player-submit" type="submit" class="button button-small" data-hint="Add this username to the whitelist">Whitelist</button><button id="player-add-op" type="button" class="button button-small" data-hint="Grant operator (OP) powers">OP</button><button id="player-add-ban" type="button" class="button button-small button-danger" data-hint="Ban this username from the server">Ban</button></div></form></section>';
   const locallyOwned = () => state?.server?.ownership?.owner === state?.deviceId && ['owned', 'hosting'].includes(state?.server?.ownership?.state);
   const canManagePlayers = () => !blocked && locallyOwned() && state?.server?.state === 'running';
+  const canManageOfflineLists = () => !blocked && locallyOwned() && (state?.server?.state === 'running' || !state?.server?.processAlive && ['offline', 'failed'].includes(state?.server?.state || 'offline'));
+  function buildPlayerRow(player, { online, isOp, isWhitelisted, bannedEntry, canOnline, canOffline, serverId }) {
+    const item = el('li', 'player-row');
+    const left = el('div', 'player-row-identity');
+    const headKey = `${serverId || ''}:${(player.uuid || player.name).toLowerCase()}`;
+    const img = el('img', 'player-head');
+    img.width = 32; img.height = 32; img.alt = '';
+    img.dataset.headKey = headKey;
+    img.src = headCache.get(headKey) || DEFAULT_HEAD_SVG;
+    const copy = el('div', 'player-row-copy');
+    const nameRow = el('div', 'player-name-line');
+    nameRow.append(el('strong', 'player-name', player.name));
+    if (isOp) { const b = el('span', 'badge player-badge-op', 'OP'); b.dataset.hint = 'Can run admin commands in-game.'; nameRow.append(b); }
+    if (bannedEntry) { const b = el('span', 'badge is-failed player-badge-banned', 'Banned'); if (bannedEntry.reason) b.dataset.hint = `Reason: ${bannedEntry.reason}`; nameRow.append(b); }
+    if (isWhitelisted && (whitelistOn() || !online)) { const b = el('span', 'badge player-badge-wl', 'Whitelisted'); nameRow.append(b); }
+    copy.append(nameRow);
+    if (bannedEntry?.reason && !online) copy.append(el('span', 'field-help player-ban-reason', bannedEntry.reason));
+    left.append(img, copy);
+    const acts = el('div', 'player-row-actions');
+    const opBtn = button(isOp ? 'De-op' : 'OP', 'button button-small');
+    opBtn.dataset.opAction = isOp ? 'deop' : 'op';
+    opBtn.dataset.listName = player.name;
+    opBtn.dataset.hint = isOp ? `Remove OP powers from ${player.name}` : `Give ${player.name} OP powers`;
+    opBtn.disabled = online ? !canOnline : !canOffline;
+    acts.append(opBtn);
+    if (online) {
+      const kick = button('Kick', 'button button-small');
+      kick.dataset.player = player.name;
+      kick.dataset.hint = `Disconnect ${player.name} from the server`;
+      kick.disabled = !canOnline;
+      acts.append(kick);
+    }
+    if (bannedEntry) {
+      const unban = button('Unban', 'button button-small');
+      unban.dataset.listAction = 'pardon';
+      unban.dataset.listName = player.name;
+      unban.dataset.hint = `Allow ${player.name} to join again`;
+      unban.disabled = !canOffline;
+      acts.append(unban);
+    } else {
+      const ban = button('Ban', 'button button-small button-danger');
+      ban.dataset.banPlayer = player.name;
+      ban.dataset.hint = `Ban ${player.name} from this server`;
+      ban.disabled = online ? !canOnline : !canOffline;
+      acts.append(ban);
+    }
+    if (!online && (whitelistOn() || isWhitelisted)) {
+      const wlBtn = button(isWhitelisted ? 'Remove' : 'Whitelist', 'text-button');
+      wlBtn.dataset.listAction = isWhitelisted ? 'whitelist-remove' : 'whitelist-add';
+      wlBtn.dataset.listName = player.name;
+      wlBtn.dataset.hint = isWhitelisted ? `Remove ${player.name} from whitelist` : `Add ${player.name} to whitelist`;
+      wlBtn.disabled = !canOffline;
+      acts.append(wlBtn);
+    }
+    item.append(left, acts);
+    requestPlayerHead(serverId, player.name, player.uuid || null, img);
+    return item;
+  }
   function renderPlayers() {
     const p = dashboard?.players;
-    // Only a running world has a player count; otherwise say what the server is doing (never "Unavailable / Unavailable").
+    const serverId = selectedId();
     const phase = state?.server?.state;
-    $('players-count').textContent = phase === 'running' ? (sampled(p?.online) ? `${p.online}${sampled(p?.max) ? ' / ' + p.max : ''} online` : 'Player count unavailable')
+    $('players-count').textContent = phase === 'running' ? (sampled(p?.online) ? `${p.online}${sampled(p?.max) ? ' / ' + p.max : ''} online` : 'Online now')
       : phase === 'starting' ? 'Server starting…' : phase === 'stopping' ? 'Server stopping…' : (() => {
         let elsewhere = null;
         try { elsewhere = state?.server?.group ? window.seedHosting?.hostedElsewhere?.(state.server.id) ?? null : null; } catch { elsewhere = null; }
         return elsewhere ? `Hosted by ${elsewhere}` : 'Server offline';
       })();
-    $('players-help').textContent = p?.error || 'Up to 12 online players shown.';
-    const canManage = canManagePlayers();
-    const list = Array.isArray(p?.sample) ? p.sample : [];
-    const emptyPlayers = state?.server?.state !== 'running' ? 'Start the server to see who’s online.' : p?.online === 0 ? 'No players online.' : 'No player names reported.';
-    reconcileKeyed($('players-list'), list.map(player => ({
-      key: player.name,
-      sig: player.name,
-      build: () => {
-        const item = el('li', 'dashboard-list-row'); item.append(el('strong', '', player.name));
-        const acts = el('div', 'page-actions');
-        const kick = button('Kick'); kick.dataset.player = player.name;
-        const ban = button('Ban', 'button button-small button-danger'); ban.dataset.banPlayer = player.name;
-        acts.append(kick, ban); item.append(acts); return item;
-      },
-    })), emptyPlayers);
-    for (const b of $('players-list').querySelectorAll('button')) b.disabled = !canManage;
-    for (const id of ['player-name', 'player-action', 'player-submit', 'operator-name', 'operator-action', 'operator-submit']) $(id).disabled = !canManage;
-    renderWhitelistState(canManage);
-    if (!canManage && pendingOperator) clearOperatorConfirm();
+    const helpEl = $('players-help');
+    if (helpEl) {
+      const showErr = phase === 'running' && Boolean(p?.error);
+      helpEl.hidden = !showErr;
+      helpEl.textContent = showErr ? p.error : '';
+    }
+    const canOnline = canManagePlayers();
+    const canOffline = canManageOfflineLists();
     const lists = dashboard?.playerLists;
     const wl = Array.isArray(lists?.whitelist) ? lists.whitelist : [];
     const ops = Array.isArray(lists?.ops) ? lists.ops : [];
     const banned = Array.isArray(lists?.banned) ? lists.banned : [];
-    setText($('whitelist-count'), String(wl.length));
-    setText($('ops-count'), String(ops.length));
-    setText($('banned-count'), String(banned.length));
-    reconcileKeyed($('whitelist-entries'), wl.map(entry => ({
-      key: entry.name,
-      sig: entry.name,
-      build: () => {
-        const li = el('li', 'dashboard-list-row'); li.append(el('span', '', entry.name));
-        const rem = button('Remove', 'text-button'); rem.dataset.listAction = 'whitelist-remove'; rem.dataset.listName = entry.name; li.append(rem); return li;
-      },
-    })), 'Whitelist empty.');
-    reconcileKeyed($('ops-entries'), ops.map(entry => ({
-      key: entry.name,
-      sig: `${entry.name}\0${entry.level ?? ''}`,
-      build: () => {
-        const li = el('li', 'dashboard-list-row'); li.append(el('span', '', `${entry.name}${entry.level ? ` (Lv.${entry.level})` : ''}`));
-        const rev = button('Deop…', 'text-button'); rev.dataset.opAction = 'deop'; rev.dataset.listName = entry.name; li.append(rev); return li;
-      },
-    })), 'No operators.');
-    reconcileKeyed($('banned-entries'), banned.map(entry => ({
-      key: entry.name,
-      sig: `${entry.name}\0${entry.reason ?? ''}`,
-      build: () => {
-        const li = el('li', 'dashboard-list-row');
-        const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', entry.name));
-        if (entry.reason) copy.append(el('span', 'field-help', entry.reason));
-        li.append(copy);
-        const pardon = button('Unban', 'text-button'); pardon.dataset.listAction = 'pardon'; pardon.dataset.listName = entry.name; li.append(pardon); return li;
-      },
-    })), 'No banned players.');
-    for (const b of $('player-lists-card').querySelectorAll('button')) b.disabled = !canManage;
+    const known = Array.isArray(lists?.known) ? lists.known : [];
+    const wlSet = new Set(wl.map(e => e.name.toLowerCase()));
+    const opSet = new Set(ops.map(e => e.name.toLowerCase()));
+    const bannedMap = new Map(banned.map(e => [e.name.toLowerCase(), e]));
+    const uuidMap = new Map();
+    for (const src of [known, ops, banned, wl]) for (const e of src) if (e?.name && e?.uuid && !uuidMap.has(e.name.toLowerCase())) uuidMap.set(e.name.toLowerCase(), e.uuid);
+
+    const onlineList = Array.isArray(p?.sample) ? p.sample : [];
+    const onlineKeys = new Set(onlineList.map(pl => pl.name.toLowerCase()));
+    const emptyPlayers = phase !== 'running' ? 'Start the server to see who’s online.' : p?.online === 0 ? 'No players online.' : 'No players online right now.';
+    reconcileKeyed($('players-list'), onlineList.map(player => {
+      const lower = player.name.toLowerCase();
+      const uuid = player.id || uuidMap.get(lower) || '';
+      const isOp = opSet.has(lower);
+      const isWhitelisted = wlSet.has(lower);
+      const bannedEntry = bannedMap.get(lower) || null;
+      return {
+        key: lower,
+        sig: `${player.name}\0${uuid}\0${isOp}\0${isWhitelisted}\0${bannedEntry?.reason ?? ''}\0${canOnline}`,
+        build: () => buildPlayerRow({ name: player.name, uuid }, { online: true, isOp, isWhitelisted, bannedEntry, canOnline, canOffline, serverId }),
+      };
+    }), emptyPlayers);
+
+    // Played before: merge usercache + ops + banned + whitelist, excluding currently online players.
+    const prevMap = new Map();
+    const addPrev = (name, uuid) => {
+      if (!name) return;
+      const lower = name.toLowerCase();
+      if (onlineKeys.has(lower)) return;
+      const existing = prevMap.get(lower);
+      if (!existing) prevMap.set(lower, { name, uuid: uuid || uuidMap.get(lower) || '' });
+      else if (!existing.uuid && uuid) existing.uuid = uuid;
+    };
+    for (const e of known) addPrev(e.name, e.uuid);
+    for (const e of ops) addPrev(e.name, e.uuid);
+    for (const e of wl) addPrev(e.name, e.uuid);
+    for (const e of banned) addPrev(e.name, e.uuid);
+    const prevList = [...prevMap.values()].sort((a, b) => {
+      const aBan = bannedMap.has(a.name.toLowerCase()) ? 1 : 0;
+      const bBan = bannedMap.has(b.name.toLowerCase()) ? 1 : 0;
+      if (aBan !== bBan) return aBan - bBan;
+      const aOp = opSet.has(a.name.toLowerCase()) ? 0 : 1;
+      const bOp = opSet.has(b.name.toLowerCase()) ? 0 : 1;
+      if (aOp !== bOp) return aOp - bOp;
+      return a.name.localeCompare(b.name);
+    });
+    setText($('players-previous-count'), String(prevList.length));
+    const wlIsOn = whitelistOn();
+    reconcileKeyed($('players-previous-list'), prevList.map(player => {
+      const lower = player.name.toLowerCase();
+      const isOp = opSet.has(lower);
+      const isWhitelisted = wlSet.has(lower);
+      const bannedEntry = bannedMap.get(lower) || null;
+      return {
+        key: lower,
+        sig: `${player.name}\0${player.uuid}\0${isOp}\0${isWhitelisted}\0${wlIsOn}\0${bannedEntry ? 'B:' + (bannedEntry.reason ?? '') : ''}\0${canOffline}`,
+        build: () => buildPlayerRow(player, { online: false, isOp, isWhitelisted, bannedEntry, canOnline, canOffline, serverId }),
+      };
+    }), 'No previous players yet.');
+
+    const addDisabled = !canOffline;
+    for (const id of ['player-name', 'player-submit', 'player-add-op', 'player-add-ban']) if ($(id)) $(id).disabled = addDisabled;
+    if ($('player-submit')) {
+      $('player-submit').textContent = wlIsOn ? 'Add to whitelist' : 'Whitelist';
+      $('player-submit').classList.toggle('button-primary', wlIsOn);
+    }
+    renderWhitelistState(canOnline);
+    if (!canOffline && pendingOperator) clearOperatorConfirm();
+    if (!canOffline && pendingPlayerConfirm) clearPlayerConfirm();
+  }
+  function updateLivePlayers(serverId, online) {
+    if (!dashboard || dashboard.serverId !== serverId || !Array.isArray(online)) return;
+    dashboard.players = {
+      ...(dashboard.players || { max: null, error: null }),
+      online: online.length,
+      sample: online.map(p => (p.id ? { name: p.name, id: p.id } : { name: p.name })),
+      error: null,
+    };
+    renderPlayers();
+    renderFacts();
   }
   // The whitelist state comes from server.properties (new worlds start with it off). One button turns it on or off:
   // through the running server's own command, or saved into the stopped server's settings.
@@ -148,8 +280,8 @@
   function renderWhitelistState(canManage = canManagePlayers()) {
     const known = whitelistKnown(), on = whitelistOn();
     $('whitelist-state').dataset.state = !known ? 'unknown' : on ? 'on' : 'off';
-    $('whitelist-state').textContent = !known ? 'Whitelist status unavailable until this server’s settings can be read.'
-      : on ? 'Whitelist is on: only players on the whitelist below can join.' : 'Whitelist is off: anyone with your address can join.';
+    $('whitelist-state').textContent = !known ? '' : on ? 'Whitelist on' : 'Whitelist off';
+    $('whitelist-state').dataset.hint = !known ? 'Whitelist status unavailable.' : on ? 'Only whitelisted players can join.' : 'Anyone with your address can join.';
     $('whitelist-toggle').textContent = on ? 'Turn whitelist off' : 'Turn whitelist on';
     $('whitelist-toggle').disabled = !known || whitelistBusy || !(canManage || (!blocked && stoppedShared()));
   }
@@ -161,23 +293,63 @@
     whitelistBusy = true; renderWhitelistState();
     try {
       const ok = await panelAction('saveServerSettings', { settings: { 'white-list': turnOn } }, 'player-feedback', d => !d.settingsError && propertyValue('white-list', d.settings) === turnOn,
-        turnOn ? 'Whitelist turned on. Only players you add to the whitelist can join once the server starts.' : 'Whitelist turned off. Anyone with your address can join once the server starts.');
+        turnOn ? 'Whitelist turned on.' : 'Whitelist turned off.');
       if (ok) window.seedToast?.(turnOn ? 'Whitelist turned on' : 'Whitelist turned off', 'success');
     } finally { whitelistBusy = false; renderWhitelistState(); }
   }
-  async function playerAction(action, name) {
+  async function playerAction(action, name, reasonText = '') {
     const nameless = action === 'whitelist-on' || action === 'whitelist-off';
-    if (!canManagePlayers() || (!nameless && !/^[A-Za-z0-9_]{1,16}$/.test(name))) return;
-    const id = selectedId(), generation = selectionGeneration; $('player-feedback').textContent = 'Sending action…';
+    const offlineOk = ['ban', 'pardon', 'whitelist-add', 'whitelist-remove'].includes(action);
+    const allowed = offlineOk ? canManageOfflineLists() : canManagePlayers();
+    if (!allowed || (!nameless && !/^[A-Za-z0-9_]{1,16}$/.test(name))) return;
+    const id = selectedId(), generation = selectionGeneration; $('player-feedback').textContent = 'Updating player…';
     const current = () => selectedId() === id && generation === selectionGeneration;
-    const ok = await hooks.runAction('managePlayer', { id, action, name: nameless ? '' : name });
+    const payload = { id, action, name: nameless ? '' : name };
+    const cleanReason = typeof reasonText === 'string' ? reasonText.trim() : '';
+    if (cleanReason && (action === 'kick' || action === 'ban')) payload.reason = cleanReason;
+    const ok = await hooks.runAction('managePlayer', payload);
     if (!current()) return;
     if (ok) {
       const refreshed = await refreshDashboard(true);
       if (!current()) return;
-      $('player-feedback').textContent = refreshed ? 'Command sent to the running server. Check Console for the result.' : 'Action sent, but server data could not be refreshed. Check Console for the result.';
+      $('player-feedback').textContent = refreshed ? (canManagePlayers() ? 'Updated on the running server.' : 'Saved to server player lists.') : 'Action sent, but server data could not be refreshed.';
     } else $('player-feedback').textContent = 'Action was not confirmed. Check the error above and try again.';
   }
+  function clearPlayerConfirm() {
+    if (pendingPlayerConfirm?.timer) clearTimeout(pendingPlayerConfirm.timer);
+    pendingPlayerConfirm = null;
+    if ($('player-confirm')) $('player-confirm').hidden = true;
+    if ($('player-confirm-reason')) $('player-confirm-reason').value = '';
+  }
+  function requestPlayerConfirm(action, name) {
+    const allowed = action === 'ban' ? canManageOfflineLists() : canManagePlayers();
+    if (!allowed || !/^[A-Za-z0-9_]{1,16}$/.test(name) || (action !== 'kick' && action !== 'ban')) return;
+    clearOperatorConfirm();
+    clearPlayerConfirm();
+    const isBan = action === 'ban';
+    pendingPlayerConfirm = { action, name, id: selectedId(), generation: selectionGeneration, timer: setTimeout(() => { clearPlayerConfirm(); $('player-feedback').textContent = 'Action cancelled.'; }, 30000) };
+    $('player-confirm-title').textContent = isBan ? `Ban ${name} from this server?` : `Kick ${name} from the server?`;
+    $('player-confirm-text').textContent = isBan ? `${name} won’t be able to rejoin until you unban them.` : `${name} will be disconnected right away and can rejoin later.`;
+    $('player-confirm-reason-row').hidden = !isBan;
+    $('player-confirm-reason').value = '';
+    $('player-confirm-yes').textContent = isBan ? `Ban ${name}` : `Kick ${name}`;
+    $('player-confirm').hidden = false;
+    $('player-feedback').textContent = '';
+    if (isBan) $('player-confirm-reason').focus();
+    else $('player-confirm-yes').focus();
+  }
+  $('player-confirm-yes').addEventListener('click', () => {
+    const pending = pendingPlayerConfirm;
+    const reasonText = $('player-confirm-reason')?.value || '';
+    clearPlayerConfirm();
+    if (!pending || pending.id !== selectedId() || pending.generation !== selectionGeneration) return;
+    void playerAction(pending.action, pending.name, reasonText);
+  });
+  $('player-confirm-cancel').addEventListener('click', () => { clearPlayerConfirm(); $('player-feedback').textContent = 'Cancelled.'; });
+  $('player-confirm').addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); $('player-confirm-cancel').click(); }
+    else if (event.key === 'Enter' && event.target === $('player-confirm-reason')) { event.preventDefault(); $('player-confirm-yes').click(); }
+  });
   // OP gives full command access, so it takes a deliberate second click in the app (no native popup).
   function clearOperatorConfirm() {
     if (pendingOperator?.timer) clearTimeout(pendingOperator.timer);
@@ -185,14 +357,15 @@
     if ($('operator-confirm')) $('operator-confirm').hidden = true;
   }
   function requestOperatorConfirm(action, name) {
-    if (!canManagePlayers() || !/^[A-Za-z0-9_]{1,16}$/.test(name) || (action !== 'op' && action !== 'deop')) return;
+    if (!canManageOfflineLists() || !/^[A-Za-z0-9_]{1,16}$/.test(name) || (action !== 'op' && action !== 'deop')) return;
+    clearPlayerConfirm();
     clearOperatorConfirm();
     const granting = action === 'op';
     pendingOperator = { action, name, id: selectedId(), generation: selectionGeneration, timer: setTimeout(() => { clearOperatorConfirm(); $('operator-feedback').textContent = 'Operator change cancelled (no confirmation).'; }, 20000) };
     $('operator-confirm-title').textContent = granting ? `Give ${name} operator (OP) powers?` : `Remove operator (OP) powers from ${name}?`;
     $('operator-confirm-text').textContent = granting
-      ? 'Operators can run any server command, change game modes, kick or ban players, and edit the world. Only grant OP to players you trust.'
-      : `${name} loses operator command access immediately.`;
+      ? 'Operators can run any server command and edit the world.'
+      : `${name} loses operator command access.`;
     $('operator-confirm-yes').textContent = granting ? `Grant OP to ${name}` : `Remove OP from ${name}`;
     $('operator-confirm').hidden = false;
     $('operator-feedback').textContent = '';
@@ -203,35 +376,54 @@
     if (!pending || pending.id !== selectedId() || pending.generation !== selectionGeneration) return;
     void operatorAction(pending.action, pending.name);
   });
-  $('operator-confirm-cancel').addEventListener('click', () => { clearOperatorConfirm(); $('operator-feedback').textContent = 'Operator change cancelled.'; $('operator-name').focus(); });
+  $('operator-confirm-cancel').addEventListener('click', () => { clearOperatorConfirm(); $('operator-feedback').textContent = 'Operator change cancelled.'; $('player-name')?.focus(); });
   $('operator-confirm').addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); $('operator-confirm-cancel').click(); } });
   async function operatorAction(action, name) {
-    if (!canManagePlayers() || !/^[A-Za-z0-9_]{1,16}$/.test(name)) return;
-    const id = selectedId(), generation = selectionGeneration; $('operator-feedback').textContent = 'Sending operator change…';
+    if (!canManageOfflineLists() || !/^[A-Za-z0-9_]{1,16}$/.test(name)) return;
+    const id = selectedId(), generation = selectionGeneration; $('operator-feedback').textContent = 'Updating operator…';
     const current = () => selectedId() === id && generation === selectionGeneration;
     const ok = await hooks.runAction('manageOperator', { id, action, name });
     if (!current()) return;
     if (ok) {
       const refreshed = await refreshDashboard(true);
       if (!current()) return;
-      $('operator-feedback').textContent = refreshed ? `Sent ${action} ${name}. Check Console for confirmation.` : 'Operator command sent, but server data could not be refreshed.';
+      $('operator-feedback').textContent = refreshed ? (canManagePlayers() ? `Sent ${action} ${name}.` : `Saved ${action} ${name} to ops.json.`) : 'Operator command sent, but server data could not be refreshed.';
     } else $('operator-feedback').textContent = 'Operator change failed. Check the error above and try again.';
   }
-  $('player-form').addEventListener('submit', event => { event.preventDefault(); void playerAction($('player-action').value, $('player-name').value); });
-  $('whitelist-toggle').addEventListener('click', () => void toggleWhitelist());
-  $('operator-form').addEventListener('submit', event => { event.preventDefault(); requestOperatorConfirm($('operator-action').value, $('operator-name').value); });
-  $('players-list').addEventListener('click', event => {
-    const kick = event.target.closest('button[data-player]');
-    if (kick && !kick.disabled) { void playerAction('kick', kick.dataset.player); return; }
-    const ban = event.target.closest('button[data-ban-player]');
-    if (ban && !ban.disabled) void playerAction('ban', ban.dataset.banPlayer);
+  const readAddUsername = () => {
+    const raw = ($('player-name')?.value || '').trim();
+    if (!/^[A-Za-z0-9_]{1,16}$/.test(raw)) { $('player-feedback').textContent = 'Enter a valid Minecraft username (1–16 letters, numbers, or underscores).'; $('player-name')?.focus(); return null; }
+    return raw;
+  };
+  $('player-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const name = readAddUsername(); if (!name) return;
+    $('player-name').value = '';
+    void playerAction('whitelist-add', name);
   });
-  $('player-lists-card').addEventListener('click', event => {
+  $('player-add-op')?.addEventListener('click', () => {
+    const name = readAddUsername(); if (!name) return;
+    $('player-name').value = '';
+    requestOperatorConfirm('op', name);
+  });
+  $('player-add-ban')?.addEventListener('click', () => {
+    const name = readAddUsername(); if (!name) return;
+    $('player-name').value = '';
+    requestPlayerConfirm('ban', name);
+  });
+  $('whitelist-toggle').addEventListener('click', () => void toggleWhitelist());
+  function handlePlayerRowClick(event) {
+    const kick = event.target.closest('button[data-player]');
+    if (kick && !kick.disabled) { requestPlayerConfirm('kick', kick.dataset.player); return; }
+    const ban = event.target.closest('button[data-ban-player]');
+    if (ban && !ban.disabled) { requestPlayerConfirm('ban', ban.dataset.banPlayer); return; }
     const listBtn = event.target.closest('button[data-list-action]');
     if (listBtn && !listBtn.disabled) { void playerAction(listBtn.dataset.listAction, listBtn.dataset.listName); return; }
     const opBtn = event.target.closest('button[data-op-action]');
     if (opBtn && !opBtn.disabled) requestOperatorConfirm(opBtn.dataset.opAction, opBtn.dataset.listName);
-  });
+  }
+  $('players-list').addEventListener('click', handlePlayerRowClick);
+  $('players-previous-list').addEventListener('click', handlePlayerRowClick);
 
   const tunnelsBody = addPage('tunnels', 'Tunnels', 'How friends join', 'i-globe');
   const SOLO_TUNNELS_SCOPE = 'Each world gets its own free address from playit.gg.';
@@ -1139,9 +1331,9 @@
   tickRow.innerHTML = '<div class="tick-health-copy"><span class="subtle-label">Tick health</span><div class="tick-health-values"><span id="tick-health-badge" class="badge">Offline</span><span id="tick-health-detail" class="field-help">Start the server to measure TPS and tick time.</span></div></div><button id="probe-tps" type="button" class="button button-small" disabled>Check TPS</button>';
   performance.append(perfHead, performanceHelp, metrics, tickRow, performanceFooter);
   $('operate-panel').querySelector('.page-inner').prepend(performance);
-  // At a glance: the four facts people actually look for before starting or sharing a world.
+  // At a glance: the five facts people actually look for (address now lives in the top-right header bubble).
   const facts = el('dl', 'overview-facts'); facts.id = 'overview-facts';
-  for (const [id, label] of [['players', 'Players online'], ['address', 'Join address'], ['port', 'Port'], ['mods', 'Server mods']]) {
+  for (const [id, label] of [['players', 'Players online'], ['version', 'Version'], ['backup', 'Last backup'], ['port', 'Port'], ['mods', 'Server mods']]) {
     const item = el('div', 'overview-fact'); const dt = el('dt', '', label); dt.id = 'overview-' + id + '-label'; const value = el('dd', '', '—'); value.id = 'overview-' + id; item.append(dt, value); facts.append(item);
   }
   performance.before(facts);
@@ -1284,8 +1476,29 @@
     try { await navigator.clipboard.writeText(text); window.seedToast?.('Crash report copied', 'success'); }
     catch { window.seedToast?.('Could not copy crash report', 'error'); }
   });
+  const LOADER_NAMES = { vanilla: 'Vanilla', fabric: 'Fabric', quilt: 'Quilt', paper: 'Paper', purpur: 'Purpur', forge: 'Forge', neoforge: 'NeoForge' };
+  function formatRelativeAgo(ts) {
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return null;
+    const sec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+    if (sec < 60) return 'Just now';
+    const min = Math.round(sec / 60);
+    if (min < 60) return `${min}m ago`;
+    const hr = Math.round(min / 60);
+    if (hr < 24) return `${hr}h ago`;
+    const days = Math.round(hr / 24);
+    if (days === 1) return 'Yesterday';
+    if (days < 30) return `${days}d ago`;
+    return new Date(ts).toLocaleDateString();
+  }
+  function formatCompactBytes(bytes) {
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return null;
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
   function renderFacts() {
-    const server = state?.server, entry = state?.servers?.find(s => s.id === server?.id);
+    const server = state?.server;
     const players = dashboard?.players;
     // While another member hosts this group world, its players are on their PC (the banner above shows them live):
     // this PC's "Offline" would contradict it.
@@ -1298,36 +1511,38 @@
     if (playersPhase) $('overview-players').textContent = playersPhase;
     $('overview-players').classList.toggle('is-missing', Boolean(playersPhase));
     $('overview-players').title = elsewhere ? `${elsewhere} is hosting: their live player count is in the banner above.` : '';
-    const record = entry ? joinAddressRecord(entry) : null, address = $('overview-address');
-    // While another member hosts, the address friends use right now is the one their PC published.
-    let hostAddress = null;
-    try { hostAddress = elsewhere ? window.seedHosting?.currentStats?.(server.id)?.reply?.endpoint?.address ?? null : null; } catch { hostAddress = null; }
-    const shown = record?.address ?? (validJoinAddress(hostAddress) ? hostAddress.trim() : null);
-    if (shown) {
-      // Rebuilt only when the value changes, so polling never steals keyboard focus or the copied check.
-      if (address.dataset.shown !== shown || !$('overview-address-copy')) {
-        const value = el('code', 'mono', shown); value.id = 'overview-address-value';
-        const copy = el('button', 'icon-button icon-button-small copy-button'); copy.type = 'button'; copy.id = 'overview-address-copy';
-        copy.setAttribute('aria-label', 'Copy the join address'); copy.title = 'Copy the join address'; copy.dataset.copyValue = shown;
-        copy.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon copy-check" aria-hidden="true"><use href="#i-check"/></svg>';
-        address.replaceChildren(value, copy); address.dataset.shown = shown;
-      }
-      address.classList.add('copy-field');
-      address.title = !record ? `${elsewhere}’s PC is publishing this address while they host.` : record.reachability === 'verified' ? 'Reachability verified' : 'Reachability unverified';
+
+    // Version & loader tile
+    const ov = dashboard?.overview;
+    const loader = ov?.loader || server?.modTarget?.loader || null;
+    const loaderVer = ov?.loaderVersion || server?.modTarget?.loaderVersion || null;
+    const gameVer = ov?.gameVersion || server?.modTarget?.gameVersion || null;
+    const loaderLabel = loader ? (LOADER_NAMES[loader] || loader) + (loaderVer ? ` ${loaderVer}` : '') : null;
+    const versionParts = [loaderLabel, gameVer ? (loaderLabel ? `Minecraft ${gameVer}` : gameVer) : null].filter(Boolean);
+    const versionEl = $('overview-version');
+    if (versionEl) {
+      const compactVersion = [loaderLabel, gameVer].filter(Boolean).join(' · ');
+      setText(versionEl, compactVersion || 'Unknown');
+      versionEl.classList.toggle('is-missing', !compactVersion);
+      versionEl.dataset.hint = versionParts.length ? versionParts.join(' · ') : 'Server version not detected yet.';
     }
-    else {
-      address.classList.remove('copy-field');
-      // A group world has one shared address, set up once by the group owner (Tunnels explains it to members).
-      // A missing address is a muted value, not a green (success/link) button; solo worlds get the setup link.
-      // Guarded by dataset.shown so routine state polls never replace the missing-address control or steal focus.
-      const missingKey = entry?.group ? '__missing:group' : '__missing:solo';
-      if (address.dataset.shown !== missingKey) {
-        address.dataset.shown = missingKey;
-        if (entry?.group) address.replaceChildren(el('span', 'overview-missing', 'No group address yet'));
-        else { const setUp = button('Set up a public address', 'text-button'); setUp.addEventListener('click', () => selectPage('tunnels')); address.replaceChildren(setUp); }
-      }
-      address.title = entry?.group ? 'Sharing → Addresses explains the group’s shared address.' : '';
+
+    // Last backup + world size tile
+    const backupEl = $('overview-backup');
+    if (backupEl) {
+      const ago = formatRelativeAgo(ov?.lastBackupAt);
+      const sizeStr = formatCompactBytes(ov?.worldBytes);
+      const text = ago && sizeStr ? `${ago} · ${sizeStr}` : ago || (sizeStr ? `No backups · ${sizeStr}` : 'No backups yet');
+      const missing = !ago && !sizeStr;
+      setText(backupEl, text);
+      backupEl.classList.toggle('is-missing', missing);
+      const hintBits = [];
+      if (typeof ov?.lastBackupAt === 'number' && ov.lastBackupAt > 0) hintBits.push(`Last backup: ${new Date(ov.lastBackupAt).toLocaleString()}`);
+      else hintBits.push('No backup saved yet.');
+      if (sizeStr) hintBits.push(`World size: ${sizeStr}`);
+      backupEl.dataset.hint = hintBits.join(' · ');
     }
+
     // The port players connect to: the core reads it from server.properties; the dashboard read is the fallback.
     const port = Number.isInteger(server?.playerPort) ? server.playerPort : Number.isInteger(dashboard?.settings?.['server-port']) ? dashboard.settings['server-port'] : null;
     $('overview-port').textContent = port === null ? '—' : String(port);
@@ -1337,16 +1552,7 @@
     const mods = server?.mods?.server; $('overview-mods').textContent = Array.isArray(mods) ? String(mods.length) : '—';
   }
 
-  // Copy field: the copy icon morphs into a check for a moment, and a toast confirms it.
-  $('overview-address').addEventListener('click', async event => {
-    const copy = event.target instanceof Element ? event.target.closest('#overview-address-copy') : null; if (!copy) return;
-    try {
-      await navigator.clipboard.writeText(copy.dataset.copyValue || '');
-      copy.classList.add('is-copied'); setTimeout(() => copy.classList.remove('is-copied'), 1200);
-      window.seedToast?.('Join address copied', 'success');
-    } catch { window.seedToast?.('Couldn’t copy the address. Select it and copy it by hand.', 'error'); }
-  });
-  // A host's published address arrives with its live stats: show it as soon as it does.
+  // A host's published address arrives with its live stats: refresh facts (live players) as soon as it does.
   window.addEventListener('seedhost-host-stats', () => { if (state?.server) renderFacts(); });
 
   const perfHistory = new Map();
@@ -1511,6 +1717,22 @@
     renderConsole();
     renderLifecycleStepper();
   }
+  /** Empty one world's console view (Clear, every Start, or the app saying it cleared). Log files are kept. */
+  function clearLogs(serverId) {
+    if (!state || selectedId() !== serverId) return;
+    if (Array.isArray(state.logs)) state.logs.length = 0;
+    if (dashboard && dashboard.serverId === serverId && Array.isArray(dashboard.logs)) dashboard.logs = [];
+    renderedConsoleKey = null;
+    renderConsole();
+  }
+  $('console-clear')?.addEventListener('click', () => {
+    const id = selectedId();
+    if (!id) return;
+    clearLogs(id);
+    // The app clears its copy too, so the next refresh doesn't bring the old lines back.
+    window.seedhost?.call('clearConsole', { id }).catch(() => window.seedToast?.('Couldn’t clear the console', 'error'));
+    $('console-output').focus();
+  });
   $('console-filter')?.addEventListener('input', () => { renderedConsoleKey = null; renderConsole(); });
   $('console-copy')?.addEventListener('click', async () => {
     const text = $('console-lines').textContent || '';
@@ -2038,7 +2260,7 @@
       selectionGeneration++;
       memoryDirty = false; renderedConsoleKey = null; renderedLines = [];
       dismissedCrashAt = null; liveCrashOverride = null;
-      dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); clearLeaveConfirm(); clearDisbandConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; renderDashboard();
+      dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); clearPlayerConfirm(); clearLeaveConfirm(); clearDisbandConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; renderDashboard();
     }
     syncRoute();
     renderFacts();
@@ -2047,5 +2269,5 @@
     if (dashboardPages.has(currentPage) && !blocked && !dashboardInFlight && Date.now() - requestedAt >= DASHBOARD_SAMPLE_INTERVAL) void refreshDashboard();
     renderConsole();
   }
-  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, selectPage, logsFor, updateGroupMembership, renderConsole, appendLogLine, notifyCrash, memory });
+  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, selectPage, logsFor, updateGroupMembership, updateLivePlayers, renderConsole, appendLogLine, clearLogs, notifyCrash, memory });
 })();

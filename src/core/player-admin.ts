@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
+import { lstat, open, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export const ROUTINE_PLAYER_ACTIONS = [
@@ -21,16 +22,19 @@ export const OPERATOR_PLAYER_ACTIONS = ['op', 'deop'] as const;
 export type OperatorPlayerAction = typeof OPERATOR_PLAYER_ACTIONS[number];
 
 export const MINECRAFT_NAME_PATTERN = /^[A-Za-z0-9_]{1,16}$/;
+export const MAX_PLAYER_REASON_LENGTH = 120;
 const MAX_LIST_BYTES = 1024 * 1024;
 
 export interface WhitelistEntry { name: string; uuid: string }
 export interface OperatorEntry { name: string; uuid: string; level: number; bypassesPlayerLimit?: boolean }
 export interface BannedPlayerEntry { name: string; uuid: string; created?: string; reason?: string; expires?: string }
+export interface KnownPlayerEntry { name: string; uuid: string; lastSeen?: string }
 
 export interface ServerPlayerLists {
   whitelist: WhitelistEntry[];
   ops: OperatorEntry[];
   banned: BannedPlayerEntry[];
+  known: KnownPlayerEntry[];
 }
 
 export function isRoutinePlayerAction(value: unknown): value is RoutinePlayerAction {
@@ -49,13 +53,19 @@ export function requiresPlayerName(action: RoutinePlayerAction): boolean {
   return action !== 'whitelist-on' && action !== 'whitelist-off';
 }
 
-export function buildRoutinePlayerCommand(action: RoutinePlayerAction, name: string): string {
+export function sanitizePlayerReason(reason: unknown): string {
+  if (typeof reason !== 'string') return '';
+  return reason.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_PLAYER_REASON_LENGTH);
+}
+
+export function buildRoutinePlayerCommand(action: RoutinePlayerAction, name: string, reason?: string): string {
   if (action === 'whitelist-on') return 'whitelist on';
   if (action === 'whitelist-off') return 'whitelist off';
   if (!isMinecraftPlayerName(name)) throw new Error('Invalid player action or Minecraft name');
+  const cleanReason = sanitizePlayerReason(reason);
   switch (action) {
-    case 'kick': return `kick ${name}`;
-    case 'ban': return `ban ${name}`;
+    case 'kick': return cleanReason ? `kick ${name} ${cleanReason}` : `kick ${name}`;
+    case 'ban': return cleanReason ? `ban ${name} ${cleanReason}` : `ban ${name}`;
     case 'pardon': return `pardon ${name}`;
     case 'whitelist-add': return `whitelist add ${name}`;
     case 'whitelist-remove': return `whitelist remove ${name}`;
@@ -71,6 +81,36 @@ export function buildOperatorPlayerCommand(action: OperatorPlayerAction, name: s
     throw new Error('Invalid operator action or Minecraft name');
   }
   return `${action} ${name}`;
+}
+
+/** Deterministic Minecraft offline-mode UUID v3 for a player name when no UUID is cached yet. */
+export function offlinePlayerUuid(name: string): string {
+  const bytes = createHash('md5').update(`OfflinePlayer:${name}`, 'utf8').digest();
+  bytes[6] = (bytes[6]! & 0x0f) | 0x30;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export type PlayerLogEvent =
+  | { kind: 'uuid'; name: string; uuid: string }
+  | { kind: 'join'; name: string }
+  | { kind: 'leave'; name: string };
+
+/** Parse standard Vanilla / Fabric / Paper / Forge / NeoForge player join, leave and UUID log lines. */
+export function parsePlayerLogLine(line: string): PlayerLogEvent | null {
+  if (typeof line !== 'string' || !line) return null;
+  const uuidMatch = /UUID of player ([A-Za-z0-9_]{1,16}) is ([0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12})/.exec(line);
+  if (uuidMatch && uuidMatch[1] && uuidMatch[2]) {
+    const raw = uuidMatch[2].replace(/-/g, '').toLowerCase();
+    const formatted = `${raw.slice(0, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}-${raw.slice(16, 20)}-${raw.slice(20)}`;
+    return { kind: 'uuid', name: uuidMatch[1], uuid: formatted };
+  }
+  const joinMatch = /:\s+([A-Za-z0-9_]{1,16})\s+joined the game\b/.exec(line);
+  if (joinMatch && joinMatch[1]) return { kind: 'join', name: joinMatch[1] };
+  const leaveMatch = /:\s+([A-Za-z0-9_]{1,16})\s+left the game\b/.exec(line);
+  if (leaveMatch && leaveMatch[1]) return { kind: 'leave', name: leaveMatch[1] };
+  return null;
 }
 
 async function readJsonArray(serverDir: string, filename: string): Promise<Array<Record<string, unknown>>> {
@@ -102,13 +142,34 @@ async function readJsonArray(serverDir: string, filename: string): Promise<Array
   }
 }
 
+async function writeJsonArrayAtomic(serverDir: string, filename: string, entries: unknown[]): Promise<void> {
+  const full = path.join(serverDir, filename);
+  try {
+    const existing = await lstat(full);
+    if (existing.isSymbolicLink() || !existing.isFile()) {
+      throw new Error(`Refusing to overwrite non-regular file ${filename}`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const tmp = path.join(serverDir, `.${filename}.${process.pid}.${Date.now()}.tmp`);
+  try {
+    await writeFile(tmp, JSON.stringify(entries, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+    await rename(tmp, full);
+  } catch (error) {
+    await unlink(tmp).catch(() => undefined);
+    throw error;
+  }
+}
+
 const cleanStr = (v: unknown, max: number) => typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, '').slice(0, max) : '';
 
 export async function readServerPlayerLists(serverDir: string): Promise<ServerPlayerLists> {
-  const [rawWhitelist, rawOps, rawBanned] = await Promise.all([
+  const [rawWhitelist, rawOps, rawBanned, rawUsercache] = await Promise.all([
     readJsonArray(serverDir, 'whitelist.json'),
     readJsonArray(serverDir, 'ops.json'),
     readJsonArray(serverDir, 'banned-players.json'),
+    readJsonArray(serverDir, 'usercache.json'),
   ]);
   const whitelist: WhitelistEntry[] = [];
   for (const row of rawWhitelist) {
@@ -136,5 +197,96 @@ export async function readServerPlayerLists(serverDir: string): Promise<ServerPl
       });
     }
   }
-  return { whitelist, ops, banned };
+  const knownByKey = new Map<string, KnownPlayerEntry>();
+  const recordKnown = (name: string, uuid: string, lastSeen?: string) => {
+    if (!name) return;
+    const key = name.toLowerCase();
+    const prev = knownByKey.get(key);
+    if (!prev) {
+      knownByKey.set(key, { name, uuid, ...(lastSeen ? { lastSeen } : {}) });
+    } else {
+      if (!prev.uuid && uuid) prev.uuid = uuid;
+      if (!prev.lastSeen && lastSeen) prev.lastSeen = lastSeen;
+    }
+  };
+  for (const row of rawUsercache) {
+    const name = cleanStr(row.name, 32);
+    if (name) recordKnown(name, cleanStr(row.uuid, 64), typeof row.expiresOn === 'string' ? cleanStr(row.expiresOn, 64) : undefined);
+  }
+  for (const entry of ops) recordKnown(entry.name, entry.uuid);
+  for (const entry of banned) recordKnown(entry.name, entry.uuid);
+  for (const entry of whitelist) recordKnown(entry.name, entry.uuid);
+  return { whitelist, ops, banned, known: [...knownByKey.values()] };
+}
+
+function minecraftTimestamp(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())} +0000`;
+}
+
+async function resolveKnownUuid(serverDir: string, name: string): Promise<string> {
+  const lists = await readServerPlayerLists(serverDir);
+  const lower = name.toLowerCase();
+  const match = lists.known.find((entry) => entry.name.toLowerCase() === lower && entry.uuid);
+  return match?.uuid || offlinePlayerUuid(name);
+}
+
+/** Edit whitelist.json or banned-players.json safely while the server is stopped. */
+export async function editOfflinePlayerList(serverDir: string, action: RoutinePlayerAction, name: string, reason?: string): Promise<void> {
+  if (!isMinecraftPlayerName(name)) throw new Error('Invalid player action or Minecraft name');
+  const lower = name.toLowerCase();
+  if (action === 'ban') {
+    const rows = await readJsonArray(serverDir, 'banned-players.json');
+    const uuid = await resolveKnownUuid(serverDir, name);
+    const filtered = rows.filter((row) => cleanStr(row.name, 32).toLowerCase() !== lower);
+    filtered.push({
+      uuid,
+      name,
+      created: minecraftTimestamp(),
+      source: 'Seed Hosting',
+      expires: 'forever',
+      reason: sanitizePlayerReason(reason) || 'Banned by an operator.',
+    });
+    await writeJsonArrayAtomic(serverDir, 'banned-players.json', filtered);
+    return;
+  }
+  if (action === 'pardon') {
+    const rows = await readJsonArray(serverDir, 'banned-players.json');
+    const filtered = rows.filter((row) => cleanStr(row.name, 32).toLowerCase() !== lower);
+    await writeJsonArrayAtomic(serverDir, 'banned-players.json', filtered);
+    return;
+  }
+  if (action === 'whitelist-add') {
+    const rows = await readJsonArray(serverDir, 'whitelist.json');
+    if (rows.some((row) => cleanStr(row.name, 32).toLowerCase() === lower)) return;
+    const uuid = await resolveKnownUuid(serverDir, name);
+    rows.push({ uuid, name });
+    await writeJsonArrayAtomic(serverDir, 'whitelist.json', rows);
+    return;
+  }
+  if (action === 'whitelist-remove') {
+    const rows = await readJsonArray(serverDir, 'whitelist.json');
+    const filtered = rows.filter((row) => cleanStr(row.name, 32).toLowerCase() !== lower);
+    await writeJsonArrayAtomic(serverDir, 'whitelist.json', filtered);
+    return;
+  }
+  throw new Error('This action only works while the server is running.');
+}
+
+/** Edit ops.json safely while the server is stopped. */
+export async function editOfflineOperatorList(serverDir: string, action: OperatorPlayerAction, name: string): Promise<void> {
+  if (!isOperatorPlayerAction(action) || !isMinecraftPlayerName(name)) {
+    throw new Error('Invalid operator action or Minecraft name');
+  }
+  const lower = name.toLowerCase();
+  const rows = await readJsonArray(serverDir, 'ops.json');
+  if (action === 'op') {
+    if (rows.some((row) => cleanStr(row.name, 32).toLowerCase() === lower)) return;
+    const uuid = await resolveKnownUuid(serverDir, name);
+    rows.push({ uuid, name, level: 4, bypassesPlayerLimit: false });
+    await writeJsonArrayAtomic(serverDir, 'ops.json', rows);
+    return;
+  }
+  const filtered = rows.filter((row) => cleanStr(row.name, 32).toLowerCase() !== lower);
+  await writeJsonArrayAtomic(serverDir, 'ops.json', filtered);
 }
