@@ -4,7 +4,7 @@ const GC_OPTIONS = new Set(['UseG1GC', 'UseZGC', 'UseShenandoahGC', 'UseParallel
   'UnlockExperimentalVMOptions', 'UnlockDiagnosticVMOptions', 'G1NewSizePercent', 'G1MaxNewSizePercent',
   'G1HeapRegionSize', 'G1ReservePercent', 'G1HeapWastePercent', 'G1MixedGCCountTarget', 'InitiatingHeapOccupancyPercent',
   'G1MixedGCLiveThresholdPercent', 'G1RSetUpdatingPauseTimePercent', 'SurvivorRatio', 'PerfDisableSharedMem',
-  'MaxTenuringThreshold', 'ParallelGCThreads', 'ConcGCThreads', 'UseNUMA', 'UseNUMAInterleaving']);
+  'MaxTenuringThreshold', 'ParallelGCThreads', 'ConcGCThreads', 'UseNUMA', 'UseNUMAInterleaving', 'UseCompactObjectHeaders', 'ZGenerational']);
 function supportedArgument(arg: unknown): arg is string {
   if (typeof arg !== 'string' || !arg || arg.length > 1024 || /[\x00-\x1f\x7f]/.test(arg)) return false;
   const property = /^-D([A-Za-z0-9_.-]{1,128})=(.*)$/.exec(arg);

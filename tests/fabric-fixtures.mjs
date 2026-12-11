@@ -143,7 +143,7 @@ export async function fakeModrinth(t, projects) {
     files.set(filename, v.bytes);
     return { id: v.id, project_id: project.id, version_number: v.number, version_type: 'release', date_published: v.date ?? '2026-12-01T00:00:00Z', loaders: v.loaders ?? ['fabric'], game_versions: v.game_versions ?? ['26.4'],
       files: [{ url: `${base}/files/${encodeURIComponent(filename)}`, filename, size: v.bytes.length, hashes: { sha512: sha512(v.bytes), sha1: '0'.repeat(40) }, primary: true }],
-      dependencies: (v.dependencies ?? []).map((project_id) => ({ project_id, dependency_type: 'required' })) };
+      dependencies: [...(v.dependencies ?? []).map((project_id) => ({ project_id, dependency_type: 'required' })), ...(v.incompatible ?? []).map((project_id) => ({ project_id, dependency_type: 'incompatible' }))] };
   };
   const find = (key) => projects.find((p) => p.id === key || p.slug === key);
   const server = createServer((req, res) => {
