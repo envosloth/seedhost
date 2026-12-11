@@ -119,10 +119,10 @@ test('the app-wide banner shows the current Bedrock problem, not a message saved
   assert.doesNotMatch(publish, /appNotice\s*=/, 'a Bedrock failure is not frozen into the sticky notice');
   const begin = source.indexOf("case 'getState':"), end = source.indexOf("case 'alwaysOnStatus':", begin);
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const run = new AsyncFunction('backend', 'helperForSelected', 'helpers', 'onboardingChecks', 'publicAddress', 'app', 'appNotice', 'incomingHandoff', `const syncHolderEndpoint=()=>{};switch('getState'){${source.slice(begin, end)}}`);
+  const run = new AsyncFunction('backend', 'helperForSelected', 'helpers', 'onboardingChecks', 'publicAddress', 'app', 'appNotice', 'appNoticeAction', 'incomingHandoff', `const syncHolderEndpoint=()=>{};switch('getState'){${source.slice(begin, end)}}`);
   const state = { servers: [], onboarding: {} };
   const call = (notice, bedrockNotice) => run({ getState: async () => state, groupAddressStatus: async () => null }, async () => ({ status: async () => ({ running: false }) }), { runningGamePorts: async () => [] }, () => ({ ready: 'incomplete' }),
-    { agentApproved: async () => true, status: () => ({ state: 'off' }), bedrockNotice: () => bedrockNotice }, { getVersion: () => '0.8.1-alpha' }, notice, { status: () => null });
+    { agentApproved: async () => true, status: () => ({ state: 'off' }), bedrockNotice: () => bedrockNotice }, { getVersion: () => '0.8.1-alpha' }, notice, null, { status: () => null });
   assert.equal((await call(null, 'Bedrock players can join on this network, but their public address could not be set up: x')).appNotice, 'Bedrock players can join on this network, but their public address could not be set up: x');
   assert.equal((await call(null, null)).appNotice, null, 'once Bedrock works again there is no banner');
   assert.equal((await call('Could not quit safely: x', null)).appNotice, 'Could not quit safely: x', 'other notices are unchanged');

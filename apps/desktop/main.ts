@@ -716,7 +716,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           if(method==='saveServerSchedule')return backend.saveServerSchedule(p.id,p.schedule);
           if(method==='deleteServerSchedule')return backend.deleteServerSchedule(p.id,p.scheduleId);
           if(method==='runServerSchedule')return backend.runServerSchedule(p.id,p.scheduleId);
-          return backend.managePlayer(p.id,p.action,p.name,p.reason);
+          return p.reason!==undefined?backend.managePlayer(p.id,p.action,p.name,p.reason):backend.managePlayer(p.id,p.action,p.name);
         }
         case 'getPlayerHead':{
           if(typeof PlayerHeadCache!=='function')return {dataUrl:null,source:'fallback'};
@@ -766,7 +766,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             return status.state==='off'?null:status;
           };
           const server=state.server?{...state.server,bedrock:{...state.server.bedrock,public:bedrockPublic(state.server)}}:null;
-          return {...state,server,appNotice:appNotice??publicAddress.bedrockNotice?.()??null,appNoticeAction:typeof appNoticeAction!=='undefined'&&appNotice&&appNoticeAction?.notice===appNotice?appNoticeAction.page:null,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
+          return {...state,server,appNotice:appNotice??publicAddress.bedrockNotice?.()??null,appNoticeAction:appNotice&&appNoticeAction?.notice===appNotice?appNoticeAction.page:null,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
             onboarding:{...state.onboarding,checks,completed:checks.ready==='complete'}};
         }
         case 'groupAddressSetup':return backend.setUpGroupAddress(null);

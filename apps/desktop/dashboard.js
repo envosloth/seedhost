@@ -280,7 +280,7 @@
   function renderWhitelistState(canManage = canManagePlayers()) {
     const known = whitelistKnown(), on = whitelistOn();
     $('whitelist-state').dataset.state = !known ? 'unknown' : on ? 'on' : 'off';
-    $('whitelist-state').textContent = !known ? '' : on ? 'Whitelist on' : 'Whitelist off';
+    $('whitelist-state').textContent = !known ? 'Whitelist status unavailable.' : on ? 'Whitelist is on — only whitelisted players can join.' : 'Whitelist is off — anyone with your address can join.';
     $('whitelist-state').dataset.hint = !known ? 'Whitelist status unavailable.' : on ? 'Only whitelisted players can join.' : 'Anyone with your address can join.';
     $('whitelist-toggle').textContent = on ? 'Turn whitelist off' : 'Turn whitelist on';
     $('whitelist-toggle').disabled = !known || whitelistBusy || !(canManage || (!blocked && stoppedShared()));
