@@ -114,8 +114,7 @@
     if (nav()?.worldOpen() && visible(stop) && !stop.disabled) add('Actions', 'Stop world', () => press(stop), { keywords: 'shut down server' });
     if (nav()?.worldOpen()) add('Actions', 'Copy join address', copyAddress, { keywords: 'playit address clipboard share', shortcut: 'Ctrl Shift C' });
     if (!$('add-server')?.disabled) add('Actions', 'New server', () => press($('add-server')), { keywords: 'create world', shortcut: 'Ctrl N' });
-    if (!$('import-server')?.disabled) add('Actions', 'Import a server folder', () => press($('import-server')), { keywords: 'existing world', shortcut: 'Ctrl Shift O' });
-    if (!$('import-server-zip')?.disabled) add('Actions', 'Import a server .zip', () => press($('import-server-zip')), { keywords: 'zip archive existing world' });
+    if (!$('import-server')?.disabled) add('Actions', 'Import a server', () => press($('import-server')), { keywords: 'existing world folder zip archive', shortcut: 'Ctrl Shift O' });
     add('Actions', 'Open the setup guide', () => press($('nav-setup')), { keywords: 'help onboarding guide' });
     add('Actions', 'Check for updates', () => { goPage('settings'); press($('settings-cat-app')); press($('update-check')); }, { keywords: 'update version download' });
     add('Actions', 'Switch to ' + (document.documentElement.dataset.theme === 'light' ? 'dark' : 'light') + ' theme', toggleTheme, { keywords: 'theme dark light appearance' });

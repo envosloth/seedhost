@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Console, importing and world names
+
+- **The console starts fresh every time the server starts.** Output from earlier runs no longer piles up. An automatic
+  restart after a crash keeps the crash output on screen. Log files on disk are not touched.
+- **New Clear button in the console** empties it any time, running or not. Follow output and Jump to latest keep
+  working afterwards.
+- **One Import button for folders and .zip files.** Home, the empty Home screen, the setup guide, the command palette
+  and Ctrl+Shift+O all open the same small chooser: pick a server folder or a .zip, or drop either onto the window.
+  The separate "Import .zip" buttons are gone.
+- **Importing a folder now asks for the server's name**, prefilled from the folder name, just like a .zip. Folders go
+  through the same checks as a .zip: the loader, Minecraft version and Java are found for you, a port another world
+  uses is moved, progress is shown, and a failed import leaves nothing behind. Your own folder is never changed.
+- **"Surprise me" names are brain rot now.** The world-name dice suggest things like "Skibidi Pirate Token" or
+  "Gordon Ramsay Mewing Academy" instead of "Mossy Hollow", and never a name one of your worlds already has.
+
 ## 0.9.1-beta
 
 Unsigned portable Windows beta. Much faster server Stop, a flicker-free and calmer interface with hover descriptions instead of long paragraphs, click-to-rename and server photos in the world header, importing a server directly from a .zip, safe Minecraft version switching with a version dropdown and narrower memory recommendations, and automatic playit.gg clean-up and recovery. Keep independent world backups.

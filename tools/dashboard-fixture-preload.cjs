@@ -17,8 +17,14 @@ contextBridge.exposeInMainWorld('dashboardFixture', {
   // TEST-ONLY: reads the real OS clipboard so tests verify copy completion independently of the page's own claim.
   clipboardText: () => ipcRenderer.invoke('fixture:clipboard', 'read')
 });
-contextBridge.exposeInMainWorld('seedhost', { call: async (method, payload) => {
+contextBridge.exposeInMainWorld('seedhost', { pathForFile: file => fixture.dropPaths?.[file?.name] ?? '', call: async (method, payload) => {
   fixture.calls.push({ method, payload: payload ?? null });
+  // TEST-ONLY, like the app: Start and Clear empty that world's console (files on disk are never involved).
+  if (method === 'clearConsole' || method === 'startServer' || method === 'startGroup') {
+    const id = method === 'clearConsole' ? payload?.id : fixture.state.server?.id;
+    if (id && id === fixture.state.server?.id) fixture.state.logs = [];
+    if (id && fixture.dashboard[id]) fixture.dashboard[id].logs = [];
+  }
   // TEST-ONLY held IPC results, for deterministic overlapping-operation feedback tests.
   if (fixture.holdCalls?.includes(method)) await new Promise(resolve => {
     fixture.heldCalls ??= {}; fixture.heldCalls[method] = {resolve};

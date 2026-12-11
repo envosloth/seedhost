@@ -44,7 +44,7 @@
   inner.append(homeHeader);
   const library = $('server-library'); inner.append(library); library.classList.add('card', 'home-library');
   $('add-server').classList.add('button-primary');
-  const actions = el('div', 'home-actions'); actions.append(...[$('add-server'), $('import-server'), $('import-server-zip')].filter(Boolean)); homeHeader.append(actions);
+  const actions = el('div', 'home-actions'); actions.append(...[$('add-server'), $('import-server')].filter(Boolean)); homeHeader.append(actions);
   const limit = library.querySelector('.field-help'); limit.id = 'home-concurrency'; limit.textContent = 'One server can run at a time.'; limit.dataset.hint = 'Stop the running server before switching; each world keeps its own settings and backups.';
   library.append($('server-empty'));
   // The one running world is the most important thing on Home: a strip above the library, not a stray button below it.
@@ -1511,6 +1511,22 @@
     renderConsole();
     renderLifecycleStepper();
   }
+  /** Empty one world's console view (Clear, every Start, or the app saying it cleared). Log files are kept. */
+  function clearLogs(serverId) {
+    if (!state || selectedId() !== serverId) return;
+    if (Array.isArray(state.logs)) state.logs.length = 0;
+    if (dashboard && dashboard.serverId === serverId && Array.isArray(dashboard.logs)) dashboard.logs = [];
+    renderedConsoleKey = null;
+    renderConsole();
+  }
+  $('console-clear')?.addEventListener('click', () => {
+    const id = selectedId();
+    if (!id) return;
+    clearLogs(id);
+    // The app clears its copy too, so the next refresh doesn't bring the old lines back.
+    window.seedhost?.call('clearConsole', { id }).catch(() => window.seedToast?.('Couldn’t clear the console', 'error'));
+    $('console-output').focus();
+  });
   $('console-filter')?.addEventListener('input', () => { renderedConsoleKey = null; renderConsole(); });
   $('console-copy')?.addEventListener('click', async () => {
     const text = $('console-lines').textContent || '';
@@ -2047,5 +2063,5 @@
     if (dashboardPages.has(currentPage) && !blocked && !dashboardInFlight && Date.now() - requestedAt >= DASHBOARD_SAMPLE_INTERVAL) void refreshDashboard();
     renderConsole();
   }
-  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, selectPage, logsFor, updateGroupMembership, renderConsole, appendLogLine, notifyCrash, memory });
+  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, selectPage, logsFor, updateGroupMembership, renderConsole, appendLogLine, clearLogs, notifyCrash, memory });
 })();

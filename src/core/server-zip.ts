@@ -291,8 +291,8 @@ function neoforgeGame(version: string): string | null {
   return minor === 0 ? `1.${major}` : `1.${major}.${minor}`;
 }
 
-/** What server `root` holds, or a plain-English error saying what is missing. Read-only. */
-export async function detectServer(root: string): Promise<DetectedServer> {
+/** What server `root` holds, or a plain-English error saying what is missing. Read-only. `from` words the error. */
+export async function detectServer(root: string, from: 'zip' | 'folder' = 'zip'): Promise<DetectedServer> {
   const entries = await entriesOf(root);
   const fileNames = entries.filter(e => e.isFile()).map(e => e.name);
   const has = (name: string) => fileNames.some(f => f.toLowerCase() === name.toLowerCase());
@@ -344,11 +344,12 @@ export async function detectServer(root: string): Promise<DetectedServer> {
 
   if (vanillaJar) return { loader: 'vanilla', gameVersion: await vanillaVersion(), args: ['-jar', vanillaJar, 'nogui'], mods: 0 };
 
-  // Not runnable: say what the zip holds and what is missing.
+  // Not runnable: say what the zip (or folder) holds and what is missing.
+  const it = from === 'zip' ? 'This .zip' : 'This folder';
   const world = has('level.dat') || (await Promise.all(entries.filter(e => e.isDirectory()).map(e => isFile(path.join(root, e.name, 'level.dat'))))).some(Boolean);
   const looksServer = has('server.properties') || has('eula.txt');
-  if (looksServer) throw new Error('No server .jar found. Zip the whole server folder, including its .jar files and libraries folder.');
-  if (world) throw new Error('This .zip holds a world save, not a whole server folder.');
-  if (mods || jars.length || entries.some(e => e.isDirectory() && /^mods$/i.test(e.name))) throw new Error('This .zip holds only mods. Add them on a server’s Mods tab.');
-  throw new Error('This .zip doesn’t look like a Minecraft server folder.');
+  if (looksServer) throw new Error(from === 'zip' ? 'No server .jar found. Zip the whole server folder, including its .jar files and libraries folder.' : 'No server .jar found. Choose the whole server folder, including its .jar files and libraries folder.');
+  if (world) throw new Error(`${it} holds a world save, not a whole server folder.`);
+  if (mods || jars.length || entries.some(e => e.isDirectory() && /^mods$/i.test(e.name))) throw new Error(`${it} holds only mods. Add them on a server’s Mods tab.`);
+  throw new Error(`${it} doesn’t look like a Minecraft server folder.`);
 }

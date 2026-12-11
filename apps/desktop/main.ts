@@ -48,6 +48,8 @@ const setupLinks: Record<string,string> = Object.freeze({
 const pickedMrpacks = new Map<string, string>();
 /** Server .zip files the person picked or dropped, by one-time token: the page never sends a path to import. */
 const pickedServerZips = new Map<string, string>();
+// Server folders chosen or dropped for import, by one-time token: the page never sees or sends a path back.
+const pickedServerFolders = new Map<string, string>();
 const pickedLocations = new Map<string, string>();
 function registerPickedLocation(folder: string): string {
   for (const [existingToken, existingFolder] of pickedLocations.entries()) {
@@ -935,6 +937,36 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           }catch{appNotice='Server imported. Its public address needs attention: open its Tunnels tab.';}
           return created;
         }
+        case 'chooseServerFolder':{
+          let folder:string;
+          if(typeof p.path==='string')folder=p.path;
+          else{
+            const picked=await dialog.showOpenDialog(window,{title:'Choose a stopped Minecraft server folder',buttonLabel:'Import server',properties:['openDirectory']});
+            if(picked.canceled||!picked.filePaths[0])return null;
+            folder=picked.filePaths[0];
+          }
+          const info=await lstat(folder).catch(()=>null);
+          if(!info||!info.isDirectory()||info.isSymbolicLink())throw new Error('Choose a server folder or a .zip of one.');
+          const token=randomUUID();
+          if(pickedServerFolders.size>=16){const oldest=pickedServerFolders.keys().next().value;if(oldest)pickedServerFolders.delete(oldest);}
+          pickedServerFolders.set(token,folder);
+          return {token,filename:path.basename(folder),kind:'folder'};
+        }
+        case 'importServerFolder':{
+          const folder=pickedServerFolders.get(p.token as string);
+          if(!folder)throw new Error('Choose the server folder again before importing.');
+          const created=await backend.importServerFolder(folder,{name:p.name as string,eulaAccepted:p.eulaAccepted===true});
+          pickedServerFolders.delete(p.token as string);
+          // Same as a created server: an approved PC reserves the imported world's own address right away.
+          try{
+            const state=await backend.getState(),server=state.servers.find(entry=>entry.id===created.serverId);
+            if(server){
+              if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
+              else await publicAddress.markPending(server.id);
+            }
+          }catch{appNotice='Server imported. Its public address needs attention: open its Tunnels tab.';}
+          return created;
+        }
         case 'importServer':{
           const selected=await dialog.showOpenDialog(window,{title:'Choose a stopped Minecraft Java server — never import a running world',buttonLabel:'Import stopped server',properties:['openDirectory']});
           if(selected.canceled||!selected.filePaths[0])return null;
@@ -995,6 +1027,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'forceStopServer':return await confirmForceStop(p.serverId,p.attemptId)?true:null;
         case 'createSnapshot':return backend.createSnapshot();
         case 'sendCommand':return backend.sendCommand(p.command);
+        case 'clearConsole':return backend.clearConsole(p.id as string);
         case 'saveSettings':{
           await backend.saveSettings(p as any);
           const current=await backend.getState();

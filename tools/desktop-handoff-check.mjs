@@ -62,8 +62,10 @@ try{
  const a=await launch('a');pa=a.page;const b=await launch('b');pb=b.page;
  const source=path.join(root,'Disposable fixture - NOT Minecraft');await mkdir(source);await writeFile(path.join(source,'eula.txt'),'eula=true\n');await writeFile(path.join(source,'world.bin'),'original');
  console.log('STEP 2 cancelled import mutates nothing; import via labelled stopped-source native picker');
- await action(pa,'#import-server');await idle(pa);assert.equal((await state(pa)).server,null);
- await a.app.evaluate((_e,p)=>{globalThis.__nativePick=p;},source);await action(pa,'#import-server');await until(async()=>Boolean((await state(pa)).server),'Import did not publish');await idle(pa);
+ // The Import button opens the folder-or-.zip chooser; a cancelled folder picker mutates nothing.
+ await action(pa,'#import-server');await pa.locator('#zip-import-dialog[open]').waitFor();await pa.locator('#import-pick-folder').click();await idle(pa);assert.equal((await state(pa)).server,null);assert.equal(await pa.locator('#import-details').isHidden(),true);await pa.locator('#zip-import-cancel').click();
+ // This fixture is NOT Minecraft, so it can't pass the chooser's server checks: use the copy-only folder import directly.
+ await a.app.evaluate((_e,p)=>{globalThis.__nativePick=p;},source);await pa.evaluate(()=>window.seedhost.call('importServer'));await until(async()=>Boolean((await state(pa)).server),'Import did not publish');await idle(pa);
  const imported=(await state(pa)).server;assert.equal(await readFile(path.join(imported.serverDir,'world.bin'),'utf8'),'original');
  await pa.locator('#home-tab').click();assert.equal(await pa.locator('button[data-action="open"]').count(),0);const card=pa.locator('.server-row');await card.focus();await card.press('Enter');await pa.waitForFunction(()=>!document.querySelector('#operate-panel').hidden);
  console.log('STEP 3 folder opens exact managed path; visible Mods options and optional guide');
