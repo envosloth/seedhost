@@ -57,6 +57,7 @@
     createInvite: 'Creating an invitation code…', joinWithInvite: 'Joining the group…',
     alwaysOnEnable: 'Setting up this PC as the always-on PC…', alwaysOnDisable: 'Turning off the always-on PC…', alwaysOnNewCode: 'Making a new code…',
     keepOnlineSet: 'Changing who keeps the group online…', keepOnlineApprove: 'Answering the request to keep the group online…',
+    keepOnlineSetUpAddress: 'Setting up the group’s address…', keepOnlineRequests: 'Checking group requests…',
     pairAlwaysOn: 'Finding your always-on PC and connecting…', publicAddressEnable: 'Setting up your public address…', publicAddressDisable: 'Turning off the public address…', setupFabricMods: 'Installing your mods/plugins and anything they need…',
     saveAppHostingPrefs: 'Saving startup preferences…', saveServerHostingPrefs: 'Saving automation preferences…',
     pickBackupMirrorDir: 'Choosing backup mirror folder…', mirrorLatestBackup: 'Mirroring latest backup to external folder…', pinSnapshot: 'Updating backup pin…',
@@ -190,6 +191,7 @@
     saveServerSchedule: 'Couldn’t save the schedule', deleteServerSchedule: 'Couldn’t delete the schedule', runServerSchedule: 'Couldn’t run the schedule',
     alwaysOnEnable: 'Couldn’t make this the always-on PC', alwaysOnDisable: 'Couldn’t turn off the always-on PC', alwaysOnNewCode: 'Couldn’t make a new code',
     keepOnlineSet: 'Couldn’t change who keeps the group online', keepOnlineApprove: 'Couldn’t answer the request',
+    keepOnlineSetUpAddress: 'Couldn’t set up the group’s address', keepOnlineRequests: 'Couldn’t check group requests',
     pairAlwaysOn: 'Couldn’t connect to the always-on PC', publicAddressEnable: 'Couldn’t set up the public address', publicAddressDisable: 'Couldn’t turn off the public address', setupFabricMods: 'Couldn’t install the mods/plugins',
     saveAppHostingPrefs: 'Couldn’t save startup preferences', saveServerHostingPrefs: 'Couldn’t save server automation preferences',
     pickBackupMirrorDir: 'Couldn’t set the backup mirror folder', mirrorLatestBackup: 'Couldn’t mirror the backup', pinSnapshot: 'Couldn’t update the backup pin',
@@ -1946,6 +1948,7 @@
     renderPeerList();
     renderRelay();
     renderKeepOnline();
+    renderKeepOnlineBannerAndBadges();
     renderMods();
     renderModBrowser();
     renderFriends();
@@ -2629,7 +2632,7 @@
     } finally {
       finishLoading?.();
       if (token === friendRequest) { friendsLoading = false; friendCheckedAt = Date.now(); renderFriends(); }
-      if (token === friendRequest && typeof refreshKeepOnline === 'function') void refreshKeepOnline();
+      if (token === friendRequest && typeof refreshKeepOnline === 'function' && (foreground || Date.now() - keepOnlineFreshAt > 1500)) void refreshKeepOnline();
     }
   }
   $('refresh-friends').addEventListener('click', () => { if (!$('refresh-friends').disabled) void refreshFriends(true); });
@@ -2637,8 +2640,115 @@
   // ---- "Keep this group online" (Always-on 2/2, docs/always-on.md): one switch per group on the PC that stays on, the
   // two modes as a clear choice, and a status every member understands. The switch means "this PC keeps it online".
   const KEEP_ONLINE_MODES = { off: 'Off', address: 'Address + hand-offs', server: 'Address + server' };
-  const ADDRESS_ONLINE = new Set(['reachable', 'reserved', 'ready', 'ok', 'running']);
-  const ADDRESS_SETUP = new Set(['starting', 'downloading', 'creating', 'pending', 'approve', 'off', 'none']);
+  const ADDRESS_ONLINE = new Set(['reachable', 'reserved', 'ready', 'ok', 'running', 'live', 'verified']);
+  const ADDRESS_SETUP = new Set(['starting', 'downloading', 'creating', 'pending', 'awaiting-approval', 'connecting', 'verifying', 'checking']);
+  let keepOnlineFreshAt = 0;
+  let keepOnlineRequestsList = [];
+  let keepOnlineRequestsAt = 0;
+  let keepOnlineRequestsInFlight = null;
+  function keepOnlinePhase(k) {
+    if (!k || k.mode === 'off' || !k.keptByThisPc) return null;
+    if (k.addressPhase === 'online' || k.addressPhase === 'setup' || k.addressPhase === 'needs-setup' || k.addressPhase === 'error') return k.addressPhase;
+    if (ADDRESS_ONLINE.has(k.addressState) && k.address) return 'online';
+    if (k.addressState === 'error') return 'error';
+    if (k.addressState === 'off' || k.addressState === 'none') return 'needs-setup';
+    if (ADDRESS_SETUP.has(k.addressState)) return 'setup';
+    return 'needs-setup';
+  }
+  function syncFriendsTabLabel() {
+    const friendsTab = $('friends-tab');
+    if (!friendsTab) return;
+    const inboxCount = Number(friendsTab.dataset.inboxCount) || 0;
+    const koCount = Number(friendsTab.dataset.keepOnlineCount) || 0;
+    const parts = [];
+    if (inboxCount) parts.push(`${inboxCount} waiting`);
+    if (koCount) parts.push(`${koCount} request${koCount === 1 ? '' : 's'} to keep a group online`);
+    if (parts.length) friendsTab.setAttribute('aria-label', `Friends, ${parts.join(', ')}`);
+    else friendsTab.removeAttribute('aria-label');
+  }
+  window.seedSyncFriendsTabLabel = syncFriendsTabLabel;
+  function renderKeepOnlineBannerAndBadges() {
+    const list = Array.isArray(keepOnlineRequestsList) ? keepOnlineRequestsList : [];
+    const ownerReqs = list.filter(entry => entry && entry.role === 'owner');
+    const alertIds = ownerReqs.map(entry => entry.serverId || state?.servers?.find(s => s.group?.fingerprint === entry.fingerprint)?.id || null).filter(Boolean);
+    window.seedDashboard?.setKeepOnlineAlerts?.(alertIds);
+    const navAlert = $('nav-keep-online-alert');
+    if (navAlert) {
+      const nextText = ownerReqs.length ? String(ownerReqs.length) : '';
+      if (navAlert.textContent !== nextText) navAlert.textContent = nextText;
+      navAlert.hidden = ownerReqs.length === 0;
+    }
+    const friendsTab = $('friends-tab');
+    if (friendsTab) {
+      friendsTab.dataset.keepOnlineCount = String(ownerReqs.length);
+      syncFriendsTabLabel();
+    }
+    const banner = $('keep-online-banner');
+    if (!banner) return;
+    const primary = ownerReqs[0] || list.find(entry => entry && entry.role === 'requester') || null;
+    if (!primary) { banner.hidden = true; delete banner.dataset.fingerprint; delete banner.dataset.device; delete banner.dataset.serverId; return; }
+    banner.hidden = false;
+    banner.dataset.role = primary.role;
+    banner.dataset.fingerprint = primary.fingerprint || '';
+    banner.dataset.device = primary.device || '';
+    banner.dataset.serverId = primary.serverId || '';
+    const msg = primary.role === 'owner'
+      ? `${primary.deviceName || 'A PC'} wants to keep ${primary.world || 'your world'} online.`
+      : `Waiting for ${primary.ownerName || 'the group owner'} to allow keeping ${primary.world || 'this world'} online.`;
+    if ($('keep-online-banner-text').textContent !== msg) $('keep-online-banner-text').textContent = msg;
+    const isOwner = primary.role === 'owner';
+    $('keep-online-banner-allow').hidden = !isOwner;
+    $('keep-online-banner-decline').hidden = !isOwner;
+    $('keep-online-banner-allow').disabled = !isOwner || isBusy();
+    $('keep-online-banner-decline').disabled = !isOwner || isBusy();
+    $('keep-online-banner-view').disabled = isBusy();
+  }
+  async function refreshKeepOnlineRequests(force = false) {
+    if (!bridgeReady || typeof window.seedhost?.call !== 'function') return;
+    if (!force && Date.now() - keepOnlineRequestsAt < 10000) return;
+    if (keepOnlineRequestsInFlight) return keepOnlineRequestsInFlight;
+    keepOnlineRequestsInFlight = Promise.resolve().then(async () => {
+      try {
+        const result = await window.seedhost.call('keepOnlineRequests');
+        keepOnlineRequestsAt = Date.now();
+        if (Array.isArray(result)) { keepOnlineRequestsList = result; renderKeepOnlineBannerAndBadges(); }
+      } catch { /* older fixtures or busy boot */ }
+    }).finally(() => { keepOnlineRequestsInFlight = null; });
+    return keepOnlineRequestsInFlight;
+  }
+  async function openKeepOnlineGroup(fingerprint, serverId = null) {
+    if (isBusy()) return;
+    const targetId = (serverId && state?.servers?.some(s => s.id === serverId) ? serverId : null)
+      || (fingerprint ? state?.servers?.find(s => s.group?.fingerprint === fingerprint)?.id ?? null : null);
+    if (targetId && state?.server?.id !== targetId) {
+      if (!await runAction('selectServer', { id: targetId })) return;
+    }
+    if (targetId || (fingerprint && state?.server?.group?.fingerprint === fingerprint)) {
+      window.seedDashboard?.selectPage('peers', true);
+      void refreshKeepOnline();
+      $('keep-online-card')?.scrollIntoView?.({ block: 'nearest' });
+    } else {
+      window.seedDashboard?.selectPage('friends', true);
+    }
+  }
+  window.addEventListener('seedhost-keep-online-open', event => {
+    void openKeepOnlineGroup(event.detail?.fingerprint ?? null, event.detail?.serverId ?? null);
+  });
+  for (const [id, allow] of [['keep-online-banner-allow', true], ['keep-online-banner-decline', false]]) {
+    $(id)?.addEventListener('click', () => {
+      const banner = $('keep-online-banner');
+      const fingerprint = banner?.dataset?.fingerprint, device = banner?.dataset?.device;
+      if (!fingerprint || !device || $(id).disabled) return;
+      void runAction('keepOnlineApprove', { fingerprint, device, allow }, result => {
+        if (state?.server?.group?.fingerprint === fingerprint && result) { keepOnline = result; keepOnlineLast = result; keepOnlineError = ''; keepOnlineFreshAt = Date.now(); }
+      }).then(() => { renderKeepOnline(); return refreshKeepOnlineRequests(true); });
+    });
+  }
+  $('keep-online-banner-view')?.addEventListener('click', () => {
+    const banner = $('keep-online-banner');
+    if (!banner || $('keep-online-banner-view').disabled) return;
+    void openKeepOnlineGroup(banner.dataset.fingerprint || null, banner.dataset.serverId || null);
+  });
   const cleanError = error => String(error?.message ?? error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').replace(/^Relay refused: /, '');
   async function refreshKeepOnline() {
     const fingerprint = state?.server?.group?.fingerprint ?? null;
@@ -2701,17 +2811,25 @@
       : 'Turn it on, on a PC that stays on (for example a mini PC), so friends can play even when your PC is off.';
     // One plain status line.
     const chosen = $('keep-online-mode-server').checked ? 'server' : 'address';
+    const phase = on ? keepOnlinePhase(k) : null;
     let line;
     if (pending) line = pending.mode === 'off' ? 'Turning off…' : `Turning on (${KEEP_ONLINE_MODES[pending.mode]})…`;
     else if (!k) line = keepOnlineError ? `Couldn’t check: ${keepOnlineError}` : 'Checking…';
     else if (offline) line = `Can’t reach ${k.keptByThisPc || k.mode === 'off' ? 'the group’s PC' : k.keptBy} right now. ${keepOnlineError}`.trim();
-    else if (k.waitingForOwner) line = `Waiting for the group owner to allow this PC (${KEEP_ONLINE_MODES[k.mode === 'off' ? chosen : k.mode] ?? KEEP_ONLINE_MODES[chosen]}).`;
-    else if (on) line = k.problem || (ADDRESS_ONLINE.has(k.addressState) ? 'On. Keep this PC on with Seed Hosting open; it can sit in the tray.' : k.addressDetail || 'On. The group’s address is being set up.');
+    else if (k.waitingForOwner) line = `Waiting for ${k.ownerName || 'the group owner'} to allow this PC (${KEEP_ONLINE_MODES[k.myRequest?.mode ?? (k.mode === 'off' ? chosen : k.mode)] ?? KEEP_ONLINE_MODES[chosen]}).`;
+    else if (on) line = k.problem || (phase === 'online' ? 'On. Keep this PC on with Seed Hosting open; it can sit in the tray.' : k.addressDetail || (phase === 'needs-setup' ? 'Set up the group’s address so friends can join.' : phase === 'error' ? 'The group’s address is offline. Press Try again.' : 'On. The group’s address is being set up.'));
     else if (otherKeeps) line = `${k.keptBy} keeps this group online.`;
     else line = 'Off. Between hosts the world waits on the group owner’s PC, which must be on for friends to start.';
-    if (!pending && k && on && k.problem && k.addressDetail && !ADDRESS_ONLINE.has(k.addressState)) line = `${k.problem} ${k.addressDetail}`;
+    if (!pending && k && on && k.problem && k.addressDetail && phase !== 'online') line = `${k.problem} ${k.addressDetail}`;
     $('keep-online-status').textContent = line;
-    $('keep-online-status').dataset.tone = !k && keepOnlineError || offline || (on && (k.problem || k.addressState === 'error')) ? 'problem' : 'normal';
+    $('keep-online-status').dataset.tone = !k && keepOnlineError || offline || (on && (k.problem || phase === 'error' || k.addressState === 'error')) ? 'problem' : 'normal';
+    const setupBtn = $('keep-online-address-setup');
+    if (setupBtn) {
+      const showSetup = Boolean(on && !pending && !offline && (k.addressAction === 'approve' || k.addressAction === 'retry'));
+      setupBtn.hidden = !showSetup;
+      setupBtn.disabled = !showSetup || isBusy();
+      if (showSetup) setupBtn.textContent = k.addressAction === 'retry' ? 'Try again' : 'Set up the group’s address';
+    }
     // Facts, once anybody keeps the group online.
     const showFacts = Boolean(k && k.mode !== 'off');
     $('keep-online-facts').hidden = !showFacts;
@@ -2721,7 +2839,7 @@
       $('keep-online-by').textContent = keeper;
       $('keep-online-mode-label').textContent = KEEP_ONLINE_MODES[k.mode];
       const online = $('keep-online-online');
-      const stateName = offline ? 'offline' : !k.keptByThisPc ? 'online' : ADDRESS_ONLINE.has(k.addressState) ? 'online' : ADDRESS_SETUP.has(k.addressState) || !k.addressState ? 'setup' : 'offline';
+      const stateName = offline ? 'offline' : !k.keptByThisPc ? 'online' : phase === 'online' ? 'online' : phase === 'setup' ? 'setup' : 'offline';
       if (online.dataset.state !== stateName) online.dataset.state = stateName;
       const nextLabel = stateName === 'online' ? 'Online' : stateName === 'setup' ? 'Setting up the address' : 'Offline';
       const nextDotState = stateName === 'online' ? 'leaf' : stateName === 'setup' ? 'sprout' : 'failed';
@@ -2772,7 +2890,7 @@
     $('group-address')?.classList.toggle('is-kept-online', kept);
     $('group-address-kept').hidden = !kept;
     if (kept) $('group-address-kept-text').textContent = k.keptByThisPc
-      ? (k.address ? `This PC keeps the group online. The group’s address, ${k.address}, works whoever hosts.` : 'This PC keeps the group online. The group’s address is being set up; see Sharing → Group.')
+      ? (k.address ? `This PC keeps the group online. The group’s address, ${k.address}, works whoever hosts.` : `This PC keeps the group online. ${k.addressDetail || 'See Sharing → Group for the group’s address.'}`)
       : `${k.keptBy || 'Another PC'} keeps the group online, and its address works whoever hosts. ${k.keptBy || 'That PC'} shows the address.`;
     const ask = k?.youOwn && k.request && !k.request.approved ? k.request : null;
     $('keep-online-request').hidden = !ask;
@@ -2781,17 +2899,29 @@
     // The app-wide always-on setting of older versions, if this PC still has it: one way to turn it off.
     $('keep-online-legacy').hidden = !(alwaysOnStatus && alwaysOnStatus.enabled === true);
     $('keep-online-legacy-off').disabled = isBusy();
-    if (typeof window.seedServerHeader?.refreshAddress === 'function') window.seedServerHeader.refreshAddress();
+    if (typeof window.seedServerHeader?.refreshAddress === 'function') window.seedServerHeader.refreshAddress(keepOnline ?? keepOnlineLast);
   }
   async function setKeepOnline(mode) {
     const fingerprint = state?.server?.group?.fingerprint;
     if (!fingerprint || !['off', 'address', 'server'].includes(mode) || keepOnlineTurning) return;
     keepOnlineTurning = { fingerprint, mode };
+    let nextStatus = null;
     renderKeepOnline();
     try {
-      await runAction('keepOnlineSet', { fingerprint, mode }, result => { if (state?.server?.group?.fingerprint === fingerprint && result) { keepOnline = result; keepOnlineLast = result; keepOnlineError = ''; } });
-    } finally { keepOnlineTurning = null; keepOnlineModeDirty = false; renderKeepOnline(); }
+      await runAction('keepOnlineSet', { fingerprint, mode }, result => { if (state?.server?.group?.fingerprint === fingerprint && result) { nextStatus = result; keepOnline = result; keepOnlineLast = result; keepOnlineError = ''; keepOnlineFreshAt = Date.now(); } });
+    } finally {
+      keepOnlineTurning = null; keepOnlineModeDirty = false; renderKeepOnline();
+      if (mode !== 'off' && nextStatus?.keptByThisPc && (nextStatus.addressAction === 'approve' || nextStatus.addressAction === 'retry')) $('keep-online-address-setup')?.focus();
+      void refreshKeepOnlineRequests(true);
+    }
   }
+  $('keep-online-address-setup')?.addEventListener('click', () => {
+    const fingerprint = state?.server?.group?.fingerprint;
+    if (!fingerprint || $('keep-online-address-setup').disabled) return;
+    void runAction('keepOnlineSetUpAddress', { fingerprint }, result => {
+      if (state?.server?.group?.fingerprint === fingerprint && result) { keepOnline = result; keepOnlineLast = result; keepOnlineError = ''; keepOnlineFreshAt = Date.now(); }
+    }).then(renderKeepOnline);
+  });
   $('keep-online-switch').addEventListener('change', () => {
     const sw = $('keep-online-switch'), wanted = sw.checked;
     sw.checked = !wanted; // the switch shows the saved setting; renderKeepOnline moves it once the change is made
@@ -2815,7 +2945,7 @@
   for (const [id, allow] of [['keep-online-allow', true], ['keep-online-decline', false]]) $(id).addEventListener('click', () => {
     const fingerprint = state?.server?.group?.fingerprint, device = keepOnline?.request?.device;
     if (!fingerprint || !device) return;
-    void runAction('keepOnlineApprove', { fingerprint, device, allow }, result => { keepOnline = result; }).then(renderKeepOnline);
+    void runAction('keepOnlineApprove', { fingerprint, device, allow }, result => { keepOnline = result; keepOnlineLast = result; keepOnlineFreshAt = Date.now(); }).then(() => { renderKeepOnline(); return refreshKeepOnlineRequests(true); });
   });
 
   /** Short, human age for the stuck-host note ("4 minutes", "2 hours"). */
@@ -3661,6 +3791,8 @@
         if (errorKind === 'state') { $('error-banner').hidden = true; errorKind = null; }
         render();
         if (state.relay && Date.now() - friendCheckedAt > 10000 && !isBusy()) void refreshFriends();
+        const hasAnyGroup = Boolean(state.relay || state.servers?.some(s => s.group) || state.pendingGroups?.length);
+        if (hasAnyGroup && Date.now() - keepOnlineRequestsAt > 10000 && !isBusy()) void refreshKeepOnlineRequests();
         return true;
       } catch (error) {
         bridgeReady = false;
@@ -3696,6 +3828,8 @@
       if (msg.type === 'update' && msg.status) { updateInfo = msg.status; renderUpdates(); return; }
       if (msg.type === 'updated' && typeof msg.version === 'string' && msg.version) { window.seedToast?.(`Updated to Seed Hosting v${msg.version}`, 'success'); return; }
       if (msg.type === 'open-friends') { openFriendsDestination(msg.destination === 'hosting' ? 'hosting' : 'friends'); return; }
+      if (msg.type === 'keep-online-requests' && Array.isArray(msg.requests)) { keepOnlineRequestsList = msg.requests; renderKeepOnlineBannerAndBadges(); return; }
+      if (msg.type === 'open-keep-online') { void openKeepOnlineGroup(msg.fingerprint ?? null, msg.serverId ?? null); return; }
       if (msg.type === 'batch' && Array.isArray(msg.events)) {
         let needsState = false;
         for (const ev of msg.events) {

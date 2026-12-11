@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { PeerIdentity } from './peer-transport.js';
 import type { IdentityVault } from './identity-store.js';
 import type { RelayNode } from './relay.js';
 import type { AlwaysOnHost } from './always-on.js';
 import { AlwaysOnRunner, finishHomeMove, migrateAlwaysOn, readPendingHome, receiveGroupHome, relayAlwaysOnStatus, relayKeepOnlineApprove,
-  relayKeepOnlineRequest, type AlwaysOnRunnerApp, type AlwaysOnView } from './keep-online.js';
+  relayKeepOnlineRequest, relayKeepOnlineWithdraw, type AlwaysOnRunnerApp, type AlwaysOnView } from './keep-online.js';
 import type { AlwaysOnMode } from './relay-friends-store.js';
+import { validateSharedAddressRecord, type SharedAddressRecord } from './group-address.js';
+import { relaySetSharedAddress, relaySharedAddress } from './relay-client.js';
 
 /*
  * "Keep this group online" inside one PC's Seed Hosting (docs/always-on.md): ties the group helpers this PC runs, its
@@ -16,7 +18,10 @@ import type { AlwaysOnMode } from './relay-friends-store.js';
 
 export interface KeepOnlineApp extends AlwaysOnRunnerApp {
   readonly identity: PeerIdentity;
-  getState(): Promise<Awaited<ReturnType<AlwaysOnRunnerApp['getState']>> & { peers: Array<{ fingerprint: string; host: string; port: number; name?: string }> }>;
+  getState(): Promise<Awaited<ReturnType<AlwaysOnRunnerApp['getState']>> & {
+    peers: Array<{ fingerprint: string; host: string; port: number; name?: string }>;
+    pendingGroups?: Array<{ fingerprint: string; name?: string }>;
+  }>;
 }
 export interface KeepOnlineHelpers {
   readonly groupsDir: string;
@@ -27,19 +32,44 @@ export interface KeepOnlinePublic {
   agentApproved(): Promise<boolean>;
   enableGroupGateway(groupFingerprint: string, port: number): Promise<unknown>;
   groupGatewayStatus(groupFingerprint: string): { state: string; address: string | null; detail: string };
+  /** Start this PC's one playit approval (opens playit's window); it runs in the background. */
+  connectAgent?(): Promise<unknown>;
+  /** How this PC's own playit approval is going. */
+  agentStatus?(): { state: string; detail: string };
+  disableGroupGateway?(groupFingerprint: string): Promise<void>;
+}
+/** The group's own playit agent (its one shared address), run on the PC that keeps the group online. */
+export interface KeepOnlineGroupAgent {
+  /** Point the group's tunnel at `port` on this PC and run the group's agent here; resolves once it runs. */
+  start(groupFingerprint: string, record: SharedAddressRecord, key: string, port: number): Promise<void>;
+  stop(groupFingerprint: string): Promise<void>;
 }
 export interface KeepOnlineDeps {
   app: KeepOnlineApp;
   helpers: KeepOnlineHelpers;
   publicAddress: KeepOnlinePublic;
+  /** Runs the group's existing address on this PC; without it, the address is always one on this PC's own agent. */
+  groupAgent?: KeepOnlineGroupAgent;
   vault: IdentityVault;
   /** Why this PC cannot run Minecraft (Address + server), in plain words; null when it can. */
   javaProblem: () => Promise<string | null>;
   log?: (line: string) => void;
   /** How old a committed move's marker must be before this PC serves the group without the old PC's answer. */
   giveUpAfterMs?: number;
+  /** How long the group's address may take to set up before it is shown as a problem to fix (default 5 minutes). */
+  setupTimeoutMs?: number;
+  /** How long one look at another PC's group may take when listing requests (default 8 seconds). */
+  requestTimeoutMs?: number;
 }
 export type KeepOnlineSetting = AlwaysOnMode | 'off';
+/**
+ * Where the group's address stands on the PC that keeps the group online, for every place that shows it:
+ * online (it works), setup (being set up; never for longer than the setup timeout), needs-setup (nothing runs: the
+ * PC has to set an address up, or the owner's PC has to share the group's address once), error (with Try again).
+ */
+export type KeepOnlineAddressPhase = 'online' | 'setup' | 'needs-setup' | 'error';
+/** What fixes it: approve (set up an address on this PC), retry (Try again), owner (open the owner's app once). */
+export type KeepOnlineAddressAction = 'approve' | 'retry' | 'owner';
 export interface KeepOnlineStatus {
   fingerprint: string;
   mode: KeepOnlineSetting;
@@ -48,22 +78,56 @@ export interface KeepOnlineStatus {
   /** This PC asked to keep the group online and the owner has not allowed it yet. */
   waitingForOwner: boolean;
   /** Another member asks to keep the group online (shown to the owner, who can allow or decline). */
-  request: { device: string; deviceName: string; mode: AlwaysOnMode; approved: boolean } | null;
+  request: { device: string; deviceName: string; mode: AlwaysOnMode; approved: boolean; at: number } | null;
+  /** This PC's own request, while it waits for the owner. */
+  myRequest: { mode: AlwaysOnMode; at: number } | null;
   youOwn: boolean;
+  /** The group owner's name (null when the group runs an older version). */
+  ownerName: string | null;
   /** The group's address (only known on the PC that keeps it online). */
   address: string | null;
   addressState: string | null;
   addressDetail: string | null;
+  addressPhase: KeepOnlineAddressPhase | null;
+  addressAction: KeepOnlineAddressAction | null;
+  /** 'group': the group's own address (the one friends already use); 'this-pc': a tunnel on this PC's own agent. */
+  addressSource: 'group' | 'this-pc' | null;
   /** Why "Address + server" can't run the world here right now, if it tried. */
   problem: string | null;
   /** The setting was turned on by the 0.9 upgrade (the group already stored its world on that PC), not by a person. */
   migrated: boolean;
 }
+/** One request to keep a group online, for the app-wide banner, badges and notification. */
+export interface KeepOnlineRequestEntry {
+  /** owner: another PC asks this PC's user (the owner) to allow it; requester: this PC waits for the owner. */
+  role: 'owner' | 'requester';
+  fingerprint: string;
+  serverId: string | null;
+  world: string;
+  mode: AlwaysOnMode;
+  at: number;
+  device?: string;
+  deviceName?: string;
+  ownerName?: string;
+}
+
+const ONLINE_STATES = new Set(['reachable', 'reserved', 'ready', 'ok', 'running', 'live', 'verified']);
+const SETUP_TOO_LONG = 'The group’s address took too long to set up. Press Try again.';
+const clean = (error: unknown) => String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300);
+interface GroupRun { address: string; key: string; port: number; state: 'starting' | 'online' | 'error'; detail: string; at: number }
 
 export class KeepOnlineService {
   private readonly runners = new Map<string, AlwaysOnRunner>();
   /** Groups this PC asked to keep online (group fingerprint → mode), moved here once the owner allows it. */
   private readonly asked = new Map<string, AlwaysOnMode>();
+  /** The group's own address running on this PC, per group. */
+  private readonly groupRuns = new Map<string, GroupRun>();
+  /** When each group's address started setting up (for the setup timeout). */
+  private readonly setupSince = new Map<string, number>();
+  /** Groups whose address waits for this PC's playit approval, which the user started. */
+  private readonly approving = new Set<string>();
+  /** Groups whose address key this (owner's) PC already handed to the PC the group moved to, this run. */
+  private readonly reshared = new Set<string>();
   private timer?: NodeJS.Timeout;
   private ticking?: Promise<string>;
   constructor(private readonly deps: KeepOnlineDeps) {}
@@ -81,7 +145,7 @@ export class KeepOnlineService {
     return found;
   }
 
-  /** Whether this PC keeps any group online (its group address runs on this PC's own playit agent). */
+  /** Whether this PC keeps any group online (its group address runs on this PC). */
   keepsAGroupOnline(): boolean {
     for (const { relay } of this.localGroups().values()) if (relay.alwaysOn?.device === this.me) return true;
     return false;
@@ -105,7 +169,7 @@ export class KeepOnlineService {
     if (result === 'serving') {
       await this.deps.helpers.adopt(root);
       this.asked.delete(pending.from.fingerprint);
-      await this.apply(pending.from.fingerprint).catch(error => this.log('Keeping the group online: ' + String((error as Error)?.message ?? error)));
+      await this.apply(pending.from.fingerprint).catch(error => this.log('Keeping the group online: ' + clean(error)));
       this.log('This PC now keeps the group online.');
     }
     return result;
@@ -121,7 +185,7 @@ export class KeepOnlineService {
       const pending = await readPendingHome(root).catch(() => null);
       if (!pending) continue;
       const result = await this.finishMove(root).catch(error => {
-        this.log('Keeping the group online on this PC: ' + String((error as Error)?.message ?? error));
+        this.log('Keeping the group online on this PC: ' + clean(error));
         return 'waiting' as const;
       });
       if (result === 'serving') moved = true;
@@ -130,29 +194,152 @@ export class KeepOnlineService {
     return { moved, waiting };
   }
 
+  /** Every folder on this PC that holds (or held) a group's authority: the first helper's own folder and the group folders. */
+  private async groupRoots(): Promise<string[]> {
+    const groupsDir = this.deps.helpers.groupsDir, base = path.dirname(groupsDir);
+    const roots = [base];
+    for (const name of await readdir(groupsDir).catch(() => [] as string[])) {
+      if (name.endsWith('.staging')) continue;
+      roots.push(path.join(groupsDir, name));
+      for (const inner of await readdir(path.join(groupsDir, name, 'groups')).catch(() => [] as string[])) if (!inner.endsWith('.staging')) roots.push(path.join(groupsDir, name, 'groups', inner));
+    }
+    return roots;
+  }
+
+  /**
+   * The owner's PC, for a group that moved to the PC keeping it online with an older version: that move left the
+   * group's address key locked to this PC's key store, so the new PC can't run the address. Hand the key over once
+   * (owner only, over the pinned group channel, where the new PC locks it with its own key store), and only while the
+   * group still has the same address, so a newer address is never replaced by an older one.
+   */
+  private async reshareMovedAddresses(): Promise<void> {
+    for (const root of await this.groupRoots()) {
+      let config: Record<string, any>, fingerprint: unknown;
+      try {
+        config = JSON.parse(await readFile(path.join(root, 'relay.json'), 'utf8'));
+        fingerprint = JSON.parse(await readFile(path.join(root, 'identity.json'), 'utf8'))?.fingerprint;
+      } catch { continue; }
+      if (typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) || this.reshared.has(fingerprint)) continue;
+      const shared = config?.sharedAddress;
+      if (config?.movedTo?.done !== true || !shared || config.owner !== this.me || typeof shared.keyEncrypted !== 'string') continue;
+      let record: SharedAddressRecord, key: string;
+      try {
+        record = validateSharedAddressRecord({ version: 1, agentId: shared.agentId, tunnelId: shared.tunnelId, tunnelName: shared.tunnelName, address: shared.address, port: shared.port });
+        key = this.deps.vault.decrypt(Buffer.from(shared.keyEncrypted, 'base64'));
+        if (!/^[a-fA-F0-9]{32,256}$/.test(key)) continue;
+      } catch { this.reshared.add(fingerprint); continue; }
+      const peer = await this.peer(fingerprint).catch(() => null);
+      if (!peer) continue;
+      try {
+        const now = await relaySharedAddress(this.deps.app.identity, peer);
+        if (now.configured && now.address === record.address) {
+          await relaySetSharedAddress(this.deps.app.identity, peer, record, key);
+          this.log('Shared the group’s address with the PC that keeps the group online.');
+        }
+        this.reshared.add(fingerprint);
+      } catch (error) { this.log('Sharing the group’s address with the PC that keeps it online: ' + clean(error)); }
+    }
+  }
+
   /** At start-up: finish moves that reached this PC, decide the 0.9 upgrade once per group, and apply every setting. */
   async restore(): Promise<void> {
     await this.finishPendingMoves();
     for (const [fingerprint, { relay }] of this.localGroups()) {
       if (await migrateAlwaysOn(relay, this.me).catch(() => false)) this.log('This group was already kept online by this PC; it is now “Address + hand-offs” here.');
-      await this.apply(fingerprint).catch(error => this.log('Keeping the group online: ' + String((error as Error)?.message ?? error)));
+      await this.apply(fingerprint).catch(error => this.log('Keeping the group online: ' + clean(error)));
     }
   }
 
-  /** Make this PC match the group's setting: player port, address tunnel and (Address + server) the runner. */
-  private async apply(fingerprint: string): Promise<void> {
+  private async stopGroupAgent(fingerprint: string): Promise<void> {
+    if (!this.groupRuns.delete(fingerprint)) return;
+    await this.deps.groupAgent?.stop(fingerprint).catch(error => this.log('Stopping the group’s address on this PC: ' + clean(error)));
+  }
+
+  private async startGroupAgent(fingerprint: string, credential: { record: SharedAddressRecord; key: string }, port: number): Promise<void> {
+    const run: GroupRun = { address: credential.record.address, key: credential.key, port, state: 'starting', detail: 'Starting the group’s address on this PC…', at: Date.now() };
+    this.groupRuns.set(fingerprint, run);
+    try {
+      await this.deps.groupAgent!.start(fingerprint, credential.record, credential.key, port);
+      if (this.groupRuns.get(fingerprint) === run) { run.state = 'online'; run.detail = 'Online'; run.at = Date.now(); }
+      this.log('The group’s address now runs on this PC.');
+    } catch (error) {
+      if (this.groupRuns.get(fingerprint) === run) { run.state = 'error'; run.detail = clean(error); run.at = Date.now(); }
+      this.log('The group’s address could not start on this PC: ' + clean(error));
+    }
+  }
+
+  /**
+   * Make this PC match the group's setting: player port, the group's address and (Address + server) the runner. The
+   * address is the group's existing one when it has one (no approval, the address friends already use), else one
+   * tunnel on this PC's own approved playit agent; with neither, the PC is asked to set one up (never started alone).
+   */
+  private async apply(fingerprint: string, options: { retry?: boolean } = {}): Promise<void> {
     const local = this.localGroups().get(fingerprint);
     const runner = this.runners.get(fingerprint);
-    if (!local) { runner?.stop(); this.runners.delete(fingerprint); return; }
+    if (!local) { runner?.stop(); this.runners.delete(fingerprint); await this.stopGroupAgent(fingerprint); return; }
     const port = await local.host.ensureKeepOnlineListener();
     const on = local.relay.alwaysOn;
-    if (port !== null && await this.deps.publicAddress.agentApproved()) {
-      const current = this.deps.publicAddress.groupGatewayStatus(fingerprint);
-      if (current.state === 'off' || current.state === 'error') await this.deps.publicAddress.enableGroupGateway(fingerprint, port);
+    if (port === null) await this.stopGroupAgent(fingerprint);
+    else {
+      const shared = this.deps.groupAgent ? local.relay.sharedAddressCredential() : null;
+      if (shared && shared !== 'unreadable') {
+        const run = this.groupRuns.get(fingerprint);
+        const stale = !run || run.port !== port || run.address !== shared.record.address || run.key !== shared.key;
+        const retry = run?.state === 'error' && (options.retry || Date.now() - run.at >= 60_000);
+        if (stale || retry) { if (run) await this.stopGroupAgent(fingerprint); await this.startGroupAgent(fingerprint, shared, port); }
+        // One address for the group: a tunnel this PC made on its own agent before steps aside.
+        if (this.deps.publicAddress.groupGatewayStatus(fingerprint).state !== 'off') await this.deps.publicAddress.disableGroupGateway?.(fingerprint).catch(() => undefined);
+      } else {
+        await this.stopGroupAgent(fingerprint);
+        if (shared !== 'unreadable' && await this.deps.publicAddress.agentApproved()) {
+          this.approving.delete(fingerprint);
+          const current = this.deps.publicAddress.groupGatewayStatus(fingerprint);
+          if (current.state === 'off' || current.state === 'error') await this.deps.publicAddress.enableGroupGateway(fingerprint, port);
+        }
+      }
     }
     if (on?.mode === 'server' && on.device === this.me) {
       if (!runner) { const next = new AlwaysOnRunner(this.deps.app, local.relay, { log: line => this.log(line) }); next.start(); this.runners.set(fingerprint, next); void next.tick().catch(() => undefined); }
     } else if (runner) { this.runners.delete(fingerprint); await runner.retire(); }
+  }
+
+  /** The address part of the status, on the PC that keeps the group online. */
+  private async addressView(fingerprint: string, relay: RelayNode): Promise<Pick<KeepOnlineStatus, 'address' | 'addressState' | 'addressDetail' | 'addressPhase' | 'addressAction' | 'addressSource'>> {
+    const run = this.groupRuns.get(fingerprint);
+    const shared = this.deps.groupAgent ? relay.sharedAddressCredential() : null;
+    let view: Pick<KeepOnlineStatus, 'address' | 'addressState' | 'addressDetail' | 'addressPhase' | 'addressAction' | 'addressSource'>;
+    if (run && shared && shared !== 'unreadable') {
+      view = { address: run.address, addressState: run.state === 'online' ? 'reachable' : run.state, addressDetail: run.detail, addressSource: 'group',
+        addressPhase: run.state === 'online' ? 'online' : run.state === 'error' ? 'error' : 'setup', addressAction: run.state === 'error' ? 'retry' : null };
+    } else if (shared === 'unreadable') {
+      const owner = relay.ownerName;
+      view = { address: null, addressState: 'off', addressSource: 'group', addressPhase: 'needs-setup', addressAction: 'owner',
+        addressDetail: `Open Seed Hosting on ${owner ? owner + '’s' : 'the group owner’s'} PC once to bring the group’s address here.` };
+    } else {
+      const gateway = this.deps.publicAddress.groupGatewayStatus(fingerprint);
+      const approved = await this.deps.publicAddress.agentApproved().catch(() => false);
+      if (gateway.state === 'off') {
+        if (!approved && this.approving.has(fingerprint)) {
+          const agent = this.deps.publicAddress.agentStatus?.() ?? { state: 'starting', detail: '' };
+          view = agent.state === 'error'
+            ? { address: null, addressState: 'error', addressDetail: agent.detail || 'playit.gg approval didn’t finish.', addressSource: 'this-pc', addressPhase: 'error', addressAction: 'approve' }
+            : { address: null, addressState: 'awaiting-approval', addressDetail: 'Approve playit.gg in the window that opened.', addressSource: 'this-pc', addressPhase: 'setup', addressAction: null };
+        } else if (!approved) {
+          view = { address: null, addressState: 'off', addressDetail: 'Set up the group’s address so friends can join.', addressSource: null, addressPhase: 'needs-setup', addressAction: 'approve' };
+        } else view = { address: null, addressState: 'starting', addressDetail: 'Setting up the group’s address…', addressSource: 'this-pc', addressPhase: 'setup', addressAction: null };
+      } else if (ONLINE_STATES.has(gateway.state) && gateway.address) {
+        view = { address: gateway.address, addressState: gateway.state, addressDetail: gateway.detail, addressSource: 'this-pc', addressPhase: 'online', addressAction: null };
+      } else if (gateway.state === 'error') {
+        view = { address: null, addressState: 'error', addressDetail: gateway.detail, addressSource: 'this-pc', addressPhase: 'error', addressAction: 'retry' };
+      } else view = { address: gateway.address ?? null, addressState: gateway.state, addressDetail: gateway.detail, addressSource: 'this-pc', addressPhase: 'setup', addressAction: null };
+    }
+    // Setting up never lasts for ever: past the timeout it is a problem with Try again.
+    if (view.addressPhase === 'setup') {
+      const since = this.setupSince.get(fingerprint) ?? Date.now();
+      this.setupSince.set(fingerprint, since);
+      if (Date.now() - since > (this.deps.setupTimeoutMs ?? 5 * 60_000)) view = { ...view, addressState: 'error', addressPhase: 'error', addressAction: view.addressSource === 'this-pc' && this.approving.has(fingerprint) ? 'approve' : 'retry', addressDetail: SETUP_TOO_LONG };
+    } else this.setupSince.delete(fingerprint);
+    return view;
   }
 
   async status(fingerprint: string): Promise<KeepOnlineStatus> {
@@ -164,15 +351,18 @@ export class KeepOnlineService {
       const name = (device: string) => local.relay.trusted.find(member => member.fingerprint === device)?.name ?? 'a PC that left';
       view = { alwaysOn: on ? { mode: on.mode, device: on.device, deviceName: name(on.device), since: on.since, migrated: on.migrated === true } : null,
         request: ask ? { device: ask.device, deviceName: name(ask.device), mode: ask.mode, approved: ask.approved, at: ask.at } : null,
-        moving: false, youKeepItOnline: on?.device === this.me, youOwn: local.relay.owner === this.me };
+        moving: false, youKeepItOnline: on?.device === this.me, youOwn: local.relay.owner === this.me, ownerName: local.relay.ownerName };
     } else view = await relayAlwaysOnStatus(this.deps.app.identity, await this.peer(fingerprint));
     const here = Boolean(local && view.alwaysOn?.device === this.me);
-    const address = here ? this.deps.publicAddress.groupGatewayStatus(fingerprint) : null;
+    const address = here && local ? await this.addressView(fingerprint, local.relay)
+      : { address: null, addressState: null, addressDetail: null, addressPhase: null, addressAction: null, addressSource: null };
+    const mine = view.request && view.request.device === this.me && !view.request.approved ? view.request : null;
     return {
       fingerprint, mode: view.alwaysOn?.mode ?? 'off', keptBy: view.alwaysOn?.deviceName ?? null, keptByThisPc: here,
-      waitingForOwner: Boolean(view.request && view.request.device === this.me && !view.request.approved),
-      request: view.request && view.request.device !== this.me ? { device: view.request.device, deviceName: view.request.deviceName, mode: view.request.mode, approved: view.request.approved } : null,
-      youOwn: view.youOwn, address: address?.address ?? null, addressState: address?.state ?? null, addressDetail: address?.detail ?? null,
+      waitingForOwner: Boolean(mine),
+      request: view.request && view.request.device !== this.me ? { device: view.request.device, deviceName: view.request.deviceName, mode: view.request.mode, approved: view.request.approved, at: view.request.at } : null,
+      myRequest: mine ? { mode: mine.mode, at: mine.at } : null,
+      youOwn: view.youOwn, ownerName: view.ownerName ?? null, ...address,
       problem: this.runners.get(fingerprint)?.lastError ?? null,
       migrated: view.alwaysOn?.migrated === true,
     };
@@ -192,13 +382,41 @@ export class KeepOnlineService {
       if (local.relay.owner !== this.me && on?.device !== this.me) throw new Error('Only the group owner, or the PC that keeps the group online, can change this');
       await local.relay.setAlwaysOn(this.me, setting === 'off' ? null : setting);
       this.asked.delete(fingerprint);
+      if (setting === 'off') { this.approving.delete(fingerprint); this.setupSince.delete(fingerprint); }
       await this.apply(fingerprint);
       return this.status(fingerprint);
     }
-    if (setting === 'off') { this.asked.delete(fingerprint); return this.status(fingerprint); }
+    if (setting === 'off') {
+      this.asked.delete(fingerprint);
+      // Withdraw this PC's request, so the owner isn't asked any more. A group on an older version can't: it lapses.
+      await relayKeepOnlineWithdraw(this.deps.app.identity, await this.peer(fingerprint)).catch(error => this.log('Withdrawing the request: ' + clean(error)));
+      return this.status(fingerprint);
+    }
     const view = await relayKeepOnlineRequest(this.deps.app.identity, await this.peer(fingerprint), setting);
     this.asked.set(fingerprint, setting);
     if (view.request?.approved) await this.tick();
+    return this.status(fingerprint);
+  }
+
+  /**
+   * "Set up the group's address" / "Try again" on the PC that keeps the group online: restart the group's address,
+   * or, when this PC has no playit approval yet, start that one approval (playit's window opens once, now).
+   */
+  async setUpAddress(fingerprint: string): Promise<KeepOnlineStatus> {
+    const local = this.localGroups().get(fingerprint);
+    if (!local) throw new Error('This PC doesn’t keep this group online.');
+    await local.relay.reload();
+    if (local.relay.alwaysOn?.device !== this.me) throw new Error('This PC doesn’t keep this group online.');
+    this.setupSince.delete(fingerprint);
+    const shared = this.deps.groupAgent ? local.relay.sharedAddressCredential() : null;
+    if (shared === 'unreadable') return this.status(fingerprint);
+    if (!shared && !await this.deps.publicAddress.agentApproved()) {
+      if (!this.deps.publicAddress.connectAgent) throw new Error('This build of Seed Hosting can’t set up playit.gg here.');
+      this.approving.add(fingerprint);
+      await this.deps.publicAddress.connectAgent();
+      return this.status(fingerprint);
+    }
+    await this.apply(fingerprint, { retry: true });
     return this.status(fingerprint);
   }
 
@@ -206,6 +424,37 @@ export class KeepOnlineService {
   async approve(fingerprint: string, device: string, allow: boolean): Promise<KeepOnlineStatus> {
     await relayKeepOnlineApprove(this.deps.app.identity, await this.peer(fingerprint), device, allow);
     return this.status(fingerprint);
+  }
+
+  /**
+   * Every request to keep one of this PC's groups online that needs someone: another PC asking this PC's user (the
+   * group owner) to allow it, or this PC waiting for the owner. Read from each group, so it survives restarts and
+   * clears when the request is answered, withdrawn or lapses.
+   */
+  async requests(): Promise<KeepOnlineRequestEntry[]> {
+    const state = await this.deps.app.getState();
+    const groups = new Map<string, { serverId: string | null; world: string }>();
+    for (const server of state.servers) {
+      const fingerprint = server.group?.fingerprint;
+      if (fingerprint && !groups.has(fingerprint)) groups.set(fingerprint, { serverId: server.id, world: (server as { name?: string }).name || 'Your world' });
+    }
+    for (const pending of state.pendingGroups ?? []) if (!groups.has(pending.fingerprint)) groups.set(pending.fingerprint, { serverId: null, world: pending.name || 'Hosting group' });
+    const found: KeepOnlineRequestEntry[] = [];
+    for (const [fingerprint, where] of groups) {
+      const limit = this.deps.requestTimeoutMs ?? 8000;
+      let timer: NodeJS.Timeout | undefined;
+      const status = await Promise.race([this.status(fingerprint), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), limit); timer.unref?.(); })])
+        .catch(() => null).finally(() => clearTimeout(timer));
+      if (!status) continue;
+      if (status.youOwn && status.request && !status.request.approved) {
+        found.push({ role: 'owner', fingerprint, ...where, mode: status.request.mode, at: status.request.at, device: status.request.device, deviceName: status.request.deviceName });
+      } else if (status.myRequest) {
+        found.push({ role: 'requester', fingerprint, ...where, mode: status.myRequest.mode, at: status.myRequest.at, ownerName: status.ownerName ?? 'the group owner' });
+        // After a restart this PC must still take the group over once the owner allows it.
+        if (!this.asked.has(fingerprint)) this.asked.set(fingerprint, status.myRequest.mode);
+      }
+    }
+    return found.sort((a, b) => b.at - a.at);
   }
 
   /** Background step: move allowed groups here; re-apply settings (a playit approval that arrived later, a mode change). */
@@ -231,8 +480,9 @@ export class KeepOnlineService {
         const root = path.join(this.deps.helpers.groupsDir, randomUUID());
         await receiveGroupHome(this.deps.app.identity, peer, root, this.deps.vault);
         if (await this.finishMove(root) === 'serving') result = 'moved';
-      } catch (error) { this.log('Keeping the group online on this PC: ' + String((error as Error)?.message ?? error)); result = 'failed'; }
+      } catch (error) { this.log('Keeping the group online on this PC: ' + clean(error)); result = 'failed'; }
     }
+    await this.reshareMovedAddresses().catch(error => this.log('Sharing the group’s address: ' + clean(error)));
     for (const fingerprint of this.localGroups().keys()) await this.apply(fingerprint).catch(() => undefined);
     return result;
   }
@@ -247,5 +497,11 @@ export class KeepOnlineService {
     clearInterval(this.timer); this.timer = undefined;
     for (const runner of this.runners.values()) runner.stop();
     this.runners.clear();
+  }
+
+  /** App shutdown: also stop the group's address agents this PC runs. */
+  async close(): Promise<void> {
+    this.stop();
+    for (const fingerprint of [...this.groupRuns.keys()]) await this.stopGroupAgent(fingerprint);
   }
 }

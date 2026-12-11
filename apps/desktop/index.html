@@ -180,7 +180,7 @@
       <div class="nav-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="nav-heading" aria-owns="settings-tab">
         <button id="operate-tab" class="nav-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="operate-panel" tabindex="0"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg></span><span class="nav-copy"><span class="nav-text">My server</span><span class="nav-sub">Start, backups &amp; mods</span></span><span id="nav-server-led" class="led" aria-hidden="true"></span></button>
         <button id="console-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="console-panel" tabindex="-1" hidden><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-console"/></svg></span><span class="nav-copy"><span class="nav-text">Console</span><span class="nav-sub">Live server output</span></span></button>
-        <button id="friends-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="friends-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">People &amp; requests</span></span><span id="nav-requests-count" class="nav-count nav-alert-count" aria-hidden="true" hidden></span></button>
+        <button id="friends-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="friends-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">People &amp; requests</span></span><span id="nav-requests-count" class="nav-count nav-alert-count" aria-hidden="true" hidden></span><span id="nav-keep-online-alert" class="nav-count nav-keep-online-alert" aria-hidden="true" hidden></span></button>
         <button id="peers-tab" class="nav-tab" type="button" role="tab" aria-selected="false" aria-controls="peers-panel" tabindex="-1"><span class="nav-icon"><svg class="icon" aria-hidden="true"><use href="#i-friends"/></svg></span><span class="nav-copy"><span class="nav-text">Friends</span><span class="nav-sub">Share hosting</span></span><span id="nav-friend-count" class="nav-count" hidden></span></button>
       </div>
       <section class="rail-section" aria-labelledby="rail-heading">
@@ -220,6 +220,15 @@
       </div>
       <!-- App-wide notices sit under the title bar, with the update and error banners. -->
       <div id="app-notices" class="app-notices"><p id="app-notice" class="warning-copy" role="status" aria-live="polite" hidden></p><button id="app-notice-agents" type="button" class="button button-small" hidden>Manage agents on playit.gg</button><section id="incoming-handoff" class="well" aria-label="Incoming world handoff" hidden><h2>Incoming world hand-off</h2><p id="incoming-handoff-copy" class="field-help"></p><p id="incoming-handoff-expiry" class="field-help" role="status" aria-live="polite"></p><p class="warning-copy">Accept only a world from someone you trust. Accepting copies the world to this PC; nothing starts until you press Start server.</p><div class="page-actions"><button id="incoming-handoff-decline" type="button" class="button">Decline</button><button id="incoming-handoff-accept" type="button" class="button button-primary">Accept world files</button></div><p id="incoming-handoff-feedback" class="field-help" role="status"></p></section></div>
+      <div id="keep-online-banner" class="keep-online-banner" role="region" aria-label="Keep this group online" hidden>
+        <span class="keep-online-banner-dot" aria-hidden="true"></span>
+        <p id="keep-online-banner-text" class="keep-online-banner-text"></p>
+        <div class="keep-online-banner-actions">
+          <button id="keep-online-banner-allow" type="button" class="button button-small button-primary">Allow</button>
+          <button id="keep-online-banner-decline" type="button" class="button button-small">Decline</button>
+          <button id="keep-online-banner-view" type="button" class="text-button">View</button>
+        </div>
+      </div>
       <div id="update-banner" class="notice update-banner" role="status" aria-live="polite" hidden>
         <div class="update-banner-main">
           <span id="update-banner-pill" class="update-pill">Update available</span>
@@ -530,7 +539,7 @@
                 <label class="keep-online-mode" for="keep-online-mode-address"><input id="keep-online-mode-address" type="radio" name="keep-online-mode" value="address" checked><span class="keep-online-mode-copy"><strong>Address + hand-offs</strong><small>Keeps the group’s address up and stores the world between hosts. It never runs Minecraft.</small></span></label>
                 <label class="keep-online-mode" for="keep-online-mode-server"><input id="keep-online-mode-server" type="radio" name="keep-online-mode" value="server"><span class="keep-online-mode-copy"><strong>Address + server</strong><small>Also runs the world whenever nobody else hosts. A friend’s Start moves hosting to their PC.</small></span></label>
               </fieldset>
-              <p id="keep-online-status" class="keep-online-status" role="status" aria-live="polite">Checking…</p>
+              <div class="keep-online-status-row"><p id="keep-online-status" class="keep-online-status" role="status" aria-live="polite">Checking…</p><button id="keep-online-address-setup" type="button" class="button button-small button-primary" hidden>Set up the group’s address</button></div>
               <dl id="keep-online-facts" class="keep-online-facts" hidden>
                 <div><dt>Kept online by</dt><dd id="keep-online-by"></dd></div>
                 <div><dt>Mode</dt><dd id="keep-online-mode-label"></dd></div>

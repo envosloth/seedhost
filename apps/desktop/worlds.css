@@ -144,6 +144,8 @@ body.sidebar-collapsed .rail-server-icon { display: none; }
 .header-address-bubble[data-state="online"] .address-bubble-dot { background: var(--c-running); }
 .header-address-bubble[data-state="online"] { border-color: color-mix(in srgb, var(--c-running) 34%, var(--c-border)); }
 .header-address-bubble[data-state="starting"] .address-bubble-dot { background: var(--c-attention); }
+.header-address-bubble[data-state="problem"] .address-bubble-dot { background: var(--c-danger); }
+.header-address-bubble[data-state="problem"] { border-color: color-mix(in srgb, var(--c-danger) 42%, var(--c-border)); }
 .header-address-bubble[data-state="not-set"] { color: var(--c-text-3); }
 .address-bubble-copy { display: flex; align-items: baseline; gap: var(--s-3); min-width: 0; }
 #header-address-value { font: var(--t-mono); font-size: var(--fs-small); color: var(--c-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -151,9 +153,13 @@ body.sidebar-collapsed .rail-server-icon { display: none; }
 .address-bubble-status { flex: none; font: var(--t-micro); color: var(--c-text-3); }
 .header-address-bubble[data-state="online"] .address-bubble-status { color: var(--c-running); }
 .header-address-bubble[data-state="starting"] .address-bubble-status { color: var(--c-attention); }
+.header-address-bubble[data-state="problem"] .address-bubble-status { color: var(--c-danger-text); }
 .header-address-bubble.is-copied .address-bubble-status { color: var(--c-running); }
 .header-address-bubble .address-bubble-icon, .header-address-bubble .address-bubble-check { width: 14px; height: 14px; flex: none; color: var(--c-text-3); }
-.header-address-bubble[data-state="not-set"] .address-bubble-icon, .header-address-bubble .address-bubble-check { display: none; }
+.header-address-bubble .address-bubble-check,
+.header-address-bubble[data-state="not-set"] .address-bubble-icon,
+.header-address-bubble[data-state="starting"] .address-bubble-icon,
+.header-address-bubble[data-state="problem"] .address-bubble-icon { display: none; }
 .header-address-bubble.is-copied .address-bubble-icon { display: none; }
 .header-address-bubble.is-copied .address-bubble-check { display: inline-block; color: var(--c-running); }
 /* Server photo modal + square drag cropper. */

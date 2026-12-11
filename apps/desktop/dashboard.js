@@ -1797,12 +1797,20 @@
   const DASHBOARD_SAMPLE_INTERVAL = 5000;
   const railList = $('rail-servers');
   let railSignature = null;
+  let keepOnlineAlertServers = new Set();
+  function setKeepOnlineAlerts(serverIds) {
+    const next = new Set(Array.isArray(serverIds) ? serverIds.filter(id => typeof id === 'string' && id) : []);
+    if (next.size === keepOnlineAlertServers.size && [...next].every(id => keepOnlineAlertServers.has(id))) return;
+    keepOnlineAlertServers = next;
+    renderRail();
+  }
   function renderRail() {
     if (!railList) return;
     const servers = Array.isArray(state?.servers) ? state.servers : [];
     const runningServer = Boolean(state?.server && (!['offline', 'failed'].includes(state.server.state) || state.server.ownership?.state === 'hosting'));
     const inWorkspace = !GLOBAL_PAGES.includes(currentPage) && Boolean(state?.server);
-    const signature = JSON.stringify([servers.map(e => [e.id, e.name, e.state, e.active, e.icon ?? null]), blocked, runningServer, inWorkspace]);
+    const alertKey = [...keepOnlineAlertServers].sort();
+    const signature = JSON.stringify([servers.map(e => [e.id, e.name, e.state, e.active, e.icon ?? null]), blocked, runningServer, inWorkspace, alertKey]);
     if (signature === railSignature) return; railSignature = signature;
     $('rail-empty').hidden = servers.length > 0;
     // Keyed in-place updates: changing one world's state never recreates sibling rail items, icons or focus.
@@ -1849,6 +1857,14 @@
       const stateText = entry.state && entry.state !== 'offline' ? (processLabels[entry.state] || '') : '';
       setText(stateEl, stateText);
       stateEl.hidden = !stateText;
+      const hasAlert = keepOnlineAlertServers.has(entry.id);
+      let alertEl = open.querySelector('.rail-alert');
+      if (hasAlert && !alertEl) {
+        alertEl = el('span', 'rail-alert'); alertEl.setAttribute('aria-hidden', 'true');
+        open.append(alertEl);
+      } else if (!hasAlert && alertEl) {
+        alertEl.remove();
+      }
       const locked = blocked || (runningServer && !entry.active);
       open.disabled = locked;
       open.title = runningServer && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name || 'server'}`;
@@ -2269,5 +2285,5 @@
     if (dashboardPages.has(currentPage) && !blocked && !dashboardInFlight && Date.now() - requestedAt >= DASHBOARD_SAMPLE_INTERVAL) void refreshDashboard();
     renderConsole();
   }
-  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, selectPage, logsFor, updateGroupMembership, updateLivePlayers, renderConsole, appendLogLine, clearLogs, notifyCrash, memory });
+  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, setKeepOnlineAlerts, selectPage, logsFor, updateGroupMembership, updateLivePlayers, renderConsole, appendLogLine, clearLogs, notifyCrash, memory });
 })();

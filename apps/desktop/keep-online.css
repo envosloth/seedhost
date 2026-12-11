@@ -25,8 +25,10 @@
 .keep-online-mode-copy strong { color: var(--c-text); font: var(--t-label); font-weight: 600; }
 .keep-online-mode-copy small { color: var(--c-text-2); font: var(--t-small); }
 
+.keep-online-status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); }
 .keep-online-status { margin: 0; color: var(--c-text-2); font: var(--t-body); }
 .keep-online-status[data-tone="problem"] { color: var(--c-danger-text); }
+#keep-online-address-setup[hidden] { display: none; }
 
 .keep-online-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--s-3) var(--s-6); margin: 0; padding: var(--s-5); border: 1px solid var(--c-border-subtle); border-radius: var(--r-md); background: var(--c-inset); }
 .keep-online-facts[hidden] { display: none; }
@@ -65,3 +67,48 @@
 .keep-online-pointer { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); margin-top: var(--s-6); padding: var(--s-5) var(--s-6); }
 .keep-online-pointer[hidden] { display: none; }
 .keep-online-pointer p { margin: 0; }
+
+/* App-wide request banner and red alert badges (Keep this group online). */
+.keep-online-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; flex-shrink: 0;
+  margin: 0 max(var(--content-pad), calc((100% - var(--content-max)) / 2)) var(--s-3);
+  padding: 11px 16px; border: 1px solid color-mix(in srgb, #e5484d 52%, var(--c-border));
+  border-radius: var(--r-md);
+  background: linear-gradient(135deg, color-mix(in srgb, #e5484d 14%, var(--c-surface-1)), var(--c-surface-1) 70%);
+  color: var(--c-text); box-shadow: var(--e-1);
+}
+:root[data-theme="light"] .keep-online-banner {
+  border-color: color-mix(in srgb, #c8102e 45%, var(--c-border));
+  background: linear-gradient(135deg, color-mix(in srgb, #c8102e 9%, var(--c-surface-1)), var(--c-surface-1) 72%);
+}
+.keep-online-banner[hidden] { display: none; }
+.keep-online-banner[data-role="requester"] {
+  border-color: color-mix(in srgb, var(--c-info) 42%, var(--c-border));
+  background: linear-gradient(135deg, var(--c-info-soft), var(--c-surface-1) 75%);
+}
+.keep-online-banner-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #e5484d; box-shadow: 0 0 0 3px rgba(229, 72, 77, .22); }
+:root[data-theme="light"] .keep-online-banner-dot { background: #c8102e; box-shadow: 0 0 0 3px rgba(200, 16, 46, .16); }
+.keep-online-banner[data-role="requester"] .keep-online-banner-dot { background: var(--c-info); box-shadow: 0 0 0 3px var(--c-info-soft); }
+.keep-online-banner-text { flex: 1 1 240px; min-width: 0; margin: 0; color: var(--c-text); font: var(--t-label); font-weight: 600; }
+.keep-online-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; }
+.keep-online-banner-actions button[hidden] { display: none; }
+
+/* Red badges on Friends and on the world in the sidebar rail. */
+.sidebar .nav-tab .nav-keep-online-alert {
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: auto;
+  border-radius: var(--r-full); background: #e5484d; color: #ffffff;
+  font-size: var(--fs-micro); font-weight: 600; font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+:root[data-theme="light"] .sidebar .nav-tab .nav-keep-online-alert { background: #c8102e; color: #ffffff; }
+.sidebar .nav-tab #nav-requests-count:not([hidden]) + .nav-keep-online-alert { margin-left: 4px; }
+.nav-keep-online-alert[hidden] { display: none; }
+
+.rail-server { position: relative; }
+.rail-alert {
+  display: inline-block; width: 9px; height: 9px; flex: none; margin-left: auto;
+  border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 2px var(--c-sidebar);
+}
+:root[data-theme="light"] .rail-alert { background: #c8102e; }
+body:not(.sidebar-collapsed) .rail-server-state:not([hidden]) + .rail-alert { margin-left: 4px; }
+body.sidebar-collapsed .rail-alert { position: absolute; top: 4px; right: 4px; margin: 0; }

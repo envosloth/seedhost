@@ -430,7 +430,12 @@
     const navBadge=$('nav-requests-count');
     if(navBadge){navBadge.textContent=total?String(total):'';navBadge.hidden=total===0;}
     const friendsTab=$('friends-tab');
-    if(friendsTab){if(total)friendsTab.setAttribute('aria-label',`Friends, ${total} waiting`);else friendsTab.removeAttribute('aria-label');}
+    if(friendsTab){
+      friendsTab.dataset.inboxCount=String(total);
+      if(typeof window.seedSyncFriendsTabLabel==='function')window.seedSyncFriendsTabLabel();
+      else if(total)friendsTab.setAttribute('aria-label',`Friends, ${total} waiting`);
+      else friendsTab.removeAttribute('aria-label');
+    }
     $('friend-request-list').classList.toggle('is-empty',activeFriendReqs.length===0);
     $('hosting-request-list').classList.toggle('is-empty',activeHostingReqs.length===0);
     if(!signedIn){

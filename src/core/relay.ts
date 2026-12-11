@@ -22,7 +22,13 @@ import { durableJSON, fingerprintOK, friendName, validateServerMetadata, readRel
 export const HOME_CHUNK_BYTES = 512 * 1024;
 /** How long a copied group waits for the new PC to confirm it before the move is treated as cancelled. */
 export const MOVE_CONFIRM_MS = 10 * 60_000;
-export const KEEP_ONLINE_OPS = ['always-on-status', 'keep-online-request', 'keep-online-approve', 'always-on-yield', 'home-move', 'home-move-status', 'home-move-done'] as const;
+export const KEEP_ONLINE_OPS = ['always-on-status', 'keep-online-request', 'keep-online-approve', 'keep-online-withdraw', 'always-on-yield', 'home-move', 'home-move-status', 'home-move-done'] as const;
+/** An unanswered request to keep the group online lapses after a week (the asking PC may be long gone). */
+export const KEEP_ONLINE_REQUEST_TTL_MS = 7 * 24 * 3600_000;
+/** The request still counts: allowed ones always (the move follows), unanswered ones until they lapse. */
+export function liveKeepOnlineRequest(ask: KeepOnlineRequest | undefined, now = Date.now()): KeepOnlineRequest | undefined {
+  return ask && (ask.approved || now - ask.at < KEEP_ONLINE_REQUEST_TTL_MS) ? ask : undefined;
+}
 
 /** A retained, authenticated host control session: liveness, the published join address and the latest live stats. */
 interface HostSession { socket: TLSSocket; generation: number; snapshotId: string; endpoint: HostEndpoint | null; since: number; stats: LiveStats | null; statsAt: number; signalAt: number }
@@ -802,11 +808,37 @@ export class RelayNode {
 
   /** What every member sees: who keeps this group online and how, and any pending request. */
   private alwaysOnView(source: string) {
-    const on = this.config.alwaysOn, ask = this.config.keepOnline;
+    const on = this.config.alwaysOn, ask = liveKeepOnlineRequest(this.config.keepOnline);
     return { type: 'relay-always-on',
       alwaysOn: on ? { mode: on.mode, device: on.device, deviceName: this.nameOf(on.device) ?? 'a PC that left', since: on.since, migrated: on.migrated === true } : null,
       request: ask ? { device: ask.device, deviceName: this.nameOf(ask.device) ?? 'a PC that left', mode: ask.mode, approved: ask.approved, at: ask.at } : null,
-      moving: Boolean(this.config.moving), youKeepItOnline: on?.device === source, youOwn: this.config.owner === source };
+      moving: Boolean(this.config.moving), youKeepItOnline: on?.device === source, youOwn: this.config.owner === source,
+      ownerName: this.config.owner ? friendName(this.nameOf(this.config.owner) ?? '', 100) || null : null };
+  }
+
+  /** The asking PC turned its switch off before the owner answered: its request goes away. */
+  private async withdrawKeepOnline(source: string): Promise<void> {
+    await this.mutate(async config => {
+      this.requireMember(source, config);
+      if (config.moving?.to === source) throw new Error('This group is moving to this PC already; try again in a minute');
+      if (config.keepOnline?.device === source) delete config.keepOnline;
+    });
+  }
+
+  /**
+   * The group's one shared address with its playit key, readable only on the PC that runs the group (local, never a
+   * network request): null when the group has none, 'unreadable' when this PC can't decrypt the key (a group that moved
+   * here from a PC with another key store before the key moved with it).
+   */
+  sharedAddressCredential(): { record: SharedAddressRecord; key: string } | 'unreadable' | null {
+    const shared = this.config.sharedAddress;
+    if (!shared) return null;
+    if (!this.vault) return 'unreadable';
+    try {
+      const key = this.vault.decrypt(Buffer.from(shared.keyEncrypted, 'base64'));
+      if (typeof key !== 'string' || !/^[a-fA-F0-9]{32,256}$/.test(key)) return 'unreadable';
+      return { record: validateSharedAddressRecord({ version: 1, agentId: shared.agentId, tunnelId: shared.tunnelId, tunnelName: shared.tunnelName, address: shared.address, port: shared.port }), key };
+    } catch { return 'unreadable'; }
   }
 
   /** Local only (the app on this PC, never a network request): turn the setting on/off for `device`, the app on this PC. */
@@ -838,8 +870,9 @@ export class RelayNode {
     await this.mutate(async config => {
       this.requireMember(source, config);
       if (config.owner !== source) throw new Error('Only the group owner can choose which PC keeps the group online');
-      if (config.keepOnline?.device !== device) throw new Error('That PC is not asking to keep this group online any more');
-      if (allow) config.keepOnline = { ...config.keepOnline, approved: true };
+      const ask = liveKeepOnlineRequest(config.keepOnline);
+      if (ask?.device !== device) throw new Error('That PC is not asking to keep this group online any more');
+      if (allow) config.keepOnline = { ...ask, approved: true };
       else delete config.keepOnline;
     });
   }
@@ -906,8 +939,12 @@ export class RelayNode {
         delete moved.moving; delete moved.keepOnline; delete moved.movedTo; delete moved.advertise; delete moved.advertiseSource;
         files.push({ name: 'relay.json', data: Buffer.from(JSON.stringify(moved)) });
         if (files.reduce((sum, file) => sum + file.data.length, 0) > 256 * 1024 ** 2) throw new Error('This group’s records are too large to move');
+        // The group's address key is locked to this PC's key store: it travels in the clear inside the pinned group
+        // channel (like the group's own key above) and the new PC locks it with its own key store.
+        const shared = this.sharedAddressCredential();
         await writeFrame(socket, { type: 'relay-home', id, identity: { certPem: this.identity.certPem, keyPem: this.identity.keyPem, fingerprint: this.identity.fingerprint },
-          files: files.map(file => ({ name: file.name, size: file.data.length, sha256: createHash('sha256').update(file.data).digest('hex') })), snapshotId: custody?.snapshotId ?? null });
+          files: files.map(file => ({ name: file.name, size: file.data.length, sha256: createHash('sha256').update(file.data).digest('hex') })), snapshotId: custody?.snapshotId ?? null,
+          ...(shared && shared !== 'unreadable' ? { sharedAddressKey: shared.key } : {}) });
         for (const file of files) for (let at = 0; at < file.data.length; at += HOME_CHUNK_BYTES) {
           await writeFrame(socket, { type: 'relay-home-chunk', data: file.data.subarray(at, at + HOME_CHUNK_BYTES).toString('base64') }, 60_000);
         }
@@ -958,7 +995,9 @@ export class RelayNode {
   /** The new PC confirmed the move: this PC must not even listen for the group any more. */
   get movedAwayDone(): boolean { return this.config.movedTo?.done === true; }
   get alwaysOn(): AlwaysOnSetting | undefined { return this.config.alwaysOn ? { ...this.config.alwaysOn } : undefined; }
-  get keepOnlineRequest(): KeepOnlineRequest | undefined { return this.config.keepOnline ? { ...this.config.keepOnline } : undefined; }
+  get keepOnlineRequest(): KeepOnlineRequest | undefined { const ask = liveKeepOnlineRequest(this.config.keepOnline); return ask ? { ...ask } : undefined; }
+  /** The group owner's name, as the group knows it. */
+  get ownerName(): string | null { return this.config.owner ? this.nameOf(this.config.owner) ?? null : null; }
 
   private async handle(socket: TLSSocket, source: string): Promise<void> {
     const who = this.nameOf(source)!;
@@ -1010,6 +1049,11 @@ export class RelayNode {
       }
       if (request.op === 'keep-online-approve') {
         await this.approveKeepOnline(source, request.device, request.allow);
+        await writeFrame(socket, this.alwaysOnView(source));
+        return;
+      }
+      if (request.op === 'keep-online-withdraw') {
+        await this.withdrawKeepOnline(source);
         await writeFrame(socket, this.alwaysOnView(source));
         return;
       }

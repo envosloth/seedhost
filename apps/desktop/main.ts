@@ -25,10 +25,11 @@ import { Updater } from '../../src/core/updater.js';
 import { GroupHelpers } from './group-helpers.js';
 import { KeepOnlineService } from '../../src/core/keep-online-service.js';
 import { createFriendAlerts, paintBadge } from './friend-alerts.js';
+import { createKeepOnlineAlerts } from './keep-online-alerts.js';
 import { InlineHandoffConsent } from './inline-consent.js';
 import { PerServerPublicAddresses, playitClaim } from '../../src/core/public-address.js';
 import { playitCleanupNotice } from '../../src/core/playit-cleanup.js';
-import { sharedJoinRecord, type SharedAddressStatus } from '../../src/core/group-address.js';
+import { GroupSharedAddress, sharedJoinRecord, type SharedAddressStatus } from '../../src/core/group-address.js';
 import { closeWindowsProbe } from '../../src/core/windows-probe.js';
 import { inspectMrpack } from '../../src/core/mrpack.js';
 import { PlayerHeadCache } from '../../src/core/player-heads.js';
@@ -66,7 +67,9 @@ function resolvePickedLocation(token: string): string {
   if (!folder) throw new Error('Choose that folder again before continuing.');
   return folder;
 }
-let window:BrowserWindow;let tray:Tray;let backend:SeedHostApplication;let helpers:GroupHelpers;let publicAddress:PerServerPublicAddresses;let keepOnline:KeepOnlineService|undefined;let quitAllowed=false;let quitting=false;
+let window:BrowserWindow;let tray:Tray;let backend:SeedHostApplication;let helpers:GroupHelpers;let publicAddress:PerServerPublicAddresses;let keepOnline:KeepOnlineService|undefined;
+/** Requests to keep a group online (banner, badges, notification): the last list read, and a fresh read. */
+let keepOnlineRequests:Awaited<ReturnType<KeepOnlineService['requests']>>=[];let keepOnlineRequestsAt=0;let refreshKeepOnlineRequests:(()=>Promise<typeof keepOnlineRequests>)|undefined;let quitAllowed=false;let quitting=false;
 let appNotice:string|null=null;let appNoticeAction:{notice:string;page:'playit-agents'}|null=null;const incomingHandoff=new InlineHandoffConsent();
 // playit.gg's one-time approval opens inside Seed Hosting: a sandboxed window with its own cookie jar, no preload and
 // no Node, that closes itself once playit hands over the agent key. Only playit's exact claim URL is ever loaded first.
@@ -208,7 +211,7 @@ async function quit(){
     if(state.busy){show();appNotice='An operation is still in progress. Wait until it completes before quitting.';return;}
     if(state.server?.processAlive)show();
     if(state.server?.stopRecovery&&!await confirmForceStop(state.server.id,state.server.stopRecovery.attemptId))return;
-    incomingHandoff.close();keepOnline?.stop();await backend.close();await publicAddress?.close();await helpers?.closeAll();
+    incomingHandoff.close();await keepOnline?.close().catch(()=>undefined);await backend.close();await publicAddress?.close();await helpers?.closeAll();
     // Release the single-instance lock and tray before quitting so an update relaunch can take over cleanly.
     app.releaseSingleInstanceLock?.();
     if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();
@@ -261,6 +264,20 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         note.show();return true;
       },
       openFriends:destination=>{show();pushToRenderer({type:'open-friends',destination});},
+    });
+    // Requests to keep a group online: a Windows notification for the group owner (click opens the group), and the list
+    // for the window's banner and red badges.
+    const keepOnlineAlerts=createKeepOnlineAlerts({
+      notify:(message,onClick)=>{
+        if(!Notification.isSupported())return false;
+        const note=new Notification({title:message.title,body:message.body,icon:image});
+        shownNotifications.add(note);
+        note.on('click',()=>{shownNotifications.delete(note);onClick();});
+        note.on('close',()=>shownNotifications.delete(note));
+        note.show();return true;
+      },
+      openGroup:(fingerprint,serverId)=>{show();pushToRenderer({type:'open-keep-online',fingerprint,serverId});},
+      push:requests=>pushToRenderer({type:'keep-online-requests',requests}),
     });
     window.on('maximize',pushWindowState);
     window.on('unmaximize',pushWindowState);
@@ -406,12 +423,32 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
       ]);
       // "Keep this group online" (docs/always-on.md): finish moves to this PC, decide the 0.9 upgrade, open each group's
       // address where it is kept online, and run worlds in Address + server mode. In the background: never delays start-up.
-      keepOnline=new KeepOnlineService({app:backend,helpers,publicAddress,vault,log:line=>console.log('Keep online: '+line.replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300)),
+      // A group's existing address runs on the PC that keeps the group online: the group's own playit agent, pointed
+      // at this PC's player port for the group. Its own folder, so a world's hosting never stops it.
+      const keepOnlineAddresses=new Map<string,GroupSharedAddress>();
+      const keepOnlineAddress=(fingerprint:string)=>{
+        let address=keepOnlineAddresses.get(fingerprint);
+        if(!address){address=new GroupSharedAddress(path.join(root,'keep-online'),fingerprint,{vault,api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,trace:traceApproval});keepOnlineAddresses.set(fingerprint,address);}
+        return address;
+      };
+      keepOnline=new KeepOnlineService({app:backend,helpers,publicAddress,vault,
+        groupAgent:{start:async(fingerprint,record,key,port)=>{await keepOnlineAddress(fingerprint).startHosting(record,key,port);},stop:async fingerprint=>{await keepOnlineAddresses.get(fingerprint)?.stopHosting();}},log:line=>console.log('Keep online: '+line.replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300)),
         javaProblem:async()=>{
           const runtimes=await discoverJava(path.join(root,'runtimes')).catch(()=>[]);
           return runtimes.length?null:'Seed Hosting found no Java runtime here. Create or open a world on this PC once so Seed Hosting sets Java up, or choose Java in a world’s Settings.';
         }});
       if(process.env.SEEDHOST_TEST_LOOPBACK!=='1')void keepOnline.restore().then(()=>keepOnline?.start()).catch(error=>console.log('Keep online: '+String((error as Error)?.message??error).slice(0,200)));
+      // Requests to keep a group online live with each group: read them now and every 20 s, so a new one is announced
+      // (and one still waiting after a restart is shown again), and the list clears when it is answered or withdrawn.
+      let keepOnlineRequestRun:Promise<typeof keepOnlineRequests>|null=null;
+      refreshKeepOnlineRequests=()=>keepOnlineRequestRun??=(async()=>{
+        if(!keepOnline)return keepOnlineRequests;
+        keepOnlineRequests=await keepOnline.requests();keepOnlineRequestsAt=Date.now();
+        keepOnlineAlerts.update(keepOnlineRequests);
+        return keepOnlineRequests;
+      })().catch(error=>{console.log('Keep online requests: '+String((error as Error)?.message??error).slice(0,200));return keepOnlineRequests;}).finally(()=>{keepOnlineRequestRun=null;});
+      void refreshKeepOnlineRequests();
+      setInterval(()=>{void refreshKeepOnlineRequests?.();},20_000).unref();
       // Once per start, in the background: withdraw invitations still delivered for groups closed on this PC (closed
       // before this version, or while the directory was unreachable). Friends' apps also drop one their group refuses.
       void helpers.disbandedGroupFingerprints().then(closed=>accounts.retractClosedGroups(closed)).then(results=>{
@@ -736,8 +773,17 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'keepOnlineStatus':case 'keepOnlineSet':case 'keepOnlineApprove':{
           if(!keepOnline)throw new Error('Seed Hosting is still starting; try again in a moment.');
           if(method==='keepOnlineStatus')return keepOnline.status(p.fingerprint);
-          if(method==='keepOnlineSet')return keepOnline.set(p.fingerprint,p.mode);
-          return keepOnline.approve(p.fingerprint,p.device,p.allow);
+          const answer=method==='keepOnlineSet'?await keepOnline.set(p.fingerprint,p.mode):await keepOnline.approve(p.fingerprint,p.device,p.allow);
+          void refreshKeepOnlineRequests?.();
+          return answer;
+        }
+        case 'keepOnlineSetUpAddress':{
+          if(!keepOnline)throw new Error('Seed Hosting is still starting; try again in a moment.');
+          return keepOnline.setUpAddress(p.fingerprint);
+        }
+        case 'keepOnlineRequests':{
+          if(!refreshKeepOnlineRequests)return [];
+          return Date.now()-keepOnlineRequestsAt<5000?keepOnlineRequests:refreshKeepOnlineRequests();
         }
         case 'alwaysOnStatus':return (await helperForSelected()).status();
         case 'alwaysOnEnable':{
