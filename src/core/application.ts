@@ -5,7 +5,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { TLSSocket } from 'node:tls';
 import { defaultSettings, validateSettings, type Settings } from './settings.js';
 import { PhaseTimer } from './phase-timer.js';
-import { importServer, createSnapshot, folderMatchesSnapshot, materializeSnapshot, readSnapshot, assertSafeStore, loadManifest, pruneStore, pruneBackupHistory, syncDirectory, isEphemeralServerFile, guardOversizedServerLog, type SnapshotManifest } from './snapshots.js';
+import { importServer, createSnapshot, folderMatchesSnapshot, materializeSnapshot, readSnapshot, assertSafeStore, loadManifest, pruneStore, pruneBackupHistory, planBackupHistory, readStoreUsage, objectsFreedBy, unreferencedObjects, deleteSnapshots, syncDirectory, isEphemeralServerFile, guardOversizedServerLog, type SnapshotManifest, type StoreUsage } from './snapshots.js';
+import { LEFTOVER_AGE_MS, STORAGE_CATEGORIES, entriesOf, isStorageCategory, isStorageScope, selectedByDefault, treeInfo, type FreeUpSpaceResult, type StorageCategoryId, type StorageScan, type StorageScope } from './storage-cleanup.js';
+import { compareVersions } from './updater.js';
 import { warmWindowsProbe } from './windows-probe.js';
 import { resolveJavaAotArgs } from './java-aot.js';
 import { ServerProcess } from './launcher.js';
@@ -74,6 +76,15 @@ export interface LaunchApproval {
   readonly profile: { readonly executable: string; readonly args: readonly string[] };
 }
 export interface CleanUpResult { serverDirsRemoved: number; snapshotsRemoved: number; objectsRemoved: number; bytesFreed: number }
+/** A backup row. `deleteBlock` says why it can't be deleted by hand (null: it can). */
+export interface SnapshotRow { id: string; parentId: string | null; fileCount: number; bytes: number; current: boolean; pinned: boolean; manual: boolean; note: string | null; deleteBlock: 'current' | 'pinned' | 'group' | 'other-world' | null }
+interface StoragePlanEntry { bytes: number; items: number; run: () => Promise<{ freedBytes: number; items: number }> }
+const DELETE_BLOCKED: Record<NonNullable<SnapshotRow['deleteBlock']>, string> = {
+  current: 'This is the world’s current backup, so it can’t be deleted.',
+  pinned: 'This backup is pinned. Unpin it first.',
+  group: 'The group still needs this backup.',
+  'other-world': 'Another world still uses this backup.',
+};
 /**
  * The hosting-group context of one library world, for per-server UI/main helpers. `relay.endpoint` is the trusted
  * peer's endpoint; `relay` is null when the world is hosted only by this PC.
@@ -159,6 +170,8 @@ interface ApplicationOptions {
   zipLimits?: Partial<ZipLimits>;
   /** Free space a server-files move must leave on the destination drive. Default 1 GiB. */
   serverMoveReserveBytes?: number;
+  /** This app's version, so Free up space can tell finished update downloads from one still waiting to install. */
+  appVersion?: string;
   /** Gets the file-safety checker ready ahead of a copy (tests count the calls). Default: start the Windows probe. */
   warmFileChecks?: () => void;
 }
@@ -781,32 +794,55 @@ export class SeedHostApplication {
     }
   }
 
+  /**
+   * What automatic retention of `server`'s history must keep: every other world sharing its store keeps its current and
+   * recorded revisions and its pins outright; this world's own pins count toward its retention. Throws while anything
+   * that could still need old history is unresolved (a pending claim, an offer, a hosting session, unreconciled metadata).
+   */
+  private async retentionInputs(server: SavedServer): Promise<{ keep: string[]; pinned: string[] }> {
+    if (this.saved.activation || this.saved.pendingGroups.length) throw new Error('Pending claim or activation requires retained recovery evidence');
+    const keep: string[] = [];
+    const pinned: string[] = [];
+    for (const entry of this.saved.servers) {
+      if (!samePath(entry.storeDir, server.storeDir)) continue;
+      const state = await new OwnershipLedger(entry.ledgerFile, this.identity.fingerprint).status();
+      if (!['owned', 'transferred'].includes(state.state) || state.offer) throw new Error('Ownership or pending offer is unresolved');
+      if (entry === server && state.snapshotId !== server.snapshotId) throw new Error('Backup metadata is not reconciled');
+      const journal = await readAdmission(this.root, entry.id);
+      if (journal && !['stopped', 'cancelled'].includes(journal.phase)) throw new Error('Hosting recovery journal is unresolved');
+      // The completed revision is protected as `latest`; its own predecessor stays replaceable.
+      if (entry !== server) keep.push(entry.snapshotId, state.snapshotId);
+      const entryPrefs = this.serverHostingPrefs(entry.id);
+      for (const snapId of entryPrefs.pinnedSnapshots) {
+        const exists = await stat(path.join(entry.storeDir, 'snapshots', `${snapId}.json`)).then(s => s.isFile()).catch(() => false);
+        // Our own pins count toward the retention cap; another server sharing this store keeps its pins outright.
+        if (exists) (entry === server ? pinned : keep).push(snapId);
+      }
+    }
+    return { keep: [...new Set(keep)], pinned: [...new Set(pinned)] };
+  }
+
+  /** Drop deleted revisions from a world's released/manual lists, so they never refer to backups that are gone. */
+  private async forgetDeletedSnapshots(server: SavedServer): Promise<void> {
+    const prefs = this.serverHostingPrefs(server.id);
+    const present = async (ids: string[]) => {
+      const out: string[] = [];
+      for (const snapId of ids) if (await stat(path.join(server.storeDir, 'snapshots', `${snapId}.json`)).then(s => s.isFile()).catch(() => false)) out.push(snapId);
+      return out;
+    };
+    const releasedSnapshots = await present(prefs.releasedSnapshots), manualSnapshots = await present(prefs.manualSnapshots);
+    if (releasedSnapshots.length === prefs.releasedSnapshots.length && manualSnapshots.length === prefs.manualSnapshots.length) return;
+    if (!this.hostingPrefs.servers[server.id]) return;
+    this.hostingPrefs.servers[server.id] = { ...prefs, releasedSnapshots, manualSnapshots };
+    await writeHostingPrefs(this.root, this.hostingPrefs).catch(() => undefined);
+  }
+
   /** Best-effort only AFTER durable snapshot + ledger + library publication, inside the operation lock. */
   private async retainCompletedBackup(server: SavedServer): Promise<void> {
     try {
-      if (this.saved.activation || this.saved.pendingGroups.length) throw new Error('Pending claim or activation requires retained recovery evidence');
-      const keep: string[] = [];
-      const pinned: string[] = [];
-      const sameStore = (a: string, b: string) => process.platform === 'win32'
-        ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
-      for (const entry of this.saved.servers) {
-        if (!sameStore(entry.storeDir, server.storeDir)) continue;
-        const state = await new OwnershipLedger(entry.ledgerFile, this.identity.fingerprint).status();
-        if (!['owned', 'transferred'].includes(state.state) || state.offer) throw new Error('Ownership or pending offer is unresolved');
-        if (entry === server && state.snapshotId !== server.snapshotId) throw new Error('Backup metadata is not reconciled');
-        const journal = await readAdmission(this.root, entry.id);
-        if (journal && !['stopped', 'cancelled'].includes(journal.phase)) throw new Error('Hosting recovery journal is unresolved');
-        // The completed revision is protected as `latest`; its own predecessor stays replaceable.
-        if (entry !== server) keep.push(entry.snapshotId, state.snapshotId);
-        const entryPrefs = this.serverHostingPrefs(entry.id);
-        for (const snapId of entryPrefs.pinnedSnapshots) {
-          const exists = await stat(path.join(entry.storeDir, 'snapshots', `${snapId}.json`)).then(s => s.isFile()).catch(() => false);
-          // Our own pins count toward the retention cap; another server sharing this store keeps its pins outright.
-          if (exists) (entry === server ? pinned : keep).push(snapId);
-        }
-      }
+      const { keep, pinned } = await this.retentionInputs(server);
       const prefs = this.serverHostingPrefs(server.id);
-      const result = await pruneBackupHistory(server.storeDir, server.snapshotId, [...new Set(keep)], prefs.backupRetentionCount, [...new Set(pinned)], prefs.releasedSnapshots);
+      const result = await pruneBackupHistory(server.storeDir, server.snapshotId, keep, prefs.backupRetentionCount, pinned, prefs.releasedSnapshots);
       if (prefs.releasedSnapshots.length) {
         const stillPresent: string[] = [];
         for (const snapId of prefs.releasedSnapshots) {
@@ -4013,16 +4049,26 @@ export class SeedHostApplication {
     });
   }
 
-  async listSnapshots(): Promise<Array<{ id: string; parentId: string | null; fileCount: number; bytes: number; current: boolean; pinned: boolean; manual: boolean; note: string | null }>> {
+  async listSnapshots(): Promise<SnapshotRow[]> {
     const server = this.activeServer();
     if (!server) return [];
     const notes = (await readBackupNotes(this.root))[server.id] ?? {};
     const prefs = this.serverHostingPrefs(server.id);
     const pinnedSet = new Set(prefs.pinnedSnapshots);
     const manualSet = new Set(prefs.manualSnapshots);
+    // Why a row cannot be deleted: the world is this backup, it is pinned, the ownership record (the group) points at
+    // it, or another world sharing this store needs it. An unreadable record protects everything (fail closed).
+    const ownership = await this.ledger().statusOrNull().catch(() => 'unreadable' as const);
+    const recorded = new Set<string>(ownership && ownership !== 'unreadable' ? [ownership.snapshotId, ...(ownership.offer ? [ownership.offer.snapshotId] : [])] : []);
+    const others = new Set(await this.otherWorldRevisions(server));
+    const deleteBlock = (id: string, pinned: boolean): SnapshotRow['deleteBlock'] =>
+      id === server.snapshotId ? 'current' : pinned ? 'pinned' : ownership === 'unreadable' || recorded.has(id) ? 'group' : others.has(id) ? 'other-world' : null;
+    const row = (id: string, manifest: SnapshotManifest, pinned: boolean): SnapshotRow => ({ id, parentId: manifest.parentId, fileCount: manifest.files.length,
+      bytes: manifest.files.reduce((sum, file) => sum + file.size, 0), current: id === server.snapshotId,
+      pinned, manual: manualSet.has(id), note: notes[id] ?? null, deleteBlock: deleteBlock(id, pinned) });
     // Validate the store once instead of walking it on every revision in the chain.
     await assertSafeStore(server.storeDir);
-    const rows: Array<{ id: string; parentId: string | null; fileCount: number; bytes: number; current: boolean; pinned: boolean; manual: boolean; note: string | null }> = [];
+    const rows: SnapshotRow[] = [];
     const seen = new Set<string>();
     let id: string | null = server.snapshotId;
     while (id && rows.length < 1000) {
@@ -4031,24 +4077,295 @@ export class SeedHostApplication {
       let manifest: SnapshotManifest;
       try { manifest = await loadManifest(server.storeDir, id); }
       catch (error) { if (rows.length && (error as NodeJS.ErrnoException).code === 'ENOENT') break; throw error; }
-      rows.push({ id, parentId: manifest.parentId, fileCount: manifest.files.length,
-        bytes: manifest.files.reduce((sum, file) => sum + file.size, 0), current: id === server.snapshotId,
-        pinned: pinnedSet.has(id), manual: manualSet.has(id), note: notes[id] ?? null });
+      rows.push(row(id, manifest, pinnedSet.has(id)));
       id = manifest.parentId;
     }
-    // Retention may remove an intermediate revision, which ends the parent walk early. Pinned backups are still
-    // retained (and restorable), so list any that the walk could not reach.
-    for (const pinnedId of prefs.pinnedSnapshots) {
-      if (seen.has(pinnedId)) continue;
+    // Retention, or deleting a backup by hand, can remove an intermediate revision, which ends the parent walk early.
+    // Pinned backups and older ones cut off that way (released) are still retained and restorable, so list them too.
+    for (const extraId of [...prefs.pinnedSnapshots, ...prefs.releasedSnapshots]) {
+      if (seen.has(extraId)) continue;
       let manifest: SnapshotManifest;
-      try { manifest = await loadManifest(server.storeDir, pinnedId); }
+      try { manifest = await loadManifest(server.storeDir, extraId); }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
-      seen.add(pinnedId);
-      rows.push({ id: pinnedId, parentId: manifest.parentId, fileCount: manifest.files.length,
-        bytes: manifest.files.reduce((sum, file) => sum + file.size, 0), current: pinnedId === server.snapshotId,
-        pinned: true, manual: manualSet.has(pinnedId), note: notes[pinnedId] ?? null });
+      seen.add(extraId);
+      rows.push(row(extraId, manifest, pinnedSet.has(extraId)));
     }
     return rows;
+  }
+
+  /** Revisions other worlds sharing `server`'s store still use: their current and recorded revisions and their pins. */
+  private async otherWorldRevisions(server: SavedServer): Promise<string[]> {
+    const out: string[] = [];
+    for (const entry of this.saved.servers) {
+      if (entry === server || !samePath(entry.storeDir, server.storeDir)) continue;
+      out.push(entry.snapshotId, ...this.serverHostingPrefs(entry.id).pinnedSnapshots);
+      const state = await new OwnershipLedger(entry.ledgerFile, this.identity.fingerprint).statusOrNull().catch(() => null);
+      if (state) out.push(state.snapshotId, ...(state.offer ? [state.offer.snapshotId] : []));
+    }
+    return out;
+  }
+
+  /**
+   * Delete one backup of the open world by hand. Never the backup the world is now, a pinned one, one the ownership
+   * record (the group) points at, or one another world uses. Files other backups share are kept, so what is freed can
+   * be less than the backup's size; both are returned.
+   */
+  async deleteSnapshot(id: string, snapshotId: string): Promise<{ serverId: string; snapshotId: string; freedBytes: number; backupBytes: number }> {
+    this.assertStopped();
+    if (!isServerId(id)) throw new Error('Invalid server id');
+    if (typeof snapshotId !== 'string' || !/^[a-f0-9]{64}$/.test(snapshotId)) throw new Error('Invalid backup');
+    return this.operation('deleteSnapshot', async () => {
+      const server = this.saved.servers.find((entry) => entry.id === id);
+      if (!server || server.id !== this.saved.activeServerId) throw new Error('That world isn’t open any more. Refresh and try again.');
+      if (this.saved.activation) throw new Error('A world is still being set up. Try again when it has finished.');
+      const ownership = await this.ledger().status();
+      if (ownership.state === 'hosting' || ownership.state === 'uncertain') throw new Error('Backups can’t be deleted while this world is hosting or needs recovery.');
+      const rows = await this.listSnapshots();
+      const row = rows.find((candidate) => candidate.id === snapshotId);
+      if (!row) throw new Error('Choose a backup from this world’s list.');
+      if (row.deleteBlock) throw new Error(DELETE_BLOCKED[row.deleteBlock]);
+      // Older backups listed through the deleted one stay listed (and restorable) once the parent walk stops there.
+      const manifests = await readStoreUsage(server.storeDir).then((usage) => usage.manifests);
+      const reachable = new Set<string>();
+      for (let cursor: string | null = server.snapshotId; cursor && cursor !== snapshotId && manifests.has(cursor) && !reachable.has(cursor);) {
+        reachable.add(cursor); cursor = manifests.get(cursor)!.parentId;
+      }
+      const prefs = this.serverHostingPrefs(server.id);
+      const cutOff = rows.filter((candidate) => candidate.id !== snapshotId && !reachable.has(candidate.id) && !candidate.pinned && !prefs.releasedSnapshots.includes(candidate.id)).map((candidate) => candidate.id);
+      if (cutOff.length) {
+        this.hostingPrefs.servers[server.id] = { ...prefs, releasedSnapshots: [...prefs.releasedSnapshots, ...cutOff].slice(-50) };
+        await writeHostingPrefs(this.root, this.hostingPrefs);
+      }
+      const result = await deleteSnapshots(server.storeDir, [snapshotId]);
+      await this.forgetDeletedSnapshots(server);
+      this.log(`Deleted a backup by hand: ${(result.bytesFreed / 1024 ** 2).toFixed(1)} MiB freed of ${(row.bytes / 1024 ** 2).toFixed(1)} MiB (the rest is shared with other backups).`, server.id);
+      return { serverId: server.id, snapshotId, freedBytes: result.bytesFreed, backupBytes: row.bytes };
+    });
+  }
+
+  /** Read-only: what Free up space can clear, by category, with exact sizes. `world` covers the open world's backups and logs. */
+  async scanStorage(input: { scope: StorageScope }): Promise<StorageScan> {
+    this.assertStopped();
+    if (!input || !isStorageScope(input.scope)) throw new Error('Invalid storage scope');
+    return this.operation('scanStorage', async () => {
+      const plan = await this.storagePlan(input.scope);
+      const categories = STORAGE_CATEGORIES.map((id) => ({ id, bytes: plan.get(id)!.bytes, items: plan.get(id)!.items, selected: selectedByDefault(id) }));
+      return { scope: input.scope, serverId: input.scope === 'world' ? this.activeServer()?.id ?? null : null, categories, totalBytes: categories.reduce((sum, entry) => sum + entry.bytes, 0) };
+    });
+  }
+
+  /** Clear the chosen categories. The plan is worked out again here, under the lock, so nothing stale is deleted. */
+  async freeUpSpace(input: { scope: StorageScope; categories: StorageCategoryId[] }): Promise<FreeUpSpaceResult> {
+    this.assertStopped();
+    if (!input || !isStorageScope(input.scope) || !Array.isArray(input.categories) || !input.categories.every(isStorageCategory)) throw new Error('Invalid storage categories');
+    const chosen = new Set(input.categories);
+    return this.operation('freeUpSpace', async () => {
+      const plan = await this.storagePlan(input.scope);
+      const categories: FreeUpSpaceResult['categories'] = [];
+      for (const id of STORAGE_CATEGORIES) {
+        if (!chosen.has(id)) continue;
+        this.assertStopped();
+        const freed = await plan.get(id)!.run();
+        categories.push({ id, ...freed });
+      }
+      const freedBytes = categories.reduce((sum, entry) => sum + entry.freedBytes, 0);
+      this.log(`Free up space cleared ${(freedBytes / 1024 ** 2).toFixed(1)} MiB (${categories.map((entry) => entry.id).join(', ') || 'nothing chosen'}).`);
+      return { scope: input.scope, freedBytes, categories };
+    });
+  }
+
+  /** Every Free up space category for a scope: its size now, and how to clear exactly that. Reads only. */
+  private async storagePlan(scope: StorageScope): Promise<Map<StorageCategoryId, StoragePlanEntry>> {
+    const active = this.activeServer();
+    if (scope === 'world' && !active) throw new Error('No server imported');
+    const worlds = scope === 'world' ? [active!] : [...this.saved.servers];
+    const now = Date.now();
+    const settled = (newestMs: number) => now - newestMs >= LEFTOVER_AGE_MS;
+    const plan = new Map<StorageCategoryId, StoragePlanEntry>();
+    const usages = new Map<string, Promise<StoreUsage | null>>();
+    const usageOf = (storeDir: string) => {
+      const key = path.resolve(storeDir).toLowerCase();
+      if (!usages.has(key)) usages.set(key, readStoreUsage(storeDir).catch(() => null));
+      return usages.get(key)!;
+    };
+    const stores = (entries: SavedServer[]) => [...new Map(entries.map((entry) => [path.resolve(entry.storeDir).toLowerCase(), entry.storeDir])).values()];
+    // Files and folders: sized now, removed one by one later (each re-checked; one that can't go is skipped).
+    const paths = async (candidates: string[], keep: (info: { bytes: number; newestMs: number }) => boolean = () => true): Promise<StoragePlanEntry> => {
+      const items: Array<{ path: string; bytes: number }> = [];
+      for (const candidate of candidates) {
+        const info = await treeInfo(candidate);
+        if (info && keep(info)) items.push({ path: candidate, bytes: info.bytes });
+      }
+      return {
+        bytes: items.reduce((sum, item) => sum + item.bytes, 0), items: items.length,
+        run: async () => {
+          let freedBytes = 0, count = 0;
+          for (const item of items) {
+            const info = await lstat(item.path).catch(() => null);
+            if (!info || info.isSymbolicLink()) continue;
+            try { await rm(item.path, { recursive: true }); freedBytes += item.bytes; count++; } catch { /* in use: the next Free up space tries again */ }
+          }
+          return { freedBytes, items: count };
+        },
+      };
+    };
+    const inUseDirs = this.saved.servers.map((entry) => entry.serverDir);
+    const journal = await readMoveJournal(this.root).catch(() => 'invalid' as const);
+    const settling = Boolean(this.saved.activation) || journal !== null;
+
+    // Old backups beyond what this world keeps (Backups → Keep backups), exactly as automatic retention would replace them.
+    {
+      const removals = new Map<string, { storeDir: string; ids: Set<string>; worlds: SavedServer[] }>();
+      for (const world of worlds) {
+        if (world.installPending) continue;
+        const usage = await usageOf(world.storeDir);
+        if (!usage || !usage.manifests.has(world.snapshotId)) continue;
+        let inputs: { keep: string[]; pinned: string[] };
+        try { inputs = await this.retentionInputs(world); } catch { continue; }
+        const prefs = this.serverHostingPrefs(world.id);
+        const { remove } = planBackupHistory(usage.manifests, world.snapshotId, inputs.keep, prefs.backupRetentionCount, inputs.pinned, prefs.releasedSnapshots);
+        if (!remove.length) continue;
+        const key = path.resolve(world.storeDir).toLowerCase();
+        const entry = removals.get(key) ?? { storeDir: world.storeDir, ids: new Set<string>(), worlds: [] };
+        for (const removeId of remove) entry.ids.add(removeId);
+        entry.worlds.push(world);
+        removals.set(key, entry);
+      }
+      let bytes = 0, items = 0;
+      for (const [key, entry] of removals) { bytes += objectsFreedBy((await usages.get(key))!, entry.ids).bytes; items += entry.ids.size; }
+      plan.set('old-backups', { bytes, items, run: async () => {
+        let freedBytes = 0, count = 0;
+        for (const entry of removals.values()) {
+          const result = await deleteSnapshots(entry.storeDir, [...entry.ids]);
+          freedBytes += result.bytesFreed; count += result.snapshotsRemoved;
+          for (const world of entry.worlds) await this.forgetDeletedSnapshots(world);
+        }
+        return { freedBytes, items: count };
+      } });
+    }
+
+    // Store data no backup uses: objects no revision references (older than a transfer could still be writing).
+    {
+      const found: Array<{ storeDir: string; bytes: number; items: number }> = [];
+      if (!settling) for (const storeDir of stores(worlds)) {
+        const usage = await usageOf(storeDir);
+        if (!usage) continue;
+        const orphans = unreferencedObjects(usage, LEFTOVER_AGE_MS, now);
+        if (orphans.names.length) found.push({ storeDir, bytes: orphans.bytes, items: orphans.names.length });
+      }
+      plan.set('unused-store', { bytes: found.reduce((sum, entry) => sum + entry.bytes, 0), items: found.reduce((sum, entry) => sum + entry.items, 0), run: async () => {
+        let freedBytes = 0, count = 0;
+        for (const entry of found) { const result = await deleteSnapshots(entry.storeDir, [], { unreferencedMinAgeMs: LEFTOVER_AGE_MS }); freedBytes += result.bytesFreed; count += result.objectsRemoved; }
+        return { freedBytes, items: count };
+      } });
+    }
+
+    // Folders that hold this app's server copies: its own, and each chosen folder this profile owns.
+    const containers = new Map<string, string>([[defaultServerContainer(this.root).toLowerCase(), defaultServerContainer(this.root)]]);
+    for (const entry of this.saved.servers) {
+      if (typeof chosenFolderOf(this.root, entry.serverDir) === 'string') { const container = path.dirname(path.resolve(entry.serverDir)); containers.set(container.toLowerCase(), container); }
+    }
+    const last = await readLastLocation(this.root).catch(() => null);
+    if (last) { const container = serverContainerFor(this.root, last); containers.set(container.toLowerCase(), container); }
+    const owned: string[] = [];
+    for (const container of containers.values()) {
+      if (samePath(container, defaultServerContainer(this.root)) || await ownsContainer(container, this.identity.fingerprint).catch(() => false)) owned.push(container);
+    }
+
+    // Leftover old server copies: this app's server folders no world uses.
+    {
+      const candidates: string[] = [];
+      if (!settling) for (const container of owned) for (const name of await entriesOf(container)) {
+        const dir = path.join(container, name);
+        if (!isServerFolderName(name) || inUseDirs.some((used) => samePath(used, dir))) continue;
+        if ((await lstat(dir).catch(() => null))?.isDirectory()) candidates.push(dir);
+      }
+      plan.set('old-server-copies', await paths(candidates));
+    }
+
+    // Unfinished downloads and staging: interrupted copies, installs, imports and transfers, once clearly abandoned.
+    {
+      const candidates: string[] = [];
+      if (!settling) {
+        for (const storeDir of stores(worlds)) for (const name of await entriesOf(storeDir)) {
+          if (/^\.(?:staging|transfer)-/u.test(name)) candidates.push(path.join(storeDir, name));
+        }
+        for (const container of owned) {
+          for (const name of await entriesOf(container)) {
+            if (name.startsWith('.seedhost-staging-') || name.startsWith('.seedhost-previous-')) candidates.push(path.join(container, name));
+          }
+          // Backup folders no world uses: what a shared download left when the app closed before it finished.
+          const backups = path.join(container, SERVER_BACKUPS_FOLDER);
+          for (const name of await entriesOf(backups)) {
+            const dir = path.join(backups, name);
+            if (isStoreFolderName(name) && !this.saved.servers.some((entry) => samePath(entry.storeDir, dir) || within(entry.storeDir, dir))) candidates.push(dir);
+          }
+        }
+        for (const name of await entriesOf(this.root)) {
+          if (/^(?:server-setup|mrpack-setup|server-upgrade|zip-import)-/u.test(name)) candidates.push(path.join(this.root, name));
+        }
+      }
+      plan.set('unfinished', await paths(candidates, (info) => settled(info.newestMs)));
+    }
+
+    // Mod download leftovers: every entry there is a temporary download or a change's stash.
+    {
+      const dir = path.join(this.root, 'mod-downloads');
+      plan.set('mod-downloads', await paths((await entriesOf(dir)).map((name) => path.join(dir, name)), (info) => settled(info.newestMs)));
+    }
+
+    // Java runtimes Seed Hosting downloaded that no world's launch settings use.
+    {
+      const dir = path.join(this.root, 'runtimes');
+      const candidates: string[] = [];
+      for (const name of await entriesOf(dir)) {
+        const runtime = path.join(dir, name);
+        if (!(await lstat(runtime).catch(() => null))?.isDirectory()) continue;
+        if (this.saved.servers.some((entry) => entry.profile.executable && within(entry.profile.executable, runtime))) continue;
+        candidates.push(runtime);
+      }
+      // Downloads of Java run inside an operation (create, upgrade), so none is half-written while this one holds the lock.
+      plan.set('java-runtimes', await paths(candidates));
+    }
+
+    // Update downloads for this version or older (already installed). A newer one waiting to install stays.
+    {
+      const dir = path.join(this.root, 'updates');
+      const version = this.options.appVersion;
+      const candidates: string[] = [];
+      if (version) for (const name of await entriesOf(dir)) {
+        const order = compareVersions(name.replace(/^v/u, ''), version);
+        if (order !== null && order <= 0) candidates.push(path.join(dir, name));
+      }
+      plan.set('old-updates', await paths(candidates));
+    }
+
+    // Old logs and crash reports of stopped worlds: archived logs, the oversized-log tail, all but the newest crash report.
+    {
+      const candidates: string[] = [];
+      for (const world of worlds) {
+        if (chosenFolderOf(this.root, world.serverDir) === undefined) continue;
+        for (const name of await entriesOf(path.join(world.serverDir, 'logs'))) {
+          if (/\.log\.gz$/iu.test(name) || name === 'latest-truncated-tail.log') candidates.push(path.join(world.serverDir, 'logs', name));
+        }
+        const reports: Array<{ file: string; mtimeMs: number }> = [];
+        for (const name of await entriesOf(path.join(world.serverDir, 'crash-reports'))) {
+          const file = path.join(world.serverDir, 'crash-reports', name);
+          const info = await lstat(file).catch(() => null);
+          if (info?.isFile()) reports.push({ file, mtimeMs: info.mtimeMs });
+        }
+        reports.sort((a, b) => b.mtimeMs - a.mtimeMs);
+        candidates.push(...reports.slice(1).map((report) => report.file));
+      }
+      plan.set('old-logs', await paths(candidates, () => true));
+    }
+
+    // Startup (Java AOT) cache: made by older versions; Java starts normally without it.
+    {
+      const dir = path.join(this.root, 'aot-cache');
+      plan.set('startup-cache', await paths((await entriesOf(dir)).filter((name) => /^mc-[0-9a-f]+\.aot(?:\.config)?$/u.test(name)).map((name) => path.join(dir, name))));
+    }
+    return plan;
   }
 
   async restoreSnapshot(snapshotId: string): Promise<void> {

@@ -101,7 +101,7 @@
     add('Go to', 'Home', () => goPage('home'), { keywords: 'library worlds servers dashboard', shortcut: 'Ctrl 1' });
     add('Go to', 'Friends', () => goPage('friends'), { keywords: 'people requests invitations groups', shortcut: 'Ctrl 2' });
     add('Go to', 'App settings', () => goPage('settings'), { keywords: 'preferences options', shortcut: 'Ctrl ,' });
-    for (const [cat, label, words] of [['appearance', 'Appearance', 'theme accent colour dark light density motion sound'], ['app', 'App and updates', 'window startup tray updates version'], ['advanced', 'Advanced', 'direct transfers pc to pc fingerprint trusted']]) {
+    for (const [cat, label, words] of [['appearance', 'Appearance', 'theme accent colour dark light density motion sound'], ['app', 'App and updates', 'window startup tray updates version'], ['advanced', 'Advanced', 'direct transfers pc to pc fingerprint trusted'], ['storage', 'Storage', 'free up space disk clean delete backups cache']]) {
       add('App settings', label, () => { goPage('settings'); press($('settings-cat-' + cat)); }, { keywords: 'settings ' + words });
     }
     for (const world of worlds()) add('Worlds', world.name || 'Untitled server', () => openWorld(world.id), { keywords: 'world server open switch', hint: world.active ? 'Open now' : '' });

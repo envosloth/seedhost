@@ -189,7 +189,7 @@ test('word budget: every main screen trims verbose explanation paragraphs to <= 
   }
 
   // Also check App settings App & Advanced sub-categories!
-  for (const cat of ['app', 'advanced']) {
+  for (const cat of ['app', 'advanced', 'storage']) {
     await page.locator(`#settings-cat-${cat}`).click();
     await page.waitForTimeout(120);
     const res = await auditPanel('#settings-panel');

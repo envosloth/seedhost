@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="keep-online.css">
   <link rel="stylesheet" href="social.css">
   <link rel="stylesheet" href="system.css">
+  <link rel="stylesheet" href="storage.css">
   <script src="loading.js" defer></script>
   <script src="tooltips.js" defer></script>
   <script src="sounds.js" defer></script>
@@ -35,6 +36,7 @@
   <script src="mod-picker.js" defer></script>
   <script src="mod-safety.js" defer></script>
   <script src="server-names.js" defer></script>
+  <script src="storage.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="playit.js" defer></script>
   <script src="shell.js" defer></script>
@@ -310,7 +312,7 @@
                 <button id="force-stop-server" type="button" class="button button-stop" hidden disabled>Force stop…</button>
                 <button id="create-snapshot" type="button" class="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-backup"/></svg>Save backup</button>
                 <button id="recover-ownership" type="button" class="button" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>Confirm stopped &amp; recover</button>
-                <button id="clean-up" type="button" class="button button-quiet" disabled data-hint="Delete old server copies and unneeded backups"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Free up space</button>
+                <button id="clean-up" type="button" class="button button-quiet" disabled aria-controls="free-space-panel" data-hint="See what can be cleared, then choose"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Free up space</button>
               </div>
               <p id="stop-recovery-reminder" class="field-help" role="status" hidden>Java did not finish shutting down. Wait for it to exit, or use Force stop. Recent changes may be lost; the last verified backup stays unchanged.</p>
               <p id="server-recovery-reminder" class="field-help" hidden>Before recovering, check that all previous Java / server processes are stopped. Recovery restores local ownership; it does not stop orphaned processes.</p>
@@ -592,6 +594,7 @@
             <button id="settings-cat-appearance" type="button" role="tab" aria-selected="true" aria-controls="settings-appearance" tabindex="0" class="is-active"><svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg>Appearance</button>
             <button id="settings-cat-app" type="button" role="tab" aria-selected="false" aria-controls="settings-app" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-window"/></svg>App<span id="settings-app-update-dot" class="update-dot" hidden aria-hidden="true"></span></button>
             <button id="settings-cat-advanced" type="button" role="tab" aria-selected="false" aria-controls="settings-advanced" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>Advanced</button>
+            <button id="settings-cat-storage" type="button" role="tab" aria-selected="false" aria-controls="settings-storage" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Storage</button>
           </div>
 
           <div id="settings-appearance" class="category" role="tabpanel" aria-labelledby="settings-cat-appearance">
@@ -658,6 +661,12 @@
           <!-- Advanced: direct PC-to-PC transfers (#advanced-peers) are moved in here by dashboard.js. -->
           <div id="settings-advanced" class="category" role="tabpanel" aria-labelledby="settings-cat-advanced" hidden>
             <p class="field-help settings-advanced-lead" data-hint="For moving worlds between your own PCs by hand. Hosting groups and friends never need anything here.">Manual PC-to-PC transfers only.</p>
+          </div>
+          <div id="settings-storage" class="category" role="tabpanel" aria-labelledby="settings-cat-storage" hidden>
+            <div id="settings-storage-card" class="card settings-card">
+              <div class="settings-card-head"><div><h2 data-hint="Old backups, leftover copies, downloads and caches from every world. You choose what goes.">Free up space</h2></div><button id="settings-free-space" type="button" class="button button-small" aria-controls="settings-free-space-panel"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Check what can be freed</button></div>
+              <p id="settings-free-space-note" class="field-help" role="status" hidden></p>
+            </div>
           </div>
         </div>
       </section>

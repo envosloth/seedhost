@@ -1,0 +1,33 @@
+/* Free up space (storage.js) and deleting a backup by hand (renderer.js backup rows). */
+.free-space-panel { display: grid; gap: 10px; margin: 0; padding: 16px 18px; animation: free-space-in 160ms ease-out; }
+.free-space-panel[hidden] { display: none; }
+.free-space-panel h3 { margin: 0; font-size: var(--fs-body, 14px); font-weight: 600; }
+.free-space-status { margin: 0; }
+.free-space-status.is-empty { color: var(--muted); font-size: var(--fs-small, 13px); }
+.free-space-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.free-space-list[hidden], .free-space-actions[hidden], .free-space-result[hidden], .free-space-status[hidden] { display: none; }
+.free-space-row { border-radius: var(--r-md, 8px); background: var(--well); box-shadow: var(--sh-well); }
+/* Beats the global `label:not(...)` block style. */
+.free-space-list .free-space-field { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; margin: 0; padding: 8px 12px; font-weight: 400; cursor: pointer; }
+.free-space-list .free-space-field input { width: 16px; height: 16px; margin: 0; accent-color: var(--a1); }
+.free-space-field input:focus-visible { outline: 2px solid var(--a1); outline-offset: 2px; }
+.free-space-label { min-width: 0; color: var(--text); font-size: var(--fs-small, 13px); }
+.free-space-size { color: var(--muted); font-size: var(--fs-small, 13px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.free-space-row:has(input:checked) .free-space-size { color: var(--text); font-weight: 600; }
+.free-space-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.free-space-result { margin: 0; color: var(--text); font-size: var(--fs-small, 13px); font-weight: 600; }
+.free-space-result.is-success { color: var(--accent-text); }
+#settings-storage-card .free-space-panel { margin-top: 12px; padding: 0; border: 0; background: none; box-shadow: none; }
+#settings-storage-card .settings-card-head { align-items: center; }
+#settings-free-space .icon { margin-right: 6px; }
+
+/* Backup rows: Delete, and its inline confirm in place of the row's buttons. */
+.snapshot-actions .snapshot-delete[aria-disabled="true"] { color: var(--dim); cursor: not-allowed; opacity: .7; box-shadow: none; }
+.snapshot-actions .snapshot-delete[aria-disabled="true"]:hover { background: transparent; }
+.snapshot-actions .snapshot-delete:not([aria-disabled="true"]):not(:disabled):hover { color: var(--c-danger-text); background: var(--c-danger-soft); }
+.snapshot-delete-confirm { display: flex; flex-shrink: 0; align-items: center; gap: 6px; animation: free-space-in 140ms ease-out; }
+.snapshot-delete-question { margin-right: 4px; color: var(--text); font-size: var(--fs-small, 13px); font-weight: 600; white-space: nowrap; }
+
+@keyframes free-space-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .free-space-panel, .snapshot-delete-confirm { animation: none; } }
+:root[data-motion="reduced"] .free-space-panel, :root[data-motion="reduced"] .snapshot-delete-confirm { animation: none; }
