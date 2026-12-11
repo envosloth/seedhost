@@ -136,7 +136,7 @@ test('a friend in Address + hand-offs mode sees who keeps it online, who hosts n
   assert.match(await text('#keep-online-online'), /^Online/);
   await page.waitForFunction(() => document.getElementById('keep-online-host').textContent === 'Bob');
   assert.match(await text('#keep-online-explain'), /The world stays on Mini PC between hosts, so you can press Start even when the last host’s PC is off\..*Start hosts it on your PC/s);
-  assert.match(await text('#keep-online-switch-help'), /asks the group owner/);
+  assert.match(await text('#keep-online-switch-help'), /asks the group owner/i);
   assert.equal(await text('#keep-online-address'), 'Shown on Mini PC', 'a member is never shown a made-up address');
 });
 
@@ -200,9 +200,10 @@ test('Sharing → Group renders no stray "null" and the Disband card speaks plai
   const stray = await page.evaluate(() => { const out = []; const walk = document.createTreeWalker(document.getElementById('peers-panel'), NodeFilter.SHOW_TEXT); while (walk.nextNode()) if (walk.currentNode.nodeValue.trim() === 'null') out.push(walk.currentNode.parentElement?.className || 'root'); return out; });
   assert.deepEqual(stray, [], 'no text node reads "null"');
   const disband = await page.locator('#disband-group').evaluate(n => n.closest('section').innerText);
-  assert.doesNotMatch(disband, /relay|always-on/i);
-  assert.match(disband, /Older versions of Seed Hosting can’t confirm disbanding/);
-  assert.match(disband, /If the group is keeping the world, it comes back to this PC first\./);
+  const disbandHint = await page.locator('#group-danger h2').getAttribute('data-hint') || '';
+  assert.doesNotMatch(disband + ' ' + disbandHint, /relay|always-on/i);
+  assert.match(disbandHint, /Older versions of Seed Hosting can’t confirm disbanding/);
+  assert.match(disbandHint, /If the group is keeping the world, it comes back to this PC first\./);
 });
 
 test('Address + server: while the always-on PC runs the world, a friend can still press Start (it moves hosting to them)', async () => {

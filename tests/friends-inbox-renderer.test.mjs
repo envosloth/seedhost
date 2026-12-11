@@ -82,7 +82,7 @@ test('owner can configure a group-specific existing control route with explicit 
  await page.evaluate(()=>{const call=window.seedhost.call;const pin='d'.repeat(64);let route={fingerprint:pin,listener:{host:'127.0.0.1',port:47627},advertised:{host:'127.0.0.1',port:47627},reachability:'unverified'};window.seedhost.call=async(m,p)=>{if(m==='getHostingControlRoute')return structuredClone(route);if(m==='setHostingControlRoute'){window.fixture.calls.push({method:m,payload:p});route={...route,advertised:{host:p.host,port:p.port}};return structuredClone(route);}return call(m,p);};});
  await page.locator('#friends-tab').click();await page.locator('[data-hosting-group="'+'d'.repeat(64)+'"] .card-menu > summary').click();await page.locator('[data-hosting-group="'+'d'.repeat(64)+'"] [data-control-route]').click();
  await page.locator('#hosting-route-dialog[open]').waitFor({state:'visible'});await page.waitForFunction(()=>document.querySelector('#hosting-route-host').value==='127.0.0.1');
- assert.match(await page.locator('#hosting-route-dialog').textContent(),/does not create.*tunnel|existing.*forward/i);
+ assert.match((await page.locator('#hosting-route-heading').getAttribute('data-hint'))||'',/does not create.*tunnel|existing.*forward/i);
  await page.locator('#hosting-route-host').fill('group.example');await page.locator('#hosting-route-port').fill('8443');await page.locator('#hosting-route-save').click();
  await page.waitForFunction(()=>document.querySelector('#hosting-route-feedback').textContent.includes('Saved'));
  assert.match(await page.locator('#hosting-route-feedback').textContent(),/unverified.*new invitation|new invitation.*unverified/i);

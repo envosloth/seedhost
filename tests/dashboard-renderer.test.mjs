@@ -211,7 +211,8 @@ test('performance scales large measured memory to GiB without changing unavailab
 test('Friends and Multi-host keep one account card in the Friends page without moving it between contexts', async () => {
   await reset(); await click('#friends-tab');
   assert.equal(await page.locator('#friend-code, #invite-code, #create-invite, #friends-intent-join, #friends-intent-invite').count(), 0, 'manual enrollment is removed, not hidden');
-  assert.match(await page.locator('#account-directory-note').textContent(), /shared directory.*usernames/i);
+  assert.match(await page.locator('#account-directory-note').textContent(), /without an account/i);
+  assert.match((await page.locator('#account-directory-note').getAttribute('data-hint')) || '', /shared directory.*usernames/i);
   assert.equal(await page.locator('#account-open').isDisabled(), true);
   assert.equal(await page.locator('#friends-panel #account-card').isVisible(), true);
   assert.equal(await page.locator('#friends-panel #account-card').count(), 1);

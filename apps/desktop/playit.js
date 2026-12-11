@@ -58,12 +58,15 @@
       if (groupNotice && groupNotice.serverId !== row.id) groupNotice = null;
       // While the setup runs, the step it is on (waiting for the approval, for playit to see the agent, for the address).
       if (groupWorking) { groupStatus.textContent = typeof live?.groupAddressSetup?.detail === 'string' && live.groupAddressSetup.detail ? live.groupAddressSetup.detail : GROUP_WORKING_TEXT; groupButton.hidden = false; return; }
-      groupStatus.textContent = shared ? (shared.reachability === 'verified' ? 'Verified: Minecraft answered through this address just now.'
-          : shared.hosting ? `${row.state === 'running' ? 'This PC is hosting' : 'Someone is hosting'}; Minecraft has not answered through this address yet.`
-          : 'Reserved for this group: it answers whenever someone is hosting.')
+      groupStatus.textContent = shared ? (shared.reachability === 'verified' ? 'Verified: answering now.'
+          : shared.hosting ? `${row.state === 'running' ? 'Hosting here' : 'Hosted elsewhere'}; checking address…`
+          : 'Reserved for this group.')
         : groupNotice ? groupNotice.text
-        : owner ? 'No public address is shared with this group yet. Until you set one up, whoever hosts uses their own address (if they have one), so friends need the current host’s own address. Set it up once and every member sees the same address.'
-        : 'No public address is shared with this group yet. Until the group owner sets one up, whoever hosts uses their own address (if they have one), so friends need the current host’s own address.';
+        : 'No public address is shared with this group yet.';
+      const groupHint = shared ? 'Shared by everyone in this group whenever someone hosts.'
+        : owner ? 'Until you set one up, whoever hosts uses their own address. Set it up once for every member.'
+        : 'Until the group owner sets one up, whoever hosts uses their own address.';
+      if (groupStatus.dataset) groupStatus.dataset.hint = groupHint;
     } catch { /* a state read failure never blocks the rest of the panel */ }
   }
   if (groupButton) {

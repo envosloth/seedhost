@@ -48,8 +48,8 @@
     const who = remote ? hostPc(input?.holderName) : 'this PC';
     const hostPill = remote ? `On ${who}` : 'On this PC';
     const help = remote
-      ? `Live stats from ${who}. Unavailable means no measurement, not zero usage.`
-      : 'Live process samples from this PC. Unavailable means no measurement, not zero usage.';
+      ? `Live stats from ${who}.`
+      : 'Live samples from this PC.';
     const missingCell = (detail = '') => ({ value: 'Unavailable', missing: true, detail });
     // Before the first reading arrives a cell is "Measuring…" (muted), never "Unavailable": nothing has failed yet.
     const pendingCell = () => ({ value: 'Measuring\u2026', missing: true, pending: true, detail: '' });
@@ -381,7 +381,10 @@
       $('performance-host').className = 'badge performance-host-pill' + (model.where === 'remote' ? ' is-elsewhere' : model.state === 'live' ? ' is-running' : '');
     }
     if ($('performance-updated')) $('performance-updated').textContent = model.updated;
-    if ($('performance-help')) $('performance-help').textContent = model.help;
+    if ($('performance-help')) {
+      $('performance-help').textContent = model.help;
+      $('performance-help').dataset.hint = 'Unavailable means no measurement, not zero usage.';
+    }
 
     setMetric('performance-cpu', model.cpu, 'performance-cpu-detail');
     setMetric('performance-memory', model.memory, 'performance-memory-detail');

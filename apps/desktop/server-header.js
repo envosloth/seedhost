@@ -87,7 +87,7 @@
     bubble.dataset.address = info.address || '';
     const hint = info.address ? 'Click to copy address' : 'Click to set up a public address';
     bubble.dataset.hint = hint;
-    bubble.title = hint;
+    bubble.removeAttribute('title');
     bubble.setAttribute('aria-label', info.address ? `${info.address}, ${info.label}. Click to copy.` : `Public address ${info.label}. Open Addresses.`);
     bubble.classList.toggle('is-copied', copied);
     const val = $('header-address-value'), st = $('header-address-status');

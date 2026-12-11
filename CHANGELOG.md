@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Cleaner, quieter interface with hover descriptions
+
+- **Hover over a feature to see what it does.** Long explanation paragraphs across Home, Friends, App settings,
+  Overview, Console, Players, Mods, Backups, Sharing, Server settings, Automation, Storage, and dialogs now live in
+  themed hover descriptions that appear after a short pause (400 ms) or immediately when navigating with the keyboard,
+  and dismiss with Escape.
+- **Less clutter on every screen.** Main screens now have 43% fewer words at rest (short, scannable labels where text
+  stays visible) while keeping live values, statuses, addresses, memory recommendations, errors, and data-protection
+  warnings always visible.
+
 ### Smoother, flicker-free interface
 
 - **No flicker on live updates.** World cards on Home, the sidebar list, Friends, hosting groups, installed mods,

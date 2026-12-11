@@ -49,7 +49,8 @@ test('a member can add, remove and update mods and change the version on a parke
   await page.waitForFunction(() => !document.querySelector('#add-server-mods').disabled);
   for (const id of ['#add-server-mods', '#add-client-mods', '#mod-loader', '#mod-game-version']) assert.equal(await page.locator(id).isEnabled(), true, id);
   assert.equal(await page.locator('#server-mods button').first().isEnabled(), true, 'remove/update on installed mods');
-  assert.match(await page.locator('#group-edit-hint').textContent(), /shared with everyone in your hosting group/);
+  assert.match(await page.locator('#group-edit-hint').textContent(), /Shared with your hosting group/i);
+  assert.match(await page.locator('#group-edit-hint').getAttribute('data-hint'), /shared with everyone in your hosting group/);
 });
 
 test('a member can change shared server properties and the version/type, and its own RAM', async () => {

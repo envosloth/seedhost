@@ -1554,7 +1554,8 @@
     if ($('mirror-backup-now')) { $('mirror-backup-now').hidden = !mirrorDir; $('mirror-backup-now').disabled = policyLocked || !canSnapshot() || !snapshots?.length; }
     if ($('clear-backup-mirror')) { $('clear-backup-mirror').hidden = !mirrorDir; $('clear-backup-mirror').disabled = policyLocked; }
     $('refresh-snapshots').disabled = !bridgeReady || isBusy() || !server || snapshotLoading;
-    $('snapshot-history-status').textContent = snapshotLoading ? 'Loading backups…' : snapshotNotice || (!server ? '' : !isStopped() ? 'Stop the server to restore a backup.' : !ownsServer() ? 'Only the PC currently hosting this world can restore it.' : server.modInstallError ? 'Restore is unavailable until the unfinished mod install is repaired.' : snapshots?.length ? `${snapshots.length} backup${snapshots.length === 1 ? '' : 's'}. A backup is saved automatically each time you stop the server.` : 'No backups yet. One is saved each time you stop the server.');
+    $('snapshot-history-status').textContent = snapshotLoading ? 'Loading backups…' : snapshotNotice || (!server ? '' : !isStopped() ? 'Stop the server to restore.' : !ownsServer() ? 'Only the current host can restore.' : server.modInstallError ? 'Repair the mod install before restoring.' : snapshots?.length ? `${snapshots.length} backup${snapshots.length === 1 ? '' : 's'} · auto-saved on stop.` : 'No backups yet · saved on stop.');
+    $('snapshot-history-status').dataset.hint = 'A backup is saved automatically each time you stop the server.';
     for (const button of $('snapshot-list').querySelectorAll('button[data-snapshot]')) button.disabled = !canSnapshot() || snapshotLoading || button.dataset.current === 'true';
     const pinsFull = (prefs.pinnedSnapshots?.length ?? 0) >= MAX_PINNED_BACKUPS;
     for (const button of $('snapshot-list').querySelectorAll('button[data-pin-snapshot]')) {
@@ -2066,7 +2067,10 @@
     const extCap = isPlugins ? 'Plugins' : 'Mods';
     if ($('mods-heading-title')) $('mods-heading-title').textContent = isPlugins ? 'Installed plugins' : 'Installed mods';
     if ($('server-mods-title')) $('server-mods-title').textContent = isPlugins ? 'Server plugins' : 'Server mods';
-    if ($('server-mods-help')) $('server-mods-help').textContent = isPlugins ? 'Loaded by Paper/Purpur on start. Friends join with normal Vanilla Minecraft — no client mods required.' : 'Loaded by the server on its next start. Players usually need the same mods.';
+    if ($('server-mods-help')) {
+      $('server-mods-help').textContent = isPlugins ? 'Loaded on start. Players use Vanilla.' : 'Loaded on next start.';
+      $('server-mods-help').dataset.hint = isPlugins ? 'Loaded by Paper/Purpur on start. Friends join with normal Vanilla Minecraft — no client mods required.' : 'Loaded by the server on its next start. Players usually need the same mods.';
+    }
     if ($('mod-browser-tag')) $('mod-browser-tag').textContent = isPlugins ? 'COMPATIBLE PLUGINS' : 'COMPATIBLE MODS';
     if ($('mod-query')) $('mod-query').placeholder = isPlugins ? 'Search plugins, e.g. EssentialsX, LuckPerms, Chunky' : 'Search mods, e.g. Lithium';
     loadModDetails();
@@ -2125,7 +2129,8 @@
     for (const button of document.querySelectorAll('.mod-list button')) button.disabled = !editable;
     const blocker = groupEditBlocker();
     $('group-edit-hint').hidden = !server?.group;
-    $('group-edit-hint').textContent = blocker ?? groupHeldNote() ?? (server?.group ? 'Changes you make here are shared with everyone in your hosting group: they become the group’s newest world, whoever hosts next.' : '');
+    $('group-edit-hint').textContent = blocker ?? groupHeldNote() ?? (server?.group ? 'Shared with your hosting group.' : '');
+    $('group-edit-hint').dataset.hint = server?.group ? 'Changes you make here are shared with everyone in your hosting group: they become the group’s newest world, whoever hosts next.' : '';
   }
 
   // Catalogue reads do not claim the mutation lock or call getState. A request token
@@ -2592,9 +2597,13 @@
     for (const radio of document.querySelectorAll('#keep-online-modes input')) radio.disabled = !k || offline || isBusy() || Boolean(pending);
     $('keep-online-modes-legend').textContent = on ? 'What this PC does' : 'What this PC would do';
     $('keep-online-switch-help').textContent = otherKeeps
+      ? 'Optional. Asks the group owner to move here.'
+      : k && !k.youOwn && !on ? 'Optional. Asks the group owner first.'
+      : 'Optional. Keep a PC on for friends.';
+    $('keep-online-switch-help').dataset.hint = otherKeeps
       ? 'Turning it on here asks the group owner to move it to this PC.'
-      : k && !k.youOwn && !on ? 'Optional. Turn it on, on the PC that stays on. Turning it on here asks the group owner first.'
-      : 'Optional. Turn it on, on the PC that stays on (for example a mini PC), and friends can play even when your PC is off.';
+      : k && !k.youOwn && !on ? 'Turn it on, on the PC that stays on. Turning it on here asks the group owner first.'
+      : 'Turn it on, on a PC that stays on (for example a mini PC), so friends can play even when your PC is off.';
     // One plain status line.
     const chosen = $('keep-online-mode-server').checked ? 'server' : 'address';
     let line;
@@ -3265,7 +3274,8 @@
     const latest = updateInfo?.latest ?? null;
     const hasUpdate = Boolean(staged || latest);
     const targetVersion = staged?.version || latest?.version || '';
-    $('update-version').textContent = updateInfo ? `Current version: ${updateInfo.current}${updateInfo.packaged ? '' : ' · development build — updates install in the packaged app'}` : 'Current version: —';
+    $('update-version').textContent = updateInfo ? `Current version: ${updateInfo.current}${updateInfo.packaged ? '' : ' · development build'}` : 'Current version: —';
+    $('update-version').dataset.hint = updateInfo && !updateInfo.packaged ? 'Updates install automatically in the packaged desktop app.' : '';
     const badge = $('update-badge');
     badge.className = 'badge badge-neutral';
     if (updateRestarting) { badge.textContent = 'Restarting…'; badge.className = 'badge is-working'; }
@@ -3628,7 +3638,8 @@
     }
     const closeLabel = appearance.close === 'quit' ? 'Quit Seed Hosting safely' : 'Close to tray';
     $('window-close').setAttribute('aria-label', closeLabel);
-    $('window-close').title = closeLabel;
+    $('window-close').dataset.hint = closeLabel;
+    $('window-close').removeAttribute('title');
   }
   let syncedWindowTheme = null;
   function syncWindowTheme() {
@@ -3667,7 +3678,8 @@
     const label = fullScreen ? 'Switch to borderless window' : 'Enter fullscreen';
     $('window-mode').dataset.mode = fullScreen ? 'fullscreen' : 'borderless';
     $('window-mode').setAttribute('aria-label', label);
-    $('window-mode').title = `${label} (F11)`;
+    $('window-mode').dataset.hint = `${label} (F11)`;
+    $('window-mode').removeAttribute('title');
     const maxBtn = $('window-maximize');
     if (maxBtn && typeof windowState.maximized === 'boolean') {
       maxBtn.dataset.maximized = String(windowState.maximized);

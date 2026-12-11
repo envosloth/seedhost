@@ -109,12 +109,20 @@ kbd, .kbd, .kbd-hint { display: inline-flex; align-items: center; justify-conten
 .card-menu-list > button, .menu > button { border-radius: var(--r-sm); font: var(--t-body); transition: background-color var(--d-instant) var(--ease-standard); }
 .card-menu-list > button:hover:not(:disabled), .card-menu-list > button:focus-visible, .menu > button:hover:not(:disabled), .menu > button:focus-visible { background: var(--accent-soft); outline: none; }
 @keyframes seed-pop { from { opacity: 0; transform: scale(.96); } }
-[data-tooltip] { position: relative; }
-[data-tooltip]:hover::after, [data-tooltip]:focus-visible::after {
-  content: attr(data-tooltip); position: absolute; left: 50%; bottom: calc(100% + 6px); z-index: 90; padding: var(--s-2) var(--s-4);
-  transform: translateX(-50%); border-radius: var(--r-sm); background: var(--c-surface-3); box-shadow: var(--e-2); color: var(--c-text);
-  font: var(--t-small); white-space: nowrap; pointer-events: none; animation: seed-fade var(--d-fast) var(--ease-out) .5s both;
+.seed-tooltip {
+  position: fixed; left: 0; top: 0; z-index: 9999; max-width: 280px; padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-sm); border: 1px solid var(--c-border-strong); background: var(--c-surface-3);
+  box-shadow: var(--e-2); color: var(--c-text); font: var(--t-small); line-height: 1.4;
+  pointer-events: none; opacity: 0; transform: translateY(2px);
+  transition: opacity var(--d-fast) var(--ease-out), transform var(--d-fast) var(--ease-out);
 }
+.seed-tooltip.is-visible { opacity: 1; transform: none; }
+.seed-tooltip[hidden] { display: none; }
+[data-hint]:not(button, a, input, select, textarea, summary, [role="button"], [tabindex="-1"], .server-row) {
+  cursor: help;
+}
+:root[data-motion="reduced"] .seed-tooltip, :root[data-motion="none"] .seed-tooltip { transition: none !important; transform: none !important; }
+@media (prefers-reduced-motion: reduce) { .seed-tooltip { transition: none !important; transform: none !important; } }
 @keyframes seed-fade { from { opacity: 0; } }
 
 /* ======================================================================== dialogs, sheets, toasts, banners */

@@ -51,7 +51,7 @@ test('a group world without a shared address keeps this PC’s own address and s
 
 test('the group-address panel never presents this PC’s own address as the group’s shared one', async () => {
   const elements = new Map();
-  const get = id => { if (!elements.has(id)) elements.set(id, { textContent: '', hidden: false, disabled: false, handlers: {}, addEventListener(k, v) { this.handlers[k] = v; } }); return elements.get(id); };
+  const get = id => { if (!elements.has(id)) elements.set(id, { textContent: '', dataset: {}, hidden: false, disabled: false, handlers: {}, addEventListener(k, v) { this.handlers[k] = v; } }); return elements.get(id); };
   let row = { id: 'a', active: true, group: { fingerprint: RELAY }, publicJoinAddress: { address: OWN, reachability: 'verified', source: 'playit', targetServerId: 'a' } };
   const ctx = { document: { getElementById: get, addEventListener() {} }, navigator: { clipboard: { writeText: async () => {} } }, setInterval: () => 0,
     window: { addEventListener() {}, seedhost: { call: async (method) => method === 'getState' ? { servers: [row] } : { connected: false, state: 'off' } } } };
@@ -59,7 +59,7 @@ test('the group-address panel never presents this PC’s own address as the grou
   await new Promise((resolve) => setImmediate(resolve)); await new Promise((resolve) => setImmediate(resolve));
   assert.equal(get('group-address-value').textContent, '', 'a personal address is not the group’s');
   assert.match(get('group-address-status').textContent, /No public address is shared with this group yet/);
-  assert.match(get('group-address-status').textContent, /own address/i, 'it says which address friends use meanwhile');
+  assert.match(get('group-address-status').dataset.hint, /own address/i, 'hover hint explains which address friends use meanwhile');
 });
 
 test('the main process shows the group’s address on the Server page, and the server card uses the probe verdict', async () => {

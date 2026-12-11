@@ -380,7 +380,8 @@
     $('account-avatar').hidden=!status.signedIn;
     if(status.signedIn&&$('account-avatar').dataset.paintedFor!==status.username){$('account-avatar').dataset.paintedFor=status.username;withLook($('account-avatar'),status.username);}
     $('account-status').textContent=status.detail;
-    $('account-directory-note').textContent=status.configured?'Usernames are shared with people using this same account directory. Your world files stay on your PCs.':'Local hosting works without an account. Connect this build to a shared directory to use usernames.';
+    $('account-directory-note').textContent=status.configured?'Shared directory for usernames; worlds stay local.':'Local hosting works without an account.';
+    $('account-directory-note').dataset.hint=status.configured?'Usernames are shared with people using this same account directory. Your world files stay on your PCs.':'Connect this build to a shared directory to use usernames.';
     $('account-open').hidden=status.signedIn;
     $('account-open').disabled=!status.configured||working;
     $('account-signout').hidden=!status.signedIn;
