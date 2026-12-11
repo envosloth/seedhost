@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, safeStorage, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, rename, stat } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { loadAccountServiceConfig } from '../../src/core/account-service-config.js';
 import { AccountIntegration } from '../../src/core/account-integration.js';
@@ -45,6 +45,8 @@ const setupLinks: Record<string,string> = Object.freeze({
   'playit-agents':'https://playit.gg/account/agents',
 });
 const pickedMrpacks = new Map<string, string>();
+/** Server .zip files the person picked or dropped, by one-time token: the page never sends a path to import. */
+const pickedServerZips = new Map<string, string>();
 const pickedLocations = new Map<string, string>();
 function registerPickedLocation(folder: string): string {
   for (const [existingToken, existingFolder] of pickedLocations.entries()) {
@@ -847,6 +849,36 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'restoreSnapshot':
 
           return backend.restoreSnapshot(p.snapshotId);
+        case 'chooseServerZip':{
+          let filePath:string;
+          if(typeof p.path==='string')filePath=p.path;
+          else{
+            const picked=await dialog.showOpenDialog(window,{title:'Choose a .zip of a whole Minecraft server folder',buttonLabel:'Import server',filters:[{name:'Server .zip',extensions:['zip']}],properties:['openFile']});
+            if(picked.canceled||!picked.filePaths[0])return null;
+            filePath=picked.filePaths[0];
+          }
+          const info=await lstat(filePath).catch(()=>null);
+          if(!info||!info.isFile()||info.isSymbolicLink()||!/\.zip$/i.test(filePath))throw new Error('Choose a .zip file of a whole server folder.');
+          const token=randomUUID();
+          if(pickedServerZips.size>=16){const oldest=pickedServerZips.keys().next().value;if(oldest)pickedServerZips.delete(oldest);}
+          pickedServerZips.set(token,filePath);
+          return {token,filename:path.basename(filePath),bytes:info.size};
+        }
+        case 'importServerZip':{
+          const archive=pickedServerZips.get(p.token as string);
+          if(!archive)throw new Error('Choose the server .zip again before importing.');
+          const created=await backend.importServerZip(archive,{name:p.name as string,eulaAccepted:p.eulaAccepted===true});
+          pickedServerZips.delete(p.token as string);
+          // Same as a created server: an approved PC reserves the imported world's own address right away.
+          try{
+            const state=await backend.getState(),server=state.servers.find(entry=>entry.id===created.serverId);
+            if(server){
+              if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
+              else await publicAddress.markPending(server.id);
+            }
+          }catch{appNotice='Server imported. Its public address needs attention: open its Tunnels tab.';}
+          return created;
+        }
         case 'importServer':{
           const selected=await dialog.showOpenDialog(window,{title:'Choose a stopped Minecraft Java server — never import a running world',buttonLabel:'Import stopped server',properties:['openDirectory']});
           if(selected.canceled||!selected.filePaths[0])return null;

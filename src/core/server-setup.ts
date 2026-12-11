@@ -459,6 +459,32 @@ export class ServerSetupClient {
       throw error;
     }
   }
+  /**
+   * Java for an existing (imported) server: Mojang's own requirement for `gameVersion`, found on this PC or installed
+   * from the official runtimes like a new server's. Without the official metadata (offline, or a version Mojang
+   * doesn't list) the built-in table decides, and only Java already on this PC or installed by Seed Hosting is used.
+   */
+  async javaForRelease(gameVersion: string, runtimeRoot: string): Promise<JavaRuntime> {
+    if (!versionId(gameVersion)) throw new Error('Invalid Minecraft version');
+    if (typeof runtimeRoot !== 'string' || !path.isAbsolute(runtimeRoot)) throw new Error('Invalid trusted Java runtime folder');
+    const operation = AbortSignal.timeout(this.operationTimeoutMs);
+    let official: { required: number; component: unknown } | null = null;
+    try {
+      const release = (await this.releases(operation)).versions.find(version => version.id === gameVersion);
+      if (release) {
+        const raw = await this.bytes(release.url, ['piston-meta.mojang.com', 'launchermeta.mojang.com'], this.maxMetadataBytes, operation);
+        if (createHash('sha1').update(raw).digest('hex') !== release.sha1) throw new Error('Version metadata integrity check failed');
+        const java = object(object(JSON.parse(raw.toString('utf8'))).javaVersion);
+        if (typeof java.majorVersion === 'number' && Number.isInteger(java.majorVersion) && java.majorVersion >= 8 && java.majorVersion <= 100) official = { required: java.majorVersion, component: java.component };
+      }
+    } catch { official = null; }
+    if (official) return this.ensureJava(runtimeRoot, official.required, official.component, operation);
+    const required = requiredJavaMajor(gameVersion);
+    const fits = (java: JavaRuntime) => required < 17 ? java.major === required : java.major >= required;
+    const found = (await discoverJava(runtimeRoot)).filter(fits).sort((a, b) => a.major - b.major)[0];
+    if (found) return found;
+    throw new Error(`Minecraft ${gameVersion} needs Java ${required}. Connect to the internet to install it, or install Java ${required}.`);
+  }
   async listVersions(): Promise<{ latest: string; versions: Array<{ id: string }> }> {
     const manifest = await this.releases();
     return { latest: manifest.latest, versions: manifest.versions.map(({ id }) => ({ id })) };
@@ -565,6 +591,19 @@ async function readManagedRuntime(runtimeRoot: string, component: string): Promi
     if (marker.component !== component || typeof marker.java !== 'string') return null;
     return await probeJava(path.join(runtimeRoot, component, ...runtimeEntryPath(marker.java).split('/')));
   } catch { return null; }
+}
+
+/** The Java a Minecraft release needs when Mojang's metadata can't be read (offline or unlisted versions). */
+export function requiredJavaMajor(gameVersion: string): number {
+  const match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(gameVersion);
+  if (!match) return 21;
+  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
+  if (major >= 26) return 25;
+  if (major !== 1) return 21;
+  if (minor <= 16) return 8;
+  if (minor === 17) return 16;
+  if (minor < 20 || (minor === 20 && patch <= 4)) return 17;
+  return 21;
 }
 
 /** Bounded environment discovery; no recursive disk scan, shell, registry or Java installation.
