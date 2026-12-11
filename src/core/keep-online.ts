@@ -17,7 +17,12 @@ import type { RelayNode } from './relay.js';
 
 export type { AlwaysOnMode } from './relay-friends-store.js';
 export interface AlwaysOnView {
-  alwaysOn: { mode: AlwaysOnMode; device: string; deviceName: string; since: number; migrated: boolean } | null;
+  alwaysOn: {
+    mode: AlwaysOnMode; device: string; deviceName: string; since: number; migrated: boolean;
+    address?: string | null;
+    addressPhase?: 'online' | 'setup' | 'needs-setup' | 'error' | null;
+    addressDetail?: string | null;
+  } | null;
   request: { device: string; deviceName: string; mode: AlwaysOnMode; approved: boolean; at: number } | null;
   moving: boolean;
   youKeepItOnline: boolean;
@@ -44,6 +49,9 @@ async function ask(identity: PeerIdentity, relay: RelayPeer, frame: Record<strin
   } finally { socket.destroy(); }
 }
 
+const PLAYIT_HOST = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
+const PHASES = new Set(['online', 'setup', 'needs-setup', 'error']);
+
 function parseView(reply: Record<string, unknown>): AlwaysOnView {
   if (reply.type !== 'relay-always-on') throw new Error('Invalid always-on reply');
   const on = reply.alwaysOn as Record<string, unknown> | null, req = reply.request as Record<string, unknown> | null;
@@ -51,8 +59,16 @@ function parseView(reply: Record<string, unknown>): AlwaysOnView {
   if (on !== null && (!on || !alwaysOnModeOK(on.mode) || !fingerprintOK(on.device) || !time(on.since) || typeof on.migrated !== 'boolean')) throw new Error('Invalid always-on reply');
   if (req !== null && (!req || !alwaysOnModeOK(req.mode) || !fingerprintOK(req.device) || typeof req.approved !== 'boolean' || !time(req.at))) throw new Error('Invalid always-on reply');
   if (typeof reply.moving !== 'boolean' || typeof reply.youKeepItOnline !== 'boolean' || typeof reply.youOwn !== 'boolean') throw new Error('Invalid always-on reply');
+  const parsedAddr = on && typeof on.address === 'string' && PLAYIT_HOST.test(on.address) ? on.address : on?.address === null ? null : undefined;
+  const parsedPhase = on && typeof on.addressPhase === 'string' && PHASES.has(on.addressPhase) ? on.addressPhase as 'online' | 'setup' | 'needs-setup' | 'error' : on?.addressPhase === null ? null : undefined;
+  const parsedDetail = on && typeof on.addressDetail === 'string' ? on.addressDetail.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 400) : on?.addressDetail === null ? null : undefined;
   return {
-    alwaysOn: on ? { mode: on.mode as AlwaysOnMode, device: on.device as string, deviceName: friendName(on.deviceName, 100), since: on.since as number, migrated: on.migrated as boolean } : null,
+    alwaysOn: on ? {
+      mode: on.mode as AlwaysOnMode, device: on.device as string, deviceName: friendName(on.deviceName, 100), since: on.since as number, migrated: on.migrated as boolean,
+      ...(parsedAddr !== undefined ? { address: parsedAddr } : {}),
+      ...(parsedPhase !== undefined ? { addressPhase: parsedPhase } : {}),
+      ...(parsedDetail !== undefined ? { addressDetail: parsedDetail } : {}),
+    } : null,
     request: req ? { device: req.device as string, deviceName: friendName(req.deviceName, 100), mode: req.mode as AlwaysOnMode, approved: req.approved as boolean, at: req.at as number } : null,
     moving: reply.moving, youKeepItOnline: reply.youKeepItOnline, youOwn: reply.youOwn,
     ownerName: typeof reply.ownerName === 'string' && reply.ownerName.trim() ? friendName(reply.ownerName, 100) : null,
@@ -260,6 +276,7 @@ export class AlwaysOnRunner {
   private yielding = false;
   /** This runner started the world running here (not someone at this PC pressing Start). */
   private startedHere = false;
+  get startedByRunner(): boolean { return this.startedHere; }
   /** The last reason the world could not be started here, in plain words (shown on this PC). */
   lastError: string | null = null;
   constructor(private readonly app: AlwaysOnRunnerApp, private readonly relay: RelayNode, private readonly options: { settleMs?: number; log?: (line: string) => void } = {}) {

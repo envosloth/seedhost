@@ -807,10 +807,19 @@ export class RelayNode {
   onYield?: () => Promise<void>;
 
   /** What every member sees: who keeps this group online and how, and any pending request. */
+  private keepOnlineAddr: { address: string | null; phase: 'online' | 'setup' | 'needs-setup' | 'error'; detail: string | null } | null = null;
+
+  /** Updated locally by KeepOnlineService so every group member sees the real address and live status. */
+  setKeepOnlineAddress(next: { address: string | null; phase: 'online' | 'setup' | 'needs-setup' | 'error'; detail: string | null } | null): void {
+    this.keepOnlineAddr = next ? { ...next } : null;
+  }
+
   private alwaysOnView(source: string) {
     const on = this.config.alwaysOn, ask = liveKeepOnlineRequest(this.config.keepOnline);
+    const addr = on ? this.keepOnlineAddr : null;
     return { type: 'relay-always-on',
-      alwaysOn: on ? { mode: on.mode, device: on.device, deviceName: this.nameOf(on.device) ?? 'a PC that left', since: on.since, migrated: on.migrated === true } : null,
+      alwaysOn: on ? { mode: on.mode, device: on.device, deviceName: this.nameOf(on.device) ?? 'a PC that left', since: on.since, migrated: on.migrated === true,
+        ...(addr ? { address: addr.address, addressPhase: addr.phase, addressDetail: addr.detail } : {}) } : null,
       request: ask ? { device: ask.device, deviceName: this.nameOf(ask.device) ?? 'a PC that left', mode: ask.mode, approved: ask.approved, at: ask.at } : null,
       moving: Boolean(this.config.moving), youKeepItOnline: on?.device === source, youOwn: this.config.owner === source,
       ownerName: this.config.owner ? friendName(this.nameOf(this.config.owner) ?? '', 100) || null : null };

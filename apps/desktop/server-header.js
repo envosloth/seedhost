@@ -8,13 +8,14 @@
   const ONLINE_STATES = new Set(['reachable', 'live', 'verified', 'reserved', 'ready', 'ok', 'running']);
   const STARTING_STATES = new Set(['downloading', 'awaiting-approval', 'starting', 'connecting', 'verifying', 'checking', 'creating', 'pending']);
   function keepOnlinePhase(k) {
-    if (!k || k.mode === 'off' || !k.keptByThisPc) return null;
+    if (!k || k.mode === 'off') return null;
+    if (!k.keptByThisPc && !k.addressPhase && !validAddr(k.address)) return null;
     if (k.addressPhase === 'online' || k.addressPhase === 'setup' || k.addressPhase === 'needs-setup' || k.addressPhase === 'error') return k.addressPhase;
     if (ONLINE_STATES.has(k.addressState) && validAddr(k.address)) return 'online';
     if (k.addressState === 'error') return 'error';
     if (k.addressState === 'off' || k.addressState === 'none') return 'needs-setup';
     if (STARTING_STATES.has(k.addressState)) return 'setup';
-    return 'needs-setup';
+    return k.keptByThisPc ? 'needs-setup' : null;
   }
   const UNREADABLE = 'Choose a PNG, JPEG or WebP picture.';
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -50,31 +51,35 @@
     const entry = Array.isArray(state.servers) ? state.servers.find(s => s.id === server.id) ?? null : null;
     const raw = entry?.publicJoinAddress;
     const record = raw && typeof raw === 'object' && raw.source === 'playit' && raw.targetServerId === entry.id && validAddr(raw.address)
-      ? { address: raw.address.trim(), reachability: raw.reachability === 'verified' ? 'verified' : 'unverified', shared: raw.shared === true, hosting: raw.hosting === true }
+      ? { address: raw.address.trim(), reachability: raw.reachability === 'verified' ? 'verified' : 'unverified', shared: raw.shared === true, hosting: raw.hosting === true, needsSetup: raw.needsSetup === true }
       : null;
     const remote = Boolean(entry?.group && entry?.ownership?.owner && entry.ownership.owner !== state.deviceId);
     const hostedBy = ctx.hostedBy || null;
     let hostAddress = null;
     try { hostAddress = hostedBy ? window.seedHosting?.currentStats?.(server.id)?.reply?.endpoint?.address ?? null : null; } catch { hostAddress = null; }
     const k = ctx.keepOnline;
-    const keptHere = Boolean(server.group && k && k.mode !== 'off' && k.keptByThisPc);
-    const keepPhase = keptHere ? keepOnlinePhase(k) : null;
-    const keepAddr = keptHere && validAddr(k.address) ? k.address.trim() : null;
+    const kept = Boolean(server.group && k && k.mode !== 'off');
+    const keptHere = Boolean(kept && k.keptByThisPc);
+    const keepPhase = kept ? keepOnlinePhase(k) : null;
+    const keepAddr = kept && validAddr(k.address) ? k.address.trim() : null;
     const usableRecord = remote && !record?.shared ? null : record;
-    const shown = keepAddr || usableRecord?.address || (validAddr(hostAddress) ? hostAddress.trim() : null);
+    const shown = keepAddr || (!usableRecord?.needsSetup ? usableRecord?.address : null) || (validAddr(hostAddress) ? hostAddress.trim() : null);
     const pub = ctx.publicStatus;
     if (!shown) {
-      if (keptHere) {
+      if (kept && keepPhase) {
         if (keepPhase === 'setup') return { address: null, stateName: 'starting', label: 'Starting', display: 'Setting up address…', openTarget: 'peers' };
         if (keepPhase === 'error') return { address: null, stateName: 'problem', label: 'Offline', display: 'Group address offline', openTarget: 'peers' };
-        return { address: null, stateName: 'problem', label: 'Needs setup', display: 'Set up group address', openTarget: 'peers' };
+        return { address: null, stateName: 'problem', label: keptHere ? 'Needs setup' : 'Offline', display: keptHere ? 'Set up group address' : 'Group address offline', openTarget: 'peers' };
+      }
+      if (usableRecord?.needsSetup) {
+        return { address: null, stateName: 'problem', label: 'Offline', display: 'Group address offline', openTarget: kept ? 'peers' : 'tunnels' };
       }
       const settingUp = Boolean(!server.group && pub && STARTING_STATES.has(pub.state));
       return settingUp
         ? { address: null, stateName: 'starting', label: 'Starting', display: 'Setting up address…', openTarget: 'tunnels' }
-        : { address: null, stateName: 'not-set', label: 'Not set up', display: 'No public address', openTarget: 'tunnels' };
+        : { address: null, stateName: 'not-set', label: 'Not set up', display: 'No public address', openTarget: kept ? 'peers' : 'tunnels' };
     }
-    if (keepAddr && keepPhase === 'error') {
+    if (keepAddr && (keepPhase === 'error' || keepPhase === 'needs-setup')) {
       return { address: shown, stateName: 'problem', label: 'Offline', display: shown, openTarget: 'peers' };
     }
     const isOnline = Boolean(
@@ -91,7 +96,7 @@
     );
     const stateName = isOnline ? 'online' : isStarting ? 'starting' : 'offline';
     const label = isOnline ? 'Online' : isStarting ? 'Starting' : 'Offline';
-    return { address: shown, stateName, label, display: shown, openTarget: keptHere ? 'peers' : 'tunnels' };
+    return { address: shown, stateName, label, display: shown, openTarget: kept ? 'peers' : 'tunnels' };
   }
 
   function renderAddressBubble(ctx = lastCtx) {

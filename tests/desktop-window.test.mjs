@@ -91,26 +91,25 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
       return { sidebarTop: document.querySelector('.sidebar').getBoundingClientRect().top, inMain: Boolean(bar.closest('main')), background: style.backgroundColor, border: style.borderBottomWidth };
     });
     assert.deepEqual(chrome, { sidebarTop: 0, inMain: true, background: 'rgba(0, 0, 0, 0)', border: '0px' });
-    const mode = page.locator('#window-mode');
-    assert.equal(await mode.getAttribute('data-mode'), 'borderless', 'a fresh launch opens a resizable borderless window');
+    assert.equal(await page.locator('.window-controls .window-button').count(), 3, 'standard 3 window buttons only (no duplicate fullscreen button)');
+    assert.equal(await page.locator('#window-mode').count(), 0, 'duplicate fullscreen button removed');
+    assert.equal(await page.locator('#window-maximize').getAttribute('data-mode'), 'borderless', 'a fresh launch opens a resizable borderless window');
     assert.equal((await win(app)).fullScreen, false);
-    assert.match(await mode.getAttribute('aria-label'), /fullscreen/i, 'borderless offers fullscreen');
     await page.locator('#window-maximize').click();
     await page.waitForFunction(() => document.querySelector('#window-maximize')?.getAttribute('data-maximized') === 'true');
     await page.locator('#window-maximize').click();
     await page.waitForFunction(() => document.querySelector('#window-maximize')?.getAttribute('data-maximized') === 'false');
-    await mode.click();
-    await page.waitForFunction(() => document.querySelector('#window-mode')?.getAttribute('data-mode') === 'fullscreen');
+    await page.keyboard.press('F11');
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.getAttribute('data-mode') === 'fullscreen');
     assert.equal((await win(app)).fullScreen, true);
-    assert.match(await mode.getAttribute('aria-label'), /borderless/i, 'fullscreen offers only borderless');
     assert.deepEqual(await layoutProblems(page), [], 'fullscreen layout');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => document.querySelector('#window-mode')?.getAttribute('data-mode') === 'borderless');
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.getAttribute('data-mode') === 'borderless');
     assert.equal((await win(app)).fullScreen, false);
     await page.keyboard.press('F11');
-    await page.waitForFunction(() => document.querySelector('#window-mode')?.getAttribute('data-mode') === 'fullscreen');
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.getAttribute('data-mode') === 'fullscreen');
     await page.keyboard.press('F11');
-    await page.waitForFunction(() => document.querySelector('#window-mode')?.getAttribute('data-mode') === 'borderless');
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.getAttribute('data-mode') === 'borderless');
     assert.equal((await win(app)).fullScreen, false);
 
     // Tiled Wayland windows ignore application-requested sizing; float only this isolated test process.

@@ -172,3 +172,22 @@ test('turning it on with no address prompts to set one up right there; with one,
   assert.equal(await page.locator('#keep-online-address-setup').isVisible(), false, 'no prompt when the group already has an address');
   assert.equal((await read()).calls.filter(c => c.method === 'keepOnlineSetUpAddress').length, 0);
 });
+
+test('when another PC keeps the group online and reports its address and status, members see the copyable address and real status in card and header', async () => {
+  const remoteOnline = { ...base, mode: 'address', keptBy: 'Mini PC', keptByThisPc: false, address: 'mini-group.tun.ply.gg', addressState: 'reachable', addressPhase: 'online', addressDetail: 'Online' };
+  await start(remoteOnline);
+  await openGroupPage();
+  assert.equal(await page.locator('#keep-online-address').textContent(), 'mini-group.tun.ply.gg');
+  assert.equal(await page.locator('#keep-online-address-copy').isVisible(), true, 'members can copy the group address');
+  assert.match(await text('#keep-online-online'), /^Online/);
+  assert.equal(await text('#header-address-value'), 'mini-group.tun.ply.gg');
+  assert.equal(await page.locator('#header-address-bubble').getAttribute('data-state'), 'online');
+
+  // If the remote keeper's address is offline/errored, members see Offline (not fake green Online)
+  const remoteErr = { ...base, mode: 'address', keptBy: 'Mini PC', keptByThisPc: false, address: null, addressState: 'error', addressPhase: 'error', addressDetail: 'playit agent offline.' };
+  await start(remoteErr);
+  await openGroupPage();
+  assert.match(await text('#keep-online-online'), /^Offline/);
+  assert.equal(await page.locator('#keep-online-online').getAttribute('data-state'), 'offline');
+  assert.equal(await page.locator('#header-address-bubble').getAttribute('data-state'), 'problem');
+});

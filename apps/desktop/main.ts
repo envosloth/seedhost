@@ -437,7 +437,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           const runtimes=await discoverJava(path.join(root,'runtimes')).catch(()=>[]);
           return runtimes.length?null:'Seed Hosting found no Java runtime here. Create or open a world on this PC once so Seed Hosting sets Java up, or choose Java in a world’s Settings.';
         }});
-      if(process.env.SEEDHOST_TEST_LOOPBACK!=='1')void keepOnline.restore().then(()=>keepOnline?.start()).catch(error=>console.log('Keep online: '+String((error as Error)?.message??error).slice(0,200)));
+      if(process.env.SEEDHOST_TEST_LOOPBACK!=='1')void keepOnline.restore().catch(error=>console.log('Keep online: '+String((error as Error)?.message??error).slice(0,200))).finally(()=>keepOnline?.start());
       // Requests to keep a group online live with each group: read them now and every 20 s, so a new one is announced
       // (and one still waiting after a restart is shown again), and the list clears when it is answered or withdrawn.
       let keepOnlineRequestRun:Promise<typeof keepOnlineRequests>|null=null;
@@ -779,7 +779,12 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }
         case 'keepOnlineSetUpAddress':{
           if(!keepOnline)throw new Error('Seed Hosting is still starting; try again in a moment.');
-          return keepOnline.setUpAddress(p.fingerprint);
+          const result=await keepOnline.setUpAddress(p.fingerprint);
+          if(result.addressPhase==='setup'&&result.addressState==='awaiting-approval'){
+            await openPlayitApprovalWhenReady(()=>publicAddress.agentStatus(),40);
+            return keepOnline.status(p.fingerprint);
+          }
+          return result;
         }
         case 'keepOnlineRequests':{
           if(!refreshKeepOnlineRequests)return [];
@@ -825,16 +830,18 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             if(method==='publicAddressEnable')throw new Error(detail);
             return {state:'error',address:null,approveUrl:null,detail};
           }
-          // A group with its shared address: the Server page shows that one address (the same on every member's PC),
-          // with the same probe verdict as the server card. Nothing here creates a second, personal address.
+          // A group with its shared address (or Keep this group online): the Server page shows that one address
+          // (the same on every member's PC), never creating a second personal address.
           if(selected.sharedGroupAddress&&method!=='publicAddressDisable'){
             const view=await backend.groupAddressStatus(selected.id,method==='publicAddressStatus'?15000:0).catch(()=>null);
             if(view?.configured&&view.address){
               const record=sharedJoinRecord(selected.id,view),verified=record.reachability==='verified';
-              return {state:verified?'reachable':'reserved',address:view.address,reservedAddress:view.address,joinAddress:verified?view.address:null,
-                verifiedAt:verified?view.verifiedAt:null,readiness:verified?'verified':view.hosting?'game-failure':'reserved',repairAction:null,
+              return {state:view.needsSetup?'error':verified?'reachable':'reserved',address:view.address,reservedAddress:view.address,joinAddress:verified?view.address:null,
+                verifiedAt:verified?view.verifiedAt:null,readiness:view.needsSetup?'agent-failure':verified?'verified':view.hosting?'game-failure':'reserved',repairAction:null,
                 approveUrl:null,detail:view.detail,groupShared:true,hosting:view.hosting};
             }
+            return {state:view?.needsSetup?'error':'off',address:null,reservedAddress:null,joinAddress:null,verifiedAt:null,readiness:'off',repairAction:null,approveUrl:null,
+              detail:view?.detail||'This group’s address is managed under Sharing → Group.',groupShared:true,hosting:Boolean(view?.hosting)};
           }
           if(method==='publicAddressReapprove'){
             // The user deleted this PC's playit agent: forget it, approve a new one (one playit window), and give this

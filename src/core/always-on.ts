@@ -140,6 +140,7 @@ export class AlwaysOnHost {
   private directoryHost?: DirectoryRelayHost;
   private unregisterLocal?: () => void;
   private keepOnlineListening = false;
+  private movedAwayFlag = false;
   constructor(readonly root: string, private readonly identity: PeerIdentity, private readonly options: { port?: number; gamePorts?: number[]; reservedGamePorts?: number[]; discoveryPort?: number; host?: string; advertise?: { host: string; port: number }; loadGroupIdentity?: (root: string) => Promise<PeerIdentity>; publishStoppedInitial?: (group: string, owner: string) => Promise<void>;
     /** The SeedHost account directory: keeps this group reachable for friends on other networks (relayed, end-to-end encrypted). */
     directory?: AccountEndpoint;
@@ -154,15 +155,19 @@ export class AlwaysOnHost {
     this.options = { ...options, reservedGamePorts: reserved && [...reserved], gamePorts: options.gamePorts && [...options.gamePorts] };
   }
 
-  /** Actual locally loaded helper identities, including retained roles; no custody inference. */
+  /** True once this helper's group permanently moved to another PC (never shadows a newly adopted copy). */
+  get movedAway(): boolean { return this.movedAwayFlag || Boolean(this.relay?.movedAway); }
+
+  /** Actual locally loaded helper identities, including retained roles; excludes permanently moved-away folders. */
   localGroupFingerprints(): string[] {
-    return [...new Set([this.identity.fingerprint, ...(this.groupHost?.localGroupFingerprints() ?? []),
+    const mine = !this.movedAway ? [this.identity.fingerprint] : [];
+    return [...new Set([...mine, ...(this.groupHost?.localGroupFingerprints() ?? []),
       ...(this.retainedRole?.localGroupFingerprints() ?? [])])];
   }
 
   /** Resolve an exact locally held group identity, not whichever optional player role status reports. */
   forGroupFingerprint(fingerprint: string): AlwaysOnHost | undefined {
-    if (fingerprint === this.identity.fingerprint) return this;
+    if (fingerprint === this.identity.fingerprint && !this.movedAway) return this;
     return this.groupHost?.forGroupFingerprint(fingerprint) ?? this.retainedRole?.forGroupFingerprint(fingerprint);
   }
 
@@ -356,9 +361,9 @@ export class AlwaysOnHost {
     relay.publishStoppedInitial = this.options.publishStoppedInitial;
     await relay.open();
     // A group that moved to the PC that keeps it online is never served here again (docs/always-on.md).
-    if (relay.movedAwayDone) { await relay.close(); throw new Error('This group now runs on another member’s PC.'); }
+    if (relay.movedAwayDone) { this.movedAwayFlag = true; await relay.close(); throw new Error('This group now runs on another member’s PC.'); }
     // Once the new PC confirms, this PC stops serving the group at once.
-    relay.onMovedAway = () => this.close();
+    relay.onMovedAway = () => { this.movedAwayFlag = true; return this.close(); };
     if (name) await relay.setName(name);
     const host = this.options.host ?? '0.0.0.0';
     try {

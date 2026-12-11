@@ -8,7 +8,7 @@ import type { AlwaysOnHost } from './always-on.js';
 import { AlwaysOnRunner, finishHomeMove, migrateAlwaysOn, readPendingHome, receiveGroupHome, relayAlwaysOnStatus, relayKeepOnlineApprove,
   relayKeepOnlineRequest, relayKeepOnlineWithdraw, type AlwaysOnRunnerApp, type AlwaysOnView } from './keep-online.js';
 import type { AlwaysOnMode } from './relay-friends-store.js';
-import { validateSharedAddressRecord, type SharedAddressRecord } from './group-address.js';
+import { GROUP_ADDRESS_DELETED, groupAddressGoneAtPlayit, validateSharedAddressRecord, type SharedAddressRecord } from './group-address.js';
 import { relaySetSharedAddress, relaySharedAddress } from './relay-client.js';
 
 /*
@@ -37,6 +37,8 @@ export interface KeepOnlinePublic {
   /** How this PC's own playit approval is going. */
   agentStatus?(): { state: string; detail: string };
   disableGroupGateway?(groupFingerprint: string): Promise<void>;
+  /** Re-poll a keep-online gateway tunnel (moves a pending tunnel to online once playit assigns its address). */
+  refreshGroupGateway?(groupFingerprint: string, force?: boolean): Promise<unknown>;
 }
 /** The group's own playit agent (its one shared address), run on the PC that keeps the group online. */
 export interface KeepOnlineGroupAgent {
@@ -114,7 +116,7 @@ export interface KeepOnlineRequestEntry {
 const ONLINE_STATES = new Set(['reachable', 'reserved', 'ready', 'ok', 'running', 'live', 'verified']);
 const SETUP_TOO_LONG = 'The group’s address took too long to set up. Press Try again.';
 const clean = (error: unknown) => String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300);
-interface GroupRun { address: string; key: string; port: number; state: 'starting' | 'online' | 'error'; detail: string; at: number }
+interface GroupRun { address: string; key: string; port: number; state: 'starting' | 'online' | 'error'; detail: string; at: number; gone?: boolean }
 
 export class KeepOnlineService {
   private readonly runners = new Map<string, AlwaysOnRunner>();
@@ -241,13 +243,14 @@ export class KeepOnlineService {
     }
   }
 
-  /** At start-up: finish moves that reached this PC, decide the 0.9 upgrade once per group, and apply every setting. */
+  /** At start-up: finish moves that reached this PC, decide the 0.9 upgrade once per group, reshare moved keys, and apply every setting. */
   async restore(): Promise<void> {
     await this.finishPendingMoves();
     for (const [fingerprint, { relay }] of this.localGroups()) {
       if (await migrateAlwaysOn(relay, this.me).catch(() => false)) this.log('This group was already kept online by this PC; it is now “Address + hand-offs” here.');
       await this.apply(fingerprint).catch(error => this.log('Keeping the group online: ' + clean(error)));
     }
+    await this.reshareMovedAddresses().catch(error => this.log('Sharing the group’s address: ' + clean(error)));
   }
 
   private async stopGroupAgent(fingerprint: string): Promise<void> {
@@ -260,10 +263,16 @@ export class KeepOnlineService {
     this.groupRuns.set(fingerprint, run);
     try {
       await this.deps.groupAgent!.start(fingerprint, credential.record, credential.key, port);
-      if (this.groupRuns.get(fingerprint) === run) { run.state = 'online'; run.detail = 'Online'; run.at = Date.now(); }
+      if (this.groupRuns.get(fingerprint) === run) { run.state = 'online'; run.detail = 'Online'; run.at = Date.now(); run.gone = false; }
       this.log('The group’s address now runs on this PC.');
     } catch (error) {
-      if (this.groupRuns.get(fingerprint) === run) { run.state = 'error'; run.detail = clean(error); run.at = Date.now(); }
+      const gone = groupAddressGoneAtPlayit(error);
+      if (this.groupRuns.get(fingerprint) === run) {
+        run.state = 'error';
+        run.gone = gone;
+        run.detail = gone ? GROUP_ADDRESS_DELETED : clean(error);
+        run.at = Date.now();
+      }
       this.log('The group’s address could not start on this PC: ' + clean(error));
     }
   }
@@ -276,17 +285,26 @@ export class KeepOnlineService {
   private async apply(fingerprint: string, options: { retry?: boolean } = {}): Promise<void> {
     const local = this.localGroups().get(fingerprint);
     const runner = this.runners.get(fingerprint);
-    if (!local) { runner?.stop(); this.runners.delete(fingerprint); await this.stopGroupAgent(fingerprint); return; }
+    if (!local) {
+      runner?.stop();
+      this.runners.delete(fingerprint);
+      await this.stopGroupAgent(fingerprint);
+      await this.deps.publicAddress.disableGroupGateway?.(fingerprint).catch(() => undefined);
+      return;
+    }
     const port = await local.host.ensureKeepOnlineListener();
     const on = local.relay.alwaysOn;
-    if (port === null) await this.stopGroupAgent(fingerprint);
-    else {
+    if (port === null) {
+      local.relay.setKeepOnlineAddress(null);
+      await this.stopGroupAgent(fingerprint);
+      await this.deps.publicAddress.disableGroupGateway?.(fingerprint).catch(() => undefined);
+    } else {
       const shared = this.deps.groupAgent ? local.relay.sharedAddressCredential() : null;
       if (shared && shared !== 'unreadable') {
         const run = this.groupRuns.get(fingerprint);
         const stale = !run || run.port !== port || run.address !== shared.record.address || run.key !== shared.key;
-        const retry = run?.state === 'error' && (options.retry || Date.now() - run.at >= 60_000);
-        if (stale || retry) { if (run) await this.stopGroupAgent(fingerprint); await this.startGroupAgent(fingerprint, shared, port); }
+        const retry = run?.state === 'error' && !run.gone && (options.retry || Date.now() - run.at >= 60_000);
+        if (stale || retry || (run?.gone && options.retry)) { if (run) await this.stopGroupAgent(fingerprint); await this.startGroupAgent(fingerprint, shared, port); }
         // One address for the group: a tunnel this PC made on its own agent before steps aside.
         if (this.deps.publicAddress.groupGatewayStatus(fingerprint).state !== 'off') await this.deps.publicAddress.disableGroupGateway?.(fingerprint).catch(() => undefined);
       } else {
@@ -294,9 +312,18 @@ export class KeepOnlineService {
         if (shared !== 'unreadable' && await this.deps.publicAddress.agentApproved()) {
           this.approving.delete(fingerprint);
           const current = this.deps.publicAddress.groupGatewayStatus(fingerprint);
-          if (current.state === 'off' || current.state === 'error') await this.deps.publicAddress.enableGroupGateway(fingerprint, port);
+          if (current.state === 'off' || current.state === 'error') {
+            await this.deps.publicAddress.enableGroupGateway(fingerprint, port);
+          } else if (current.state === 'pending' || options.retry || (!ONLINE_STATES.has(current.state) && current.state !== 'starting')) {
+            await this.deps.publicAddress.refreshGroupGateway?.(fingerprint, Boolean(options.retry)).catch(() => undefined);
+            if (options.retry) {
+              const after = this.deps.publicAddress.groupGatewayStatus(fingerprint);
+              if (after.state === 'off' || after.state === 'error') await this.deps.publicAddress.enableGroupGateway(fingerprint, port);
+            }
+          }
         }
       }
+      await this.addressView(fingerprint, local.relay).catch(() => undefined);
     }
     if (on?.mode === 'server' && on.device === this.me) {
       if (!runner) { const next = new AlwaysOnRunner(this.deps.app, local.relay, { log: line => this.log(line) }); next.start(); this.runners.set(fingerprint, next); void next.tick().catch(() => undefined); }
@@ -339,6 +366,9 @@ export class KeepOnlineService {
       this.setupSince.set(fingerprint, since);
       if (Date.now() - since > (this.deps.setupTimeoutMs ?? 5 * 60_000)) view = { ...view, addressState: 'error', addressPhase: 'error', addressAction: view.addressSource === 'this-pc' && this.approving.has(fingerprint) ? 'approve' : 'retry', addressDetail: SETUP_TOO_LONG };
     } else this.setupSince.delete(fingerprint);
+    if (view.addressPhase) {
+      relay.setKeepOnlineAddress({ address: view.address, phase: view.addressPhase, detail: view.addressDetail });
+    }
     return view;
   }
 
@@ -354,8 +384,25 @@ export class KeepOnlineService {
         moving: false, youKeepItOnline: on?.device === this.me, youOwn: local.relay.owner === this.me, ownerName: local.relay.ownerName };
     } else view = await relayAlwaysOnStatus(this.deps.app.identity, await this.peer(fingerprint));
     const here = Boolean(local && view.alwaysOn?.device === this.me);
-    const address = here && local ? await this.addressView(fingerprint, local.relay)
-      : { address: null, addressState: null, addressDetail: null, addressPhase: null, addressAction: null, addressSource: null };
+    let address: Pick<KeepOnlineStatus, 'address' | 'addressState' | 'addressDetail' | 'addressPhase' | 'addressAction' | 'addressSource'>;
+    if (here && local) {
+      if (this.deps.publicAddress.groupGatewayStatus(fingerprint).state === 'pending') {
+        void this.deps.publicAddress.refreshGroupGateway?.(fingerprint, false).catch(() => undefined);
+      }
+      address = await this.addressView(fingerprint, local.relay);
+    } else if (view.alwaysOn && (view.alwaysOn.address !== undefined || view.alwaysOn.addressPhase !== undefined)) {
+      const rPhase = view.alwaysOn.addressPhase ?? null;
+      address = {
+        address: view.alwaysOn.address ?? null,
+        addressState: rPhase === 'online' ? 'reachable' : rPhase === 'setup' ? 'starting' : rPhase === 'error' ? 'error' : rPhase === 'needs-setup' ? 'off' : null,
+        addressDetail: view.alwaysOn.addressDetail ?? null,
+        addressPhase: rPhase,
+        addressAction: null,
+        addressSource: null,
+      };
+    } else {
+      address = { address: null, addressState: null, addressDetail: null, addressPhase: null, addressAction: null, addressSource: null };
+    }
     const mine = view.request && view.request.device === this.me && !view.request.approved ? view.request : null;
     return {
       fingerprint, mode: view.alwaysOn?.mode ?? 'off', keptBy: view.alwaysOn?.deviceName ?? null, keptByThisPc: here,
@@ -380,9 +427,16 @@ export class KeepOnlineService {
       await local.relay.reload();
       const on = local.relay.alwaysOn;
       if (local.relay.owner !== this.me && on?.device !== this.me) throw new Error('Only the group owner, or the PC that keeps the group online, can change this');
+      const wasOff = !on || on.device !== this.me;
+      const turningOff = setting === 'off';
+      if (wasOff !== turningOff && !(turningOff && this.runners.get(fingerprint)?.startedByRunner)) {
+        const appState = await this.deps.app.getState();
+        const busyHere = appState.servers.some(s => s.group?.fingerprint === fingerprint && ['running', 'starting', 'stopping'].includes(s.state));
+        if (busyHere) throw new Error('Stop the server before turning Keep this group online on or off.');
+      }
       await local.relay.setAlwaysOn(this.me, setting === 'off' ? null : setting);
       this.asked.delete(fingerprint);
-      if (setting === 'off') { this.approving.delete(fingerprint); this.setupSince.delete(fingerprint); }
+      if (setting === 'off') { this.approving.delete(fingerprint); this.setupSince.delete(fingerprint); local.relay.setKeepOnlineAddress(null); }
       await this.apply(fingerprint);
       return this.status(fingerprint);
     }

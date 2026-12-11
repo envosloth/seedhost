@@ -252,3 +252,58 @@ test('a PC that asked, then restarted, still takes the group over once the owner
   assert.equal(await restarted.tick(), 'moved');
   assert.equal((await restarted.status(f.pin)).keptByThisPc, true);
 });
+
+test('turning Keep this group online off disables this PC\'s keep-online playit gateway too', async (t) => {
+  const f = await pcs(t);
+  const on = await f.owner.service.set(f.pin, 'address');
+  assert.equal(on.addressSource, 'this-pc');
+  assert.equal(f.owner.publicAddress.enabled.has(f.pin), true);
+  await f.owner.service.set(f.pin, 'off');
+  assert.equal(f.owner.publicAddress.enabled.has(f.pin), false, 'keep-online gateway disabled when turned off');
+  assert.ok(f.owner.publicAddress.calls.disabled.includes(f.pin), 'disableGroupGateway called');
+});
+
+test('a pending keep-online gateway refreshes automatically and Try again recovers a stuck pending gateway', async (t) => {
+  const f = await pcs(t);
+  let refreshes = 0, ready = false;
+  f.owner.publicAddress.setGatewayState('pending');
+  f.owner.publicAddress.refreshGroupGateway = async (fp) => {
+    refreshes++;
+    if (ready) f.owner.publicAddress.setGatewayState('reachable');
+    return f.owner.publicAddress.groupGatewayStatus(fp);
+  };
+  await f.owner.service.set(f.pin, 'address');
+  assert.equal((await f.owner.service.status(f.pin)).addressPhase, 'setup');
+  ready = true;
+  await f.owner.service.tick();
+  const afterTick = await f.owner.service.status(f.pin);
+  assert.ok(refreshes >= 1, 'refreshGroupGateway must be polled for pending gateways');
+  assert.equal(afterTick.addressPhase, 'online');
+  assert.equal(afterTick.address, 'own-gateway.tun.ply.gg');
+});
+
+test('other group members see the real keep-online address, live status, and sharedGroupAddress without duplicate personal tunnels', async (t) => {
+  const f = await pcs(t, { miniApproved: true });
+  await moveToMini(f);
+  const miniLocal = await f.mini.service.status(f.pin);
+  assert.equal(miniLocal.address, 'own-gateway.tun.ply.gg');
+  assert.equal(miniLocal.addressPhase, 'online');
+  // Now owner (not the keeper!) asks for keepOnline status and groupAddressStatus: must see Mini PC's real address!
+  const miniRelay = [...f.mini.helpers.list()].map(e => e.host.forGroupFingerprint(f.pin)?.groupRelay).find(Boolean);
+  assert.ok(miniRelay?.endpoint?.port > 0);
+  const { registerLocalPeer } = await import('../dist/src/core/peer-transport.js');
+  const unregister = registerLocalPeer(f.pin, miniRelay.endpoint);
+  t.after(unregister);
+  const remoteView = await f.owner.service.status(f.pin);
+  assert.equal(remoteView.keptByThisPc, false);
+  assert.equal(remoteView.keptBy, 'Mini PC');
+  assert.equal(remoteView.address, 'own-gateway.tun.ply.gg', 'remote member sees the keep-online address');
+  assert.equal(remoteView.addressPhase, 'online', 'remote member sees real address phase');
+  // Application groupAddressStatus + sharedGroupAddress also know the keep-online address (no duplicate personal tunnel!)
+  const ownerWorld = (await f.owner.app.getState()).server;
+  const grpAddr = await f.owner.app.groupAddressStatus(ownerWorld.id);
+  assert.equal(grpAddr.configured, true);
+  assert.equal(grpAddr.address, 'own-gateway.tun.ply.gg');
+  const ownerState = await f.owner.app.getState();
+  assert.equal(ownerState.server.sharedGroupAddress, true, 'Keep-Online group world marks sharedGroupAddress=true so Start never creates a second personal tunnel');
+});

@@ -75,3 +75,38 @@ test('a group that moved to the mini PC is served there after a restart, and nev
   assert.ok(!stale || (await stale.host.status()).port === null, 'the old PC never serves the moved group again');
   void net; void readdir;
 });
+
+test('a group moved from owner to mini PC and later moved BACK to owner is served immediately and survives restart', async (t) => {
+  const f = await owned(t);
+  // 1. Move Owner -> Mini PC
+  await relayKeepOnlineRequest(f.mini.identity, f.peer, 'address');
+  await relayKeepOnlineApprove(f.owner.identity, f.peer, f.mini.identity.fingerprint, true);
+  const miniHelpers = new GroupHelpers(path.join(f.root, 'mini-always-on'), deps()); f.helpers.push(miniHelpers);
+  await miniHelpers.restoreAll(() => false);
+  const movedToMini = await receiveGroupHome(f.mini.identity, f.peer, path.join(miniHelpers.groupsDir, 'on-mini'), vault);
+  assert.equal(await finishHomeMove(f.mini.identity, movedToMini.root), 'serving');
+  const miniAdopted = await miniHelpers.adopt(movedToMini.root);
+  const miniPort = (await miniAdopted.host.status()).port;
+  assert.ok(miniPort > 0, 'mini PC serves the group');
+  await new Promise(resolve => setTimeout(resolve, 100));
+
+  // 2. Move Mini PC -> BACK to Owner (Owner still has its old moved-away primary/group folder!)
+  const miniPeer = { fingerprint: f.pin, host: '127.0.0.1', port: miniPort };
+  const ownerReq = await relayKeepOnlineRequest(f.owner.identity, miniPeer, 'address');
+  assert.equal(ownerReq.request?.approved, true, 'owner request is auto-approved');
+  const backRoot = path.join(f.ownerHelpers.groupsDir, 'back-on-owner');
+  await receiveGroupHome(f.owner.identity, miniPeer, backRoot, vault);
+  assert.equal(await finishHomeMove(f.owner.identity, backRoot), 'serving');
+  const backAdopted = await f.ownerHelpers.adopt(backRoot);
+  const backStatus = await backAdopted.host.status();
+  assert.ok(backStatus.port > 0, 'owner immediately serves the moved-back group instead of returning dead old helper');
+  assert.equal(backAdopted.host.forGroupFingerprint(f.pin)?.groupRelay?.movedAway, false);
+
+  // 3. Restart Owner's GroupHelpers: the newly adopted live folder must be restored, NOT shadowed by the old moved-away folder!
+  await f.ownerHelpers.closeAll();
+  const ownerRestarted = new GroupHelpers(path.join(f.root, 'owner-always-on'), deps()); f.helpers.push(ownerRestarted);
+  await ownerRestarted.restoreAll(pin => pin === f.pin);
+  const live = ownerRestarted.forFingerprint(f.pin);
+  assert.ok(live, 'restarted owner still finds the moved-back group');
+  assert.ok((await live.host.status()).port > 0, 'restarted owner listens for the moved-back group');
+});

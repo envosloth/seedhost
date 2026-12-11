@@ -49,3 +49,53 @@ test('the group address is one more tunnel on this PC\'s own agent, kept across 
   // A local world can never take the group address's port.
   await assert.rejects(manager.assertCanStart({ id: 'world-a', playerPort: 25599 }), /reserved/);
 });
+
+test('a group gateway tunnel that starts pending (hostname assigned later) recovers to online via refreshGroupGateway', async (t) => {
+  const root = await mkdtemp(path.join(process.env.TMPDIR, 'group-gateway-pending-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const tunnels = [];
+  let assigned = false;
+  const deps = {
+    vault: { encrypt: v => Buffer.from('encrypted:' + v), decrypt: v => v.toString().slice(10) },
+    externalAgent: true, adoptKey: async () => KEY, createVisibleMs: 30, pollMs: 5,
+    claim: async () => { throw Error('unexpected claim'); }, probe: async () => true,
+    api: async (key, route, payload) => {
+      assert.equal(key, KEY);
+      if (route === '/v1/agents/rundata') return { agent_id: AGENT };
+      if (route === '/v1/tunnels/list') {
+        return {
+          tunnels: tunnels.map(tn => assigned ? { ...tn, connect_addresses: [{ value: { address: 'delayed-group.tun.ply.gg' } }], offline_reasons: [] } : tn),
+        };
+      }
+      if (route === '/tunnels/create') {
+        tunnels.push({
+          id: '493875ca-042a-49ea-87ce-0734209d40f9',
+          name: payload.name,
+          tunnel_type: 'minecraft-java',
+          origin: { type: 'agent', details: { agent_id: AGENT, config_data: { fields: [{ name: 'local_ip', value: payload.origin.data.local_ip }, { name: 'local_port', value: String(payload.origin.data.local_port) }] } } },
+          connect_addresses: [],
+          offline_reasons: ['agent-not-connected'],
+        });
+        return {};
+      }
+      throw Error(route);
+    },
+  };
+  const manager = new publicModule.PerServerPublicAddresses(root, deps);
+  t.after(() => manager.close());
+  const group = 'b'.repeat(64);
+  await manager.enableGroupGateway(group, 25598);
+  // Wait for initial enable() background work to settle in 'pending'
+  for (let i = 0; i < 100; i++) {
+    const s = manager.groupGatewayStatus(group);
+    if (s.state === 'pending') break;
+    await new Promise(r => setTimeout(r, 10));
+  }
+  assert.equal(manager.groupGatewayStatus(group).state, 'pending', 'starts pending while playit assigns address');
+  // Now playit finishes assigning the address and brings the agent online
+  assigned = true;
+  assert.equal(typeof manager.refreshGroupGateway, 'function', 'PerServerPublicAddresses must expose refreshGroupGateway');
+  const refreshed = await manager.refreshGroupGateway(group, true);
+  assert.equal(refreshed.address, 'delayed-group.tun.ply.gg');
+  assert.ok(['reachable', 'reserved'].includes(refreshed.state), `expected online state, got ${refreshed.state}`);
+});

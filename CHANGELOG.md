@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Polish & reliability fixes (0.9.2-test.1 feedback)
+
+- **Larger, smarter random server names.** Expanded the "Surprise me" generator to 9,000+ coherent, funny combinations plus 75+ hand-crafted Minecraft and meme server names, with session recent-history deduplication so rolls rarely repeat.
+- **Single maximize/restore window button.** Removed the duplicate fullscreen button next to Maximize in the window titlebar, leaving the standard Minimize, Maximize/Restore, and Close controls (F11 and Escape still toggle fullscreen).
+- **Offline OP and Ban on group worlds.** OP, De-op, Ban, Unban, and Whitelist now work while a server is stopped even for parked hosting-group worlds (syncing changes back to the group) and look up online-mode Mojang UUIDs for new usernames; only Kick requires the server to be running.
+- **Group address & Keep this group online fixes.** Fixed pending keep-online gateways getting stuck in *"Setting up the address"* by actively refreshing them; properly disabled keep-online gateways when turned off or moved; published the live keep-online address and real status to every group member (in **Sharing → Group**, **Sharing → Addresses**, and the top-right address bubble); prevented moved-away group folders from shadowing a group moved back to the same PC; opened the playit approval window reliably from **Set up the group's address**; avoided creating duplicate personal tunnels when Keep this group online manages the group's address; eliminated 2-second Windows loopback fallback stalls on moved groups; and added live polling while setting up or waiting for owner approval.
+
 ### Cleaner Overview tiles and redesigned Players tab
 
 - **Useful world info on Overview.** The redundant Join address tile (now in the top-right header bubble) is replaced

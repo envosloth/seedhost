@@ -134,4 +134,24 @@ test('Players tab: Online now shows heads + OP/Kick/Ban; Played before shows off
   await page.locator('#players-tab').click();
   await page.waitForFunction(() => document.querySelector('#players-previous-list')?.textContent.includes('Griefer99'));
   assert.equal(await page.locator('#players-previous-list li', { hasText: 'Griefer99' }).locator('button', { hasText: 'Unban' }).isEnabled(), true, 'offline unban works while stopped');
+
+  // Stopped parked GROUP world: OP, De-op, Ban, Unban, and the Add-by-username OP/Ban/Whitelist bar must ALL be enabled!
+  const RELAY_PIN = 'b'.repeat(64);
+  await qa.reset(f => {
+    populate(f, { running: false });
+    f.state.server.group = { fingerprint: RELAY_PIN, parkOnStop: true };
+    f.state.servers[0].group = { fingerprint: RELAY_PIN, parkOnStop: true };
+    f.state.server.ownership = { state: 'transferred', owner: RELAY_PIN };
+    f.state.servers[0].ownership = { state: 'transferred', owner: RELAY_PIN };
+    f.state.relay = { fingerprint: RELAY_PIN, name: 'Test Group', host: '127.0.0.1', port: 47625 };
+  });
+  await page.locator('#server-list [data-action="open"][data-id="alpha"]').click();
+  await page.locator('#players-tab').click();
+  await page.waitForFunction(() => document.querySelector('#players-previous-list')?.textContent.includes('Steve'));
+  assert.equal(await page.locator('#players-previous-list li', { hasText: 'Steve' }).locator('button', { hasText: /^OP$/ }).isEnabled(), true, 'offline OP enabled on stopped parked group world');
+  assert.equal(await page.locator('#players-previous-list li', { hasText: 'Steve' }).locator('button', { hasText: 'Ban' }).isEnabled(), true, 'offline Ban enabled on stopped parked group world');
+  assert.equal(await page.locator('#players-previous-list li', { hasText: 'Griefer99' }).locator('button', { hasText: 'Unban' }).isEnabled(), true, 'offline Unban enabled on stopped parked group world');
+  assert.equal(await page.locator('#player-name').isEnabled(), true, 'Add player input enabled on stopped parked group world');
+  assert.equal(await page.locator('#player-add-op').isEnabled(), true, 'Add OP button enabled on stopped parked group world');
+  assert.equal(await page.locator('#player-add-ban').isEnabled(), true, 'Add Ban button enabled on stopped parked group world');
 });

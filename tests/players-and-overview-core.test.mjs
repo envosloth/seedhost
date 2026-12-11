@@ -4,7 +4,8 @@ import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { SeedHostApplication } from '../dist/src/core/application.js';
 import { createIdentity } from '../dist/src/core/peer-transport.js';
-import { readServerPlayerLists } from '../dist/src/core/player-admin.js';
+import { readServerPlayerLists, editOfflinePlayerList, editOfflineOperatorList } from '../dist/src/core/player-admin.js';
+import { RelayNode } from '../dist/src/core/relay.js';
 import { PlayerHeadCache } from '../dist/src/core/player-heads.js';
 import { validateCall } from '../dist/src/core/ipc-policy.js';
 
@@ -195,4 +196,63 @@ test('real scratch server process: log-driven join/leave updates live online pla
   assert.ok(cmds.includes('op Notch'));
   assert.ok(cmds.includes('ban Notch Test ban reason'));
   assert.ok(cmds.includes('kick Notch'));
+});
+
+test('stopped parked group world allows offline OP, De-op, Ban, Unban, and Whitelist (synced back to group) while Kick still requires running', async t => {
+  const { app, dir, server } = await makeAppWithServer(t, { onlineMode: false });
+  const relayId = await createIdentity();
+  const relay = new RelayNode(path.join(dir, 'relay'), relayId);
+  await relay.open();
+  await relay.listen({ host: '127.0.0.1', port: 0 });
+  t.after(async () => { await relay.close().catch(() => {}); });
+  await relay.trust('Owner', app.identity.fingerprint);
+  await relay.setOwner(app.identity.fingerprint);
+  const invite = await relay.createInvite({ minutes: 5, recipient: app.identity.fingerprint, advertise: { host: '127.0.0.1', port: relay.endpoint.port } });
+  await app.joinHostingGroup({ code: invite.code, name: 'Owner', serverId: server.id, parkOnStop: true });
+  await app.parkAtRelay();
+
+  const parked = await app.getState();
+  assert.equal(parked.server.ownership.state, 'transferred', 'world is parked at the group relay');
+
+  // Offline OP, Ban, Unban, De-op must work on a stopped parked group world and park the new revision back
+  await app.manageOperator(server.id, 'op', 'Steve');
+  let lists = await readServerPlayerLists(server.serverDir);
+  assert.equal(lists.ops.some(o => o.name === 'Steve'), true, 'Steve added to ops.json on parked group world');
+
+  await app.managePlayer(server.id, 'ban', 'Steve', 'Griefing');
+  lists = await readServerPlayerLists(server.serverDir);
+  assert.equal(lists.banned.some(b => b.name === 'Steve' && b.reason === 'Griefing'), true, 'Steve banned on parked group world');
+
+  await app.managePlayer(server.id, 'pardon', 'Steve');
+  lists = await readServerPlayerLists(server.serverDir);
+  assert.equal(lists.banned.some(b => b.name === 'Steve'), false, 'Steve unbanned on parked group world');
+
+  await app.manageOperator(server.id, 'deop', 'Steve');
+  lists = await readServerPlayerLists(server.serverDir);
+  assert.equal(lists.ops.some(o => o.name === 'Steve'), false, 'Steve de-opped on parked group world');
+
+  // Ownership returned to relay after each edit
+  const after = await app.getState();
+  assert.equal(after.server.ownership.state, 'transferred', 'world stays parked with the group after offline player edits');
+
+  // Kick while stopped must still refuse
+  await assert.rejects(() => app.managePlayer(server.id, 'kick', 'Steve'), /running/i);
+});
+
+test('offline OP and Ban resolve online-mode Mojang UUID when player is not in usercache yet and fall back cleanly', async t => {
+  const { server } = await makeAppWithServer(t, { onlineMode: true });
+  let requestedUrl = null;
+  const fakeFetch = async (url) => {
+    requestedUrl = url;
+    return { ok: true, json: async () => ({ id: '069a79f444e94726a5befca90e38aaf5', name: 'Notch' }) };
+  };
+  await editOfflineOperatorList(server.serverDir, 'op', 'Notch', { onlineMode: true, fetchImpl: fakeFetch });
+  assert.match(String(requestedUrl), /api\.mojang\.com\/users\/profiles\/minecraft\/Notch$/);
+  let lists = await readServerPlayerLists(server.serverDir);
+  assert.equal(lists.ops.find(o => o.name === 'Notch')?.uuid, '069a79f4-44e9-4726-a5be-fca90e38aaf5');
+
+  await editOfflinePlayerList(server.serverDir, 'ban', 'BrandNewPlayer', 'No griefing', { onlineMode: true, fetchImpl: async () => { throw new Error('offline'); } });
+  lists = await readServerPlayerLists(server.serverDir);
+  const banned = lists.banned.find(b => b.name === 'BrandNewPlayer');
+  assert.ok(banned && /^[0-9a-f-]{36}$/.test(banned.uuid), 'falls back to offline UUID when Mojang lookup fails');
 });

@@ -30,7 +30,9 @@ test('fresh launch opens a resizable borderless window; Maximize, F11, Escape an
     if (await page.locator('#setup-dialog').evaluate(d => d.open)) {
       await page.bringToFront(); await page.locator('#setup-later').click();
     }
-    await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'borderless');
+    assert.equal(await page.locator('.window-controls .window-button').count(), 3, 'standard 3 window buttons only (no duplicate fullscreen button)');
+    assert.equal(await page.locator('#window-mode').count(), 0, 'duplicate fullscreen button removed');
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.dataset.mode === 'borderless');
     await mkdir(path.join(root, 'evidence'), { recursive: true });
     await page.screenshot({ path: path.join(root, 'evidence/borderless.png') });
     console.log('REAL Electron screenshot: ' + path.join(root, 'evidence/borderless.png'));
@@ -40,16 +42,16 @@ test('fresh launch opens a resizable borderless window; Maximize, F11, Escape an
     await page.bringToFront(); await page.locator('#window-maximize').click();
     await page.waitForFunction(() => document.querySelector('#window-maximize').dataset.maximized === 'false');
     assert.equal((await state(page)).maximized, false);
-    await page.bringToFront(); await page.locator('#window-mode').click();
-    await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'fullscreen');
+    await page.bringToFront(); await page.keyboard.press('F11');
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.dataset.mode === 'fullscreen');
     assert.equal((await state(page)).fullScreen, true);
     await page.bringToFront(); await page.keyboard.press('Escape');
-    await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'borderless');
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.dataset.mode === 'borderless');
     assert.equal((await state(page)).fullScreen, false);
     await page.bringToFront(); await page.keyboard.press('F11');
-    await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'fullscreen');
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.dataset.mode === 'fullscreen');
     await page.bringToFront(); await page.keyboard.press('F11');
-    await page.waitForFunction(() => document.querySelector('#window-mode').dataset.mode === 'borderless');
-    console.log('PASS REAL borderless → maximize → restore → button fullscreen → Escape → F11 toggle');
+    await page.waitForFunction(() => document.querySelector('#window-maximize')?.dataset.mode === 'borderless');
+    console.log('PASS REAL borderless → maximize → restore → F11 fullscreen → Escape → F11 toggle');
   } finally { app.process().kill(); await app.close().catch(() => {}); }
 });

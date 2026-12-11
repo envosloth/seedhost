@@ -18,15 +18,28 @@ const BANNED = ['nazi', 'hitler', 'kkk', 'kill', 'killer', 'murder', 'shoot', 's
   'trump', 'biden', 'obama', 'netanyahu', 'putin', 'zelensky', 'harris', 'xi', 'jong', 'modi', 'assassino', 'jihad', 'cartel'];
 const words = text => text.toLowerCase().split(/[^a-z0-9']+/).filter(Boolean);
 
-test('the word lists are brain rot, not the old cosy names, and free of banned words', async () => {
+test('the word lists are clever, funny, large, and free of banned words', async () => {
   const names = await load();
-  const all = [...names.heads, ...names.tails];
-  assert.ok(names.heads.length >= 30 && names.tails.length >= 30, `enough variety (${names.heads.length} × ${names.tails.length})`);
-  for (const list of [names.heads, names.tails]) assert.equal(new Set(list.map(w => w.toLowerCase())).size, list.length, 'no duplicates in a list');
+  const curated = Array.isArray(names.curated) ? names.curated : [];
+  const all = [...names.heads, ...names.tails, ...curated];
+  assert.ok(names.heads.length >= 80 && names.tails.length >= 80, `large variety (${names.heads.length} × ${names.tails.length})`);
+  assert.ok(curated.length >= 60, `curated clever names (${curated.length})`);
+  for (const list of [names.heads, names.tails, curated]) assert.equal(new Set(list.map(w => w.toLowerCase())).size, list.length, 'no duplicates in a list');
   const text = all.join(' | ').toLowerCase();
   for (const meme of ['skibidi', 'rizz', 'gyatt', 'fanum tax', 'ohio', 'sigma', 'aura', 'mewing', 'pirate token']) assert.ok(text.includes(meme), meme + ' is in the mix');
   for (const old of ['Mossy', 'Willow', 'Clover', 'Meadow', 'Grove', 'Orchard', 'Glade']) assert.ok(!all.includes(old), old + ' (boring) is gone');
   for (const entry of all) for (const word of words(entry)) assert.ok(!BANNED.includes(word), `“${entry}” uses banned word “${word}”`);
+});
+
+test('repeated Surprise me clicks avoid repeating recent names', async () => {
+  const names = await load();
+  const seen = new Set();
+  let prev = '';
+  for (let i = 0; i < 60; i++) {
+    prev = names.suggest([], prev);
+    assert.ok(!seen.has(prev.toLowerCase()), `repeated recent name “${prev}” on roll ${i + 1}`);
+    seen.add(prev.toLowerCase());
+  }
 });
 
 test('every suggestion is a valid server name: 1–80 characters, no control characters, trimmed', async () => {

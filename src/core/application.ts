@@ -1097,7 +1097,10 @@ export class SeedHostApplication {
    * playit address like any other world, so upgrading never takes a working address away.
    */
   private usesSharedGroupAddress(server: SavedServer): boolean {
-    return Boolean(server.group && this.groupAddressConfigured.get(server.group.fingerprint) === true);
+    return Boolean(server.group && (
+      this.groupAddressConfigured.get(server.group.fingerprint) === true
+      || Boolean(this.groupKeepOnline.get(server.group.fingerprint)?.alwaysOn)
+    ));
   }
 
   private noteGroupAddressConfigured(fingerprint: string, configured: boolean): void {
@@ -1195,7 +1198,36 @@ export class SeedHostApplication {
       return { configured: false, address: null, port: null, hosting: false, detail: 'The group’s host PC can’t be reached right now, so its public address is unknown.' };
     }
     await this.adoptGroupName(fingerprint, remote.name);
-    this.noteGroupAddressConfigured(fingerprint, Boolean(remote.configured && remote.address));
+    const keep = await relayAlwaysOnStatus(this.identity, peer).catch(() => null);
+    if (keep) {
+      const prevKeep = Boolean(this.groupKeepOnline.get(fingerprint)?.alwaysOn);
+      this.groupKeepOnline.set(fingerprint, keep);
+      if (prevKeep !== Boolean(keep.alwaysOn)) this.emitStateEvent();
+    }
+    const keepOn = keep?.alwaysOn ?? null;
+    const keepAddr = typeof keepOn?.address === 'string' && keepOn.address ? keepOn.address : null;
+    const configured = Boolean((remote.configured && remote.address) || keepAddr);
+    this.noteGroupAddressConfigured(fingerprint, configured);
+    if (keepOn) {
+      const address = keepAddr ?? (remote.configured ? remote.address : null);
+      if (!address) {
+        if (keepOn.addressPhase === 'error' || keepOn.addressPhase === 'needs-setup') {
+          return { configured: false, address: null, port: null, hosting: remote.hosting, verifiedAt: null, needsSetup: true, detail: keepOn.addressDetail || 'Set up the group’s address under Sharing → Group.' };
+        }
+        return { configured: false, address: null, port: null, hosting: remote.hosting, verifiedAt: null, detail: keepOn.addressDetail || `${keepOn.deviceName} keeps this group online.` };
+      }
+      if (keepOn.addressPhase === 'error' || keepOn.addressPhase === 'needs-setup') {
+        return { configured: true, address, port: remote.port, hosting: remote.hosting, verifiedAt: null, needsSetup: true, detail: keepOn.addressDetail || GROUP_ADDRESS_DELETED };
+      }
+      const verifiedAt = remote.hosting && await this.answersThrough(address) ? Date.now() : null;
+      return {
+        configured: true, address, port: remote.port, hosting: remote.hosting, verifiedAt,
+        detail: !remote.hosting
+          ? (keepOn.addressPhase === 'online' ? `Kept online by ${keepOn.deviceName}. It answers whenever someone is hosting.` : keepOn.addressDetail || 'Reserved for this group. It answers whenever someone is hosting.')
+          : verifiedAt ? 'Verified: Minecraft answered through this address just now.'
+          : 'Someone is hosting, but Minecraft has not answered through this address yet. Seed Hosting checks again automatically.',
+      };
+    }
     if (!remote.configured || !remote.address) return { configured: false, address: null, port: null, hosting: false, detail: 'No public address is shared with this group yet.', verifiedAt: null };
     // "Someone is hosting" is not proof that players get in: only a real Minecraft answer through the address is.
     // Its agent or tunnel was deleted on playit.gg (found when hosting started here): it can't answer until set up again.
@@ -1277,7 +1309,8 @@ export class SeedHostApplication {
       this.staleGroupAddressView(group.fingerprint);
       const existing = await relaySharedAddress(this.identity, peer);
       this.noteGroupAddressConfigured(group.fingerprint, Boolean(existing.configured));
-      if (existing.configured && !this.groupAddressGone.has(group.fingerprint)) return this.groupAddressStatus(server.id);
+      const keepBroken = this.groupKeepOnline.get(group.fingerprint)?.alwaysOn?.addressPhase === 'error';
+      if (existing.configured && !this.groupAddressGone.has(group.fingerprint) && !keepBroken) return this.groupAddressStatus(server.id);
       if ((await relayFriends(this.identity, peer)).owner !== this.identity.fingerprint) throw new Error('Only the group owner can set up the group’s public address');
       const address = this.groupAddressFor(group.fingerprint);
       let provisioned: Awaited<ReturnType<GroupSharedAddress['provision']>>;
@@ -2418,7 +2451,7 @@ export class SeedHostApplication {
     }
     const cleanReason = sanitizePlayerReason(reason);
     this.selectedServer(id);
-    return this.operation('managePlayer', async () => {
+    return this.operation('managePlayer', async (token) => {
       const server = this.selectedServer(id);
       const ownership = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).status();
       const command = buildRoutinePlayerCommand(action, cleanName, cleanReason);
@@ -2426,13 +2459,23 @@ export class SeedHostApplication {
         this.process.sendCommand(command);
         return { serverId: id, sent: true, command };
       }
-      const stoppedHere = (!this.process || ['offline', 'failed'].includes(this.process.state)) && ownership.state === 'owned' && ownership.owner === this.identity.fingerprint;
-      if (stoppedHere && ['ban', 'pardon', 'whitelist-add', 'whitelist-remove'].includes(action)) {
-        await editOfflinePlayerList(server.serverDir, action, cleanName, cleanReason);
+      const isStopped = !this.process || ['offline', 'failed'].includes(this.process.state);
+      const offlineAllowed = ['ban', 'pardon', 'whitelist-add', 'whitelist-remove'].includes(action);
+      if (isStopped && !offlineAllowed) {
+        throw new Error('That player action only works while the server is running on this PC.');
+      }
+      const runOffline = async () => {
+        const onlineMode = await this.isOnlineMode(server.id).catch(() => true);
+        await editOfflinePlayerList(server.serverDir, action, cleanName, cleanReason, { onlineMode });
         this.log(`Updated player list offline: ${command}`, server.id);
         return { serverId: id, sent: true, offlineEdit: true, command };
+      };
+      if (isStopped && server.group) {
+        return this.editGroupWorld(token, runOffline);
       }
-      if (stoppedHere) throw new Error('That player action only works while the server is running on this PC.');
+      if (isStopped && ownership.state === 'owned' && ownership.owner === this.identity.fingerprint) {
+        return runOffline();
+      }
       throw new Error('Player actions require this owned server running or held stopped on this PC');
     });
   }
@@ -2443,7 +2486,7 @@ export class SeedHostApplication {
       throw new Error('Invalid operator action or Minecraft name');
     }
     this.selectedServer(id);
-    return this.operation('manageOperator', async () => {
+    return this.operation('manageOperator', async (token) => {
       const server = this.selectedServer(id);
       const ownership = await new OwnershipLedger(server.ledgerFile, this.identity.fingerprint).status();
       const command = buildOperatorPlayerCommand(action, name);
@@ -2452,11 +2495,18 @@ export class SeedHostApplication {
         this.log(`Operator command sent: ${command}`, server.id);
         return { serverId: id, sent: true, command };
       }
-      const stoppedHere = (!this.process || ['offline', 'failed'].includes(this.process.state)) && ownership.state === 'owned' && ownership.owner === this.identity.fingerprint;
-      if (stoppedHere) {
-        await editOfflineOperatorList(server.serverDir, action, name);
+      const isStopped = !this.process || ['offline', 'failed'].includes(this.process.state);
+      const runOffline = async () => {
+        const onlineMode = await this.isOnlineMode(server.id).catch(() => true);
+        await editOfflineOperatorList(server.serverDir, action, name, { onlineMode });
         this.log(`Updated ops.json offline: ${command}`, server.id);
         return { serverId: id, sent: true, offlineEdit: true, command };
+      };
+      if (isStopped && server.group) {
+        return this.editGroupWorld(token, runOffline);
+      }
+      if (isStopped && ownership.state === 'owned' && ownership.owner === this.identity.fingerprint) {
+        return runOffline();
       }
       throw new Error('Operator actions require this owned server running or held stopped on this PC');
     });

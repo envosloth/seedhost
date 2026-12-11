@@ -64,6 +64,11 @@ export class GroupHelpers {
     try { await access(path.join(root, 'identity.json')); return true; } catch { return false; }
   }
 
+  private async isMovedAway(root: string): Promise<boolean> {
+    try { return (await readRelayConfig(root, 'Always-on PC')).movedTo?.done === true; }
+    catch { return false; }
+  }
+
   private async groupRoots(): Promise<string[]> {
     let names: string[];
     try { names = await readdir(this.groupsDir); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
@@ -78,13 +83,15 @@ export class GroupHelpers {
   async restoreAll(keep: (fingerprint: string) => boolean): Promise<void> {
     await mkdir(this.baseRoot, { recursive: true });
     const primary = await this.load(this.baseRoot, false);
-    this.entries.set(primary.fingerprint, primary);
+    this.entries.set(primary.root, primary);
     await primary.host.restore();
     await removeStagedHomes(this.groupsDir);
     for (const root of await this.groupRoots()) {
       if (!await this.hasIdentity(root)) continue;
       // A group received from another PC serves only after that PC confirmed the move (finishHomeMove, then adopt).
       if (await readPendingHome(root).catch(() => true)) continue;
+      // A folder whose group permanently moved away must never be restored or shadow a newer copy moved back here.
+      if (await this.isMovedAway(root)) continue;
       const identity = await this.deps.loadIdentity(root);
       // A generation already served by a loaded helper (a rotated group inside the primary, or the same root
       // reached twice) must never be restored a second time: the duplicate cannot bind the same relay port and
@@ -92,7 +99,7 @@ export class GroupHelpers {
       if (this.list().some(entry => entry.host.localGroupFingerprints().includes(identity.fingerprint))) continue;
       if (!keep(identity.fingerprint) && !await this.referencedGeneration(root, keep)) continue;
       const helper = await this.load(root, true);
-      this.entries.set(helper.fingerprint, helper);
+      this.entries.set(helper.root, helper);
       await helper.host.restore();
     }
   }
@@ -134,13 +141,13 @@ export class GroupHelpers {
       this.primaryTaken = true;
       for (const entry of this.list()) if (entry.root === this.baseRoot) return entry;
       const primary = await this.load(this.baseRoot, false);
-      this.entries.set(primary.fingerprint, primary);
+      this.entries.set(primary.root, primary);
       return primary;
     }
     const root = path.join(this.groupsDir, randomUUID());
     await mkdir(root, { recursive: true });
     const helper = await this.load(root, true);
-    this.entries.set(helper.fingerprint, helper);
+    this.entries.set(helper.root, helper);
     return helper;
   }
 
@@ -154,11 +161,12 @@ export class GroupHelpers {
     const fingerprint = await readIdentityFingerprint(root);
     if (!fingerprint) throw new Error('The received group has no identity');
     const existing = this.forFingerprint(fingerprint);
-    if (existing) return existing;
+    const existingHost = existing?.host.forGroupFingerprint(fingerprint);
+    if (existing && existingHost && !existingHost.movedAway && existingHost.groupRelay) return existing;
     try { await access(path.join(root, 'always-on.json')); }
     catch { await writeFile(path.join(root, 'always-on.json'), JSON.stringify({ version: 1, enabled: false, groupEnabled: true }), { mode: 0o600 }); }
     const helper = await this.load(root, true);
-    this.entries.set(helper.fingerprint, helper);
+    this.entries.set(helper.root, helper);
     await helper.host.restore();
     return helper;
   }
@@ -190,7 +198,9 @@ export class GroupHelpers {
     return found;
   }
   forFingerprint(fingerprint: string | undefined | null): GroupHelper | undefined {
-    return fingerprint ? this.entries.get(fingerprint) ?? this.list().find(entry => entry.host.localGroupFingerprints().includes(fingerprint)) : undefined;
+    if (!fingerprint) return undefined;
+    const matches = this.list().filter(entry => entry.host.localGroupFingerprints().includes(fingerprint));
+    return matches.find(entry => Boolean(entry.host.forGroupFingerprint(fingerprint)?.groupRelay)) ?? matches[0];
   }
 
   async statuses(): Promise<AlwaysOnStatus[]> {

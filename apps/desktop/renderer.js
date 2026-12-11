@@ -1441,10 +1441,13 @@
     // back to this PC's old reserved address, which does not belong to the current host.
     const remoteJoin = remote && typeof relayStatus !== 'undefined' && relayStatus && relayStatus.state === 'transferred' && relayStatus.owner !== state?.deviceId && relayStatus.holderEndpoint && Number.isSafeInteger(relayStatus.holderEndpoint.verifiedAt) && relayStatus.holderEndpoint.verifiedAt > 0 && typeof relayStatus.holderEndpoint.address === 'string' && relayStatus.holderEndpoint.address ? relayStatus.holderEndpoint.address : null;
     const PROBLEM = ['missing-binding', 'route-changed', 'agent-failure'];
-    // A hosting group with its one shared address: the same address on every member's PC, whoever hosts.
-    const groupShared = status?.groupShared === true && typeof status.address === 'string' && status.address ? status.address : null;
-    const sharedVerified = Boolean(groupShared && status.joinAddress === groupShared);
-    const own = !groupShared && !remote && reserved && ['reserved', 'reachable', 'pending'].includes(st) && !PROBLEM.includes(status?.readiness) ? reserved : null;
+    // A hosting group with its one shared address (or Keep this group online): the same address on every member's PC, whoever hosts.
+    const ko = (typeof keepOnline !== 'undefined' ? keepOnline : null) ?? (typeof keepOnlineLast !== 'undefined' ? keepOnlineLast : null);
+    const koActive = Boolean(state?.server?.group && ko && ko.mode !== 'off');
+    const koAddress = koActive && typeof ko.address === 'string' && ko.address ? ko.address : null;
+    const groupShared = (status?.groupShared === true && typeof status.address === 'string' && status.address ? status.address : null) || koAddress;
+    const sharedVerified = Boolean(groupShared && status?.joinAddress === groupShared);
+    const own = !groupShared && !koActive && !remote && reserved && ['reserved', 'reachable', 'pending'].includes(st) && !PROBLEM.includes(status?.readiness) ? reserved : null;
     const shownAddress = live ?? groupShared ?? remoteJoin ?? own;
     // A group world without a shared address keeps this PC's own address (as before v0.7.3): say what that means.
     const groupOwnNote = state?.server?.group && own ? ' This is this PC’s own address for the group’s world: friends can join with it while this PC hosts. When another member hosts, friends need that member’s address instead. ' + ($('group-address')?.dataset?.groupOwner === 'true' ? 'As the group owner, you can set up one address for the whole group under “Group address” below.' : 'The group owner can set up one address for the whole group.') : '';
@@ -1499,8 +1502,8 @@
     const showNumeric = Boolean(numeric && status?.nameReady !== true);
     $('public-reserved').hidden = !showNumeric;
     $('public-reserved-value').textContent = showNumeric ? numeric : '';
-    // A shared world held elsewhere gets its address from whoever hosts it: never reserve a second one from here.
-    $('public-go').hidden = working || Boolean(shownAddress) || remote;
+    // A shared world held elsewhere (or managed by Keep this group online) never reserves a duplicate personal tunnel.
+    $('public-go').hidden = working || Boolean(shownAddress) || remote || koActive;
     // playit no longer has this PC's agent (deleted on playit.gg): Try again can't help; approving a new agent does.
     const needsNewAgent = st === 'error' && status?.repairAction === 'approve-new-agent';
     $('public-go').textContent = needsNewAgent ? 'Approve a new playit agent' : st === 'error' ? 'Try again' : 'Get my address';
@@ -2646,17 +2649,28 @@
   const ADDRESS_ONLINE = new Set(['reachable', 'reserved', 'ready', 'ok', 'running', 'live', 'verified']);
   const ADDRESS_SETUP = new Set(['starting', 'downloading', 'creating', 'pending', 'awaiting-approval', 'connecting', 'verifying', 'checking']);
   let keepOnlineFreshAt = 0;
+  let keepOnlineTimer = null;
+  let keepOnlineInFlight = null;
   let keepOnlineRequestsList = [];
   let keepOnlineRequestsAt = 0;
   let keepOnlineRequestsInFlight = null;
   function keepOnlinePhase(k) {
-    if (!k || k.mode === 'off' || !k.keptByThisPc) return null;
+    if (!k || k.mode === 'off') return null;
+    if (!k.keptByThisPc && !k.addressPhase && !k.address) return null;
     if (k.addressPhase === 'online' || k.addressPhase === 'setup' || k.addressPhase === 'needs-setup' || k.addressPhase === 'error') return k.addressPhase;
     if (ADDRESS_ONLINE.has(k.addressState) && k.address) return 'online';
     if (k.addressState === 'error') return 'error';
     if (k.addressState === 'off' || k.addressState === 'none') return 'needs-setup';
     if (ADDRESS_SETUP.has(k.addressState)) return 'setup';
-    return 'needs-setup';
+    return k.keptByThisPc ? 'needs-setup' : null;
+  }
+  function syncKeepOnlinePolling(k, phase) {
+    const hasGroup = Boolean(state?.server?.group && bridgeReady);
+    const fast = hasGroup && Boolean(k && (phase === 'setup' || k.waitingForOwner));
+    const wanted = !hasGroup ? 0 : fast ? 2500 : 15000;
+    if (keepOnlineTimer?.ms === wanted) return;
+    clearInterval(keepOnlineTimer?.id);
+    keepOnlineTimer = wanted ? { ms: wanted, id: setInterval(() => { if (!isBusy() && !document.hidden) void refreshKeepOnline(); }, wanted) } : null;
   }
   function syncFriendsTabLabel() {
     const friendsTab = $('friends-tab');
@@ -2758,14 +2772,20 @@
     if (keepOnlineFor !== fingerprint) { keepOnline = null; keepOnlineLast = null; keepOnlineError = ''; }
     keepOnlineFor = fingerprint;
     if (!fingerprint || !bridgeReady) { keepOnline = null; renderKeepOnline(); return; }
-    try {
-      const result = await window.seedhost.call('keepOnlineStatus', { fingerprint });
-      if (keepOnlineFor === fingerprint) { keepOnline = result; keepOnlineLast = result; keepOnlineError = ''; }
-    } catch (error) { if (keepOnlineFor === fingerprint) { keepOnline = null; keepOnlineError = cleanError(error); } }
-    renderKeepOnline();
-    // The header's Start depends on whether the host is the Address + server PC; repaint it when that answer changes.
-    const runs = keepOnlineRunsIt(hostedElsewhereBy());
-    if (runs !== keepOnlineRan) { keepOnlineRan = runs; render(); }
+    if (keepOnlineInFlight?.fingerprint === fingerprint) return keepOnlineInFlight.promise;
+    const promise = (async () => {
+      try {
+        const result = await window.seedhost.call('keepOnlineStatus', { fingerprint });
+        if (keepOnlineFor === fingerprint) { keepOnline = result; keepOnlineLast = result; keepOnlineError = ''; }
+      } catch (error) { if (keepOnlineFor === fingerprint) { keepOnline = null; keepOnlineError = cleanError(error); } }
+      renderKeepOnline();
+      if (publicStatus) renderPublicCard();
+      // The header's Start depends on whether the host is the Address + server PC; repaint it when that answer changes.
+      const runs = keepOnlineRunsIt(hostedElsewhereBy());
+      if (runs !== keepOnlineRan) { keepOnlineRan = runs; render(); }
+    })().finally(() => { if (keepOnlineInFlight?.promise === promise) keepOnlineInFlight = null; });
+    keepOnlineInFlight = { fingerprint, promise };
+    return promise;
   }
   /** Whether `host` (the PC live-hosting this group world) is the PC that keeps the group online in Address + server
    * mode, which hands the world over when a member presses Start. */
@@ -2786,9 +2806,10 @@
     const card = $('keep-online-card');
     if (!card) return;
     card.hidden = !state?.server?.group;
-    if (card.hidden) { $('group-address-kept').hidden = true; $('group-address')?.classList.remove('is-kept-online'); return; }
-    const live = keepOnline, k = live ?? keepOnlineLast, offline = !live && Boolean(keepOnlineLast) && Boolean(keepOnlineError);
+    if (card.hidden) { syncKeepOnlinePolling(null, null); $('group-address-kept').hidden = true; $('group-address')?.classList.remove('is-kept-online'); return; }
     const fingerprint = state.server.group.fingerprint;
+    if (keepOnlineFor !== fingerprint && bridgeReady && !keepOnlineInFlight) void refreshKeepOnline();
+    const live = keepOnline, k = live ?? keepOnlineLast, offline = !live && Boolean(keepOnlineLast) && Boolean(keepOnlineError);
     const pending = keepOnlineTurning && keepOnlineTurning.fingerprint === fingerprint ? keepOnlineTurning : null;
     const on = Boolean(k?.keptByThisPc && k.mode !== 'off');
     const sw = $('keep-online-switch');
@@ -2815,6 +2836,9 @@
     // One plain status line.
     const chosen = $('keep-online-mode-server').checked ? 'server' : 'address';
     const phase = on ? keepOnlinePhase(k) : null;
+    const remotePhase = !on && otherKeeps ? keepOnlinePhase(k) : null;
+    const effectivePhase = on ? phase : remotePhase;
+    syncKeepOnlinePolling(k, effectivePhase);
     let line;
     if (pending) line = pending.mode === 'off' ? 'Turning off…' : `Turning on (${KEEP_ONLINE_MODES[pending.mode]})…`;
     else if (!k) line = keepOnlineError ? `Couldn’t check: ${keepOnlineError}` : 'Checking…';
@@ -2842,7 +2866,11 @@
       $('keep-online-by').textContent = keeper;
       $('keep-online-mode-label').textContent = KEEP_ONLINE_MODES[k.mode];
       const online = $('keep-online-online');
-      const stateName = offline ? 'offline' : !k.keptByThisPc ? 'online' : phase === 'online' ? 'online' : phase === 'setup' ? 'setup' : 'offline';
+      const stateName = offline ? 'offline'
+        : effectivePhase === 'online' ? 'online'
+        : effectivePhase === 'setup' ? 'setup'
+        : effectivePhase === 'error' || effectivePhase === 'needs-setup' ? 'offline'
+        : !k.keptByThisPc ? 'online' : 'offline';
       if (online.dataset.state !== stateName) online.dataset.state = stateName;
       const nextLabel = stateName === 'online' ? 'Online' : stateName === 'setup' ? 'Setting up the address' : 'Offline';
       const nextDotState = stateName === 'online' ? 'leaf' : stateName === 'setup' ? 'sprout' : 'failed';
@@ -2856,7 +2884,7 @@
       }
       if (dot.dataset.state !== nextDotState) dot.dataset.state = nextDotState;
       const address = $('keep-online-address');
-      if (k.keptByThisPc && k.address) {
+      if (k.address) {
         if (address.dataset.shown !== k.address) {
           const value = element('code', 'mono', k.address);
           const copy = element('button', 'icon-button icon-button-small copy-button'); copy.type = 'button'; copy.id = 'keep-online-address-copy';
@@ -2866,7 +2894,7 @@
         }
         address.classList.add('copy-field'); address.classList.remove('is-missing');
       } else {
-        const missingText = k.keptByThisPc ? 'Not set up yet' : `Shown on ${keeper}`;
+        const missingText = k.keptByThisPc ? 'Not set up yet' : (remotePhase === 'error' || remotePhase === 'needs-setup' ? 'Not set up yet' : `Shown on ${keeper}`);
         const missingKey = '__missing:' + missingText;
         if (address.dataset.shown !== missingKey) {
           address.dataset.shown = missingKey;
@@ -2894,7 +2922,7 @@
     $('group-address-kept').hidden = !kept;
     if (kept) $('group-address-kept-text').textContent = k.keptByThisPc
       ? (k.address ? `This PC keeps the group online. The group’s address, ${k.address}, works whoever hosts.` : `This PC keeps the group online. ${k.addressDetail || 'See Sharing → Group for the group’s address.'}`)
-      : `${k.keptBy || 'Another PC'} keeps the group online, and its address works whoever hosts. ${k.keptBy || 'That PC'} shows the address.`;
+      : (k.address ? `${k.keptBy || 'Another PC'} keeps the group online. The group’s address, ${k.address}, works whoever hosts.` : `${k.keptBy || 'Another PC'} keeps the group online, and its address works whoever hosts. ${k.keptBy || 'That PC'} shows the address.`);
     const ask = k?.youOwn && k.request && !k.request.approved ? k.request : null;
     $('keep-online-request').hidden = !ask;
     if (ask) $('keep-online-request-text').textContent = `${ask.deviceName} wants to keep this group online (${KEEP_ONLINE_MODES[ask.mode]}). The world and the group move to that PC.`;
@@ -3921,17 +3949,17 @@
   function renderWindowState(windowState) {
     if (!windowState || typeof windowState.fullScreen !== 'boolean') return;
     fullScreen = windowState.fullScreen;
-    const label = fullScreen ? 'Switch to borderless window' : 'Enter fullscreen';
-    $('window-mode').dataset.mode = fullScreen ? 'fullscreen' : 'borderless';
-    $('window-mode').setAttribute('aria-label', label);
-    $('window-mode').dataset.hint = `${label} (F11)`;
-    $('window-mode').removeAttribute('title');
     const maxBtn = $('window-maximize');
-    if (maxBtn && typeof windowState.maximized === 'boolean') {
-      maxBtn.dataset.maximized = String(windowState.maximized);
-      const maxLabel = windowState.maximized ? 'Restore window' : 'Maximize window';
-      maxBtn.setAttribute('aria-label', maxLabel);
-      maxBtn.title = maxLabel;
+    if (maxBtn) {
+      maxBtn.dataset.mode = fullScreen ? 'fullscreen' : 'borderless';
+      if (typeof windowState.maximized === 'boolean') {
+        const expanded = fullScreen || windowState.maximized;
+        maxBtn.dataset.maximized = String(expanded);
+        const maxLabel = fullScreen ? 'Exit fullscreen' : windowState.maximized ? 'Restore window' : 'Maximize window';
+        maxBtn.setAttribute('aria-label', maxLabel);
+        maxBtn.dataset.hint = maxLabel;
+        maxBtn.removeAttribute('title');
+      }
     }
   }
   async function windowCall(method) {
@@ -3944,7 +3972,6 @@
   }
   $('window-minimize').addEventListener('click', () => windowCall('windowMinimize'));
   $('window-maximize')?.addEventListener('click', () => windowCall('windowToggleMaximize'));
-  $('window-mode').addEventListener('click', () => windowCall('windowToggleFullscreen'));
   $('window-close').addEventListener('click', () => windowCall(appearance.close === 'quit' ? 'quitApp' : 'windowClose'));
   $('quit-app').addEventListener('click', () => windowCall('quitApp'));
   document.querySelector('.topbar')?.addEventListener('dblclick', (event) => {

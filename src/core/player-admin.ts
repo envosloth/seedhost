@@ -224,20 +224,54 @@ function minecraftTimestamp(date = new Date()): string {
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())} +0000`;
 }
 
-async function resolveKnownUuid(serverDir: string, name: string): Promise<string> {
+export interface OfflinePlayerOptions {
+  onlineMode?: boolean;
+  fetchImpl?: (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
+}
+
+const MOJANG_LOOKUP_TIMEOUT_MS = 2500;
+
+async function lookupMojangUuid(name: string, fetchImpl?: OfflinePlayerOptions['fetchImpl']): Promise<string | null> {
+  const fn = fetchImpl ?? ((url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => fetch(url, init));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MOJANG_LOOKUP_TIMEOUT_MS);
+  timer.unref?.();
+  try {
+    const res = await fn(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(name)}`, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json', 'User-Agent': 'SeedHost' },
+    });
+    if (!res.ok) return null;
+    const data = await res.json() as Record<string, unknown> | null;
+    const raw = typeof data?.id === 'string' ? data.id.replace(/-/g, '').toLowerCase() : '';
+    if (!/^[0-9a-f]{32}$/.test(raw)) return null;
+    return `${raw.slice(0, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}-${raw.slice(16, 20)}-${raw.slice(20)}`;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveKnownUuid(serverDir: string, name: string, options?: OfflinePlayerOptions): Promise<string> {
   const lists = await readServerPlayerLists(serverDir);
   const lower = name.toLowerCase();
   const match = lists.known.find((entry) => entry.name.toLowerCase() === lower && entry.uuid);
-  return match?.uuid || offlinePlayerUuid(name);
+  if (match?.uuid) return match.uuid;
+  if (options?.onlineMode === true) {
+    const remote = await lookupMojangUuid(name, options.fetchImpl);
+    if (remote) return remote;
+  }
+  return offlinePlayerUuid(name);
 }
 
 /** Edit whitelist.json or banned-players.json safely while the server is stopped. */
-export async function editOfflinePlayerList(serverDir: string, action: RoutinePlayerAction, name: string, reason?: string): Promise<void> {
+export async function editOfflinePlayerList(serverDir: string, action: RoutinePlayerAction, name: string, reason?: string, options?: OfflinePlayerOptions): Promise<void> {
   if (!isMinecraftPlayerName(name)) throw new Error('Invalid player action or Minecraft name');
   const lower = name.toLowerCase();
   if (action === 'ban') {
     const rows = await readJsonArray(serverDir, 'banned-players.json');
-    const uuid = await resolveKnownUuid(serverDir, name);
+    const uuid = await resolveKnownUuid(serverDir, name, options);
     const filtered = rows.filter((row) => cleanStr(row.name, 32).toLowerCase() !== lower);
     filtered.push({
       uuid,
@@ -259,7 +293,7 @@ export async function editOfflinePlayerList(serverDir: string, action: RoutinePl
   if (action === 'whitelist-add') {
     const rows = await readJsonArray(serverDir, 'whitelist.json');
     if (rows.some((row) => cleanStr(row.name, 32).toLowerCase() === lower)) return;
-    const uuid = await resolveKnownUuid(serverDir, name);
+    const uuid = await resolveKnownUuid(serverDir, name, options);
     rows.push({ uuid, name });
     await writeJsonArrayAtomic(serverDir, 'whitelist.json', rows);
     return;
@@ -274,7 +308,7 @@ export async function editOfflinePlayerList(serverDir: string, action: RoutinePl
 }
 
 /** Edit ops.json safely while the server is stopped. */
-export async function editOfflineOperatorList(serverDir: string, action: OperatorPlayerAction, name: string): Promise<void> {
+export async function editOfflineOperatorList(serverDir: string, action: OperatorPlayerAction, name: string, options?: OfflinePlayerOptions): Promise<void> {
   if (!isOperatorPlayerAction(action) || !isMinecraftPlayerName(name)) {
     throw new Error('Invalid operator action or Minecraft name');
   }
@@ -282,7 +316,7 @@ export async function editOfflineOperatorList(serverDir: string, action: Operato
   const rows = await readJsonArray(serverDir, 'ops.json');
   if (action === 'op') {
     if (rows.some((row) => cleanStr(row.name, 32).toLowerCase() === lower)) return;
-    const uuid = await resolveKnownUuid(serverDir, name);
+    const uuid = await resolveKnownUuid(serverDir, name, options);
     rows.push({ uuid, name, level: 4, bypassesPlayerLimit: false });
     await writeJsonArrayAtomic(serverDir, 'ops.json', rows);
     return;

@@ -1061,6 +1061,19 @@ export class PerServerPublicAddresses {
     if (binding) { ++binding.generation; binding.pending = undefined; await binding.public.disable(); binding.error = undefined; }
   }
 
+  /** Re-poll a keep-online group gateway tunnel (so a tunnel that started pending transitions to online). */
+  async refreshGroupGateway(groupFingerprint: string, force = false): Promise<PublicStatus> {
+    const id = groupGatewayId(groupFingerprint), binding = this.bindings.get(id);
+    if (!binding) return this.groupGatewayStatus(groupFingerprint);
+    if (binding.pending) {
+      if (!force) return this.groupGatewayStatus(groupFingerprint);
+      await binding.pending.catch(() => undefined);
+    }
+    if (this.bindings.get(id) !== binding || binding.error) return this.groupGatewayStatus(groupFingerprint);
+    await binding.public.refresh(force);
+    return this.groupGatewayStatus(groupFingerprint);
+  }
+
   /** Remove addresses left behind by servers that no longer exist on this PC (deleted before automatic cleanup
    * existed, or a deletion playit could not confirm). Bindings of servers still in the library are never touched. */
   async releaseOrphans(liveServerIds: Iterable<string>): Promise<Array<{ serverId: string; released: boolean; detail: string }>> {
