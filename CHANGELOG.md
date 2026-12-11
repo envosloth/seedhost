@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Much faster server Stop (and clearer Stop progress).** Seed Hosting no longer asks Java to record a fresh AOT cache on exit (which added 5–19 seconds to Stop while saving almost nothing on modded starts), warms the file-safety checker while Minecraft is still saving so the safety copy doesn't wait for it, and reuses the just-saved safety copy when handing a group world back instead of scanning the server folder twice. Stop still waits until every safety copy and group hand-off finishes, and now says which step it is on (saving, safety copy, sending to the group) and logs how long each Start and Stop step took.
+
 ## 0.9.0-beta
 
 Unsigned portable Windows beta. A redesigned app that is easier to find your way around, one switch to keep a hosting

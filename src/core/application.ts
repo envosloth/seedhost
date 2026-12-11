@@ -3263,10 +3263,10 @@ export class SeedHostApplication {
    * already stopped and saved here, so the failure is reported with a stable code the UI can turn into a retry —
    * never as "nothing was changed".
    */
-  private async publishStoppedGroupWorld(server: SavedServer): Promise<void> {
+  private async publishStoppedGroupWorld(server: SavedServer, verifiedSnapshotId?: string): Promise<void> {
     try {
       await this.timed('group records', () => this.finishGroupHostReservation(server.id));
-      await this.park();
+      await this.park(verifiedSnapshotId);
     } catch (error) {
       const reason = String((error as Error)?.message ?? error).slice(0, 300);
       throw Object.assign(new Error(`The server stopped and the world is saved on this PC, but the hand-off to the always-on PC did not finish: ${reason} Press Stop again to retry the hand-off.`), { code: GROUP_PUBLISH_PENDING, cause: error });
@@ -3327,6 +3327,7 @@ export class SeedHostApplication {
       await this.timed('public address', () => this.closeGameGateway());
       const process = this.process;
       this.controlledProcess = process;
+      let stoppedSnapshotId: string | undefined;
       try {
         this.setBusy('stopServer: stopping');
         // The safety copy checks every folder with the Windows file checker, which takes about half a second to start
@@ -3352,6 +3353,7 @@ export class SeedHostApplication {
         }
         await this.ledger().stopHosting(snapshot.id);
         server.snapshotId = snapshot.id;
+        stoppedSnapshotId = snapshot.id;
         await this.persist();
         endRecords?.();
         this.log('Stopped cleanly and committed final snapshot ' + snapshot.id);
@@ -3366,7 +3368,7 @@ export class SeedHostApplication {
         this.setBusy('stopServer: publishing');
         // The group agent stops here, before the world is published, so two PCs never run it at once.
         await this.timed('group address', () => this.stopGroupSharedAddress());
-        await this.publishStoppedGroupWorld(server);
+        await this.publishStoppedGroupWorld(server, stoppedSnapshotId);
       }
       await this.timed('tidying old backups', () => this.retainCompletedBackup(server));
       if (this.serverHostingPrefs(server.id).backupMirrorDir) await this.timed('backup mirror', () => this.maybeMirrorSnapshot(server));
@@ -4975,8 +4977,8 @@ export class SeedHostApplication {
     try { return await run; } finally { if (this.hostingOverviewInFlight === run) this.hostingOverviewInFlight = undefined; }
   }
 
-  private async park(): Promise<void> {
-    await this.transferOwnership(this.requireRelay());
+  private async park(verifiedSnapshotId?: string): Promise<void> {
+    await this.transferOwnership(this.requireRelay(), verifiedSnapshotId);
   }
 
   private isRelay(peer: SavedPeer): boolean {
@@ -5009,7 +5011,7 @@ export class SeedHostApplication {
     }
   }
 
-  private async transferOwnership(peer: SavedPeer): Promise<void> {
+  private async transferOwnership(peer: SavedPeer, verifiedSnapshotId?: string): Promise<void> {
     const server = this.activeServer();
     if (!server) throw new Error('Missing peer or imported server');
     // A world this PC doesn't safely hold can't be handed anywhere: say where it is before anything is touched.
@@ -5043,14 +5045,18 @@ export class SeedHostApplication {
         const members = await relayFriends(this.identity, peer);
         if (members.owner === this.identity.fingerprint) await relaySetServerName(this.identity, peer, canonicalName);
       }
-      const snapshot = await this.timed('group copy check', async () => {
-        await assertServerFileTransactionsComplete(server.serverDir);
-        return createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
-      });
-      await ledger.updateSnapshot(snapshot.id);
-      server.snapshotId = snapshot.id;
-      await this.persist();
-      offer = await ledger.prepareTransfer(peer.fingerprint, snapshot.id);
+      let snapshotId = verifiedSnapshotId;
+      if (!snapshotId || snapshotId !== server.snapshotId || state.snapshotId !== snapshotId) {
+        const snapshot = await this.timed('group copy check', async () => {
+          await assertServerFileTransactionsComplete(server.serverDir);
+          return createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+        });
+        await ledger.updateSnapshot(snapshot.id);
+        server.snapshotId = snapshot.id;
+        await this.persist();
+        snapshotId = snapshot.id;
+      }
+      offer = await ledger.prepareTransfer(peer.fingerprint, snapshotId);
       this.log(`Source fenced before offering ownership to ${target}. A failed or unanswered attempt keeps it fenced until a retry succeeds or ${target} declines.`);
     }
     let result: Awaited<ReturnType<typeof sendSnapshotToPeer>>;

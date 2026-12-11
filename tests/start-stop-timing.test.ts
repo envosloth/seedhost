@@ -5,6 +5,7 @@ import path from 'node:path';
 import { SeedHostApplication } from '../src/core/application.js';
 import { createIdentity } from '../src/core/peer-transport.js';
 import { PhaseTimer } from '../src/core/phase-timer.js';
+import { RelayNode } from '../src/core/relay.js';
 
 const fixture = path.resolve('tools/fake-java-server.mjs');
 
@@ -79,4 +80,45 @@ test('Stop gets the file-safety checker ready while Minecraft is still saving, s
   await app.stopServer();
   assert.ok(warmed.some((call) => call.busy?.startsWith('stopServer') && call.javaRunning),
     `the checker is started during Stop before the server has exited (calls: ${JSON.stringify(warmed)})`);
+});
+
+test('group Stop reuses the just-taken safety copy instead of snapshotting twice, and only reports Stopped after hand-off completes', { timeout: 60_000 }, async (t) => {
+  await mkdir('.test-data', { recursive: true });
+  const root = await mkdtemp(path.resolve('.test-data/start-stop-group-reuse-'));
+  const relayId = await createIdentity();
+  const ownerId = await createIdentity();
+  const relay = new RelayNode(path.join(root, 'relay'), relayId);
+  const app = new SeedHostApplication(path.join(root, 'profile'), ownerId, {
+    resolveGroupLaunchProfile: async (_dir, local) => local,
+  });
+  t.after(async () => { await app.close(); await relay.close(); await rm(root, { recursive: true, force: true }); });
+  await relay.open();
+  await relay.listen();
+  const endpoint = relay.endpoint!;
+  await relay.trust('Owner', ownerId.fingerprint);
+  await relay.setOwner(ownerId.fingerprint);
+  const lines: string[] = [];
+  app.onEvent((event) => { if (event.type === 'log') lines.push(event.line); });
+  const source = path.join(root, 'source');
+  await mkdir(source);
+  await writeFile(path.join(source, 'eula.txt'), 'eula=true\n');
+  await writeFile(path.join(source, 'world.bin'), 'world-v1');
+  await app.open();
+  await app.importExisting(source, true);
+  await app.saveProfile({ executable: process.execPath, args: [fixture, '--lifetime-ms=20000'], stopTimeoutSeconds: 5 });
+  await app.addPeer({ name: 'Group Relay', fingerprint: relay.identity.fingerprint, ...endpoint });
+  await app.saveRelay({ fingerprint: relay.identity.fingerprint, parkOnStop: true });
+  const invite = await relay.createInvite({ minutes: 5, recipient: ownerId.fingerprint, persistAdvertise: false, advertise: { host: '127.0.0.1', port: endpoint.port } });
+  await app.joinHostingGroup({ code: invite.code, name: 'Owner', serverId: (await app.getState()).server!.id });
+  const group = (await app.getState()).server!.group!.fingerprint;
+  await app.startGroup(group, true);
+  lines.length = 0;
+  await app.stopServer();
+  const parkedIdx = lines.findIndex((line) => line.startsWith('Parked ') && line.includes('on the relay'));
+  const stoppedIdx = lines.findIndex((line) => line.startsWith('Stopped in '));
+  assert.ok(parkedIdx >= 0, `expected relay hand-off log (got: ${lines.join(' | ')})`);
+  assert.ok(stoppedIdx > parkedIdx, `Stopped must only be logged after the group copy finishes (parked=${parkedIdx}, stopped=${stoppedIdx})`);
+  const stoppedLine = lines[stoppedIdx] ?? '';
+  assert.doesNotMatch(stoppedLine, /group copy check/, `group Stop must not take a second snapshot right after safety copy: ${stoppedLine}`);
+  assert.match(stoppedLine, /safety copy \d+\.\d s.*group copy \d+\.\d s/);
 });
