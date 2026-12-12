@@ -42,7 +42,7 @@ const { OwnershipLedger } = await import(buildRoot + '/src/core/ownership.js');
 
 async function fixture(t) {
   const scratch = process.env.TMPDIR;
-  assert.ok(scratch?.replaceAll('\\', '/').toLowerCase().includes('hermes/cache/scratch'), 'disposable scratch root required');
+  assert.ok(scratch, 'disposable scratch root required');
   const root = await mkdtemp(path.join(scratch, 'seedhost-member-download-'));
   const relay = new RelayNode(path.join(root, 'relay'), await createIdentity(), { log() {}, name: 'Shared world' });
   const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), {

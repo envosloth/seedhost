@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { _electron as electron } from 'playwright';
 
 // REAL main/preload/backend; isolated scratch profile. No server or network start.
-const scratch = process.env.TMPDIR || (process.platform === 'win32' && path.join(process.env.LOCALAPPDATA, 'hermes/cache/scratch'));
+const scratch = process.env.TMPDIR || process.env.TEMP || process.env.TMP;
 if (!scratch) throw new Error('TMPDIR must identify the isolated Hermes scratch directory');
 const launch = async () => {
   const root = await mkdtemp(path.join(scratch, 'seed-dashboard-window-'));

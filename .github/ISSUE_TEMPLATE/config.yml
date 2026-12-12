@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & Ideas (GitHub Discussions)
+    url: https://github.com/envosloth/seedhost/discussions
+    about: Ask setup questions, share hosting tips, or brainstorm features with the community.
+  - name: Report a Security Vulnerability
+    url: https://github.com/envosloth/seedhost/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.

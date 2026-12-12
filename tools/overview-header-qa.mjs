@@ -6,7 +6,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import { launch, context } from './desktop-feature-qa-check.mjs';
 
 const phase = process.argv.find(a => a.startsWith('--phase='))?.slice(8) || 'after';
-const outDir = path.resolve(`C:/Users/angel/seedhost-wt/_redesign/overview-header/${phase}`);
+const outDir = path.resolve(process.argv.find(a => a.startsWith('--out='))?.slice(6) || `.test-data/overview-header/${phase}`);
 await mkdir(outDir, { recursive: true });
 const root = await mkdtemp(path.join(process.env.TMPDIR, `qa-overview-header-${phase}-`));
 const { app, page, errors } = await launch(root);

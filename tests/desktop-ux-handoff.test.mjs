@@ -7,7 +7,7 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 const run=promisify(execFile);
 test('desktop UX retains explicit incoming consent under the real receive lock through decline and A-B-A handoff',{timeout:180000},async()=>{
- assert.ok(process.env.TMPDIR?.includes('hermes'),'Use isolated Hermes scratch');
+ assert.ok(process.env.TMPDIR,'Use isolated scratch TMPDIR');
  const project=fileURLToPath(new URL('../',import.meta.url));
  const {stdout,stderr}=await run(process.execPath,['tools/desktop-handoff-check.mjs','--hold=0'],{cwd:project,env:{...process.env},timeout:170000,maxBuffer:2*1024*1024});
  assert.match(stdout,/RESULT=true/);assert.match(stdout,/CLEANUP complete/);assert.match(stdout,/STEP 8 cancelled Delete/);

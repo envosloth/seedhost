@@ -1,0 +1,101 @@
+name: Bug Report
+description: Report a crash, unexpected behavior, or broken workflow in SeedHost
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve SeedHost!
+        - **Security vulnerability?** Do **not** open a public issue — please use [private vulnerability reporting](https://github.com/envosloth/seedhost/security/advisories/new).
+        - **Protect your privacy:** Never paste passwords, session tokens, private keys, or single-use invite codes.
+
+  - type: input
+    id: version
+    attributes:
+      label: SeedHost version
+      description: Found in Settings → App → Updates or the app sidebar.
+      placeholder: e.g. 0.9.3-beta (packaged) or source commit SHA
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+        - Linux (x64)
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area affected
+      options:
+        - Server setup / import / launch
+        - Hosting groups / hand-off / Keep this group online
+        - Backups / snapshots / storage cleanup
+        - Mods / Modrinth / client packs
+        - Public address (playit.gg)
+        - Bedrock players (Geyser + Floodgate)
+        - Accounts / friends / invitations
+        - Server optimization / performance / players / console
+        - In-app updater / launcher / packaging
+        - UI / accessibility / other
+    validations:
+      required: true
+
+  - type: input
+    id: server-type
+    attributes:
+      label: Minecraft server type & version (if applicable)
+      placeholder: e.g. Fabric 1.21.4, Vanilla 1.21.1, Paper, imported modpack
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly, including any error text shown in the app.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps needed to trigger the issue.
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Paste relevant console output or attach screenshots (redact any personal IPs, tokens, or invite codes).
+      render: text
+
+  - type: checkboxes
+    id: safety-check
+    attributes:
+      label: Checklist
+      options:
+        - label: I confirmed this report contains no passwords, session tokens, private keys, or invite codes.
+          required: true
+        - label: I searched existing issues to check if this has already been reported.
+          required: false

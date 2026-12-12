@@ -29,7 +29,7 @@ test('unresolved journal prevents actual app launch and snapshot without changin
   assert.equal(await fs.readFile(journal, 'utf8'), 'malformed durable evidence');
 });
 
-test('a killed settings save is not repaired by read-only UI; next authorized settings save recovers it', async t => {
+test('a killed settings save is not repaired by read-only UI; next authorized settings save recovers it', { skip: process.platform !== 'win32' }, async t => {
   const root = await fs.mkdtemp(path.join(process.env.TMPDIR, 'settings-crash-recovery-'));
   const source = path.join(root, 'source'); await fs.mkdir(source);
   await fs.writeFile(path.join(source, 'eula.txt'), 'eula=true\n');

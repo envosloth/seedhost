@@ -22,7 +22,7 @@ test('a failed Java runtime download drains every worker before staging is remov
   assert.ok(platform, 'this host has a Mojang runtime platform');
   const manifest = Buffer.from(JSON.stringify({
     files: {
-      'bin/java.exe': { type: 'file', downloads: { raw: { url: 'https://piston-data.mojang.com/java', sha1: sha1(good), size: good.length } } },
+      [process.platform === 'win32' ? 'bin/java.exe' : 'bin/java']: { type: 'file', downloads: { raw: { url: 'https://piston-data.mojang.com/java', sha1: sha1(good), size: good.length } } },
       'bad.bin': { type: 'file', downloads: { raw: { url: 'https://piston-data.mojang.com/bad', sha1: sha1(good), size: good.length } } },
       'late/payload.bin': { type: 'file', downloads: { raw: { url: 'https://piston-data.mojang.com/late', sha1: sha1(good), size: good.length } } },
     },

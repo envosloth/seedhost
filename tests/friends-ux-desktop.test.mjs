@@ -6,7 +6,7 @@ import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
 
 function runHarness(args = []) {
-  const scratch = process.env.TMPDIR || path.join(process.env.LOCALAPPDATA, 'hermes/cache/scratch');
+  const scratch = process.env.TMPDIR || process.env.TEMP || process.env.TMP;
   return mkdir(scratch, { recursive: true }).then(() => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['tools/desktop-friends-check.mjs', ...args], {
       cwd: fileURLToPath(new URL('../', import.meta.url)), env: { ...process.env, TMP: scratch, TEMP: scratch, TMPDIR: scratch, SEED_FRIENDS_HOLD_SECONDS: '0' },

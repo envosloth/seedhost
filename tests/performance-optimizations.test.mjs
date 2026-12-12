@@ -203,8 +203,8 @@ test('resolveJavaAotArgs skips non-Java executables and manages Java 25 AOT cach
   assert.deepEqual(nodePlan.args, ['-jar', 'server.jar', 'nogui']);
 
   // If a real Java 25+ runtime is present on this host, verify: never record -> use an existing cache -> mod change.
-  const java25 = 'C:/Users/angel/AppData/Roaming/SeedHost/runtimes/java-runtime-epsilon/bin/java.exe';
-  const hasJava25 = await stat(java25).then(() => true, () => false);
+  const java25 = process.env.SEEDHOST_JAVA25 || (process.env.APPDATA ? path.join(process.env.APPDATA, 'SeedHost', 'runtimes', 'java-runtime-epsilon', 'bin', 'java.exe') : '');
+  const hasJava25 = Boolean(java25) && await stat(java25).then(() => true, () => false);
   if (hasJava25) {
     // Recording a cache makes Java write it at exit, which made that Stop 5-19 s slower: launches never record one.
     const first = await resolveJavaAotArgs({ cacheRoot, serverDir, executable: java25, args: ['-Xmx1G', '-jar', 'server.jar', 'nogui'] });

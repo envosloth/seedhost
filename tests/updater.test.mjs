@@ -467,10 +467,14 @@ test('Linux apply scripts and launcher use pure LF, pass bash -n syntax check, a
     assert.ok(!content.includes('\r'), `${name} must use pure LF line endings`);
     const filePath = path.join(root, name);
     await writeFile(filePath, content, 'utf8');
-    const bashCandidates = [
-      process.platform === 'win32' && process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'hermes', 'tools', 'git-2.56.1+1-win32-x64', 'bin', 'bash.exe') : 'bash',
-      'bash',
-    ];
+    const bashCandidates = process.platform === 'win32'
+      ? [
+          ...(process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'hermes', 'tools', 'git-2.56.1+1-win32-x64', 'bin', 'bash.exe')] : []),
+          'C:\\Program Files\\Git\\bin\\bash.exe',
+          'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+          'bash',
+        ]
+      : ['bash'];
     let checked = false;
     for (const bashBin of bashCandidates) {
       const res = spawnSync(bashBin, ['-n', filePath], { encoding: 'utf8' });

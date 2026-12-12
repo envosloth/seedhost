@@ -10,7 +10,7 @@ let app, page, root;
 const errors = [];
 const PIN = 'c'.repeat(64);
 before(async () => {
-  const scratch = process.env.TMPDIR || (process.platform === 'win32' && path.join(process.env.LOCALAPPDATA, 'hermes/cache/scratch'));
+  const scratch = process.env.TMPDIR || process.env.TEMP || process.env.TMP;
   if (!scratch) throw new Error('Hermes scratch TMPDIR required');
   root = await mkdtemp(path.join(scratch, 'seed-social-redesign-'));
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
