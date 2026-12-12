@@ -1,25 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.9.5-beta
 
-### 0.9.5-test.1 · Local Windows preview
+Unsigned portable builds for Windows and Linux x64. **Update every PC in the hosting group, including the always-on PC.** Keep an independent backup before resetting a world or disbanding a group.
 
-- Setup: pick a seed and terrain, then choose whether friends can host. Invite existing friends or send an invitation after a friend accepts.
-- Automation: editable restart warnings, idle shutdown, welcome notes, rotating messages and scheduled commands. A new host must enable incoming commands locally.
-- Addresses: offer to retire a redundant address and flag deleted playit agents or tunnels after confirmation.
-- Notifications: highlight invites, decisions, hosting changes and failures. Routine activity stays in the bell list.
-- Disband: wait for the latest world before closing the group. Members remove their handed-back copies on confirmed closure, not on network errors.
+### Hosting with friends
 
-### Group lifecycle & Reset world
+- **Setup guide:** Choose whether to share hosting. Invite existing friends or add a new friend and queue a hosting invitation for when they accept. You can still set up a solo world.
+- **Closing a group:** Stop hosting first. If another member has the newest world, the owner waits for its return and can cancel while waiting. Keep the owner’s world selected until the transfer finishes. The owner keeps the world. After confirming closure with the group, other members’ apps remove their returned copies and associated backups. Offline PCs need to reconnect for cleanup.
+- **Addresses:** When a group address replaces a personal one, the owner can keep the old address or remove it. SeedHost checks for deleted playit.gg tunnels and agents twice before offering to replace them.
 
-- **Reset world → Same seed works on Minecraft 26.x.** Newer worlds keep their seed in a different file, so "Same seed" quietly picked a random one. It now keeps the exact seed (also for older versions), saves it in server.properties so later resets keep it too, and if a seed really can't be found it stops and changes nothing instead of using a random one.
+### Server setup and automation
+
+- Create a world with a custom seed and a terrain preset. **Same seed** now reads Minecraft 26.x world generation data. If the seed cannot be recovered, the reset stops rather than generating a random world.
+- Schedule restarts with custom countdowns, rotate announcements, welcome players and stop an empty server after a chosen interval. On Windows, a solo server can start at sign-in. Review transferred console commands before enabling them on a different host.
+- Friend and group invitations, approvals, failures and group hosting changes get prominent alerts. Routine activity stays in the notification list.
 
 ### Mods
 
-- **Update really updates.** The update shown on a mod and the version its **Update** button installs now come from the same check, so pressing Update installs exactly the version shown and the banner goes away. A mod is only offered a newer version on the same release track or a more stable one (a release is never offered a beta or alpha), and never an older one.
-- **Update all.** When two or more mods have updates, **Update all** in the Mods tab backs up the world once, updates each mod, and says which were updated and which weren't (and why).
-- **A failed update stops nagging.** If an update can't be installed, the old version is kept, the reason is shown, and that version is no longer offered.
-- **Mod list repairs itself.** A mod recorded twice in the world's mod list is now read as one instead of breaking the list.
+- Update now installs the compatible version shown in the banner. Stable installations stay on stable releases. Duplicate records no longer list the same file twice.
+- **Update all** backs up the world once and reports which updates succeeded and which could not be installed.
+
+### Installation
+
+Extract the archive for your platform into a new folder. On Windows, run `SeedHost.exe`. On Linux, use the included launcher. If you ran `0.9.5-test.1`, switch to this beta manually: the test label sorts above the same-number beta in the updater.
 
 ## 0.9.4-beta
 
