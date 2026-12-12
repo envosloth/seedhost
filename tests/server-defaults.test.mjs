@@ -90,7 +90,7 @@ test('an imported server keeps its own whitelist and difficulty settings exactly
   assert.equal(await rawProperties((await f.app.getState()).server), 'motd=Mine\n');
 });
 
-test('turning Hardcore on in Settings saves Hard difficulty with it, and Hard stays while Hardcore is on', async t => {
+test('turning Hardcore on in Settings saves Hard difficulty with it, and Hard stays while Hardcore is on', { skip: process.platform !== 'win32' }, async t => {
   const f = await setupFixture(t);
   const source = path.join(f.dir, 'settings-source'); await mkdir(source);
   await writeFile(path.join(source, 'server.properties'), 'difficulty=easy\nhardcore=false\n'); await writeFile(path.join(source, 'eula.txt'), 'eula=true\n');

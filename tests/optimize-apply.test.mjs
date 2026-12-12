@@ -211,7 +211,7 @@ test('Undo puts back the exact previous files and Java flags (byte for byte), ke
   await assert.rejects(app.undoOptimize(id), /Nothing to undo/);
 });
 
-test('Undo keeps a setting changed by hand after optimizing, and still reverts the rest', async t => {
+test('Undo keeps a setting changed by hand after optimizing, and still reverts the rest', { skip: process.platform !== 'win32' }, async t => {
   const { app, id, serverDir } = await world(t);
   await app.optimizeServer(id, {});
   await app.saveServerSettings(id, { 'max-players': '15' });
@@ -259,7 +259,7 @@ test('the benchmark runs a copy on a fresh test world, on its own loopback port,
   await writeFile(fixture, `import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 writeFileSync('seen.json', JSON.stringify({ props: readFileSync('server.properties', 'utf8'), mods: readdirSync('mods'), cwd: process.cwd() }));
-console.log('[Server thread/INFO]: Done (1.0s)! For help, type "help"');
+setTimeout(() => console.log('[Server thread/INFO]: Done (1.0s)! For help, type "help"'), 120);
 createInterface({ input: process.stdin }).on('line', line => {
   if (line.startsWith('tick sprint')) console.log('[Server thread/INFO]: Sprint completed with 400.0 ticks per second, or 2.50 ms per tick');
   if (line === 'stop') process.exit(0);

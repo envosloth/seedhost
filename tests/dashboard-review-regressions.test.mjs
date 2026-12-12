@@ -33,7 +33,7 @@ async function fixture(t) {
   return { sandbox, root, app, ledger, server };
 }
 
-test('managed Windows writes publish new bytes and preserve byte-exact durable backups', async t => {
+test('managed Windows writes publish new bytes and preserve byte-exact durable backups', { skip: process.platform !== 'win32' }, async t => {
   const { app, server, root } = await fixture(t);
   const file = path.join(server.serverDir, 'bom.txt');
   const bytes = Buffer.from('\ufeffOriginal\r\n'); await fs.writeFile(file, bytes);

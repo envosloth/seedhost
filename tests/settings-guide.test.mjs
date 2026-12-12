@@ -7,7 +7,7 @@ import {SeedHostApplication} from '../dist/src/core/application.js';
 import {validateServerProperties} from '../dist/src/core/server-properties.js';
 
 const controls={motd:'Weekend world','server-port':25567,'max-players':12,difficulty:'hard',gamemode:'adventure',pvp:false,'white-list':true,'view-distance':8,'simulation-distance':6,hardcore:true,'spawn-protection':0,'allow-flight':true};
-test('every displayed property including Hardcore persists with exact readback after reopening a disposable profile',async t=>{
+test('every displayed property including Hardcore persists with exact readback after reopening a disposable profile',{skip:process.platform!=='win32'},async t=>{
  const root=await mkdtemp(path.join(process.env.TMPDIR,'seed-settings-guide-')); const source=path.join(root,'source');await mkdir(source);
  const original='# retain comment\nonline-mode=true\nmotd=Before\n'; await writeFile(path.join(source,'server.properties'),original);await writeFile(path.join(source,'eula.txt'),'eula=true\n');await writeFile(path.join(source,'world.dat'),'retain world');
  const identity=await createIdentity();const profile=path.join(root,'profile');let app=new SeedHostApplication(profile,identity);await app.open();

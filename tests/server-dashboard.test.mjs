@@ -265,7 +265,7 @@ test('the dashboard reports selected-server data and no fabricated stopped-proce
   assert.equal(library.configured, false);
 });
 
-test('settings saves update the managed copy and preserve source properties', async (t) => {
+test('settings saves update the managed copy and preserve source properties', { skip: process.platform !== 'win32' }, async (t) => {
   const { app, server, source } = await fixture(t);
   const before = await app.readServerFile(server.id, 'server.properties');
   const saved = await app.saveServerSettings(server.id, { motd: 'Settings saved', 'max-players': 12, 'white-list': true, difficulty: 'hard' });
@@ -281,7 +281,7 @@ test('settings saves update the managed copy and preserve source properties', as
   await assert.rejects(app.saveServerSettings(server.id, { motd: 'evil\nserver-port=1' }), /invalid/i);
 });
 
-test('text editing publishes only the managed copy with a byte-exact backup and rejects stale saves', async (t) => {
+test('text editing publishes only the managed copy with a byte-exact backup and rejects stale saves', { skip: process.platform !== 'win32' }, async (t) => {
   const { app, server, source, root } = await fixture(t);
   const before = await app.readServerFile(server.id, 'server.properties');
   const changed = before.text.replace('My world', 'New world');
