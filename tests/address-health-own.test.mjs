@@ -188,3 +188,15 @@ test('Keep is remembered per world, so the offer is asked once', async (t) => {
   assert.deepEqual((await new OldAddressChoices(root).read()).kept, ['alpha'], 'saved, once');
   assert.throws(() => choices.keep('../evil'), /Invalid server id/);
 });
+
+test('the checks know when a playit approval or an address setup is under way on this PC (and wait for it)', async (t) => {
+  const alpha = { id: 'alpha', playerPort: 25570, state: 'running' };
+  const servers = [alpha];
+  const { manager, settle } = await harness(t, servers);
+  assert.equal(manager.approving(), false);
+  await manager.enable(alpha, servers);
+  assert.equal(manager.approving(), true, 'an address is being set up');
+  await settle(alpha);
+  for (let i = 0; i < 100 && manager.approving(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(manager.approving(), false, 'done');
+});

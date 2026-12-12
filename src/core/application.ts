@@ -1169,6 +1169,18 @@ export class SeedHostApplication {
     return cached?.view ?? { configured: false, address: null, port: null, hosting: false, detail: 'Checking the group’s public address…' };
   }
 
+  /** The address checks changed a verdict: every group world's address is read afresh on the next look. */
+  invalidateGroupAddressViews(): void {
+    for (const fingerprint of this.groupAddressViews.keys()) this.staleGroupAddressView(fingerprint);
+    this.emitStateEvent();
+  }
+
+  /** Whether the owner's group-address setup (its playit approval) is running on this PC. */
+  groupAddressSetupRunning(): boolean {
+    for (const address of this.groupAddresses.values()) if (address.setupStatus()) return true;
+    return false;
+  }
+
   /** The last answer read for this group world's address (no connection is made), or null. */
   cachedGroupAddressStatus(serverId: string): SharedAddressStatus | null {
     const fingerprint = this.saved.servers.find((entry) => entry.id === serverId)?.group?.fingerprint;

@@ -959,6 +959,10 @@ export class PerServerPublicAddresses {
       await rename(temporary, this.pendingFile);
     } finally { await rm(temporary, { force: true }); }
   }
+  /** A playit approval or an address setup is under way on this PC (the address checks wait for it to finish). */
+  approving(): boolean {
+    return Boolean(this.connecting) || this.owner.status().state === 'approve' || [...this.bindings.values()].some((binding) => binding.pending);
+  }
   /** Whether this PC already has an approved playit agent (no browser or window will be needed). */
   agentApproved(): Promise<boolean> { return this.owner.hasSaved(); }
   agentStatus(): PublicStatus { return this.owner.status(); }

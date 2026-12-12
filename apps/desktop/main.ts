@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { appendFile, lstat, mkdir, rename, stat } from 'node:fs/promises';
@@ -29,6 +29,7 @@ import { createKeepOnlineAlerts } from './keep-online-alerts.js';
 import { InlineHandoffConsent } from './inline-consent.js';
 import { PerServerPublicAddresses, playitClaim } from '../../src/core/public-address.js';
 import { playitCleanupNotice } from '../../src/core/playit-cleanup.js';
+import { AddressHealthMonitor, OldAddressChoices, addressHealthView, deletedOwnStatus, groupHealthTargets, removeOldAddress } from '../../src/core/address-health.js';
 import { GroupSharedAddress, sharedJoinRecord, type SharedAddressStatus } from '../../src/core/group-address.js';
 import { closeWindowsProbe } from '../../src/core/windows-probe.js';
 import { inspectMrpack } from '../../src/core/mrpack.js';
@@ -72,6 +73,9 @@ let window:BrowserWindow;let tray:Tray;let backend:SeedHostApplication;let helpe
 /** Requests to keep a group online (banner, badges, notification): the last list read, and a fresh read. */
 let keepOnlineRequests:Awaited<ReturnType<KeepOnlineService['requests']>>=[];let keepOnlineRequestsAt=0;let refreshKeepOnlineRequests:(()=>Promise<typeof keepOnlineRequests>)|undefined;let quitAllowed=false;let quitting=false;
 let appNotice:string|null=null;let appNoticeAction:{notice:string;page:'playit-agents'}|null=null;const incomingHandoff=new InlineHandoffConsent();
+// Address health: deleted playit addresses are noticed while the app is open, and old addresses can be removed.
+let addressHealth:AddressHealthMonitor|undefined;let oldAddressChoices:OldAddressChoices|undefined;let retryOldAddressRemovals:(()=>Promise<void>)|undefined;
+let removeOldAddressNow:((serverId:string)=>Promise<{removed:boolean;agentRetired:boolean}>)|undefined;const leftoverLookups=new Set<string>();
 // playit.gg's one-time approval opens inside Seed Hosting: a sandboxed window with its own cookie jar, no preload and
 // no Node, that closes itself once playit hands over the agent key. Only playit's exact claim URL is ever loaded first.
 const PLAYIT_CLAIM=/^https:\/\/playit\.gg\/claim\/[a-f0-9]{10}$/;
@@ -489,8 +493,43 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }
         const groups=await backend.retryPlayitCleanup();
         if(groups.waiting)console.log('Group address cleanup: '+groups.waiting+' not removed from playit.gg yet; retrying later.');
+        await retryOldAddressRemovals?.();
       })().catch(error=>console.log('Public address cleanup: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,200))).finally(()=>{playitCleanupRun=null;});
+      // Old addresses the user chose to remove while playit couldn't be reached: retried with the leftovers above.
+      oldAddressChoices=new OldAddressChoices(root);
+      const removeOld=(serverId:string)=>removeOldAddress(serverId,{publicAddress,choices:oldAddressChoices!,servers:async()=>(await backend.getState()).servers,keepsAGroupOnline:()=>Boolean(keepOnline?.keepsAGroupOnline())});
+      retryOldAddressRemovals=async()=>{
+        for(const serverId of (await oldAddressChoices!.read()).removing){
+          const result=await removeOld(serverId).catch(()=>null);
+          if(result?.agentRetired){const notice=playitCleanupNotice('The old address was removed.',{agentRetired:true});if(notice){appNotice=notice.text;appNoticeAction={notice:notice.text,page:'playit-agents'};}}
+          if(result?.removed)pushToRenderer({type:'state',state:null});
+        }
+      };
+      removeOldAddressNow=removeOld;
       if(process.env.SEEDHOST_TEST_LOOPBACK!=='1'){void cleanUpPlayit();setInterval(()=>{void cleanUpPlayit();},15*60*1000).unref();}
+      // Address health: this PC's own addresses (its agent and each world's tunnel) and the address of every group
+      // whose key this PC holds (the group runs here) are checked on start, every few minutes, when the PC wakes up
+      // and when the network comes back; never while a playit approval is open. A deletion counts after a second check.
+      const localGroupHolders=()=>{
+        const found:Array<{fingerprint:string;holder:NonNullable<AlwaysOnHost['groupRelay']>}>=[];
+        for(const entry of helpers.list())for(const fingerprint of entry.host.localGroupFingerprints()){
+          const relay=entry.host.forGroupFingerprint(fingerprint)?.groupRelay;
+          if(relay&&!relay.movedAway)found.push({fingerprint,holder:relay});
+        }
+        return found;
+      };
+      addressHealth=new AddressHealthMonitor({
+        targets:async()=>[...await publicAddress.healthTargets((await backend.getState()).servers),...groupHealthTargets(localGroupHolders(),playitApi)],
+        busy: () => playitWindows.size > 0||publicAddress.approving()||backend.groupAddressSetupRunning(),
+        onChange:()=>{backend.invalidateGroupAddressViews();pushToRenderer({type:'state',state:null});},
+      });
+      if(process.env.SEEDHOST_TEST_LOOPBACK!=='1'){
+        addressHealth.start();
+        powerMonitor.on('resume',()=>addressHealth?.wake());
+        powerMonitor.on('unlock-screen',()=>addressHealth?.wake());
+        let wasOnline=net.isOnline();
+        setInterval(()=>{const online=net.isOnline();if(online&&!wasOnline)addressHealth?.wake();wasOnline=online;},30_000).unref();
+      }
       // In-app updates: checks official GitHub releases for packaged Windows/Linux builds or a Linux git checkout,
       // verifies integrity, and stages the swap that runs after this app exits. SEEDHOST_UPDATE_ORIGIN redirects for tests.
       const linuxSourceRoot=(!app.isPackaged&&process.platform==='linux')?(()=>{const candidate=fileURLToPath(new URL('../../..',import.meta.url));return existsSync(path.join(candidate,'.git'))?candidate:undefined;})():undefined;
@@ -711,6 +750,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             ?'This PC leaves the hosting group and deletes its copy of this world, its saved backups and this copy’s playit.gg address. The group keeps the world with every change you handed back, and its own playit.gg address (if the group was closed, this copy is simply removed). This cannot be undone.'
             :'This permanently deletes this app’s managed copy of that server, its saved backups and its ownership record on this PC. Also removed from playit.gg: its address, this PC’s playit agent once no other world here uses it, and the group’s address if you own the group. Other servers and the folder you originally imported are not touched. This cannot be undone.','Delete server'))return null;
           const deleted=await backend.deleteServer(p.id);
+          if(typeof oldAddressChoices!=='undefined')await oldAddressChoices?.done(p.id).catch(()=>undefined);
           // A deleted world keeps nothing on playit.gg: its tunnel goes, and this PC's agent too once no other world here
           // uses it (playit's API can't delete an agent, so it is stopped and forgotten here and the user removes it on
           // playit.gg). A removal playit can't confirm now is retried automatically.
@@ -767,6 +807,19 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const shared=await backend.groupAddressStatus(entry.id,maxAge).catch(()=>null);
             if(shared?.configured&&shared.address)sharedAddresses.set(entry.id,shared);
           }));
+          // Deleted addresses to prompt about, and old addresses a group address made redundant (names looked up in the
+          // background: a state event follows once playit answered).
+          // (typeof guards: the IPC tests run this case on its own, without the module's address-health services.)
+          const healthMonitor=typeof addressHealth!=='undefined'?addressHealth:undefined,choices=typeof oldAddressChoices!=='undefined'?oldAddressChoices:undefined;
+          const lookups=typeof leftoverLookups!=='undefined'?leftoverLookups:new Set<string>();
+          const health=typeof addressHealthView==='function'?await addressHealthView({servers:state.servers,groupViews:sharedAddresses,deleted:healthMonitor?.deleted()??[],choices:await choices?.read()??{kept:[],removing:[]},
+            leftover:async entry=>{
+              if(typeof publicAddress.leftoverAddress!=='function')return null;
+              const found=await publicAddress.leftoverAddress(entry,{lookup:false});
+              if(found&&!found.address&&!lookups.has(entry.id)){lookups.add(entry.id);void publicAddress.leftoverAddress(entry).then(named=>{if(named?.address)pushToRenderer({type:'state',state:null});}).catch(()=>undefined).finally(()=>setTimeout(()=>lookups.delete(entry.id),60_000).unref());}
+              return found;
+            }}):{deleted:[],offers:[]};
+          const ownDeleted=(id:string)=>health.deleted.some(entry=>entry.kind==='own'&&entry.serverId===id);
           const publicJoin=(entry:typeof state.servers[number])=>{
             // A group with its shared address has ONE address for every member, published by whoever hosts right now.
             // It is "verified" only when Minecraft really answered through it (never just because someone hosts).
@@ -780,7 +833,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const address=typeof pub.reservedAddress==='string'&&pub.reservedAddress?pub.reservedAddress:null;
             // The server's own playit address is always shown once playit created it, with an honest status:
             // "verified" only while Minecraft answered through it recently; broken or changed routes are never shown.
-            const healthy=Boolean(address)&&!collision&&!remote&&pub.state!=='error'&&!['missing-binding','route-changed','agent-failure'].includes(pub.readiness??'');
+            const healthy=Boolean(address)&&!collision&&!remote&&!ownDeleted(entry.id)&&pub.state!=='error'&&!['missing-binding','route-changed','agent-failure'].includes(pub.readiness??'');
             const verified=healthy&&entry.state==='running'&&pub.joinAddress===address;
             const record=healthy?{address:address!,reachability:verified?'verified':'unverified',source:'playit',targetServerId:entry.id,
               numericAddress:typeof pub.numericAddress==='string'?pub.numericAddress:null,nameReady:typeof pub.nameReady==='boolean'?pub.nameReady:null} as const:null;
@@ -795,10 +848,28 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             return status.state==='off'?null:status;
           };
           const server=state.server?{...state.server,bedrock:{...state.server.bedrock,public:bedrockPublic(state.server)}}:null;
-          return {...state,server,appNotice:appNotice??publicAddress.bedrockNotice?.()??null,appNoticeAction:appNotice&&appNoticeAction?.notice===appNotice?appNoticeAction.page:null,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
+          return {...state,server,addressHealth:health,appNotice:appNotice??publicAddress.bedrockNotice?.()??null,appNoticeAction:appNotice&&appNoticeAction?.notice===appNotice?appNoticeAction.page:null,publicAgent,incomingHandoff:incomingHandoff.status(),version:app.getVersion(),servers:state.servers.map(entry=>({...entry,...publicJoin(entry)})),
             onboarding:{...state.onboarding,checks,completed:checks.ready==='complete'}};
         }
-        case 'groupAddressSetup':return backend.setUpGroupAddress(null);
+        case 'groupAddressSetup':{
+          const result=await backend.setUpGroupAddress(null);
+          // A new group address: look again now (the old address offer and the group's verdict follow at once).
+          addressHealth?.wake();
+          return result;
+        }
+        case 'oldAddressRemove':{
+          if(!removeOldAddressNow)throw new Error('Seed Hosting is still starting; try again in a moment.');
+          const result=await removeOldAddressNow(p.id);
+          const notice=result.removed?(result.agentRetired?playitCleanupNotice('The old address was removed.',{agentRetired:true}):null)
+            :{text:'The old address is removed once playit can be reached.',agents:false};
+          if(notice){appNotice=notice.text;appNoticeAction=notice.agents?{notice:notice.text,page:'playit-agents'}:null;}
+          return {...result,notice:notice?.text??null};
+        }
+        case 'oldAddressKeep':{
+          if(!oldAddressChoices)throw new Error('Seed Hosting is still starting; try again in a moment.');
+          await oldAddressChoices.keep(p.id);
+          return {kept:true};
+        }
         case 'keepOnlineStatus':case 'keepOnlineSet':case 'keepOnlineApprove':{
           if(!keepOnline)throw new Error('Seed Hosting is still starting; try again in a moment.');
           if(method==='keepOnlineStatus')return keepOnline.status(p.fingerprint);
@@ -845,7 +916,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           if(status.state==='approve'&&status.approveUrl)showPlayitApproval(status.approveUrl);
           return {approved:await publicAddress.agentApproved(),state:status.state,detail:status.detail,approveUrl:status.approveUrl};
         }
-        case 'publicAddressStatus':case 'publicAddressEnable':case 'publicAddressDisable':case 'publicAddressOpenApproval':case 'publicAddressReapprove':{
+        case 'publicAddressStatus':case 'publicAddressEnable':case 'publicAddressDisable':case 'publicAddressOpenApproval':case 'publicAddressReapprove':case 'publicAddressReplace':{
           const selectionEpoch=publicSelectionEpoch;
           const state=await backend.getState();
           const selected=state.servers.find(server=>server.id===p.id);
@@ -872,6 +943,22 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             }
             return {state:view?.needsSetup?'error':'off',address:null,reservedAddress:null,joinAddress:null,verifiedAt:null,readiness:'off',repairAction:null,approveUrl:null,
               detail:view?.detail||'This group’s address is managed under Sharing → Group.',groupShared:true,hosting:Boolean(view?.hosting)};
+          }
+          // The address checks confirmed this world's own address was deleted on playit.gg: say so (never a dead
+          // "Try again"), and offer the one action that helps.
+          const deletedPart=typeof addressHealth!=='undefined'?addressHealth?.deletedPart('own:'+selected.id):null;
+          if(method==='publicAddressStatus'&&deletedPart&&typeof deletedOwnStatus==='function')return deletedOwnStatus(deletedPart);
+          if(method==='publicAddressReplace'){
+            // "Set up a new address": a deleted tunnel gets a new one from this PC's agent; a deleted agent is replaced
+            // (one playit window). playit is asked again first, so a working address is never thrown away.
+            const ownership=(selected as any).ownership;
+            if(selected.group&&ownership&&!(ownership.owner===(latest as any).deviceId&&['owned','hosting'].includes(ownership.state)))
+              throw new Error('This shared world is not held by this PC right now. Its address is set up automatically on whichever PC starts it.');
+            const status=await publicAddress.replaceDeleted(selected,latest.servers);
+            addressHealth?.forget('own:'+selected.id);
+            if(!await publicAddress.agentApproved())await openPlayitApprovalWhenReady(()=>publicAddress.agentStatus(),40);
+            const agent=publicAddress.agentStatus();
+            return agent.state==='approve'?{...publicAddress.status(selected),state:'approve',approveUrl:agent.approveUrl,detail:agent.detail}:status;
           }
           if(method==='publicAddressReapprove'){
             // The user deleted this PC's playit agent: forget it, approve a new one (one playit window), and give this

@@ -258,3 +258,66 @@ export class OldAddressChoices {
     return this.change((choices) => { choices.kept = choices.kept.filter((id) => id !== serverId); choices.removing = choices.removing.filter((id) => id !== serverId); });
   }
 }
+
+/** A deleted address the window prompts about: this world's own address, or its group's address. */
+export interface DeletedAddressPrompt { serverId: string; name: string; kind: 'own' | 'group'; what: DeletedPart | null; owner: boolean | null }
+export interface AddressHealthView { deleted: DeletedAddressPrompt[]; offers: OldAddressOffer[] }
+
+/**
+ * What the window is told: which worlds' addresses were deleted on playit.gg (own: confirmed by this PC's checks;
+ * group: as the group reports it, with whether this PC's user owns the group), and which worlds that now use their
+ * group's working address still have an old address of their own here (with the user's Keep/Remove choice).
+ */
+export async function addressHealthView<S extends { id: string; name: string; sharedGroupAddress?: boolean }>(input: {
+  servers: S[];
+  deleted: Array<{ id: string; what: DeletedPart }>;
+  groupViews: Map<string, { configured: boolean; address: string | null; needsSetup?: boolean; deleted?: boolean; youOwn?: boolean }>;
+  leftover(server: S): Promise<{ address: string | null } | null>;
+  choices: { kept: string[]; removing: string[] };
+}): Promise<AddressHealthView> {
+  const deleted: DeletedAddressPrompt[] = [], offers: OldAddressOffer[] = [];
+  for (const server of input.servers) {
+    const own = input.deleted.find((entry) => entry.id === `own:${server.id}`);
+    if (own && server.sharedGroupAddress !== true) { deleted.push({ serverId: server.id, name: server.name, kind: 'own', what: own.what, owner: null }); continue; }
+    const group = input.groupViews.get(server.id);
+    if (!group?.configured || !group.address) continue;
+    if (group.needsSetup && group.deleted) { deleted.push({ serverId: server.id, name: server.name, kind: 'group', what: null, owner: typeof group.youOwn === 'boolean' ? group.youOwn : null }); continue; }
+    if (group.needsSetup || server.sharedGroupAddress !== true) continue;
+    const leftover = await input.leftover(server).catch(() => null);
+    if (!leftover) continue;
+    offers.push({ serverId: server.id, name: server.name, groupAddress: group.address, oldAddress: leftover.address,
+      kept: input.choices.kept.includes(server.id), removing: input.choices.removing.includes(server.id) });
+  }
+  return { deleted, offers };
+}
+
+/** The address card's status for a world whose own address was deleted on playit.gg (confirmed by two checks). */
+export function deletedOwnStatus(what: DeletedPart) {
+  return { state: 'error' as const, address: null, reservedAddress: null, joinAddress: null, verifiedAt: null, approveUrl: null,
+    readiness: what === 'agent' ? 'agent-failure' as const : 'missing-binding' as const, repairAction: 'replace-deleted' as const, deleted: what,
+    detail: what === 'agent' ? 'This PC’s playit agent was deleted on playit.gg.' : 'This world’s address was deleted on playit.gg.' };
+}
+
+/**
+ * Remove a world's old address once it uses its group's address: its tunnel goes from playit.gg, and this PC's agent
+ * too once no other world here uses it (the same rule as deleting a world; a PC keeping a group online keeps it). A
+ * removal playit can't confirm now is remembered and retried later.
+ */
+export async function removeOldAddress(serverId: string, deps: {
+  publicAddress: { release(serverId: string): Promise<{ released: boolean }>; retireAgentIfUnused(liveServerIds: Iterable<string>): Promise<{ retired: boolean }> };
+  choices: OldAddressChoices;
+  servers(): Promise<Array<{ id: string; sharedGroupAddress?: boolean }>>;
+  keepsAGroupOnline(): boolean;
+}): Promise<{ removed: boolean; agentRetired: boolean }> {
+  const world = (await deps.servers()).find((entry) => entry.id === serverId);
+  if (!world) throw new Error('That server is no longer in the library. Refresh and try again.');
+  if (world.sharedGroupAddress !== true) throw new Error('This world still uses its own address, so it was not removed.');
+  await deps.choices.removing(serverId);
+  let released = false;
+  try { released = (await deps.publicAddress.release(serverId)).released; } catch { released = false; }
+  if (!released) return { removed: false, agentRetired: false };
+  await deps.choices.done(serverId);
+  const usingOwnAgent = (await deps.servers()).filter((entry) => entry.sharedGroupAddress !== true).map((entry) => entry.id);
+  const agentRetired = !deps.keepsAGroupOnline() && (await deps.publicAddress.retireAgentIfUnused(usingOwnAgent).catch(() => ({ retired: false }))).retired;
+  return { removed: true, agentRetired };
+}
