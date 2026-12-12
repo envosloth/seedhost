@@ -547,7 +547,8 @@ export class SeedHostApplication {
         ...(active.group ? { sharedGroupAddress: this.usesSharedGroupAddress(active), groupCopy: this.groupCopy(active) } : {}),
         location: this.locationView(active),
         bedrock: await this.bedrockView(active, target.loader),
-        modSafety: await this.modSafetyView(active, target.loader) };
+        modSafety: await this.modSafetyView(active, target.loader),
+        optimized: await this.optimizeStatusView(active, target) };
     }
     const relay = this.relayReadback();
     const gateway = await readGameGateway(this.root);
@@ -3415,13 +3416,44 @@ export class SeedHostApplication {
     return { hardware, collector, loader, gameVersion, switching, properties, propertiesText, memory, newArgs, paper, mods, fabricOffer, changes, signature, previousTarget: index.target };
   }
 
+  /** Fast read-only summary of whether Optimize is active for this world's current loader & Minecraft version. */
+  private async optimizeStatusView(server: SavedServer, currentTarget: { loader: string | null; gameVersion: string | null }) {
+    const world = await readWorldUndo(server.serverDir).catch(() => null);
+    const pc = await readPcRecord(this.root, server.id).catch(() => null);
+    if (!world && !pc) return null;
+    const recordedLoader = pc?.loader ?? world?.loader ?? null;
+    const recordedVersion = pc?.gameVersion ?? world?.gameVersion ?? null;
+    let currentLoader = currentTarget.loader;
+    let currentVersion = currentTarget.gameVersion;
+    if ((!currentLoader || !currentVersion) && (recordedLoader || recordedVersion)) {
+      const detected = await detectServer(server.serverDir).catch(() => null);
+      if (!currentLoader) currentLoader = detected?.loader ?? null;
+      if (!currentVersion) currentVersion = detected?.gameVersion ?? null;
+    }
+    const versionChanged = Boolean(
+      (recordedLoader && currentLoader && recordedLoader !== currentLoader) ||
+      (recordedVersion && currentVersion && recordedVersion !== currentVersion),
+    );
+    return {
+      active: !versionChanged,
+      canUndo: true,
+      here: Boolean(pc),
+      versionChanged,
+      at: Math.max(world?.at ?? 0, pc?.at ?? 0),
+      summary: pc?.summary ?? world?.summary ?? null,
+      loader: recordedLoader,
+      gameVersion: recordedVersion,
+      before: pc?.before ?? null,
+      after: pc?.after ?? null,
+    };
+  }
+
   /** Read-only: this PC's hardware, every change Optimize would make, what it leaves out and why, and Undo's state. */
   async previewOptimize(id: string, input: { switchToFabric?: boolean } = {}) {
     const server = this.selectedServer(id);
     const plan = await this.optimizePlan(server, input.switchToFabric === true);
     if (this.selectedServer(id) !== server) throw new Error('The selected server changed. Refresh before continuing.');
-    const world = await readWorldUndo(server.serverDir).catch(() => null);
-    const pc = await readPcRecord(this.root, server.id).catch(() => null);
+    const optimized = await this.optimizeStatusView(server, { loader: plan.loader, gameVersion: plan.gameVersion });
     return {
       serverId: id,
       hardware: { ...plan.hardware, summary: describeHardware(plan.hardware), tier: hardwareTier(plan.hardware) },
@@ -3432,7 +3464,7 @@ export class SeedHostApplication {
       present: plan.mods.present,
       fabricOffer: plan.fabricOffer,
       measure: { supported: Boolean(plan.gameVersion && compareGameVersions(plan.gameVersion, SPRINT_SINCE) >= 0) },
-      optimized: world || pc ? { at: Math.max(world?.at ?? 0, pc?.at ?? 0), canUndo: true, here: Boolean(pc), summary: pc?.summary ?? world?.summary ?? null, before: pc?.before ?? null, after: pc?.after ?? null } : null,
+      optimized,
       backupName: OPTIMIZE_BACKUP,
       signature: plan.signature,
     };
@@ -3564,7 +3596,8 @@ export class SeedHostApplication {
         const properties: Record<string, [string | null, string]> = {};
         const previousValues = readPropertyValues(plan.propertiesText, plan.properties.map(change => change.key));
         for (const change of plan.properties) properties[change.key] = [previousValues[change.key] ?? null, change.to];
-        await writeWorldUndo(server.serverDir, server.storeDir, safety.id, changed, { at: Date.now(), switchedToFabric: plan.switching, modsAdded, properties, previousTarget: plan.previousTarget, summary: null });
+        const finalLoader = plan.switching ? 'fabric' : plan.loader;
+        await writeWorldUndo(server.serverDir, server.storeDir, safety.id, changed, { at: Date.now(), switchedToFabric: plan.switching, modsAdded, properties, previousTarget: plan.previousTarget, summary: null, loader: finalLoader, gameVersion: plan.gameVersion });
         this.setBusy('optimizeServer: test-starting the server');
         const check = await this.testStartServer(server);
         if ('reason' in check) { startFailed = true; throw new Error(check.reason); }
@@ -3585,7 +3618,7 @@ export class SeedHostApplication {
       const recordFile = path.join(server.serverDir, UNDO_DIR, 'undo.json');
       const record = JSON.parse(await readFile(recordFile, 'utf8'));
       await writeFile(recordFile, JSON.stringify({ ...record, summary }, null, 2), 'utf8');
-      await writePcRecord(this.root, { version: 1, at: Date.now(), serverId: server.id, previousProfile, appliedArgs: [...server.profile.args], summary, before, after });
+      await writePcRecord(this.root, { version: 1, at: Date.now(), serverId: server.id, previousProfile, appliedArgs: [...server.profile.args], summary, before, after, loader: plan.switching ? 'fabric' : plan.loader, gameVersion: plan.gameVersion });
       const done = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
       await ledger.updateSnapshot(done.id);
       server.snapshotId = done.id;

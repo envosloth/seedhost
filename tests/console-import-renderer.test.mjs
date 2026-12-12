@@ -85,36 +85,32 @@ test('a log-clear push event empties that world’s console', async () => {
   assert.equal(await page.locator('#console-lines').textContent(), '');
 });
 
-test('one Import button: no separate .zip buttons anywhere', async () => {
-  await reset();
-  for (const id of ['import-server-zip', 'import-zip-empty', 'setup-import-zip']) assert.equal(await page.locator('#' + id).count(), 0, id + ' is gone');
+test('one Import button: no separate .zip buttons and no folder-vs-zip chooser step', async () => {
+  await reset(f => { f.responses = { chooseServerImport: { value: null } }; });
+  for (const id of ['import-server-zip', 'import-zip-empty', 'setup-import-zip', 'import-pick-folder', 'import-pick-zip']) {
+    assert.equal(await page.locator('#' + id).count(), 0, id + ' is gone');
+  }
   assert.equal(await page.locator('#import-server').count(), 1);
-  assert.ok(await page.locator('#import-server').getAttribute('data-hint'), 'Import says it takes a folder or a .zip on hover');
-  // Command palette: a single import entry, and Ctrl+Shift+O opens the same chooser.
+  assert.ok(await page.locator('#import-server').getAttribute('data-hint'), 'Import explains .zip or file inside folder on hover');
+  // Command palette: a single import entry, and Ctrl+Shift+O triggers chooseServerImport directly.
   await page.locator('#home-tab').focus();
   await page.keyboard.press('Control+k'); await page.keyboard.type('import');
   const options = await page.locator('#command-list [role="option"]').allTextContents();
   assert.equal(options.filter(o => /import/i.test(o)).length, 1, 'one Import entry: ' + options.join(' | '));
   assert.doesNotMatch(options.join(' '), /\.zip/);
   await page.keyboard.press('Enter');
-  await page.waitForSelector('#zip-import-dialog[open]');
-  await page.locator('#zip-import-cancel').click();
+  await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'chooseServerImport'));
+  assert.equal(await page.locator('#zip-import-dialog[open]').count(), 0, 'cancelled file window leaves no modal open');
   await page.locator('#home-tab').focus();
   await page.keyboard.press('Control+Shift+O');
-  await page.waitForSelector('#zip-import-dialog[open]');
-  assert.equal(await page.locator('#import-pick-folder').isVisible(), true);
-  assert.equal(await page.locator('#import-pick-zip').isVisible(), true);
+  await page.waitForFunction(() => window.dashboardFixture.read().calls.filter(c => c.method === 'chooseServerImport').length === 2);
 });
 
-test('import a folder: the chooser takes a folder, the name dialog is prefilled, and the folder import runs', async () => {
-  await reset(f => { f.responses = { chooseServerFolder: { value: FOLDER } }; });
+test('import a folder: picking any file in a folder goes straight to the prefilled name dialog and imports', async () => {
+  await reset(f => { f.responses = { chooseServerImport: { value: FOLDER } }; });
   await page.locator('#import-server').click();
   await page.waitForSelector('#zip-import-dialog[open]');
-  assert.equal(await page.locator('#zip-import-name').isVisible(), false, 'no name field until something is chosen');
-  assert.equal(await page.locator('#zip-import-go').isDisabled(), true);
-  await page.locator('#import-pick-folder').click();
-  await page.waitForFunction(() => document.querySelector('#zip-import-name').offsetParent !== null);
-  assert.deepEqual(await calls('chooseServerFolder'), [{}]);
+  assert.deepEqual(await calls('chooseServerImport'), [{}]);
   assert.equal(await page.locator('#zip-import-name').inputValue(), 'my old server', 'folder name, cleaned up');
   assert.match(await page.locator('#zip-import-file').textContent(), /my_old-server/);
   await page.locator('#zip-import-name').fill('Old SMP');
@@ -124,29 +120,30 @@ test('import a folder: the chooser takes a folder, the name dialog is prefilled,
   assert.deepEqual(await calls('importServer'), [], 'the old nameless folder import is not used');
 });
 
-test('import a .zip from the same chooser, and from the empty Home and the setup guide', async () => {
-  await reset(f => { f.state.server = null; f.state.servers = []; f.serverMap = {}; f.responses = { chooseServerZip: { value: ZIP } }; });
+test('import a .zip from empty Home and the setup guide opens the single picker directly', async () => {
+  await reset(f => { f.state.server = null; f.state.servers = []; f.serverMap = {}; f.responses = { chooseServerImport: { value: { ...ZIP, kind: 'zip' } } }; });
   await page.locator('#import-server-empty').click();
   await page.waitForSelector('#zip-import-dialog[open]');
-  await page.locator('#import-pick-zip').click();
-  await page.waitForFunction(() => document.querySelector('#zip-import-name').offsetParent !== null);
   assert.equal(await page.locator('#zip-import-name').inputValue(), 'Survival SMP');
   await page.locator('#zip-import-go').click();
   await page.waitForFunction(() => !document.querySelector('#zip-import-dialog').open);
   assert.deepEqual(await calls('importServerZip'), [{ token: ZIP.token, name: 'Survival SMP', eulaAccepted: true }]);
-  // The setup guide's "Use a server I already have" opens the same chooser.
-  await reset(f => { f.state.server = null; f.state.servers = []; f.serverMap = {}; });
+  // The setup guide's "Use a server I already have" opens the same single file picker.
+  await reset(f => { f.state.server = null; f.state.servers = []; f.serverMap = {}; f.responses = { chooseServerImport: { value: FOLDER } }; });
   await page.locator('#nav-setup').click(); await page.waitForTimeout(300);
   await page.locator('[data-setup-step="server"]').click().catch(() => {}); await page.waitForTimeout(200);
   if (!(await page.locator('#setup-choices').isVisible())) await page.locator('#setup-back').click().catch(() => {});
   await page.locator('#setup-import').click();
   await page.waitForSelector('#zip-import-dialog[open]');
-  assert.equal(await page.locator('#setup-dialog').evaluate(d => d.open), false, 'the guide steps aside for the chooser');
+  assert.equal(await page.locator('#setup-dialog').evaluate(d => d.open), false, 'the guide steps aside once a server is picked');
   assert.deepEqual(await calls('importServer'), []);
 });
 
-test('drag and drop: a dropped folder or .zip opens the name dialog', async () => {
-  await reset(f => { f.responses = { chooseServerFolder: { value: FOLDER }, chooseServerZip: { value: ZIP } }; f.dropPaths = { 'my_old-server': 'C:\\Users\\me\\my_old-server', 'Survival SMP.zip': 'C:\\Users\\me\\Survival SMP.zip' }; });
+test('drag and drop: a dropped folder or .zip resolves through chooseServerImport and opens the name dialog', async () => {
+  await reset(f => {
+    f.responses = { chooseServerImport: { value: FOLDER } };
+    f.dropPaths = { 'my_old-server': 'C:\\Users\\me\\my_old-server', 'Survival SMP.zip': 'C:\\Users\\me\\Survival SMP.zip' };
+  });
   const drop = name => page.evaluate(name => {
     const dt = new DataTransfer(); dt.items.add(new File([''], name));
     window.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true }));
@@ -155,11 +152,16 @@ test('drag and drop: a dropped folder or .zip opens the name dialog', async () =
   }, name);
   await drop('my_old-server');
   await page.waitForSelector('#zip-import-dialog[open]');
-  assert.deepEqual(await calls('chooseServerFolder'), [{ path: 'C:\\Users\\me\\my_old-server' }]);
+  assert.deepEqual(await calls('chooseServerImport'), [{ path: 'C:\\Users\\me\\my_old-server' }]);
   assert.equal(await page.locator('#zip-import-name').inputValue(), 'my old server');
   await page.locator('#zip-import-cancel').click();
+  await page.evaluate(z => {
+    const f = window.dashboardFixture.read();
+    f.responses = { ...(f.responses ?? {}), chooseServerImport: { value: { ...z, kind: 'zip' } } };
+    window.dashboardFixture.set({ responses: f.responses });
+  }, ZIP);
   await drop('Survival SMP.zip');
   await page.waitForSelector('#zip-import-dialog[open]');
-  assert.deepEqual(await calls('chooseServerZip'), [{ path: 'C:\\Users\\me\\Survival SMP.zip' }]);
+  assert.deepEqual((await calls('chooseServerImport')).at(-1), { path: 'C:\\Users\\me\\Survival SMP.zip' });
   assert.deepEqual(errors, []);
 });

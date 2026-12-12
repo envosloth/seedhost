@@ -128,6 +128,8 @@ export interface WorldUndoRecord {
   previousTarget: unknown;
   files: WorldUndoFile[];
   summary: string | null;
+  loader?: string | null;
+  gameVersion?: string | null;
 }
 
 const safeRel = (rel: string) => typeof rel === 'string' && rel.length > 0 && rel.length < 1024 && !rel.split('/').some(part => !part || part === '.' || part === '..') && !/[\\:\u0000]/.test(rel);
@@ -242,6 +244,8 @@ export interface PcOptimizeRecord {
   summary: string | null;
   before: BenchmarkReading | null;
   after: BenchmarkReading | null;
+  loader?: string | null;
+  gameVersion?: string | null;
 }
 const pcRecordFile = (root: string, serverId: string) => path.join(root, 'optimize', `${serverId}.json`);
 export async function readPcRecord(root: string, serverId: string): Promise<PcOptimizeRecord | null> {

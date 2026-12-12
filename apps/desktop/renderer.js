@@ -25,6 +25,7 @@
     searchSetupMods: 'Searching available mods…', searchMods: 'Searching available mods…',
     listSnapshots: 'Loading backups…', updateCheck: 'Checking for updates…', updateDownload: 'Downloading and verifying the update…', updateInstall: 'Preparing to restart and install the update…',
     importServer: 'Choosing / copying your server…', createSnapshot: 'Saving a backup…',
+    chooseServerImport: 'Opening the server picker…',
     chooseServerZip: 'Opening the server .zip…', importServerZip: 'Importing the server .zip…',
     chooseServerFolder: 'Opening the server folder…', importServerFolder: 'Importing the server folder…', clearConsole: 'Clearing the console…', getPlayerHead: 'Loading player skin…',
     saveProfile: 'Saving launch settings…', startGroup: 'Syncing the latest stopped server, acquiring exclusive hosting and starting…', startServer: 'Syncing / acquiring / starting server…', stopServer: 'Stopping server, saving and publishing the latest world…',
@@ -859,7 +860,6 @@
     const progress = state?.zipImport;
     const chosen = Boolean(zipChoice);
     $('import-details').hidden = !chosen;
-    $('import-pick-drop').hidden = chosen || zipImporting;
     $('zip-import-progress').hidden = !zipImporting;
     if (zipImporting) {
       const phase = progress?.phase || (importKind() === 'folder' ? 'checking' : 'extracting');
@@ -869,10 +869,6 @@
       $('zip-import-percent').hidden = phase !== 'extracting';
       if (phase === 'extracting') $('zip-import-bar').value = pct; else $('zip-import-bar').removeAttribute('value');
     }
-    for (const id of ['import-pick-folder', 'import-pick-zip']) {
-      $(id).disabled = zipImporting;
-      $(id).setAttribute('aria-pressed', String(chosen && importKind() === (id === 'import-pick-folder' ? 'folder' : 'zip')));
-    }
     $('zip-import-name').disabled = zipImporting;
     $('zip-import-cancel').disabled = zipImporting;
     $('zip-import-close').disabled = zipImporting;
@@ -880,30 +876,25 @@
     $('zip-import-go').textContent = zipImporting ? 'Importing…' : 'Import';
   }
   const importAllowed = () => bridgeReady && !isBusy() && !zipImporting;
-  /** Open the chooser with nothing picked yet (Import button, empty Home, setup guide, palette, Ctrl+Shift+O). */
+  /** Open one native file dialog (pick a .zip, or any file inside a server folder), then confirm the name. */
   function openImport() {
     if (!importAllowed()) return;
-    if ($('setup-dialog').open && !closeSetup()) return;
-    zipChoice = null;
-    $('zip-import-error').hidden = true; $('zip-import-error').textContent = '';
-    renderZipImport();
-    if (!$('zip-import-dialog').open) $('zip-import-dialog').showModal();
-    $('import-pick-folder').focus();
+    void chooseImport({});
   }
-  /** Ask the main process for a folder or .zip (`payload.path` when dropped), then show its name, ready to import. */
-  async function chooseImport(kind, payload) {
+  /** Ask the main process to pick or resolve a .zip / server folder (`payload.path` when dropped), then show the name dialog. */
+  async function chooseImport(payload = {}) {
     if (!importAllowed()) return;
-    const method = kind === 'folder' ? 'chooseServerFolder' : 'chooseServerZip';
     let picked;
-    try { picked = await trackedCall(method, payload); }
+    try { picked = await trackedCall('chooseServerImport', payload); }
     catch (error) {
       const reason = errorMessage(error);
       if ($('zip-import-dialog').open) { $('zip-import-error').textContent = reason; $('zip-import-error').hidden = false; }
-      else window.seedToast?.(reason, 'error');
+      else { showError(reason); window.seedToast?.(reason, 'error'); }
       return;
     }
     if (!picked || typeof picked.token !== 'string') return;
     if ($('setup-dialog').open && !closeSetup()) return;
+    const kind = picked.kind === 'folder' ? 'folder' : 'zip';
     zipChoice = { ...picked, kind };
     $('zip-import-file').textContent = picked.filename || (kind === 'folder' ? 'Server folder' : 'server.zip');
     $('zip-import-kind').setAttribute('href', kind === 'folder' ? '#i-folder' : '#i-import');
@@ -953,9 +944,7 @@
   $('zip-import-close').addEventListener('click', closeZipImport);
   $('zip-import-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeZipImport(); });
   $('import-server').addEventListener('click', () => { if (!$('import-server').disabled) openImport(); });
-  $('import-pick-folder').addEventListener('click', () => { if (!$('import-pick-folder').disabled) void chooseImport('folder', {}); });
-  $('import-pick-zip').addEventListener('click', () => { if (!$('import-pick-zip').disabled) void chooseImport('zip', {}); });
-  // Drag and drop: a file or folder dragged over Home, the setup guide or the chooser shows the drop target.
+  // Drag and drop: a file or folder dragged over Home, the setup guide or the import dialog shows the drop target.
   const zipDropAllowed = () => importAllowed() && ($('zip-import-dialog').open || $('home-panel')?.hidden === false || $('setup-dialog').open);
   const draggingFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
   const hideZipDrop = () => { zipDragDepth = 0; $('zip-drop-overlay').hidden = true; };
@@ -986,8 +975,8 @@
     if (/\.mrpack$/i.test(item.name)) { window.seedToast?.('For a .mrpack, use Install a modpack.', 'error'); return; }
     const filePath = window.seedhost.pathForFile?.(item) || '';
     if (!filePath) { window.seedToast?.('Couldn’t read that. Use Import instead.', 'error'); return; }
-    // A .zip is unpacked; anything else must be a folder (the main process checks, and says so if it isn't).
-    void chooseImport(/\.zip$/i.test(item.name) ? 'zip' : 'folder', { path: filePath });
+    // Main process resolves .zip, dropped server folder, or any file inside a server folder.
+    void chooseImport({ path: filePath });
   });
   $('setup-import').addEventListener('click', () => { if (!$('setup-import').disabled) openImport(); });
 
@@ -2462,21 +2451,27 @@
   let groupClosed = false; // the group's always-on PC refuses this PC: the group was closed, or this PC removed
   let friendCheckedAt = 0;
 
+  let friendsInFlight = false;
   let renderedFriends = null;
+  const setNodeText = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
   function renderFriends() {
     const context = state?.relay?.fingerprint || null;
     if (context !== friendContext) {
       friendContext = context;
-      friendRequest++; friends = null; friendsLoading = false; friendError = ''; groupClosed = false;
+      friendRequest++; friends = null; friendsLoading = false; friendsInFlight = false; friendError = ''; groupClosed = false;
       renderedFriends = null; friendCheckedAt = 0;
-      $('friend-feedback').textContent = context ? `You’re in the group on ${state.relay.name}.` : 'Not in a group yet.';
+      setNodeText($('friend-feedback'), context ? `You’re in the group on ${state.relay.name}.` : 'Not in a group yet.');
     }
 
-    $('refresh-friends').disabled = !bridgeReady || !context || friendsLoading;
-    $('refresh-friends').textContent = friendsLoading ? 'Refreshing…' : 'Refresh members';
-    $('friend-list').setAttribute('aria-busy', String(friendsLoading));
-    $('group-status').textContent = !context ? 'No group' : !bridgeReady ? 'Not checked · app unavailable' : friendsLoading ? 'Checking members…' : groupClosed ? 'Group closed' : friendError ? 'Unreachable · retry' : friends ? 'Members confirmed' : 'Not checked';
-    $('friend-last-checked').textContent = friendCheckedAt ? `Members checked ${new Date(friendCheckedAt).toLocaleTimeString()}${friendError ? ' · it didn’t work' : ''}.` : '';
+    const showLoading = friendsLoading && !friends;
+    const refreshBtn = $('refresh-friends');
+    const nextRefreshDisabled = !bridgeReady || !context || friendsLoading;
+    if (refreshBtn.disabled !== nextRefreshDisabled) refreshBtn.disabled = nextRefreshDisabled;
+    setNodeText(refreshBtn, friendsLoading ? 'Refreshing…' : 'Refresh members');
+    const busyAttr = String(showLoading);
+    if ($('friend-list').getAttribute('aria-busy') !== busyAttr) $('friend-list').setAttribute('aria-busy', busyAttr);
+    setNodeText($('group-status'), !context ? 'No group' : !bridgeReady ? 'Not checked · app unavailable' : showLoading ? 'Checking members…' : groupClosed ? 'Group closed' : friendError ? 'Unreachable · retry' : friends ? 'Members confirmed' : 'Not checked');
+    setNodeText($('friend-last-checked'), friendCheckedAt ? `Members checked ${new Date(friendCheckedAt).toLocaleTimeString()}${friendError ? ' · it didn’t work' : ''}.` : '');
     const custodyLabels = {
       unknown: 'Hosting: unknown · the group hasn’t stored this world yet.',
       parked: 'Hosting: nobody · the world is waiting with the group.',
@@ -2484,9 +2479,10 @@
       // The header already says the holder is live-hosting: say the same here rather than "not observed".
       held: friends?.holder && typeof hostedElsewhereBy === 'function' && hostedElsewhereBy() === friends.holder ? `Hosting: ${friends.holder} · live now` : `World held by ${friends?.holder} · hosting not observed`,
     };
-    $('friend-holder').textContent = !context ? 'Join a group to see its members.' : friendError ? `Members unavailable: ${friendError} Refresh to try again.` : friendsLoading ? 'Checking members…' : friends ? custodyLabels[friends.custody] || custodyLabels.unknown : 'Not checked yet';
-    $('nav-friend-count').hidden = !friends?.members?.length;
-    $('nav-friend-count').textContent = String(friends?.members?.length || 0);
+    setNodeText($('friend-holder'), !context ? 'Join a group to see its members.' : friendError ? `Members unavailable: ${friendError} Refresh to try again.` : showLoading ? 'Checking members…' : friends ? custodyLabels[friends.custody] || custodyLabels.unknown : 'Not checked yet');
+    const countHidden = !friends?.members?.length;
+    if ($('nav-friend-count').hidden !== countHidden) $('nav-friend-count').hidden = countHidden;
+    setNodeText($('nav-friend-count'), String(friends?.members?.length || 0));
     const members = friends?.members || [];
     const signature = JSON.stringify([members, friends?.owner ?? null, Boolean(friends?.canManage)]);
     if (signature !== renderedFriends) {
@@ -2532,11 +2528,12 @@
     const groupOwner = String(Boolean(renameServer?.group && ownsGroup));
     const groupAddress = $('group-address');
     if (groupAddress?.dataset && groupAddress.dataset.groupOwner !== groupOwner) { groupAddress.dataset.groupOwner = groupOwner; window.dispatchEvent?.(new Event('seedhost-group-address-changed')); }
-    const verifiedMember = !friendError && !friendsLoading && friends?.members?.some(member => member.you === true && member.fingerprint === state?.deviceId);
+    // Keep the last verified membership steady across background polls so Disband, Leave and Group settings never blink.
+    const verifiedMember = !friendError && Boolean(friends?.members?.some(member => member.you === true && member.fingerprint === state?.deviceId));
     window.seedDashboard.updateGroupMembership({ id: state?.server?.id, fingerprint: state?.relay?.fingerprint,
       owner: Boolean(verifiedMember && friends.canManage === true && friends.owner === state.deviceId),
       member: Boolean(verifiedMember && friends.canManage === false && friends.owner !== state.deviceId),
-      closed: Boolean(groupClosed && !friendsLoading && state?.server?.group) });
+      closed: Boolean(groupClosed && !(friendsLoading && !friends) && state?.server?.group) });
   }
   function openFriendsDestination(destination) {
     window.seedDashboard.selectPage('friends', true);
@@ -2613,10 +2610,13 @@
   }
   window.addEventListener('seedhost-account-changed', () => { void refresh(); void refreshFriends(); });
   async function refreshFriends(foreground = false) {
-    if (!bridgeReady || !friendContext || friendsLoading) return;
+    if (!bridgeReady || !friendContext || friendsInFlight) return;
     const token = ++friendRequest;
     const context = friendContext;
-    friendsLoading = true; friendError = ''; groupClosed = false; renderFriends();
+    friendsInFlight = true;
+    // Background polls when members are already loaded stay silent so Group settings / Disband / members never flicker.
+    const showSpinner = foreground || !friends;
+    if (showSpinner) { friendsLoading = true; friendError = ''; groupClosed = false; renderFriends(); }
     const finishLoading = foreground ? window.seedLoading?.begin('Refreshing hosting-group members…') : null;
     try {
       const result = await window.seedhost.call('listFriends');
@@ -2625,6 +2625,8 @@
           (result.custody === 'held' ? typeof result.holder !== 'string' || !result.holder.trim() : result.holder !== null)) throw new Error('Relay returned invalid members.');
       const previousCustody = friends ? `${friends.custody}:${friends.holder ?? ''}` : null;
       friends = result;
+      friendError = '';
+      groupClosed = false;
       // Who holds the world is exactly what the Multi-host card reports; a change here means its cached read is stale.
       if (previousCustody !== null && previousCustody !== `${result.custody}:${result.holder ?? ''}` && state?.relay) void checkRelay(false);
     } catch (error) {
@@ -2637,7 +2639,7 @@
         : 'Check your connection and that the always-on PC is running.';
     } finally {
       finishLoading?.();
-      if (token === friendRequest) { friendsLoading = false; friendCheckedAt = Date.now(); renderFriends(); }
+      if (token === friendRequest) { friendsInFlight = false; friendsLoading = false; friendCheckedAt = Date.now(); renderFriends(); }
       if (token === friendRequest && typeof refreshKeepOnline === 'function' && (foreground || Date.now() - keepOnlineFreshAt > 1500)) void refreshKeepOnline();
     }
   }

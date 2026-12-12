@@ -32,6 +32,7 @@ import { playitCleanupNotice } from '../../src/core/playit-cleanup.js';
 import { GroupSharedAddress, sharedJoinRecord, type SharedAddressStatus } from '../../src/core/group-address.js';
 import { closeWindowsProbe } from '../../src/core/windows-probe.js';
 import { inspectMrpack } from '../../src/core/mrpack.js';
+import { resolveImportTarget } from '../../src/core/server-zip.js';
 import { PlayerHeadCache } from '../../src/core/player-heads.js';
 import type { ServerHostingPrefsPatch } from '../../src/core/hosting-prefs.js';
 const setupLinks: Record<string,string> = Object.freeze({
@@ -979,6 +980,33 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'restoreSnapshot':
 
           return backend.restoreSnapshot(p.snapshotId);
+        case 'chooseServerImport':{
+          let filePath:string;
+          if(typeof p.path==='string')filePath=p.path;
+          else{
+            const picked=await dialog.showOpenDialog(window,{
+              title:'Choose a server .zip, or any file inside a server folder',
+              buttonLabel:'Import server',
+              filters:[
+                {name:'Server .zip or server files',extensions:['zip','properties','jar','txt','json','yml','yaml','toml','bat','sh']},
+                {name:'All files',extensions:['*']},
+              ],
+              properties:['openFile'],
+            });
+            if(picked.canceled||!picked.filePaths[0])return null;
+            filePath=picked.filePaths[0];
+          }
+          const target=await resolveImportTarget(filePath);
+          const token=randomUUID();
+          if(target.kind==='zip'){
+            if(pickedServerZips.size>=16){const oldest=pickedServerZips.keys().next().value;if(oldest)pickedServerZips.delete(oldest);}
+            pickedServerZips.set(token,target.path);
+            return {token,filename:target.filename,bytes:target.bytes,kind:'zip'};
+          }
+          if(pickedServerFolders.size>=16){const oldest=pickedServerFolders.keys().next().value;if(oldest)pickedServerFolders.delete(oldest);}
+          pickedServerFolders.set(token,target.path);
+          return {token,filename:target.filename,kind:'folder'};
+        }
         case 'chooseServerZip':{
           let filePath:string;
           if(typeof p.path==='string')filePath=p.path;

@@ -490,3 +490,96 @@ test('window starts with matching theme background and applies saved theme befor
   // Clean up preference for subsequent tests.
   await page.evaluate(() => localStorage.removeItem('seedhost.appearance'));
 });
+
+test('Sharing -> Group and Friends group cards do not flicker or shift vertically during background polls', async () => {
+  const qa = context({ app, page, root, size: [1280, 820], theme: 'dark' });
+  await qa.reset(f => populateRichFixture(f, { withPublicAddress: true, running: false, hostedElsewhere: false, keepOnline: true }));
+  await page.locator('#server-list [data-action="open"][data-id="alpha"]').click();
+  await page.waitForFunction(() => document.body.classList.contains('in-workspace'));
+  await page.evaluate(() => window.seedNav.select('peers'));
+  await page.waitForFunction(() => document.querySelector('#disband-group') && !document.querySelector('#disband-group').hidden);
+  await page.waitForFunction(() => document.querySelector('#group-settings-open') && !document.querySelector('#group-settings-open').hidden);
+  await page.waitForTimeout(250);
+
+  // Hold listFriends briefly while triggering background refreshes to simulate real network latency (80 ms).
+  await page.evaluate(() => {
+    const watched = ['#group-settings-open', '#disband-group', '#leave-group', '#group-danger', '#group-status', '#friend-holder', '#refresh-friends'];
+    const rects = () => ({
+      dangerTop: Math.round(document.querySelector('#group-danger').getBoundingClientRect().top),
+      keepTop: Math.round(document.querySelector('#keep-online-card').getBoundingClientRect().top),
+      membersTop: Math.round(document.querySelector('.members-card').getBoundingClientRect().top),
+    });
+    window.__groupFlicker = { baseline: rects(), hiddenFlips: [], textFlips: [], maxShiftPx: 0 };
+    const sampleShift = () => {
+      const now = rects();
+      const base = window.__groupFlicker.baseline;
+      const shift = Math.max(Math.abs(now.dangerTop - base.dangerTop), Math.abs(now.keepTop - base.keepTop), Math.abs(now.membersTop - base.membersTop));
+      if (shift > window.__groupFlicker.maxShiftPx) window.__groupFlicker.maxShiftPx = shift;
+    };
+    window.__groupObs?.disconnect();
+    window.__groupObs = new MutationObserver(records => {
+      for (const rec of records) {
+        const el = rec.target.nodeType === 1 ? rec.target : rec.target.parentElement;
+        if (!el) continue;
+        if (rec.type === 'attributes' && rec.attributeName === 'hidden') {
+          window.__groupFlicker.hiddenFlips.push(`${el.id}:${el.hidden}`);
+        } else {
+          const text = el.textContent?.trim().slice(0, 40) || '';
+          if (/Checking members|Refreshing…|Hosting group membership|Refresh group members/.test(text)) {
+            window.__groupFlicker.textFlips.push(`${el.id || el.tagName}:${text}`);
+          }
+        }
+      }
+      sampleShift();
+    });
+    for (const sel of watched) {
+      const node = document.querySelector(sel);
+      if (node) window.__groupObs.observe(node, { attributes: true, attributeFilter: ['hidden'], childList: true, characterData: true, subtree: true });
+    }
+    const f = window.dashboardFixture.read();
+    f.holdCalls = ['listFriends'];
+    window.dashboardFixture.set({ holdCalls: f.holdCalls });
+  });
+
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => window.dispatchEvent(new Event('seedhost-account-changed')));
+    await page.waitForTimeout(90);
+    await page.evaluate(() => window.dashboardFixture.releaseCall('listFriends'));
+    await page.waitForTimeout(120);
+  }
+  const groupRep = await page.evaluate(() => {
+    window.__groupObs?.disconnect();
+    window.dashboardFixture.set({ holdCalls: [] });
+    return window.__groupFlicker;
+  });
+  assert.deepEqual(groupRep.hiddenFlips, [], `Group controls flipped hidden during background refresh: ${JSON.stringify(groupRep.hiddenFlips)}`);
+  assert.deepEqual(groupRep.textFlips, [], `Group labels flickered to loading/placeholder text: ${JSON.stringify(groupRep.textFlips)}`);
+  assert.equal(groupRep.maxShiftPx, 0, `Group cards shifted vertically by ${groupRep.maxShiftPx}px during background refresh`);
+
+  // Friends page: presence toggles on group members must update dots in-place without replacing group cards.
+  await page.evaluate(() => window.seedNav.select('friends'));
+  await page.waitForFunction(() => document.querySelectorAll('#hosting-group-list li.group-card').length >= 1);
+  await page.waitForTimeout(250);
+  await page.evaluate(() => {
+    window.__friendsCardReplaced = 0;
+    const card = document.querySelector('#hosting-group-list li.group-card');
+    window.__firstGroupCard = card;
+    const obs = new MutationObserver(records => {
+      for (const rec of records) for (const n of rec.removedNodes) if (n.nodeType === 1 && n.matches?.('li.group-card')) window.__friendsCardReplaced++;
+    });
+    obs.observe(document.querySelector('#hosting-group-list'), { childList: true });
+    window.__friendsCardObs = obs;
+    const f = window.dashboardFixture.read();
+    f.presence = { supported: true, online: [] };
+    window.dashboardFixture.set({ presence: f.presence });
+    window.dispatchEvent(new Event('seedhost-account-changed'));
+  });
+  await page.waitForTimeout(250);
+  const friendsRep = await page.evaluate(() => {
+    window.__friendsCardObs?.disconnect();
+    const cardNow = document.querySelector('#hosting-group-list li.group-card');
+    return { replaced: window.__friendsCardReplaced, sameNode: cardNow === window.__firstGroupCard };
+  });
+  assert.equal(friendsRep.replaced, 0, 'presence update must not replace li.group-card nodes');
+  assert.equal(friendsRep.sameNode, true, 'existing li.group-card node stays mounted across presence changes');
+});
