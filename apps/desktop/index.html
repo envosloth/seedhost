@@ -533,7 +533,18 @@
             <section id="keep-online-card" class="card card-tight keep-online-card" aria-labelledby="keep-online-title" hidden>
               <div class="keep-online-head">
                 <div class="keep-online-heading"><h3 id="keep-online-title" data-hint="Optional. Turn it on, on a PC that stays on (such as a mini PC), so friends can play even when your PC is off.">Keep this group online</h3><p id="keep-online-switch-help" class="field-help">Optional. Keep a PC on for friends.</p></div>
-                <label class="keep-online-toggle" for="keep-online-switch"><span id="keep-online-switch-label">On this PC</span><input id="keep-online-switch" class="switch" type="checkbox" role="switch" aria-describedby="keep-online-switch-help keep-online-status"></label>
+                <label id="keep-online-toggle" class="keep-online-toggle" for="keep-online-switch"><span id="keep-online-switch-label">On this PC</span><input id="keep-online-switch" class="switch" type="checkbox" role="switch" aria-describedby="keep-online-switch-help keep-online-status"></label>
+                <div id="keep-online-owner-actions" class="keep-online-owner-actions" hidden>
+                  <button id="keep-online-owner-off" type="button" class="button button-small" data-hint="Turns Keep this group online off on the PC currently running it.">Turn off</button>
+                  <button id="keep-online-owner-move" type="button" class="button button-small" data-hint="Move keeping this group online to this PC or another member’s PC.">Move to another PC</button>
+                </div>
+              </div>
+              <div id="keep-online-move-panel" class="keep-online-move-panel" hidden>
+                <p class="field-help">Move keeping this group online to this PC, or turn it off first so a friend can turn it on from theirs.</p>
+                <div class="keep-online-actions">
+                  <button id="keep-online-move-here" type="button" class="button button-small button-primary">Move to this PC</button>
+                  <button id="keep-online-move-cancel" type="button" class="button button-small">Cancel</button>
+                </div>
               </div>
               <fieldset id="keep-online-modes" class="keep-online-modes">
                 <legend id="keep-online-modes-legend">What this PC does</legend>

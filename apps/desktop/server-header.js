@@ -79,6 +79,9 @@
         ? { address: null, stateName: 'starting', label: 'Starting', display: 'Setting up address…', openTarget: 'tunnels' }
         : { address: null, stateName: 'not-set', label: 'Not set up', display: 'No public address', openTarget: kept ? 'peers' : 'tunnels' };
     }
+    if (kept && k.online === false) {
+      return { address: shown || null, stateName: 'problem', label: 'Offline', display: shown || 'Group address offline', openTarget: 'peers' };
+    }
     if (keepAddr && (keepPhase === 'error' || keepPhase === 'needs-setup')) {
       return { address: shown, stateName: 'problem', label: 'Offline', display: shown, openTarget: 'peers' };
     }

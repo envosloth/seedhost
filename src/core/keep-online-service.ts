@@ -6,10 +6,10 @@ import type { IdentityVault } from './identity-store.js';
 import type { RelayNode } from './relay.js';
 import type { AlwaysOnHost } from './always-on.js';
 import { AlwaysOnRunner, finishHomeMove, migrateAlwaysOn, readPendingHome, receiveGroupHome, relayAlwaysOnStatus, relayKeepOnlineApprove,
-  relayKeepOnlineRequest, relayKeepOnlineWithdraw, type AlwaysOnRunnerApp, type AlwaysOnView } from './keep-online.js';
+  relayKeepOnlineDisable, relayKeepOnlineRequest, relayKeepOnlineWithdraw, type AlwaysOnRunnerApp, type AlwaysOnView } from './keep-online.js';
 import type { AlwaysOnMode } from './relay-friends-store.js';
 import { GROUP_ADDRESS_DELETED, groupAddressGoneAtPlayit, validateSharedAddressRecord, type SharedAddressRecord } from './group-address.js';
-import { relaySetSharedAddress, relaySharedAddress } from './relay-client.js';
+import { deniedByRelay, relaySetSharedAddress, relaySharedAddress, RelayTooOld } from './relay-client.js';
 
 /*
  * "Keep this group online" inside one PC's Seed Hosting (docs/always-on.md): ties the group helpers this PC runs, its
@@ -62,6 +62,10 @@ export interface KeepOnlineDeps {
   setupTimeoutMs?: number;
   /** How long one look at another PC's group may take when listing requests (default 8 seconds). */
   requestTimeoutMs?: number;
+  /** Sustained unreachability duration (ms) before a previously online remote keeper is reported offline (default 35 s). */
+  offlineThresholdMs?: number;
+  /** Brief delay (ms) before a silent retry on a transient remote status error (default 350 ms). */
+  statusRetryDelayMs?: number;
 }
 export type KeepOnlineSetting = AlwaysOnMode | 'off';
 /**
@@ -98,6 +102,12 @@ export interface KeepOnlineStatus {
   problem: string | null;
   /** The setting was turned on by the 0.9 upgrade (the group already stored its world on that PC), not by a person. */
   migrated: boolean;
+  /** Whether the PC keeping the group online is currently reachable (false only after sustained unreachability). */
+  online?: boolean;
+  /** Epoch ms when the PC keeping the group online was last reached, or null if never reached. */
+  lastSeenAt?: number | null;
+  /** Short plain-English reason when `online === false`, else null. */
+  offlineDetail?: string | null;
 }
 /** One request to keep a group online, for the app-wide banner, badges and notification. */
 export interface KeepOnlineRequestEntry {
@@ -130,6 +140,8 @@ export class KeepOnlineService {
   private readonly approving = new Set<string>();
   /** Groups whose address key this (owner's) PC already handed to the PC the group moved to, this run. */
   private readonly reshared = new Set<string>();
+  /** Last known remote status + outage hysteresis per group so brief network blips never flash offline. */
+  private readonly remoteCache = new Map<string, { view: AlwaysOnView; lastSeenAt: number; failingSince: number | null; failures: number; lastError: string | null }>();
   private timer?: NodeJS.Timeout;
   private ticking?: Promise<string>;
   constructor(private readonly deps: KeepOnlineDeps) {}
@@ -292,6 +304,7 @@ export class KeepOnlineService {
       await this.deps.publicAddress.disableGroupGateway?.(fingerprint).catch(() => undefined);
       return;
     }
+    local.relay.onAlwaysOnChanged = () => this.apply(fingerprint).catch(error => this.log('Keeping the group online: ' + clean(error)));
     const port = await local.host.ensureKeepOnlineListener();
     const on = local.relay.alwaysOn;
     if (port === null) {
@@ -375,14 +388,46 @@ export class KeepOnlineService {
   async status(fingerprint: string): Promise<KeepOnlineStatus> {
     const local = this.localGroups().get(fingerprint);
     let view: AlwaysOnView;
+    let online = true;
+    let lastSeenAt: number | null = Date.now();
+    let offlineDetail: string | null = null;
     if (local) {
+      this.remoteCache.delete(fingerprint);
       await local.relay.reload();
       const on = local.relay.alwaysOn, ask = local.relay.keepOnlineRequest;
       const name = (device: string) => local.relay.trusted.find(member => member.fingerprint === device)?.name ?? 'a PC that left';
       view = { alwaysOn: on ? { mode: on.mode, device: on.device, deviceName: name(on.device), since: on.since, migrated: on.migrated === true } : null,
         request: ask ? { device: ask.device, deviceName: name(ask.device), mode: ask.mode, approved: ask.approved, at: ask.at } : null,
         moving: false, youKeepItOnline: on?.device === this.me, youOwn: local.relay.owner === this.me, ownerName: local.relay.ownerName };
-    } else view = await relayAlwaysOnStatus(this.deps.app.identity, await this.peer(fingerprint));
+    } else {
+      const peer = await this.peer(fingerprint);
+      try {
+        view = await relayAlwaysOnStatus(this.deps.app.identity, peer, { retries: 1, retryDelayMs: this.deps.statusRetryDelayMs ?? 350 });
+        const now = Date.now();
+        this.remoteCache.set(fingerprint, { view, lastSeenAt: now, failingSince: null, failures: 0, lastError: null });
+        lastSeenAt = now;
+      } catch (error) {
+        const message = clean(error);
+        const definitive = deniedByRelay(error) || error instanceof RelayTooOld || /^Relay refused:/.test(message);
+        const cached = this.remoteCache.get(fingerprint);
+        if (definitive || !cached) {
+          if (definitive) this.remoteCache.delete(fingerprint);
+          throw error;
+        }
+        const now = Date.now();
+        if (cached.failingSince === null) cached.failingSince = now;
+        cached.failures += 1;
+        cached.lastError = message;
+        const threshold = this.deps.offlineThresholdMs ?? 35_000;
+        const sustained = now - cached.failingSince >= threshold && cached.failures >= 2;
+        view = cached.view;
+        lastSeenAt = cached.lastSeenAt;
+        if (sustained) {
+          online = false;
+          offlineDetail = cached.lastError;
+        }
+      }
+    }
     const here = Boolean(local && view.alwaysOn?.device === this.me);
     let address: Pick<KeepOnlineStatus, 'address' | 'addressState' | 'addressDetail' | 'addressPhase' | 'addressAction' | 'addressSource'>;
     if (here && local) {
@@ -412,6 +457,7 @@ export class KeepOnlineService {
       youOwn: view.youOwn, ownerName: view.ownerName ?? null, ...address,
       problem: this.runners.get(fingerprint)?.lastError ?? null,
       migrated: view.alwaysOn?.migrated === true,
+      online, lastSeenAt, offlineDetail,
     };
   }
 
@@ -443,9 +489,16 @@ export class KeepOnlineService {
       return this.status(fingerprint);
     }
     if (setting === 'off') {
-      this.asked.delete(fingerprint);
+      const hadRequest = this.asked.delete(fingerprint);
+      const peer = await this.peer(fingerprint);
+      const current = this.remoteCache.get(fingerprint)?.view ?? await relayAlwaysOnStatus(this.deps.app.identity, peer, { retries: 1, retryDelayMs: this.deps.statusRetryDelayMs ?? 350 }).catch(() => null);
+      if (current?.youOwn && current.alwaysOn && !hadRequest) {
+        const updated = await relayKeepOnlineDisable(this.deps.app.identity, peer);
+        this.remoteCache.set(fingerprint, { view: updated, lastSeenAt: Date.now(), failingSince: null, failures: 0, lastError: null });
+        return this.status(fingerprint);
+      }
       // Withdraw this PC's request, so the owner isn't asked any more. A group on an older version can't: it lapses.
-      await relayKeepOnlineWithdraw(this.deps.app.identity, await this.peer(fingerprint)).catch(error => this.log('Withdrawing the request: ' + clean(error)));
+      await relayKeepOnlineWithdraw(this.deps.app.identity, peer).catch(error => this.log('Withdrawing the request: ' + clean(error)));
       return this.status(fingerprint);
     }
     const view = await relayKeepOnlineRequest(this.deps.app.identity, await this.peer(fingerprint), setting);
