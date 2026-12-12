@@ -1508,8 +1508,9 @@
     const blocked = !bridgeReady || isBusy() || publicBusy || !publicSelection;
     for (const id of ['public-go', 'public-approve', 'public-off', 'public-copy', 'public-port-settings', 'public-agents']) $(id).disabled = blocked;
     $('public-copy').disabled = blocked || !shownAddress;
-    // Poll quickly while something is happening or a running server is not verified yet, slowly otherwise.
-    const wanted = working ? 2000 : own && running && !live ? 5000 : 30000;
+    // Poll quickly while something is happening or any running server (solo or group) is not verified yet, slowly otherwise.
+    const waitingForOnline = running && ((own && !live) || (groupShared && !sharedVerified));
+    const wanted = working || waitingForOnline ? 1500 : 30000;
     if (publicTimer?.ms !== wanted) { clearInterval(publicTimer?.id); publicTimer = { ms: wanted, id: setInterval(() => void refreshPublicAddress(), wanted) }; }
   }
 
@@ -3832,7 +3833,8 @@
         window.dispatchEvent(new CustomEvent('seedhost-state-read', { detail: state }));
         syncPublicContext();
         bridgeReady = true;
-        if (!publicStatus) void refreshPublicAddress();
+        const activeJoin = state.servers?.find((s) => s.id === state.server?.id)?.publicJoinAddress;
+        if (!publicStatus || (activeJoin?.reachability === 'verified' && !publicStatus.joinAddress)) void refreshPublicAddress();
         // The evidence cache is keyed to the selected world and group; a key change clears it before this check.
         syncRecoveryContext();
         if (!recoveryStatus) void refreshGroupRecovery();
@@ -3878,6 +3880,11 @@
       if (msg.type === 'open-friends') { openFriendsDestination(msg.destination === 'hosting' ? 'hosting' : 'friends'); return; }
       if (msg.type === 'keep-online-requests' && Array.isArray(msg.requests)) { keepOnlineRequestsList = msg.requests; renderKeepOnlineBannerAndBadges(); return; }
       if (msg.type === 'open-keep-online') { void openKeepOnlineGroup(msg.fingerprint ?? null, msg.serverId ?? null); return; }
+      if (msg.type === 'public-status' && typeof msg.serverId === 'string' && msg.status) {
+        if (syncPublicContext() === msg.serverId) { publicStatus = msg.status; renderPublicCard(); }
+        return;
+      }
+      if (msg.type === 'state') { if (!document.hidden) void refresh(); return; }
       if (msg.type === 'batch' && Array.isArray(msg.events)) {
         let needsState = false;
         for (const ev of msg.events) {

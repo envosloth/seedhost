@@ -8,6 +8,10 @@
 - **Standout Optimize button that hides once done.** **Optimize server** now stands out on **Overview** with a primary accent button and icon, and hides everywhere (both **Overview** and **Settings**) once the world is optimized — leaving a quiet **Optimized** status (hover for summary) with **Undo**. It automatically reappears if you undo or change the world's Minecraft version or loader.
 - **No more Group section flicker or vertical jumping.** Background member/presence refreshes on **Sharing → Group** and **Friends** no longer hide **Disband hosting group**, **Leave group**, or **Group settings…** or flash placeholder *"Checking members…"* text while polls run, and presence dots update in place without rebuilding group cards.
 
+### Faster public address startup
+
+- **Public address comes online within seconds of server start.** Both solo and hosting-group playit.gg agents now start in parallel while Minecraft loads instead of waiting until `Done!`, eliminating the fixed 1.5 s agent startup sleep, duplicate playit API round trips, and 15–30 s polling delays. Fast short-backoff reachability checks push the live status to the UI as soon as Minecraft actually answers through the tunnel.
+
 ## 0.9.3-beta
 
 Unsigned portable Windows and Linux x64 beta. Adds in-app updates on Linux (for both packaged Linux `.tar.gz` releases and existing Linux git source-checkout installs), ships verified portable `SeedHost-0.9.3-beta-linux-x64.tar.gz` archives alongside Windows `.zip` releases, and fixes two Linux mini-PC bugs in **Keep this group online** (allowing the group's home PC to re-enable its own switch and shortening playit's UNIX socket path under `$XDG_RUNTIME_DIR`). Keep independent world backups.

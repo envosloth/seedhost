@@ -183,6 +183,8 @@ interface ApplicationOptions {
   appVersion?: string;
   /** Gets the file-safety checker ready ahead of a copy (tests count the calls). Default: start the Windows probe. */
   warmFileChecks?: () => void;
+  /** Fired as soon as the Minecraft child process spawns, so public-address setup can run in parallel with world load. */
+  onServerSpawned?: (info: { id: string; serverDir: string; playerPort: number }) => void;
 }
 
 /** A server .zip import in progress, for the import dialog's progress bar. */
@@ -1157,6 +1159,61 @@ export class SeedHostApplication {
 
   private readonly groupAddressReads = new Map<string, Promise<SharedAddressStatus>>();
   private readonly groupAddressReadSequence = new Map<string, number>();
+  private groupOnlineWatch?: { serverId: string; fingerprint: string; token: number; timer?: NodeJS.Timeout };
+  private groupOnlineWatchToken = 0;
+
+  private stopGroupOnlineWatch(): void {
+    ++this.groupOnlineWatchToken;
+    if (this.groupOnlineWatch?.timer) clearTimeout(this.groupOnlineWatch.timer);
+    this.groupOnlineWatch = undefined;
+  }
+
+  /**
+   * Immediately verify the group's public address after Minecraft finishes loading, retrying with short backoff
+   * (250 ms -> 2 s up to 30 s) so the UI flips to Online within seconds once Minecraft answers through playit.
+   */
+  private watchGroupAddressOnline(serverId: string, fingerprint: string): void {
+    this.stopGroupOnlineWatch();
+    if (!this.options.groupAddress?.probe) return;
+    const token = ++this.groupOnlineWatchToken;
+    const startedAt = Date.now();
+    this.groupOnlineWatch = { serverId, fingerprint, token };
+    const backoff = [250, 500, 800, 1200, 1600, 2000];
+    const schedule = (address: string, view: SharedAddressStatus, attempt: number) => {
+      if (token !== this.groupOnlineWatchToken || !this.process?.pid) return;
+      if (Date.now() - startedAt >= 30_000) return;
+      const delay = backoff[Math.min(attempt, backoff.length - 1)]!;
+      const timer = setTimeout(() => {
+        if (this.groupOnlineWatch?.token === token) this.groupOnlineWatch.timer = undefined;
+        void (async () => {
+          if (token !== this.groupOnlineWatchToken || !this.process?.pid) return;
+          const ok = await this.answersThrough(address);
+          if (token !== this.groupOnlineWatchToken || !this.process?.pid) return;
+          if (ok) {
+            const verified: SharedAddressStatus = { ...view, hosting: true, verifiedAt: Date.now(), detail: 'Verified: Minecraft answered through this address just now.' };
+            this.groupAddressViews.set(fingerprint, { at: Date.now(), view: verified });
+            this.log(`Public address: ${address} is online (${((Date.now() - startedAt) / 1000).toFixed(1)}s after server start).`, serverId);
+            this.emitStateEvent();
+            this.stopGroupOnlineWatch();
+            return;
+          }
+          schedule(address, view, attempt + 1);
+        })().catch(() => undefined);
+      }, delay);
+      timer.unref();
+      if (this.groupOnlineWatch?.token === token) this.groupOnlineWatch.timer = timer;
+    };
+    void this.groupAddressStatus(serverId, 0).then((view) => {
+      if (token !== this.groupOnlineWatchToken || !this.process?.pid) return;
+      if (!view.configured || !view.address || view.needsSetup) return;
+      if (view.verifiedAt) {
+        this.log(`Public address: ${view.address} is online (${((Date.now() - startedAt) / 1000).toFixed(1)}s after server start).`, serverId);
+        this.stopGroupOnlineWatch();
+        return;
+      }
+      schedule(view.address, view, 0);
+    }).catch(() => undefined);
+  }
 
   /** One read of the group's address at a time per group; a changed answer refreshes the UI. */
   private refreshGroupAddress(fingerprint: string, fresh: boolean): Promise<SharedAddressStatus> {
@@ -1425,6 +1482,7 @@ export class SeedHostApplication {
   }
 
   private async stopGroupSharedAddress(): Promise<void> {
+    this.stopGroupOnlineWatch();
     await this.closeGroupGameTunnel();
     const lease = this.groupLease;
     this.disarmGroupLease();
@@ -3915,6 +3973,7 @@ export class SeedHostApplication {
       // starting, the port is taken, the launch settings are wrong, or the trust prompt is cancelled — the world goes
       // straight back to the group so anyone in it can start it, and the person who pressed Start sees why.
       const launchedAt = Date.now();
+      let parallelGroupAddress: Promise<boolean> | undefined;
       try {
         const beforeProfile = JSON.stringify(server.profile);
         if (this.options.resolveGroupLaunchProfile) {
@@ -3929,28 +3988,41 @@ export class SeedHostApplication {
         }
         if (JSON.stringify(server.profile) !== beforeProfile) await this.persist();
         this.setBusy('startGroup: starting');
-        await this.launchInsideOperation(confirm);
+        // Start the group's playit agent / game tunnel as soon as Minecraft spawns (in parallel with world loading).
+        await this.launchInsideOperation(confirm, () => {
+          parallelGroupAddress ??= this.timed('group address', () => this.startGroupSharedAddress(server)).catch(() => false);
+        });
       } catch (error) {
+        if (parallelGroupAddress) {
+          await parallelGroupAddress.catch(() => undefined);
+          await this.stopGroupSharedAddress().catch(() => undefined);
+        }
         if (this.groupHandbackCheckMs === 0) throw error;
         throw await this.handBackAfterFailedStart(server, error, launchedAt);
       }
       if (this.process?.pid === undefined && this.groupHandbackCheckMs > 0) {
+        if (parallelGroupAddress) {
+          await parallelGroupAddress.catch(() => undefined);
+          await this.stopGroupSharedAddress().catch(() => undefined);
+        }
         // Nothing is running (the trust prompt was cancelled, or the server already exited): nothing to host.
         await this.handBackAfterFailedStart(server, null, launchedAt);
         return;
       }
-      // The lease is ours and Minecraft is up: publish the group's own address from this PC.
-      await this.timed('group address', () => this.startGroupSharedAddress(server));
+      // Wait for the parallel group-address startup to settle (usually already finished while Minecraft loaded).
+      if (parallelGroupAddress) await parallelGroupAddress;
+      else await this.timed('group address', () => this.startGroupSharedAddress(server));
+      if (server.group) this.watchGroupAddressOnline(server.id, server.group.fingerprint);
     }));
   }
 
-  private async launchInsideOperation(confirm: (approval: LaunchApproval) => Promise<boolean>): Promise<void> {
+  private async launchInsideOperation(confirm: (approval: LaunchApproval) => Promise<boolean>, onSpawned?: () => void): Promise<void> {
       let endChecks = this.stepTimer?.begin('checks');
-      try { await this.launchTimed(confirm, () => { endChecks?.(); }, () => { endChecks = this.stepTimer?.begin('checks'); }); }
+      try { await this.launchTimed(confirm, () => { endChecks?.(); }, () => { endChecks = this.stepTimer?.begin('checks'); }, onSpawned); }
       finally { endChecks?.(); }
   }
 
-  private async launchTimed(confirm: (approval: LaunchApproval) => Promise<boolean>, pauseChecks: () => void, resumeChecks: () => void): Promise<void> {
+  private async launchTimed(confirm: (approval: LaunchApproval) => Promise<boolean>, pauseChecks: () => void, resumeChecks: () => void, onSpawned?: () => void): Promise<void> {
       this.playerSamples.clear();
       const server = this.activeServer();
       // A claim's folder install may still be unfinished (crash during the copy). Finish it from the local store
@@ -4073,11 +4145,17 @@ export class SeedHostApplication {
           if (this.hideTickProbeReply(launched, line)) return;
           this.log(line, server.id);
         });
+        let spawnNotified = false;
         launched.on('state', (state: string) => {
           if (state === 'offline' || state === 'failed') this.clearLivePlayers(server.id);
           // 'starting' is emitted synchronously after spawn; even a child that immediately exits
           // counts as launched. ENOENT with no child PID is provably pre-spawn.
           if (launched.pid !== undefined) spawned = true;
+          if (state === 'starting' && launched.pid !== undefined && !spawnNotified) {
+            spawnNotified = true;
+            try { this.options.onServerSpawned?.({ id: server.id, serverDir: server.serverDir, playerPort }); } catch { /* callback must never break launch */ }
+            try { onSpawned?.(); } catch { /* callback must never break launch */ }
+          }
           // Name the process in the admission journal: after a restart that is how this PC proves it is gone before
           // handing the world back by itself.
           const journal = this.groupHostReservation;
