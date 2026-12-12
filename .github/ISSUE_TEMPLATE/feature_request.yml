@@ -1,0 +1,48 @@
+name: Feature Request
+description: Propose a new feature, UX improvement, or workflow enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing an idea for SeedHost!
+        For open-ended questions or brainstorming, consider starting a thread in [GitHub Discussions](https://github.com/envosloth/seedhost/discussions).
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Server setup / import / multi-world library
+        - Hosting groups / Keep this group online
+        - Backups / snapshots / storage
+        - Mods / Modrinth / Bedrock cross-play
+        - Networking / playit.gg / relay
+        - Players / console / performance / optimization
+        - Developer experience / docs / packaging
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the friction or missing capability you ran into.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you envision this working for users or contributors.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered & safety notes
+      description: Mention any workarounds, trade-offs, or ownership/security considerations (optional).
