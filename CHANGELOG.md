@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.4-beta
+
+Unsigned portable Windows and Linux x64 beta. Adds a real-time shared live console for hosting groups (with authenticated member commands), faster parallel playit.gg public address startup, an info-only Keep this group online view for non-owner members with stable outage hysteresis, collaborative group rename/photo edits, Reset world with seed choice and automatic pinned backup, debounced server properties autosave, one-step Import, standout Optimize CTA, and flicker-free Group refreshes. Keep independent world backups.
 
 ### Import, Optimize & group flicker fixes
 
