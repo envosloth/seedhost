@@ -16,7 +16,7 @@ const PNG_1X1 = Buffer.from(
 );
 
 async function makeAppWithServer(t, { onlineMode = true } = {}) {
-  if (!scratch?.replaceAll('\\', '/').toLowerCase().includes('hermes/cache/scratch')) throw new Error('Hermes scratch TMPDIR required');
+  if (!scratch) throw new Error('Disposable scratch TMPDIR required');
   const dir = await mkdtemp(path.join(scratch, 'seed-ovp-core-'));
   const src = path.join(dir, 'src-server');
   await mkdir(path.join(src, 'world', 'region'), { recursive: true });

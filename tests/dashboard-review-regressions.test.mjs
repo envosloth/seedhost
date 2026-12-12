@@ -11,11 +11,12 @@ import { syncBuiltinESMExports } from 'node:module';
 import { validateCall } from '../dist/src/core/ipc-policy.js';
 import { validateScheduleInput, readSchedules, writeSchedules } from '../dist/src/core/server-scheduler.js';
 import { readServerProperties, patchServerProperties } from '../dist/src/core/server-properties.js';
+import os from 'node:os';
 import { readManagedText, writeManagedText } from '../dist/src/core/server-files.js';
 
-const scratch = 'C:/Users/angel/AppData/Local/hermes/cache/scratch';
 async function fixture(t) {
-  assert.equal(path.resolve(process.env.TMPDIR), path.resolve(scratch));
+  const scratch = process.env.TMPDIR || os.tmpdir();
+  assert.ok(scratch && path.isAbsolute(scratch), 'disposable scratch TMPDIR required');
   const sandbox = await fs.mkdtemp(path.join(scratch, 'dashboard-review-safe-'));
   const root = path.join(sandbox, 'profile');
   const serverDir = path.join(root, 'managed', 'servers', 'fixture');

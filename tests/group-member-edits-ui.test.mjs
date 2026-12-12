@@ -10,7 +10,7 @@ let app, page;
 const errors = [];
 before(async () => {
   const scratch = process.env.TMPDIR;
-  if (!scratch?.replaceAll('\\', '/').toLowerCase().includes('hermes/cache/scratch')) throw new Error('Hermes scratch TMPDIR required');
+  if (!scratch) throw new Error('Disposable scratch TMPDIR required');
   const root = await mkdtemp(path.join(scratch, 'seed-member-edits-ui-'));
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   app = await electron.launch({ executablePath: createRequire(import.meta.url)('electron'), args: [path.resolve('tools/dashboard-fixture-main.cjs'), '--profile-root=' + root], env });

@@ -11,7 +11,7 @@ import { dismissInitialSetup, openSelectedServer } from '../tools/desktop-test-s
 // no server process is started.
 const electronPath = createRequire(import.meta.url)('electron');
 async function launch(name) {
-  assert.ok(process.env.TMPDIR?.includes('hermes'), 'Window checks require isolated Hermes scratch');
+  assert.ok(process.env.TMPDIR, 'Window checks require isolated scratch TMPDIR');
   const root = await mkdtemp(path.join(process.env.TMPDIR, 'seedhost-window-' + name + '-'));
   const env = { ...process.env, SEEDHOST_TEST_LOOPBACK: '1' }; delete env.ELECTRON_RUN_AS_NODE; delete env.SEEDHOST_ACCOUNT_SERVICE;
   const args = [...(process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : []), path.resolve('dist/apps/desktop/main.js'), '--profile-root=' + path.join(root, 'profile')];

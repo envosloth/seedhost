@@ -92,8 +92,8 @@ test('a Start never asks Java to record an AOT cache, and a failed start still s
 });
 
 test('the AOT cache key covers the server libraries, so a loader update never reuses a stale cache', async (t) => {
-  const java25 = 'C:/Users/angel/AppData/Roaming/SeedHost/runtimes/java-runtime-epsilon/bin/java.exe';
-  if (!await stat(java25).then(() => true, () => false)) return t.skip('no Java 25 runtime on this PC');
+  const java25 = process.env.SEEDHOST_JAVA25 || (process.env.APPDATA ? path.join(process.env.APPDATA, 'SeedHost', 'runtimes', 'java-runtime-epsilon', 'bin', 'java.exe') : '');
+  if (!java25 || !await stat(java25).then(() => true, () => false)) return t.skip('no Java 25 runtime on this PC');
   const dir = await root(t);
   const serverDir = path.join(dir, 'server'), cacheRoot = path.join(dir, 'aot-cache');
   await mkdir(path.join(serverDir, 'libraries'), { recursive: true });

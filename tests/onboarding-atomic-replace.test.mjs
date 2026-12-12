@@ -9,7 +9,7 @@ import { saveOnboarding, readOnboarding } from '../dist/src/core/onboarding.js';
 const prior = { step: 'friends', dismissed: false, completed: false, skipped: [], draft: { name: 'Atomic fixture', loader: 'vanilla', gameVersion: '1.21.1', memoryMiB: 2048 } };
 const next = { ...prior, step: 'ready' };
 async function fixture(t) {
-  assert.ok(process.env.TMPDIR?.replaceAll('\\', '/').includes('hermes/cache/scratch'));
+  assert.ok(process.env.TMPDIR, 'disposable scratch TMPDIR required');
   const root = await mkdtemp(path.join(process.env.TMPDIR, 'seed-onboarding-atomic-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await saveOnboarding(root, prior, null);

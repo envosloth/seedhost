@@ -32,7 +32,7 @@ function makePng(width, height, rgba = [62, 207, 142, 255]) {
 const scratch = process.env.TMPDIR;
 let app, page, errors, root;
 before(async () => {
-  if (!scratch?.replaceAll('\\', '/').toLowerCase().includes('hermes/cache/scratch')) throw new Error('Hermes scratch TMPDIR required');
+  if (!scratch) throw new Error('Disposable scratch TMPDIR required');
   root = await mkdtemp(path.join(scratch, 'seed-overview-header-'));
   ({ app, page, errors } = await launch(root));
 });

@@ -19,7 +19,7 @@ const fakeApp = { createInviteForGroup: async () => ({ code: encodeInvite({ rela
 
 async function fixture(t, patch) {
   const scratch = process.env.TMPDIR;
-  assert.ok(scratch?.replaceAll('\\', '/').toLowerCase().includes('hermes/cache/scratch'), 'disposable scratch root required');
+  assert.ok(scratch, 'disposable scratch root required');
   const root = await mkdtemp(path.join(scratch, 'seed-dir-version-'));
   const directoryId = await createIdentity();
   const service = new AccountService(path.join(root, 'directory'), directoryId);

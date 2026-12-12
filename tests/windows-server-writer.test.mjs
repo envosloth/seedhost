@@ -1,14 +1,18 @@
-import test from 'node:test';
+import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { writeManagedText, readManagedText } from '../dist/src/core/server-files.js';
 import { windowsServerWrite, windowsServerRecover } from '../dist/src/core/windows-server-writer.js';
-const scratch = 'C:/Users/angel/AppData/Local/hermes/cache/scratch';
+const test = process.platform === 'win32'
+  ? nodeTest
+  : (name) => nodeTest(name, { skip: 'Windows-only native file lease helper' }, () => {});
 async function fixture(t) {
-  assert.equal(path.resolve(process.env.TMPDIR), path.resolve(scratch));
+  const scratch = process.env.TMPDIR || os.tmpdir();
+  assert.ok(scratch && path.isAbsolute(scratch), 'disposable scratch TMPDIR required');
   const sandbox = await fs.mkdtemp(path.join(scratch, 'windows-writer-'));
   const root = path.join(sandbox, 'profile');
   const server = path.join(root, 'managed', 'servers', 'fixture');

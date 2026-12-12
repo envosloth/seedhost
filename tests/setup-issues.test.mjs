@@ -14,7 +14,7 @@ const url = 'file:///trusted/index.html';
 const ctx = { senderId: 1, expectedSenderId: 1, isMainFrame: true };
 const call = (method, payload) => validateCall(method, payload, url, url, ctx);
 async function fixture(t, options = {}) {
-  assert.ok(process.env.TMPDIR?.includes('hermes'), 'Tests require Hermes scratch');
+  assert.ok(process.env.TMPDIR, 'Tests require disposable scratch TMPDIR');
   const root = await mkdtemp(path.join(process.env.TMPDIR, 'seedhost-setup-core-'));
   const source = path.join(root, 'source'); await mkdir(source);
   await writeFile(path.join(source, 'server.jar'), 'NOT Minecraft');

@@ -8,7 +8,7 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { launch, context, openTab } from './desktop-feature-qa-check.mjs';
 
 const phase = process.argv.find(a => a.startsWith('--phase='))?.slice(8) || 'after';
-const outDir = path.resolve(process.argv.find(a => a.startsWith('--out='))?.slice(6) || `C:/Users/angel/seedhost-wt/_redesign/keep-online-notify/${phase}`);
+const outDir = path.resolve(process.argv.find(a => a.startsWith('--out='))?.slice(6) || `.test-data/keep-online-notify/${phase}`);
 await mkdir(outDir, { recursive: true });
 const root = await mkdtemp(path.join(process.env.TMPDIR, `qa-keep-online-notify-${phase}-`));
 const { app, page, errors } = await launch(root);

@@ -9,7 +9,7 @@ const PNG_DATA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAf
 
 let app, page, errors, root;
 before(async () => {
-  if (!scratch?.replaceAll('\\', '/').toLowerCase().includes('hermes/cache/scratch')) throw new Error('Hermes scratch TMPDIR required');
+  if (!scratch) throw new Error('Disposable scratch TMPDIR required');
   root = await mkdtemp(path.join(scratch, 'seed-ovp-ui-'));
   ({ app, page, errors } = await launch(root));
 });

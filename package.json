@@ -4,14 +4,36 @@
   "private": true,
   "type": "module",
   "main": "dist/apps/desktop/main.js",
-  "description": "Local-first Minecraft server handoff; optional persistent gateway address",
+  "description": "Local-first Minecraft server manager & shared group hosting with verified snapshots, fail-closed ownership handoff, optional playit.gg tunnels, and Bedrock support",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/envosloth/seedhost.git"
+  },
+  "homepage": "https://github.com/envosloth/seedhost#readme",
+  "bugs": {
+    "url": "https://github.com/envosloth/seedhost/issues"
+  },
+  "keywords": [
+    "minecraft",
+    "minecraft-server",
+    "server-manager",
+    "electron",
+    "typescript",
+    "local-first",
+    "peer-to-peer",
+    "fabric",
+    "geyser",
+    "playit"
+  ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.5"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node tools/run-tests.mjs",
+    "test:core": "npm run build && node tools/run-tests.mjs --core",
     "start": "npm run build && electron dist/apps/desktop/main.js",
     "check:desktop": "npm run build && node tools/desktop-check.mjs",
     "check:handoff": "npm run build && node tools/desktop-handoff-check.mjs",

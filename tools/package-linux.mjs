@@ -21,6 +21,7 @@ const directories = await packager({
   tmpdir: process.env.TMPDIR || out,
   ignore: [
     /^\/\.git(?:\/|$)/,
+    /^\/\.github(?:\/|$)/,
     /^\/\.test-data(?:\/|$)/,
     /^\/release(?:\/|$)/,
     /^\/tests(?:\/|$)/,

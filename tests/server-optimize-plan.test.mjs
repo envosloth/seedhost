@@ -13,7 +13,7 @@ import { fakeModrinth, modJar } from './fabric-fixtures.mjs';
 
 // Optimize: a plan from THIS PC's hardware and the world, for any PC (old laptops to big desktops, unknown readings).
 const scratch = process.env.TMPDIR;
-assert.ok(scratch?.replaceAll('\\', '/').toLowerCase().includes('hermes/cache/scratch'), 'disposable scratch root required');
+assert.ok(scratch, 'disposable scratch root required');
 
 const GB = 1024;
 const PCS = {
