@@ -36,7 +36,7 @@
 .move-progress-bar { width: 100%; height: 6px; accent-color: var(--accent); }
 
 /* ---------------------------------------------------------------- Console */
-.console-bezel { position: relative; }
+.console-bezel { position: relative; min-height: 220px; }
 .console-jump { position: absolute; right: var(--s-8); bottom: calc(var(--h-md) + var(--s-8)); z-index: 2; box-shadow: var(--e-2); animation: seed-tools-rise var(--d-base) var(--ease-out); }
 .console-jump .icon { transform: rotate(90deg); }
 .copy-button-text { position: relative; }
@@ -44,6 +44,8 @@
 .copy-button-text.is-copied .icon:not(.copy-check) { display: none; }
 .copy-button-text.is-copied .copy-check { display: inline-block; animation: seed-tools-pop var(--d-fast) var(--ease-spring); }
 .console-lines { contain: content; }
+.log-line.log-command { color: var(--console-text); }
+.log-cmd-user { color: #5ee59a; font-weight: 600; }
 
 /* ---------------------------------------------------------------- Performance: a reading on its way */
 #operate-panel .metric dd.is-pending, .metric dd.is-pending { color: var(--c-text-3); font: var(--t-body-lg); font-weight: 500; }

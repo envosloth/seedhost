@@ -24,6 +24,12 @@
 - **Owner control for group resets.** On hosting-group worlds, **Reset world** is owner-only by default; the group owner can allow members to reset the world via **Members can reset the world** in **Group settings**.
 - **Server properties autosave.** Removed the **Save properties** button in **Settings → Server**; changes now autosave with a short debounce (showing a **Saved** pill and inline validation errors for invalid numbers without saving invalid values) and take effect on the next start.
 
+### Shared live group console
+
+- **Real-time shared console for hosting groups.** When anyone in a hosting group hosts a world, other members who open its **Console** tab now see the host's live output (recent backlog first, then streaming updates) with a **Hosted by** badge, plus the same Filter, Copy, local Clear, Follow output, and Jump to latest controls. When nobody is hosting, the console states so clearly.
+- **Everyone in the group can type commands.** Authenticated group members can run console commands directly on the currently hosting PC across both local networks and the directory relay; commands are verified and rate-limited by both the group and the hosting PC, and appear in everyone's console attributed to who sent them (for example `@pugsy: /time set day`).
+- **Quiet reconnect and mixed-version safety.** Dropped host sessions reconnect quietly in the background without stopping Minecraft, console history stays strictly bounded in memory, and older Seed Hosting versions degrade quietly without errors.
+
 ## 0.9.3-beta
 
 Unsigned portable Windows and Linux x64 beta. Adds in-app updates on Linux (for both packaged Linux `.tar.gz` releases and existing Linux git source-checkout installs), ships verified portable `SeedHost-0.9.3-beta-linux-x64.tar.gz` archives alongside Windows `.zip` releases, and fixes two Linux mini-PC bugs in **Keep this group online** (allowing the group's home PC to re-enable its own switch and shortening playit's UNIX socket path under `$XDG_RUNTIME_DIR`). Keep independent world backups.
