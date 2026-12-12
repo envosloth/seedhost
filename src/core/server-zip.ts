@@ -353,3 +353,38 @@ export async function detectServer(root: string, from: 'zip' | 'folder' = 'zip')
   if (mods || jars.length || entries.some(e => e.isDirectory() && /^mods$/i.test(e.name))) throw new Error(`${it} holds only mods. Add them on a server’s Mods tab.`);
   throw new Error(`${it} doesn’t look like a Minecraft server folder.`);
 }
+
+export type ResolvedImportTarget =
+  | { kind: 'zip'; path: string; filename: string; bytes: number }
+  | { kind: 'folder'; path: string; filename: string };
+
+/**
+ * Turn one picked or dropped path into a `.zip` import or a server folder import.
+ * If the user picked any file inside a server folder (e.g. `server.properties`, a `.jar`, or a file under `mods/` or
+ * `world/`), walk up to five parent folders to locate the actual server root folder.
+ */
+export async function resolveImportTarget(pickedPath: string): Promise<ResolvedImportTarget> {
+  const info = await lstat(pickedPath).catch(() => null);
+  if (!info || info.isSymbolicLink()) throw new Error('Choose a server .zip, or any file inside a server folder.');
+  if (info.isDirectory()) return { kind: 'folder', path: pickedPath, filename: path.basename(pickedPath) };
+  if (!info.isFile()) throw new Error('Choose a server .zip, or any file inside a server folder.');
+  if (/\.mrpack$/i.test(pickedPath)) throw new Error('For a .mrpack, use Install a modpack.');
+  if (/\.zip$/i.test(pickedPath)) return { kind: 'zip', path: pickedPath, filename: path.basename(pickedPath), bytes: info.size };
+
+  let cursor = path.dirname(pickedPath);
+  const startDir = cursor;
+  let markerFallback: string | null = null;
+  for (let depth = 0; depth <= 5; depth++) {
+    const ok = await detectServer(cursor, 'folder').then(() => true, () => false);
+    if (ok) return { kind: 'folder', path: cursor, filename: path.basename(cursor) };
+    if (!markerFallback) {
+      const names = (await entriesOf(cursor)).filter(e => e.isFile()).map(e => e.name.toLowerCase());
+      if (names.includes('server.properties') || names.includes('eula.txt')) markerFallback = cursor;
+    }
+    const parent = path.dirname(cursor);
+    if (!parent || parent === cursor) break;
+    cursor = parent;
+  }
+  const chosen = markerFallback ?? startDir;
+  return { kind: 'folder', path: chosen, filename: path.basename(chosen) };
+}

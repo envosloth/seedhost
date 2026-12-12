@@ -109,7 +109,7 @@
     const entries=groups.map(g=>{
       const check=groupChecks.get(g.fingerprint)??null;
       const closed=isGroupClosed(g);
-      const members=closed?[]:(check?.members??[]).map(m=>[m.name,m.you,m.owner,presence.supported?(m.you||presence.online.has(m.name.replace(/^@/,'').toLowerCase())):null]);
+      const members=closed?[]:(check?.members??[]).map(m=>[m.name,m.you,m.owner]);
       const sig=JSON.stringify([g.fingerprint,g.name,g.serverId,g.serverName,g.pending,g.localAuthority,closed,check?check.reachable:null,members,presence.supported]);
       return {key:g.fingerprint,sig,build:()=>{
         const li=element('li','account-request group-card');
@@ -141,8 +141,12 @@
             item.append(avatar,name);
             if(m.owner)item.append(element('span','group-member-role','Owner'));
             if(presence.supported){
-              const online=Boolean(m.you)||presence.online.has(m.name.replace(/^@/,'').toLowerCase());
-              item.append(presenceNode(online,false));
+              const handle=m.name.replace(/^@/,'').toLowerCase();
+              const online=Boolean(m.you)||presence.online.has(handle);
+              const dot=presenceNode(online,false);
+              dot.dataset.presenceMember=handle;
+              if(m.you)dot.dataset.presenceSelf='true';
+              item.append(dot);
             }
             ul.append(item);
           }
@@ -206,7 +210,15 @@
     });
     const emptyText=signedIn?'No hosting groups yet. Press New group to make one from a world, or accept an invitation above.':'Sign in to see your hosting groups.';
     reconcileKeyed($('hosting-group-list'),entries,emptyText);
-    for(const button of $('hosting-group-list').querySelectorAll('button'))button.disabled=working;
+    if(presence.supported){
+      for(const dot of $('hosting-group-list').querySelectorAll('[data-presence-member]')){
+        const online=dot.dataset.presenceSelf==='true'||presence.online.has(dot.dataset.presenceMember||'');
+        const next=String(online),title=online?'Online':'Offline';
+        if(dot.dataset.online!==next)dot.dataset.online=next;
+        if(dot.title!==title)dot.title=title;
+      }
+    }
+    for(const button of $('hosting-group-list').querySelectorAll('button'))if(button.disabled!==working)button.disabled=working;
     $('hosting-groups-card').dataset.hasGroups=String(entries.length>0);
     renderedGroupsKey=JSON.stringify([signedIn,entries.map(e=>e.sig)]);
   }

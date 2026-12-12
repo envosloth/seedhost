@@ -33,6 +33,7 @@
 
   let card = null;
   let overviewBtn = null;
+  let overviewBadge = null;
 
   function canEdit() {
     const server = lastState?.server;
@@ -63,6 +64,7 @@
       '  <div><h2 id="optimize-title" data-hint="Detects this PC’s CPU, memory and disk, previews every change, backs up first, test-starts, and can be undone.">Optimize server</h2>',
       '  <p id="optimize-summary" class="field-help" role="status">Tune this world for your PC.</p></div>',
       '  <div class="optimize-head-actions">',
+      '    <span id="optimize-done-badge" class="badge is-running optimize-done-badge" hidden>Optimized</span>',
       '    <button id="optimize-undo-btn" type="button" class="button button-small button-quiet" hidden>Undo optimization</button>',
       '    <button id="optimize-preview-btn" type="button" class="button button-small button-primary">Optimize server</button>',
       '  </div>',
@@ -195,30 +197,53 @@
     setText(noteEl, noteText);
   }
 
+  function optimizedState() {
+    const serverOpt = lastState?.server?.optimized;
+    if (serverOpt && typeof serverOpt === 'object') return serverOpt;
+    if (serverOpt === null && lastResult?.kind !== 'optimized' && !plan?.optimized) return null;
+    if (plan?.optimized) return { active: !plan.optimized.versionChanged, ...plan.optimized };
+    if (lastResult?.kind === 'optimized') return { active: true, canUndo: true, versionChanged: false, summary: lastResult.summary ?? null };
+    return null;
+  }
+
   function renderControls() {
     if (!card) return;
     const server = lastState?.server;
     const busy = lastBlocked || hooks?.isBusy?.() || phase === 'loading' || phase === 'applying' || phase === 'undoing';
     const blocker = editBlocker();
     const editable = !busy && !blocker && canEdit();
-    const canUndo = Boolean(plan?.optimized?.canUndo || (lastResult?.kind === 'optimized'));
+    const opt = optimizedState();
+    const isOptimized = Boolean(opt && opt.active !== false);
+    const canUndo = Boolean(opt?.canUndo || (lastResult?.kind === 'optimized'));
+    const optHint = opt?.summary ? `Optimized: ${opt.summary}` : 'Optimized for this PC.';
 
     if (overviewBtn) {
-      overviewBtn.hidden = !server;
+      overviewBtn.hidden = !server || isOptimized;
       overviewBtn.disabled = !server || Boolean(busy) || Boolean(blocker);
-      overviewBtn.dataset.hint = blocker || 'Tune memory, Java, settings and performance mods for this PC.';
+      overviewBtn.dataset.hint = blocker || (opt?.versionChanged ? 'Minecraft version or loader changed — re-optimize for updated mods.' : 'Tune memory, Java, settings and performance mods for this PC.');
+    }
+    if (overviewBadge) {
+      overviewBadge.hidden = !server || !isOptimized;
+      overviewBadge.dataset.hint = `${optHint} Undo in Settings → Server.`;
     }
 
+    card.dataset.optimized = String(isOptimized);
     const summaryText = phase === 'loading' ? 'Checking this PC and the server…'
       : phase === 'applying' ? 'Optimizing server…'
       : phase === 'undoing' ? 'Undoing optimization…'
+      : isOptimized ? (opt?.summary ? `Optimized · ${opt.summary}` : 'Optimized for this PC.')
       : blocker ? blocker
-      : plan?.optimized?.summary ? `Optimized · ${plan.optimized.summary}`
-      : plan?.optimized?.canUndo ? 'Optimized for this PC.'
+      : opt?.versionChanged ? 'Version or loader changed — re-optimize for this setup.'
       : 'Tune this world for your PC.';
     setText($('optimize-summary'), summaryText);
+    const doneBadge = $('optimize-done-badge');
+    if (doneBadge) {
+      doneBadge.hidden = !isOptimized;
+      doneBadge.dataset.hint = optHint;
+    }
 
     const previewBtn = $('optimize-preview-btn');
+    previewBtn.hidden = isOptimized && phase !== 'preview';
     previewBtn.disabled = !editable;
     setText(previewBtn, phase === 'preview' ? 'Refresh preview' : 'Optimize server');
 
@@ -360,11 +385,17 @@
     }
     const perfHeading = document.querySelector('#performance-card .performance-head');
     if (perfHeading && !$('overview-optimize')) {
-      overviewBtn = el('button', 'button button-small optimize-overview-btn', 'Optimize server');
+      overviewBtn = el('button', 'button button-small button-primary optimize-overview-btn');
       overviewBtn.type = 'button';
       overviewBtn.id = 'overview-optimize';
+      overviewBtn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg><span>Optimize server</span>';
       overviewBtn.dataset.hint = 'Tune memory, Java, settings and performance mods for this PC.';
-      perfHeading.append(overviewBtn);
+      overviewBadge = el('span', 'badge is-running optimize-overview-badge', 'Optimized');
+      overviewBadge.id = 'overview-optimized-badge';
+      overviewBadge.hidden = true;
+      overviewBadge.tabIndex = 0;
+      overviewBadge.dataset.hint = 'Optimized for this PC. Undo in Settings → Server.';
+      perfHeading.append(overviewBtn, overviewBadge);
       overviewBtn.addEventListener('click', () => {
         if (overviewBtn.disabled) return;
         window.seedDashboard?.selectPage('server-settings');

@@ -8,7 +8,7 @@ const url = 'file:///app/index.html', trusted = { senderId: 1, expectedSenderId:
 const call = (method, payload) => validateCall(method, payload, url, url, trusted);
 const TOKEN = '0123abcd-0123-4abc-8def-0123456789ab';
 const ID = 'a'.repeat(32);
-const NEW = ['clearConsole', 'chooseServerFolder', 'importServerFolder'];
+const NEW = ['clearConsole', 'chooseServerImport', 'chooseServerFolder', 'importServerFolder'];
 
 test('clearConsole takes one server id', () => {
   assert.deepEqual(call('clearConsole', { id: ID }), { id: ID });

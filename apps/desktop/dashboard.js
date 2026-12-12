@@ -1076,7 +1076,16 @@
   multiBody.querySelector('.page-header').after(multiScope, $('relay-card'));
   const groupDanger = el('section', 'card dashboard-card group-danger'); groupDanger.id = 'group-danger'; groupDanger.innerHTML = '<h2 data-hint="Owner only, with the world stopped. If the group is keeping the world, it comes back to this PC first. Older versions of Seed Hosting can’t confirm disbanding. Worlds, backups, and friendships stay; disbanding can’t be undone.">Disband hosting group</h2><p class="field-help">Ends this group for everyone. Worlds stay safe.</p><button id="disband-group" type="button" class="button button-danger">Disband group…</button><p id="disband-feedback" class="field-help" role="status"></p>'; multiBody.append(groupDanger);
   let groupMembership = null;
-  function updateGroupMembership(value) { groupMembership = value; renderGroupActions(); }
+  function updateGroupMembership(value) {
+    if (groupMembership && value &&
+        groupMembership.id === value.id &&
+        groupMembership.fingerprint === value.fingerprint &&
+        groupMembership.owner === value.owner &&
+        groupMembership.member === value.member &&
+        groupMembership.closed === value.closed) return;
+    groupMembership = value;
+    renderGroupActions();
+  }
   const leave = button('Leave group…', 'button'); leave.id = 'leave-group'; leave.hidden = true; $('disband-group').before(leave);
   // Leaving deletes this PC's copy of the world, so it takes a deliberate second click in the app (no native popup).
   const leaveConfirm = el('div', 'inline-confirm'); leaveConfirm.id = 'leave-confirm'; leaveConfirm.hidden = true;
@@ -1093,25 +1102,31 @@
   let pendingLeave = null;
   function clearLeaveConfirm() { pendingLeave = null; leaveConfirm.hidden = true; }
   const ownerGroupHelp = groupDanger.querySelector('.field-help').textContent;
+  const setHiddenIfChanged = (node, hidden) => { if (node && node.hidden !== hidden) node.hidden = hidden; };
+  const setDisabledIfChanged = (node, disabled) => { if (node && node.disabled !== disabled) node.disabled = disabled; };
+  const setTextIfChanged = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
   function renderGroupActions() {
     const matched = groupMembership?.id === selectedId() && groupMembership?.fingerprint === state?.relay?.fingerprint;
     const owner = matched && groupMembership.owner === true;
     // A closed group (its always-on PC refuses this PC) can't confirm membership, but Leave still removes the outdated copy.
     const closed = matched && groupMembership.closed === true && !owner;
     const member = matched && (groupMembership.member === true || closed);
-    groupDanger.querySelector('h2').textContent = owner ? 'Disband hosting group' : member ? 'Leave hosting group' : 'Hosting group membership';
-    groupDanger.querySelector('.field-help').textContent = owner ? ownerGroupHelp : closed ? 'This group was closed by its owner, or you were removed from it, so this PC can no longer host it. Leave to remove your outdated copy of this world from this PC.' : member ? 'Leaving removes your copy of this world from this PC. The group keeps the world with every change you handed back, and other members and your account friendships stay. Stop the world first so it is handed back to the group. The group must be reachable to confirm you left.' : 'Refresh group members to verify which actions are available to you.';
+    setTextIfChanged(groupDanger.querySelector('h2'), owner ? 'Disband hosting group' : member ? 'Leave hosting group' : 'Hosting group membership');
+    setTextIfChanged(groupDanger.querySelector('.field-help'), owner ? ownerGroupHelp : closed ? 'This group was closed by its owner, or you were removed from it, so this PC can no longer host it. Leave to remove your outdated copy of this world from this PC.' : member ? 'Leaving removes your copy of this world from this PC. The group keeps the world with every change you handed back, and other members and your account friendships stay. Stop the world first so it is handed back to the group. The group must be reachable to confirm you left.' : 'Refresh group members to verify which actions are available to you.');
     // No group on this world: nothing to leave or disband, so the danger zone is not shown at all.
-    groupDanger.hidden = !state?.relay?.fingerprint && !$('disband-feedback').textContent;
-    $('disband-group').hidden = !owner;
-    $('disband-group').disabled = !owner || !(stoppedOwned() || stoppedParkedInGroup()) || !state?.relay?.fingerprint;
-    $('disband-group').title = !owner || !$('disband-group').disabled ? '' : 'Stop the server first. If someone else is hosting, they need to stop.';
-    if (pendingDisband && ($('disband-group').hidden || $('disband-group').disabled || pendingDisband.id !== selectedId() || pendingDisband.fingerprint !== state?.relay?.fingerprint)) clearDisbandConfirm();
+    setHiddenIfChanged(groupDanger, !state?.relay?.fingerprint && !$('disband-feedback').textContent);
+    const disbandBtn = $('disband-group');
+    setHiddenIfChanged(disbandBtn, !owner);
+    setDisabledIfChanged(disbandBtn, !owner || !(stoppedOwned() || stoppedParkedInGroup()) || !state?.relay?.fingerprint);
+    const disbandTitle = !owner || !disbandBtn.disabled ? '' : 'Stop the server first. If someone else is hosting, they need to stop.';
+    if (disbandBtn.title !== disbandTitle) disbandBtn.title = disbandTitle;
+    if (pendingDisband && (disbandBtn.hidden || disbandBtn.disabled || pendingDisband.id !== selectedId() || pendingDisband.fingerprint !== state?.relay?.fingerprint)) clearDisbandConfirm();
     // The group's owner reaches Group settings from the world's page too (the same sheet as Friends → group menu).
-    $('group-settings-open').hidden = !owner;
-    leave.hidden = !member;
-    leave.disabled = !member || blocked || !['offline','failed'].includes(state?.server?.state) || state?.server?.ownership?.state !== 'transferred';
-    leave.title = leave.disabled ? 'Stop and publish or hand off the world before leaving.' : 'Leave this group and remove your copy of this world from this PC.';
+    setHiddenIfChanged($('group-settings-open'), !owner);
+    setHiddenIfChanged(leave, !member);
+    setDisabledIfChanged(leave, !member || blocked || !['offline','failed'].includes(state?.server?.state) || state?.server?.ownership?.state !== 'transferred');
+    const leaveTitle = leave.disabled ? 'Stop and publish or hand off the world before leaving.' : 'Leave this group and remove your copy of this world from this PC.';
+    if (leave.title !== leaveTitle) leave.title = leaveTitle;
     if (pendingLeave && (leave.hidden || pendingLeave.id !== selectedId() || pendingLeave.fingerprint !== state?.relay?.fingerprint)) clearLeaveConfirm();
   }
   leave.addEventListener('click', () => {

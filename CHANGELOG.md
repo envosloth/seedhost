@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Import, Optimize & group flicker fixes
+
+- **One-step Import file window.** Clicking **Import** (Home, empty Home, setup guide, command palette, or `Ctrl+Shift+O`) now opens one standard file picker directly — choose a `.zip` or any file inside a server folder (even inside `mods/` or `world/`) and Seed Hosting finds the server root automatically with no folder-vs-zip chooser step. Dragging a `.zip` or server folder onto the app continues to work.
+- **Standout Optimize button that hides once done.** **Optimize server** now stands out on **Overview** with a primary accent button and icon, and hides everywhere (both **Overview** and **Settings**) once the world is optimized — leaving a quiet **Optimized** status (hover for summary) with **Undo**. It automatically reappears if you undo or change the world's Minecraft version or loader.
+- **No more Group section flicker or vertical jumping.** Background member/presence refreshes on **Sharing → Group** and **Friends** no longer hide **Disband hosting group**, **Leave group**, or **Group settings…** or flash placeholder *"Checking members…"* text while polls run, and presence dots update in place without rebuilding group cards.
+
 ## 0.9.3-beta
 
 Unsigned portable Windows and Linux x64 beta. Adds in-app updates on Linux (for both packaged Linux `.tar.gz` releases and existing Linux git source-checkout installs), ships verified portable `SeedHost-0.9.3-beta-linux-x64.tar.gz` archives alongside Windows `.zip` releases, and fixes two Linux mini-PC bugs in **Keep this group online** (allowing the group's home PC to re-enable its own switch and shortening playit's UNIX socket path under `$XDG_RUNTIME_DIR`). Keep independent world backups.

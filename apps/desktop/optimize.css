@@ -56,7 +56,11 @@
 .optimize-result-note { margin: 0; }
 .optimize-error { margin: 0; color: var(--c-danger-text); }
 .optimize-error[hidden] { display: none; }
-.optimize-overview-btn[hidden] { display: none; }
+.optimize-overview-btn { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 28%, transparent); }
+.optimize-overview-btn .icon { width: 14px; height: 14px; }
+.optimize-overview-btn[hidden], .optimize-overview-badge[hidden], .optimize-done-badge[hidden] { display: none; }
+.optimize-overview-badge { cursor: default; }
+.optimize-card[data-optimized="true"] { padding-top: var(--s-4); padding-bottom: var(--s-4); }
 #performance-card .performance-head { gap: var(--s-3); }
 #performance-card .performance-head .performance-updated { margin-left: auto; }
 

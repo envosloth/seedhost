@@ -300,3 +300,26 @@ test('IPC: preview, optimize and undo are checked; the renderer can call them wi
   const main = await readFile(new URL('../dist/apps/desktop/main.js', import.meta.url), 'utf8');
   for (const method of ['previewOptimize', 'optimizeServer', 'undoOptimize']) assert.match(main, new RegExp(`case '${method}':`));
 });
+
+test('getState exposes server.optimized as active until Undo or a Minecraft version/loader change', async t => {
+  const { app, id } = await world(t);
+  assert.equal((await app.getState()).server.optimized, null, 'unoptimized server reports null');
+  await app.optimizeServer(id, {});
+  const afterOpt = (await app.getState()).server.optimized;
+  assert.equal(afterOpt?.active, true, 'optimized server reports active: true');
+  assert.equal(afterOpt?.canUndo, true);
+  assert.equal(afterOpt?.versionChanged, false);
+
+  // Changing Minecraft version (e.g. upgrading from 1.21.1 to 1.21.4) re-enables Optimize.
+  await app.saveModTarget({ loader: 'fabric', gameVersion: '1.21.4' });
+  const afterVersion = (await app.getState()).server.optimized;
+  assert.equal(afterVersion?.active, false, 'version change makes Optimize available again');
+  assert.equal(afterVersion?.versionChanged, true);
+  assert.equal(afterVersion?.canUndo, true);
+
+  // Restoring the original target returns active: true, and Undo clears it completely.
+  await app.saveModTarget({ loader: afterOpt.loader, gameVersion: afterOpt.gameVersion });
+  assert.equal((await app.getState()).server.optimized?.active, true);
+  await app.undoOptimize(id);
+  assert.equal((await app.getState()).server.optimized, null, 'Undo clears server.optimized');
+});

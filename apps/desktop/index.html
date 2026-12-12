@@ -259,7 +259,7 @@
                     <form id="rename-server-form" class="rename-server-form" hidden novalidate><label for="rename-server-input">Server name</label><p id="rename-server-hint" class="field-help" hidden></p><div class="rename-server-row"><input id="rename-server-input" type="text" maxlength="100" autocomplete="off" spellcheck="false" required aria-describedby="rename-server-hint rename-server-count rename-server-error"><span class="rename-server-actions"><button id="rename-server-save" type="submit" class="button button-small button-primary">Save</button><button id="rename-server-cancel" type="button" class="button button-small">Cancel</button></span></div><div class="rename-server-meta"><p id="rename-server-error" class="rename-server-error" role="alert" hidden></p><p id="rename-server-count" class="field-help" aria-live="polite"></p></div></form>
                   </div>
                 </div>
-                <div class="server-identity-actions"><span id="server-status" class="sr-only" role="status" aria-live="polite">Not configured</span><button id="import-server" type="button" class="button button-small" data-hint="A server folder or a .zip of one. You can also drop it here." disabled><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import a server…</button></div>
+                <div class="server-identity-actions"><span id="server-status" class="sr-only" role="status" aria-live="polite">Not configured</span><button id="import-server" type="button" class="button button-small" data-hint="Pick a server .zip, or any file inside a server folder. You can also drop either here." disabled><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg>Import a server…</button></div>
               </div>
               <button id="header-address-bubble" type="button" class="header-address-bubble" data-state="not-set" data-hint="Click to set up a public address" hidden><span class="address-bubble-dot" aria-hidden="true"></span><span class="address-bubble-copy"><code id="header-address-value" class="mono is-missing">No public address</code><span id="header-address-status" class="address-bubble-status">Not set up</span></span><svg class="icon address-bubble-icon" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon address-bubble-check" aria-hidden="true"><use href="#i-check"/></svg></button>
               <div id="server-library" class="server-library" hidden>
@@ -270,7 +270,7 @@
                 <ul id="server-list" class="server-list" aria-label="Servers on this PC"></ul>
                 <p class="field-help">Switching keeps each server's own world, launch settings and backups. Only the server in use can run.</p>
               </div>
-              <div id="server-empty" class="server-empty"><svg class="icon server-empty-art" aria-hidden="true"><use href="#i-sprout"/></svg><p>Your world starts here.</p><span>Seed Hosting runs a Minecraft Java server on this PC so you and your friends can play together. It takes about two minutes.</span><button id="create-server-empty" type="button" class="button button-primary create-server-empty" disabled>Create a server</button><button id="import-server-empty" type="button" class="text-button" data-hint="A server folder or a .zip of one." disabled>I already have a server</button>
+              <div id="server-empty" class="server-empty"><svg class="icon server-empty-art" aria-hidden="true"><use href="#i-sprout"/></svg><p>Your world starts here.</p><span>Seed Hosting runs a Minecraft Java server on this PC so you and your friends can play together. It takes about two minutes.</span><button id="create-server-empty" type="button" class="button button-primary create-server-empty" disabled>Create a server</button><button id="import-server-empty" type="button" class="text-button" data-hint="Pick a server .zip, or any file inside a server folder." disabled>I already have a server</button>
                 <ol id="getting-started" class="getting-started" aria-label="Getting started">
                   <li data-check="server"><strong>Create or import a server</strong><span>Vanilla or Fabric is downloaded for you.</span></li>
                   <li data-check="start"><strong>Start it and join from Minecraft</strong><span>Multiplayer → Add Server → <code>localhost</code></span></li>
@@ -942,12 +942,7 @@
       <h2 id="zip-import-title">Import a server</h2>
       <button id="zip-import-close" type="button" class="icon-button" aria-label="Close" data-hint="Close">✕</button>
     </div>
-    <div id="import-pick" class="import-pick" role="group" aria-label="What to import">
-      <button id="import-pick-folder" type="button" class="import-pick-option" aria-pressed="false" data-hint="A stopped server’s whole folder."><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Server folder…</span></button>
-      <button id="import-pick-zip" type="button" class="import-pick-option" aria-pressed="false" data-hint="A .zip of a whole server folder."><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg><span>Server .zip…</span></button>
-    </div>
-    <p id="import-pick-drop" class="field-help import-pick-drop">Or drop one here.</p>
-    <div id="import-details" class="import-details" hidden>
+    <div id="import-details" class="import-details">
       <div class="zip-import-file well" data-hint="Seed Hosting works on its own copy. The original isn’t changed."><svg class="icon" aria-hidden="true"><use id="zip-import-kind" href="#i-folder"/></svg><span id="zip-import-file" class="zip-import-filename"></span><span id="zip-import-size" class="mono zip-import-size"></span></div>
       <label class="zip-import-label" for="zip-import-name">Server name</label>
       <input id="zip-import-name" type="text" maxlength="100" autocomplete="off" spellcheck="false" required>

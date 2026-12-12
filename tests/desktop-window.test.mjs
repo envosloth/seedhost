@@ -77,13 +77,11 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
     assert.equal(await page.evaluate(() => document.documentElement.dataset.accent), 'sprout', 'Sprout is the standard accent');
     // Failures read as plain sentences: no internal method names or Electron IPC wrapper text.
     await app.evaluate(({ dialog }) => { dialog.showOpenDialog = async () => { throw new Error('Folder picker unavailable'); }; });
-    // Import opens the folder-or-.zip chooser; a picker failure is shown inside it, without Electron's wrapper text.
+    // Import opens one native file window directly; a picker failure appears cleanly without Electron's wrapper text.
     await page.locator('#import-server').click();
-    await page.waitForSelector('#zip-import-dialog[open]');
-    await page.locator('#import-pick-folder').click();
-    await page.waitForFunction(() => !document.querySelector('#zip-import-error').hidden);
-    assert.equal(await page.locator('#zip-import-error').textContent(), 'Folder picker unavailable');
-    await page.locator('#zip-import-cancel').click();
+    await page.waitForFunction(() => !document.querySelector('#error-banner').hidden);
+    assert.equal(await page.locator('#error-text').textContent(), 'Folder picker unavailable');
+    await page.locator('#dismiss-error').click();
     // No separate title strip: the sidebar reaches the top edge and the window buttons sit on the page itself.
     const chrome = await page.evaluate(() => {
       const bar = document.querySelector('.window-controls').parentElement;

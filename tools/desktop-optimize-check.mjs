@@ -114,9 +114,11 @@ export async function run({ root, out, phase = 'after', sizes = parseSizes(), th
       await shot('settings');
       if (phase === 'before') continue;
 
-      // 1. Overview shortcut button opens Settings and loads the Optimize preview.
+      // 1. Overview shortcut button stands out (primary + icon) and opens Settings to load the Optimize preview.
       await qa.tab('operate-tab');
       assert.equal(await page.locator('#overview-optimize').isVisible(), true);
+      assert.equal(await page.locator('#overview-optimize').evaluate(el => el.classList.contains('button-primary') && el.querySelectorAll('svg.icon').length === 1), true);
+      assert.equal(await page.locator('#overview-optimized-badge').isHidden(), true);
       await page.locator('#overview-optimize').click();
       await page.locator('#optimize-preview:not([hidden])').waitFor();
       assert.match(await qa.text('#optimize-hardware'), /12 threads · 16 GB · SSD · Java 25/);
@@ -188,12 +190,21 @@ export async function run({ root, out, phase = 'after', sizes = parseSizes(), th
       await page.locator('#optimize-result:not([hidden])').waitFor();
       assert.match(await qa.text('#optimize-result-gain'), /Ticks 38% faster · uses 1\.1 GB less memory · starts 4 s sooner/);
       assert.equal(await page.locator('#optimize-undo-btn').isVisible(), true);
+      assert.equal(await page.locator('#optimize-preview-btn').isHidden(), true, 'Optimize button hides in Settings once optimized');
+      assert.equal(await page.locator('#optimize-done-badge').isVisible(), true, 'Quiet Optimized badge is shown in Settings');
       const optCalls = await qa.calls('optimizeServer');
       assert.deepEqual(optCalls.at(-1).payload, { id: 'alpha', switchToFabric: false, signature: FABRIC_PLAN.signature });
       await qa.show('#optimize-card');
       await shot('optimize-result');
 
-      // 4. Undo asks inline (never native confirm), then calls undoOptimize.
+      // On Overview too, Optimize is hidden and replaced by a quiet Optimized status badge.
+      await qa.tab('operate-tab');
+      assert.equal(await page.locator('#overview-optimize').isHidden(), true, 'Optimize button hides on Overview once optimized');
+      assert.equal(await page.locator('#overview-optimized-badge').isVisible(), true, 'Quiet Optimized badge shows on Overview');
+      await shot('overview-optimized');
+      await qa.tab('server-settings-tab');
+
+      // 4. Undo asks inline (never native confirm), calls undoOptimize, and restores the Optimize buttons.
       await page.locator('#optimize-undo-btn').click();
       await page.locator('#optimize-undo-confirm:not([hidden])').waitFor();
       assert.equal(await page.evaluate(() => document.activeElement?.id), 'optimize-undo-yes');
@@ -202,6 +213,9 @@ export async function run({ root, out, phase = 'after', sizes = parseSizes(), th
       await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'undoOptimize'));
       assert.deepEqual((await qa.calls('undoOptimize')).at(-1).payload, { id: 'alpha' });
       await page.waitForFunction(() => /undone/i.test(document.getElementById('optimize-result-title')?.textContent ?? ''));
+      assert.equal(await page.locator('#optimize-preview-btn').isVisible(), true, 'Optimize button returns in Settings after Undo');
+      await qa.tab('operate-tab');
+      assert.equal(await page.locator('#overview-optimize').isVisible(), true, 'Optimize button returns on Overview after Undo');
     }
     assert.deepEqual(errors, [], 'no renderer errors');
   } finally {
