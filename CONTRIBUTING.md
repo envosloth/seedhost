@@ -40,7 +40,7 @@ SeedHost manages people's Minecraft worlds and handles peer-to-peer cryptographi
 4. **Loopback-only tests & isolated profiles:** Automated tests must bind loopback (`127.0.0.1`) only, write only to disposable scratch directories (`TMPDIR`), and **never** touch a real `%APPDATA%/SeedHost` or `~/.config/SeedHost` profile.
 5. **No silent OS or network modifications:** Never alter a user's router, firewall, or OS startup settings. Optional features (playit.gg, Bedrock cross-play, Keep this group online, relays) must stay opt-in and off by default unless explicitly triggered by the user.
 
-Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before making structural changes.
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before making structural changes, and [docs/UI-UX-HANDOFF.md](docs/UI-UX-HANDOFF.md) before making UI/UX or CSS changes.
 
 ---
 
@@ -168,12 +168,13 @@ SEEDHOST_LIVE_VERSION_SWITCH=1 node --test tests/version-switch-live.test.mjs
 
 ### Adding or Changing an IPC Method
 
-When exposing a new backend capability to the renderer, update all four places together and add a policy test:
+When exposing a new backend capability to the renderer, update all five places together and add a policy test:
 
 1. Core implementation in `src/core/` (Electron-free, with unit tests).
 2. Strict payload & sender validation in `src/core/ipc-policy.ts` (and `src/core/server-dashboard-policy.ts` if dashboard-scoped).
 3. Method allowlist in `apps/desktop/preload.cts`.
-4. Handler wiring in `apps/desktop/main.ts` and UI call via `window.seedhost.call(...)` in `apps/desktop/`.
+4. Handler wiring in `apps/desktop/main.ts` and a plain-English `busyLabels` entry (tested for every operation).
+5. UI call via `window.seedhost.call(...)` in `apps/desktop/` (see [docs/UI-UX-HANDOFF.md](docs/UI-UX-HANDOFF.md) for visual QA & screenshot guidelines).
 
 ### Pull Request Checklist
 

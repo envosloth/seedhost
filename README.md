@@ -103,6 +103,7 @@ For a detailed map of modules, IPC boundaries, and how to add a feature, read **
 
 ### Contributors & Architecture
 - **[Contributing Guide](CONTRIBUTING.md)** — dev setup, test commands, PR workflow, and engineering principles
+- **[UI/UX & Contributor Handoff](docs/UI-UX-HANDOFF.md)** — design system ("calm greenhouse"), standing UI/UX rules, visual QA workflow, and open UI/UX roadmap
 - **[Architecture Guide](docs/ARCHITECTURE.md)** — module map, renderer/main/core boundary, and IPC walkthrough
 - **[Security Policy](SECURITY.md)** — threat model, security boundaries, and private vulnerability reporting
 - **[Code of Conduct](CODE_OF_CONDUCT.md)** — community standards

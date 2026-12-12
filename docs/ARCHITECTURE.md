@@ -112,6 +112,8 @@ Suppose you want to add a new server operation exposed in the desktop UI:
 
 ## Deep-Dive Specifications
 
+- [UI/UX & contributor handoff](UI-UX-HANDOFF.md)
+- [Design system reference](redesign/design-system.md)
 - [Ownership durability (SQLite)](ownership-durability.md)
 - [Snapshot implementation](snapshot-implementation.md)
 - [Transfer protocol & bounds](transfers.md)
