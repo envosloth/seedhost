@@ -503,16 +503,63 @@
       const text = el('label', 'setting-label'); text.htmlFor = input.id; text.append(el('span', 'setting-name', label), el('small', 'setting-key', field));
       if (help) { text.dataset.hint = help; input.dataset.hint = help; }
       const copy = el('div', 'property-copy'); copy.append(text);
-      group.append(copy, input); groupBox.append(group);
       if (field === 'difficulty') {
         const lock = el('p', 'field-help setting-lock', 'Hardcore worlds always use Hard difficulty'); lock.id = 'property-difficulty-lock'; lock.hidden = true;
         input.setAttribute('aria-describedby', lock.id); copy.append(lock);
       }
+      const fieldErr = el('p', 'field-help property-error'); fieldErr.id = 'property-error-' + field; fieldErr.setAttribute('role', 'alert'); fieldErr.hidden = true;
+      copy.append(fieldErr);
+      group.append(copy, input); groupBox.append(group);
     }
   }
-  const propertiesSave = button('Save properties', 'button button-primary'); propertiesSave.id = 'properties-save'; propertiesSave.type = 'submit';
+  const propertiesStatus = el('span', 'properties-status'); propertiesStatus.id = 'properties-status'; propertiesStatus.setAttribute('role', 'status'); propertiesStatus.setAttribute('aria-live', 'polite');
   const propertiesDirtyNote = el('span', 'field-help properties-dirty'); propertiesDirtyNote.id = 'properties-dirty'; propertiesDirtyNote.setAttribute('role', 'status');
-  const propertiesActions = el('div', 'page-actions properties-actions'); propertiesActions.append(propertiesDirtyNote, propertiesSave); $('properties-form').append(propertiesActions);
+  const propertiesActions = el('div', 'page-actions properties-actions'); propertiesActions.append(propertiesDirtyNote, propertiesStatus); $('properties-form').append(propertiesActions);
+  let propertiesSaveTimer = null, propertiesSaving = false, propertiesSaveQueued = false, propertiesStatusText = '', propertiesStatusTone = '';
+  const PROPERTY_BOUNDS = {
+    'spawn-protection': [0, 1000],
+    'view-distance': [2, 32],
+    'simulation-distance': [2, 32],
+    'max-players': [1, 500],
+    'server-port': [1, 65535],
+  };
+  function validatePropertyField(field) {
+    const entry = PROPERTY_FIELDS.find(([key]) => key === field);
+    if (!entry) return null;
+    const [, , kind] = entry;
+    const input = propertyInput(field);
+    if (kind === 'boolean' || kind === 'select') return null;
+    const raw = input.value;
+    if (kind === 'text') {
+      if (raw.length > 200) return 'Keep this under 200 characters.';
+      if (/[\x00-\x1f\x7f]/.test(raw)) return 'Remove control characters.';
+      return null;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) return 'Enter a whole number (empty is not zero).';
+    const [min, max] = PROPERTY_BOUNDS[field] || [0, 65535];
+    if (!/^\d{1,5}$/.test(trimmed) || Number(trimmed) < min || Number(trimmed) > max) {
+      return `Enter a whole number from ${min} to ${max}.`;
+    }
+    return null;
+  }
+  function setPropertiesStatus(text, tone = '') {
+    propertiesStatusText = text;
+    propertiesStatusTone = tone;
+    const node = $('properties-status');
+    if (node) { node.textContent = text; node.dataset.tone = tone; node.hidden = !text; }
+  }
+  function resetPropertiesAutosave() {
+    clearTimeout(propertiesSaveTimer); propertiesSaveTimer = null;
+    propertiesSaving = false; propertiesSaveQueued = false;
+    propertiesDirty.clear();
+    setPropertiesStatus('', '');
+    for (const [field] of PROPERTY_FIELDS) {
+      const errNode = $('property-error-' + field);
+      if (errNode) { errNode.textContent = ''; errNode.hidden = true; }
+      propertyInput(field)?.removeAttribute('aria-invalid');
+    }
+  }
   function readProperties() {
     const values = {}; for (const [field, , kind] of PROPERTY_FIELDS) { const input = propertyInput(field); if (!propertiesDirty.has(field)) continue; if (kind === 'boolean') values[field] = input.checked; else values[field] = kind === 'number' ? Number(input.value) : input.value; }
     return values;
@@ -520,6 +567,8 @@
   function renderProperties() {
     const current = dashboard?.settings;
     const stopped = stoppedShared();
+    const isRunning = Boolean(state?.server && ['running', 'starting'].includes(state.server.state));
+    let invalidCount = 0;
     for (const [field, , kind] of PROPERTY_FIELDS) {
       const input = propertyInput(field); input.disabled = blocked || !stopped || !dashboard || Boolean(dashboard.settingsError);
       const value = propertyValue(field, current);
@@ -527,6 +576,12 @@
         if (kind === 'boolean') { input.checked = value === true; input.indeterminate = value === undefined; }
         else input.value = value == null ? '' : String(value);
       }
+      const errMsg = propertiesDirty.has(field) ? validatePropertyField(field) : null;
+      if (errMsg) invalidCount++;
+      const errNode = $('property-error-' + field);
+      if (errNode) { errNode.textContent = errMsg || ''; errNode.hidden = !errMsg; }
+      if (errMsg) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
     }
     // Hardcore worlds always use Hard difficulty: while Hardcore is on, difficulty shows Hard and is locked.
     const hardcore = propertyInput('hardcore').checked;
@@ -535,27 +590,99 @@
     $('property-difficulty-lock').hidden = !hardcore;
     const unknown = Array.isArray(dashboard?.settings?.unknownKeys) ? ` (${dashboard.settings.unknownKeys.length} extra kept)` : '';
     const propHelp = $('properties-help');
-    propHelp.textContent = !dashboard ? 'Refresh data to read properties.' : dashboard.settingsError ? `Properties unavailable: ${dashboard.settingsError}.` : `${stopped ? 'Changes apply on next start.' : 'Stop the server to change settings.'}${unknown}`;
-    propHelp.dataset.hint = 'Only the settings you edit are written to server.properties. They take effect on the next start.';
+    propHelp.textContent = !dashboard ? 'Refresh data to read properties.'
+      : dashboard.settingsError ? `Properties unavailable: ${dashboard.settingsError}.`
+      : isRunning ? `Server is running — stop to edit properties. Applies next start.${unknown}`
+      : stopped ? `Saves automatically. Applies next start.${unknown}`
+      : `Stop the server to change settings.${unknown}`;
+    propHelp.dataset.hint = 'Each setting saves automatically to server.properties and takes effect on the next start.';
     if (groupEditBlocker()) propHelp.textContent = groupEditBlocker();
     else if (stopped && stoppedGroupCopy() && dashboard && !dashboard.settingsError) {
       propHelp.textContent += ' Shared with your group.';
       propHelp.dataset.hint += ' Changes are shared with everyone in your hosting group.';
     }
-    $('properties-save').disabled = blocked || !stopped || !dashboard || Boolean(dashboard.settingsError);
-    const unsaved = Object.entries(readProperties()).filter(([field, value]) => value !== propertyValue(field, current)).length;
-    $('properties-dirty').textContent = unsaved ? `${unsaved} unsaved change${unsaved === 1 ? '' : 's'}` : '';
+    const unsaved = invalidCount ? 0 : Object.entries(readProperties()).filter(([field, value]) => value !== propertyValue(field, current)).length;
+    $('properties-dirty').textContent = invalidCount ? 'Fix highlighted value to save' : propertiesSaving ? 'Saving…' : unsaved ? 'Unsaved changes…' : '';
+    setPropertiesStatus(propertiesStatusText, propertiesStatusTone);
   }
-  $('properties-form').addEventListener('input', event => { const field = event.target.dataset.field; if (field) { propertiesDirty.add(field); propertyRevisions.set(field, (propertyRevisions.get(field) || 0) + 1); } renderProperties(); });
-  $('properties-form').addEventListener('submit', async event => {
-    event.preventDefault(); if ($('properties-save').disabled) return;
-    if (PROPERTY_FIELDS.some(([field, , kind]) => kind === 'number' && propertiesDirty.has(field) && propertyInput(field).value.trim() === '')) { $('properties-feedback').textContent = 'Enter a whole number for each edited numeric property; an empty field is not zero.'; return; }
-    const changed = {}; for (const [field, value] of Object.entries(readProperties())) { const before = propertyValue(field, dashboard?.settings); if (value !== undefined && value !== before) changed[field] = value; }
-    if (!Object.keys(changed).length) { $('properties-feedback').textContent = 'No property changes to save.'; return; }
+  async function savePropertiesNow() {
+    clearTimeout(propertiesSaveTimer); propertiesSaveTimer = null;
+    if (propertiesSaving) { propertiesSaveQueued = true; return; }
+    if (blocked || !stoppedShared() || !dashboard || dashboard.settingsError) return;
+    for (const field of propertiesDirty) {
+      const err = validatePropertyField(field);
+      if (err) {
+        $('properties-feedback').textContent = err;
+        setPropertiesStatus('', '');
+        renderProperties();
+        return;
+      }
+    }
+    const changed = {};
+    for (const [field, value] of Object.entries(readProperties())) {
+      const before = propertyValue(field, dashboard?.settings);
+      if (value !== undefined && value !== before) changed[field] = value;
+    }
+    if (!Object.keys(changed).length) {
+      propertiesDirty.clear();
+      renderProperties();
+      return;
+    }
     const revisions = new Map(propertyRevisions);
-    const ok = await panelAction('saveServerSettings', { settings: changed }, 'properties-feedback', d => !d.settingsError && Object.entries(changed).every(([k, v]) => propertyValue(k, d.settings) === v), 'Verified saved properties against the server read-back.');
-    if (ok) { for (const field of Object.keys(changed)) if (propertyRevisions.get(field) === revisions.get(field)) propertiesDirty.delete(field); renderProperties(); window.seedToast?.('Server properties saved', 'success'); }
+    const generation = selectionGeneration;
+    propertiesSaving = true;
+    setPropertiesStatus('Saving…', 'busy');
+    renderProperties();
+    try {
+      const ok = await panelAction('saveServerSettings', { settings: changed }, 'properties-feedback', d => !d.settingsError && Object.entries(changed).every(([k, v]) => propertyValue(k, d.settings) === v), 'Verified saved properties against the server read-back.');
+      if (generation !== selectionGeneration) return;
+      if (ok) {
+        for (const field of Object.keys(changed)) if (propertyRevisions.get(field) === revisions.get(field)) propertiesDirty.delete(field);
+        setPropertiesStatus('Saved', 'ok');
+      } else {
+        setPropertiesStatus('Not saved', 'error');
+      }
+    } finally {
+      propertiesSaving = false;
+      if (generation === selectionGeneration) renderProperties();
+      if (generation === selectionGeneration && (propertiesSaveQueued || propertiesDirty.size > 0)) {
+        propertiesSaveQueued = false;
+        const stillValid = [...propertiesDirty].every(f => !validatePropertyField(f));
+        if (stillValid && propertiesDirty.size > 0) schedulePropertiesAutosave(true);
+      }
+    }
+  }
+  function schedulePropertiesAutosave(immediate = false) {
+    clearTimeout(propertiesSaveTimer); propertiesSaveTimer = null;
+    if (propertiesSaving) { propertiesSaveQueued = true; return; }
+    if (blocked || !stoppedShared() || !dashboard || dashboard.settingsError) return;
+    for (const field of propertiesDirty) {
+      if (validatePropertyField(field)) { setPropertiesStatus('', ''); return; }
+    }
+    const delayMs = immediate ? 120 : 400;
+    propertiesSaveTimer = setTimeout(() => { propertiesSaveTimer = null; void savePropertiesNow(); }, delayMs);
+  }
+  $('properties-form').addEventListener('input', event => {
+    const field = event.target?.dataset?.field;
+    if (!field) return;
+    propertiesDirty.add(field);
+    propertyRevisions.set(field, (propertyRevisions.get(field) || 0) + 1);
+    if (field === 'hardcore' && event.target.checked) {
+      propertyInput('difficulty').value = 'hard';
+      propertiesDirty.add('difficulty');
+      propertyRevisions.set('difficulty', (propertyRevisions.get('difficulty') || 0) + 1);
+    }
+    setPropertiesStatus('', '');
+    renderProperties();
+    const kind = PROPERTY_FIELDS.find(([k]) => k === field)?.[2];
+    schedulePropertiesAutosave(kind === 'boolean' || kind === 'select');
   });
+  $('properties-form').addEventListener('focusout', event => {
+    if (event.relatedTarget && $('properties-form').contains(event.relatedTarget)) return;
+    const field = event.target?.dataset?.field;
+    if (field && propertiesDirty.has(field)) void savePropertiesNow();
+  });
+  $('properties-form').addEventListener('submit', event => { event.preventDefault(); void savePropertiesNow(); });
   // One memory guide for the setup guide and Settings. A slider ends at this PC's memory, and its track shows too
   // little (under 2 GB), recommended (up to about half of this PC, leaving the rest for the PC and your own game) and
   // too much. Without a reading from this PC the sliders keep their previous 512 MiB–64 GB range and plain track.
@@ -869,6 +996,106 @@
     }
   });
   settingsBody.append($('profile-details'));
+  // Danger area: Reset world (removes world folders only, backs up first, respects owner/group permission).
+  settingsBody.insertAdjacentHTML('beforeend',
+    '<section id="reset-world-card" class="card dashboard-card group-danger reset-world-card">' +
+      '<h2 data-hint="Saves a backup first, then replaces only the world map folders. Server properties, mods, ops, bans and whitelist stay intact.">Reset world</h2>' +
+      '<p class="field-help">Start fresh with a new map. Keeps settings and mods.</p>' +
+      '<div class="page-actions"><button id="reset-world-btn" type="button" class="button button-danger">Reset world…</button></div>' +
+      '<p id="reset-world-feedback" class="field-help" role="status" aria-live="polite"></p>' +
+    '</section>');
+  let resetWorldBusy = false;
+  function renderResetWorld() {
+    const btn = $('reset-world-btn');
+    if (!btn) return;
+    const server = state?.server;
+    const inGroup = Boolean(server?.group);
+    const matched = groupMembership?.id === selectedId() && groupMembership?.fingerprint === state?.relay?.fingerprint;
+    const isOwner = matched && groupMembership.owner === true;
+    const membersAllowed = matched && groupMembership.membersCanResetWorld === true;
+    const stopped = stoppedShared();
+    let disableReason = '';
+    if (!server) disableReason = 'Open a world first.';
+    else if (inGroup && (!matched || (!isOwner && !membersAllowed))) {
+      disableReason = !matched ? 'Checking group permissions…' : 'Only the group owner can reset the world. They can allow members in Group settings.';
+    } else if (groupEditBlocker()) disableReason = groupEditBlocker();
+    else if (!stopped) disableReason = 'Stop the server before resetting the world.';
+    const disabled = Boolean(blocked || resetWorldBusy || disableReason);
+    btn.disabled = disabled;
+    const hint = disableReason || 'Always saves a backup first, then generates a fresh map.';
+    btn.dataset.hint = hint;
+    btn.title = hint;
+  }
+  function selectedResetSeedMode() {
+    const checked = document.querySelector('#reset-world-dialog input[name="reset-world-seed-mode"]:checked');
+    return checked ? checked.value : 'random';
+  }
+  function syncResetDialogUi() {
+    const mode = selectedResetSeedMode();
+    const wrap = $('reset-world-custom-wrap');
+    if (wrap) wrap.hidden = mode !== 'custom';
+    const confirmBtn = $('reset-world-confirm'), cancelBtn = $('reset-world-cancel'), closeBtn = $('reset-world-close');
+    if (confirmBtn) { confirmBtn.disabled = resetWorldBusy; confirmBtn.textContent = resetWorldBusy ? 'Resetting…' : 'Back up and reset'; }
+    if (cancelBtn) cancelBtn.disabled = resetWorldBusy;
+    if (closeBtn) closeBtn.disabled = resetWorldBusy;
+  }
+  function setResetDialogError(msg) {
+    const err = $('reset-world-dialog-error');
+    if (!err) return;
+    err.textContent = msg || '';
+    err.hidden = !msg;
+  }
+  $('reset-world-btn')?.addEventListener('click', () => {
+    if ($('reset-world-btn').disabled || !selectedId()) return;
+    $('reset-world-seed-random').checked = true;
+    $('reset-world-custom-seed').value = '';
+    setResetDialogError('');
+    syncResetDialogUi();
+    $('reset-world-dialog')?.showModal();
+    $('reset-world-seed-random')?.focus();
+  });
+  for (const radio of document.querySelectorAll('#reset-world-dialog input[name="reset-world-seed-mode"]')) {
+    radio.addEventListener('change', () => {
+      setResetDialogError('');
+      syncResetDialogUi();
+      if (radio.value === 'custom' && radio.checked) $('reset-world-custom-seed')?.focus();
+    });
+  }
+  for (const id of ['reset-world-cancel', 'reset-world-close']) {
+    $(id)?.addEventListener('click', () => { if (!resetWorldBusy) $('reset-world-dialog')?.close(); });
+  }
+  $('reset-world-dialog')?.addEventListener('cancel', event => { if (resetWorldBusy) event.preventDefault(); });
+  $('reset-world-confirm')?.addEventListener('click', async () => {
+    if (resetWorldBusy || !hooks) return;
+    const id = selectedId(), generation = selectionGeneration;
+    if (!id) return;
+    const seedMode = selectedResetSeedMode();
+    const customSeed = $('reset-world-custom-seed').value.trim();
+    if (seedMode === 'custom' && !customSeed) {
+      setResetDialogError('Enter a seed before resetting.');
+      $('reset-world-custom-seed').focus();
+      return;
+    }
+    resetWorldBusy = true;
+    setResetDialogError('');
+    syncResetDialogUi();
+    renderResetWorld();
+    let result = null, failure = null;
+    const payload = seedMode === 'custom' ? { id, seedMode, customSeed } : { id, seedMode };
+    const ok = await hooks.runAction('resetWorld', payload, value => { result = value; }, why => { failure = why; });
+    resetWorldBusy = false;
+    syncResetDialogUi();
+    if (generation !== selectionGeneration || selectedId() !== id) { $('reset-world-dialog')?.close(); return; }
+    renderResetWorld();
+    if (ok) {
+      $('reset-world-dialog')?.close();
+      $('reset-world-feedback').textContent = `World reset. Backup “${result?.backupName || 'Before resetting world'}” saved in Backups.`;
+      $('reset-world-feedback').classList.remove('is-error');
+      window.seedToast?.('World reset — backup saved in Backups', 'success');
+    } else {
+      setResetDialogError(failure || 'Could not reset the world. Nothing was lost.');
+    }
+  });
   settingsBody.append(el('p', 'warning-copy', 'The launch profile (Java path and arguments) is unchanged and remains the only way to change how the server starts. Memory and Java are also reachable from the setup guide.'));
 
   const filesBody = addPage('server-files', 'Files', 'Folder & storage location', 'i-folder');
@@ -1082,9 +1309,11 @@
         groupMembership.fingerprint === value.fingerprint &&
         groupMembership.owner === value.owner &&
         groupMembership.member === value.member &&
+        groupMembership.membersCanResetWorld === value.membersCanResetWorld &&
         groupMembership.closed === value.closed) return;
     groupMembership = value;
     renderGroupActions();
+    renderResetWorld();
   }
   const leave = button('Leave group…', 'button'); leave.id = 'leave-group'; leave.hidden = true; $('disband-group').before(leave);
   // Leaving deletes this PC's copy of the world, so it takes a deliberate second click in the app (no native popup).
@@ -1766,7 +1995,7 @@
     return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m ${sec}s` : `${sec}s`;
   }
   function renderDashboard() {
-    renderFacts(); renderConsole(); renderPlayers(); renderSchedules(); renderProperties(); renderBedrock(); renderMemoryCard(); renderHostingPrefs(); renderUpgradeCard(); renderTickHealth(); renderCrashCard(); renderLifecycleStepper();
+    renderFacts(); renderConsole(); renderPlayers(); renderSchedules(); renderProperties(); renderBedrock(); renderMemoryCard(); renderHostingPrefs(); renderUpgradeCard(); renderResetWorld(); renderTickHealth(); renderCrashCard(); renderLifecycleStepper();
     renderTunnelsScope();
     if (window.seedPerformance?.setDashboard) { window.seedPerformance.setDashboard(dashboard); return; }
     const p = dashboard?.performance;
@@ -1903,7 +2132,7 @@
     document.body?.classList.toggle('in-workspace', workspaceOpen);
     renderRail();
     dashboardRefresh.disabled = blocked || !selectedId();
-    renderPlayers(); renderSchedules(); renderProperties(); renderBedrock(); renderMemoryCard(); renderFiles(); renderLifecycleStepper();
+    renderPlayers(); renderSchedules(); renderProperties(); renderBedrock(); renderMemoryCard(); renderFiles(); renderResetWorld(); renderLifecycleStepper();
 
     if (dashboardPages.has(currentPage) && !dashboard && !dashboardInFlight) void refreshDashboard();
   }
@@ -2291,7 +2520,7 @@
       selectionGeneration++;
       memoryDirty = false; renderedConsoleKey = null; renderedLines = [];
       dismissedCrashAt = null; liveCrashOverride = null;
-      dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); clearPlayerConfirm(); clearLeaveConfirm(); clearDisbandConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; renderDashboard();
+      dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; resetPropertiesAutosave(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); clearPlayerConfirm(); clearLeaveConfirm(); clearDisbandConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; if ($('reset-world-feedback')) $('reset-world-feedback').textContent = ''; renderDashboard();
     }
     syncRoute();
     renderFacts();

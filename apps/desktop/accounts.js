@@ -224,9 +224,22 @@
   }
   // context bumps whenever the signed-in identity/context changes; opToken makes the newest async operation win.
   let context=0, opToken=0, worldContext=0, worldKey=null;
-  let routePin=null,routeGeneration=0,routeLoading=false;
-  function routeControls(){for(const id of ['hosting-route-host','hosting-route-port','hosting-route-save','hosting-route-close'])$(id).disabled=working||routeLoading;$('hosting-members-invite').disabled=working||routeLoading||!validPin(routePin);for(const chip of $('hosting-route-suggestions').querySelectorAll('button'))chip.disabled=working||routeLoading;}
-  function clearControlRoute(){routeGeneration++;routePin=null;routeLoading=false;$('hosting-route-host').value='';$('hosting-route-port').value='';$('hosting-route-feedback').textContent='';$('hosting-members-invite-feedback').textContent='';$('hosting-members-invite').checked=false;$('hosting-route-suggestions').replaceChildren();routeControls();}
+  let routePin=null,routeGeneration=0,routeLoading=false,routeRemote=false;
+  function routeControls(){
+    const localBlocked=working||routeLoading||routeRemote;
+    for(const id of ['hosting-route-host','hosting-route-port','hosting-route-save'])$(id).disabled=localBlocked;
+    $('hosting-route-close').disabled=working||routeLoading;
+    $('hosting-members-invite').disabled=localBlocked||!validPin(routePin);
+    $('hosting-members-reset').disabled=working||routeLoading||!validPin(routePin);
+    for(const chip of $('hosting-route-suggestions').querySelectorAll('button'))chip.disabled=localBlocked;
+  }
+  function clearControlRoute(){
+    routeGeneration++;routePin=null;routeLoading=false;routeRemote=false;
+    $('hosting-route-host').value='';$('hosting-route-port').value='';$('hosting-route-feedback').textContent='';
+    $('hosting-members-invite-feedback').textContent='';$('hosting-members-invite').checked=false;
+    $('hosting-members-reset-feedback').textContent='';$('hosting-members-reset').checked=false;
+    $('hosting-route-suggestions').replaceChildren();routeControls();
+  }
   // Labeled one-click routes: Tailscale reaches tailnet friends anywhere; LAN only works on the same home network.
   function renderRouteSuggestions(reply){
     const labels={tailscale:'Tailscale',lan:'Same network'};
@@ -244,13 +257,35 @@
     clearControlRoute();routePin=pin;routeLoading=true;routeControls();
     const generation=routeGeneration,account=context,current=()=>generation===routeGeneration&&account===context&&$('hosting-route-dialog').open;
     $('hosting-route-listener').textContent='Reading this group’s settings…';$('hosting-route-dialog').showModal();
-    try{const reply=await window.seedhost.call('getHostingControlRoute',{fingerprint:pin});if(!current())return;if(!validControlRoute(reply,pin))throw new Error('This group’s invitation address could not be confirmed.');
+    try{const reply=await window.seedhost.call('getHostingControlRoute',{fingerprint:pin});if(!current())return;
+      if(reply?.remoteAuthority===true&&reply.fingerprint===pin){
+        routeRemote=true;
+        $('hosting-members-reset').checked=reply.membersCanResetWorld===true;
+        $('hosting-members-invite-feedback').textContent='Managed on the PC that keeps this group online.';
+        $('hosting-route-listener').textContent='Invitation address is managed on the PC that keeps this group online.';
+        return;
+      }
+      if(!validControlRoute(reply,pin))throw new Error('This group’s invitation address could not be confirmed.');
       $('hosting-route-host').value=reply.advertised.host;$('hosting-route-port').value=String(reply.advertised.port);
-      $('hosting-members-invite').checked=reply.memberInvites===true;renderRouteSuggestions(reply);
+      $('hosting-members-invite').checked=reply.memberInvites===true;
+      $('hosting-members-reset').checked=reply.membersCanResetWorld===true;
+      renderRouteSuggestions(reply);
       const relayed=reply.directory?.state==='online'?' Friends on any network can reach it through the Seed Hosting directory right now.':reply.directory?.state==='unsupported'?' The Seed Hosting directory can’t pass group connections along yet, so only friends on your network or VPN can join.':reply.directory?' Connecting to the Seed Hosting directory so friends on other networks can join…':'';
       $('hosting-route-listener').textContent=(reply.listener&&validText(reply.listener.host)&&validPort(reply.listener.port)?`This PC answers invitations at ${reply.listener.host}:${reply.listener.port}.`:'This group isn’t answering invitations on this PC right now.')+relayed;
     }catch(error){if(current())$('hosting-route-feedback').textContent=message(error);}finally{if(current()){routeLoading=false;routeControls();}}
   }
+  $('hosting-members-reset').addEventListener('change',()=>{
+    const toggle=$('hosting-members-reset');if(toggle.disabled||!validPin(routePin))return;
+    const fingerprint=routePin,enabled=toggle.checked,generation=routeGeneration;toggle.disabled=true;
+    $('hosting-members-reset-feedback').textContent=enabled?'Allowing members to reset the world…':'Limiting world resets to the owner…';
+    void window.seedhost.call('setGroupMembersCanReset',{fingerprint,enabled}).then(reply=>{
+      if(generation!==routeGeneration)return;
+      if(reply?.membersCanResetWorld!==enabled)throw new Error('The setting could not be confirmed. Reopen Group settings to check.');
+      $('hosting-members-reset-feedback').textContent=enabled?'Members can now reset the world (a backup is always saved first).':'Only you can reset the world now.';
+      window.dispatchEvent(new Event('seedhost-group-settings-changed'));
+    }).catch(error=>{if(generation!==routeGeneration)return;toggle.checked=!enabled;$('hosting-members-reset-feedback').textContent=message(error);})
+      .finally(()=>{if(generation===routeGeneration)routeControls();});
+  });
   $('hosting-members-invite').addEventListener('change',()=>{
     const toggle=$('hosting-members-invite');if(toggle.disabled||!validPin(routePin))return;
     const fingerprint=routePin,enabled=toggle.checked,generation=routeGeneration;toggle.disabled=true;

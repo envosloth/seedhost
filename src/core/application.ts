@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, writeFile, readdir, lstat, realpath, open, re
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import type { TLSSocket } from 'node:tls';
 import { defaultSettings, validateSettings, type Settings } from './settings.js';
 import { PhaseTimer } from './phase-timer.js';
@@ -21,7 +22,7 @@ import { addMods, addModBatch, exportClientPack, isModKind, isModName, listMods,
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSearchFilters, type ModSide, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
-import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayLiveStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, type RelayCustody, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
+import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayLiveStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relaySetMembersCanResetWorld, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, type RelayCustody, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
 import { relayAlwaysOnStatus, relayAlwaysOnYield, type AlwaysOnView } from './keep-online.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
@@ -47,7 +48,7 @@ import { ServerMetrics } from './server-metrics.js';
 import { HOST_STATS_DEMAND_MS, HOST_STATS_INTERVAL_MS, HOST_STATS_MIN_ASK_MS, TICK_PROBE_INTERVAL_MS, MachineCpu, liveStatsRecord, logicalCores, machineMemory, parseMaxHeapMiB, serverCpuShare, type LiveStats } from './host-stats.js';
 import { queryLocalMinecraft, type MinecraftStatusResult } from './minecraft-status.js';
 import { computeNextScheduleRun, createSchedule, readScheduleSnapshot, writeSchedules, validateScheduleInput, type ServerSchedule } from './server-scheduler.js';
-import { newServerProperties, patchOptimizationProperties, patchServerProperties, readPropertyValues, readServerProperties, validateServerProperties } from './server-properties.js';
+import { newServerProperties, patchLevelSeed, patchOptimizationProperties, patchServerProperties, readPropertyValues, readServerProperties, validateServerProperties } from './server-properties.js';
 import { LIBRARY_MOD_IDS, PERFORMANCE_MODS, applyJvmPlan, applyPaperChanges, describeHardware, hardwareTier, javaOptionsCollector, optimizedJvmFlags, planMemory, planPaperConfig, planPerformanceMods, planProperties, summarizeBenchmark, PAPER_CONFIG_FILES, type BenchmarkReading, type JavaCollector, type MemoryPlan, type OptimizeHardware, type PaperChange, type PlannedMod, type PropertyChange } from './server-optimize.js';
 import { changedPaths, probeHardware, readPcRecord, readWorldUndo, removePcRecord, runBenchmark, statTree, undoWorld, writePcRecord, writeWorldUndo, SPRINT_SINCE, UNDO_DIR } from './optimize-service.js';
 import { readServerMods } from './mod-preflight.js';
@@ -1320,8 +1321,8 @@ export class SeedHostApplication {
   }
 
   /**
-   * Rename a server. A group server's name belongs to the group: only the group owner can rename it, the new name
-   * is saved on the group's host PC first, and every member picks it up from there.
+   * Rename a server. Any authenticated member of a hosting group may rename the group's world (last write wins),
+   * saving on the group's host PC first so every member picks it up automatically.
    */
   async renameServer(id: string, name: unknown): Promise<{ serverId: string; name: string }> {
     if (typeof name !== 'string' || !name.trim() || name.length > 100 || Buffer.byteLength(name.trim()) > 100 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('Enter a server name of up to 100 characters');
@@ -1332,8 +1333,6 @@ export class SeedHostApplication {
       if (group) {
         const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
         if (!peer) throw new Error('The group’s host PC is not saved on this PC anymore.');
-        const members = await relayFriends(this.identity, peer);
-        if (members.owner !== this.identity.fingerprint) throw new Error('Only the group owner can rename the group’s server');
         await relaySetServerName(this.identity, peer, title);
         this.staleGroupAddressView(group.fingerprint);
       }
@@ -1344,6 +1343,178 @@ export class SeedHostApplication {
       this.emitStateEvent();
       return { serverId: server.id, name: title };
     });
+  }
+
+  /** Read remote owner-controlled group settings over the pinned channel (works when Keep-online moved the group). */
+  async getGroupSettings(fingerprint: string): Promise<{ fingerprint: string; youOwn: boolean; membersCanResetWorld: boolean }> {
+    if (!fingerprintOK(fingerprint)) throw new Error('Invalid hosting group');
+    const peer = this.saved.peers.find((entry) => entry.fingerprint === fingerprint);
+    if (!peer) throw new Error('The group’s host PC is not saved on this PC anymore.');
+    const friends = await relayFriends(this.identity, peer);
+    return { fingerprint, youOwn: friends.owner === this.identity.fingerprint, membersCanResetWorld: friends.membersCanResetWorld === true };
+  }
+
+  /** Owner-only group setting: allow or disallow non-owner members resetting the world. */
+  async setGroupMembersCanReset(fingerprint: string, enabled: boolean): Promise<{ fingerprint: string; membersCanResetWorld: boolean }> {
+    if (!fingerprintOK(fingerprint) || typeof enabled !== 'boolean') throw new Error('Invalid world reset setting');
+    const peer = this.saved.peers.find((entry) => entry.fingerprint === fingerprint);
+    if (!peer) throw new Error('The group’s host PC is not saved on this PC anymore.');
+    const saved = await relaySetMembersCanResetWorld(this.identity, peer, enabled);
+    this.emitStateEvent();
+    return { fingerprint, membersCanResetWorld: saved };
+  }
+
+  /**
+   * Read the 64-bit world seed from Minecraft's level.dat (gzipped NBT) when `level-seed` is blank in server.properties,
+   * so "Same seed" preserves a world that originally generated with a random seed. Never throws.
+   */
+  private async readLevelDatSeed(levelDatPath: string): Promise<string | null> {
+    try {
+      const raw = await readFile(levelDatPath);
+      if (raw.length > 4 * 1024 * 1024) return null;
+      const buf = raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw, { maxOutputLength: 4 * 1024 * 1024 }) : raw;
+      let off = 0;
+      const need = (n: number) => { if (off + n > buf.length) throw new Error('eof'); };
+      const u8 = () => { need(1); return buf[off++]!; };
+      const u16 = () => { need(2); const v = buf.readUInt16BE(off); off += 2; return v; };
+      const i32 = () => { need(4); const v = buf.readInt32BE(off); off += 4; return v; };
+      const i64 = () => { need(8); const v = buf.readBigInt64BE(off); off += 8; return v; };
+      const str = () => { const len = u16(); need(len); const s = buf.toString('utf8', off, off + len); off += len; return s; };
+      let foundSeed: string | null = null;
+      let foundRandom: string | null = null;
+      const skipPayload = (tag: number, depth: number, inData: boolean, inWorldGen: boolean): void => {
+        if (depth > 32) throw new Error('depth');
+        switch (tag) {
+          case 1: need(1); off += 1; break;
+          case 2: need(2); off += 2; break;
+          case 3: need(4); off += 4; break;
+          case 4: need(8); off += 8; break;
+          case 5: need(4); off += 4; break;
+          case 6: need(8); off += 8; break;
+          case 7: { const n = i32(); if (n < 0) throw new Error('neg'); need(n); off += n; break; }
+          case 8: { const n = u16(); need(n); off += n; break; }
+          case 9: { const elem = u8(); const n = i32(); if (n < 0 || n > 100000) throw new Error('list'); for (let i = 0; i < n; i++) skipPayload(elem, depth + 1, false, false); break; }
+          case 10: {
+            for (;;) {
+              const t = u8();
+              if (t === 0) break;
+              const name = str();
+              if (t === 4 && inWorldGen && name === 'seed') { foundSeed = i64().toString(); continue; }
+              if (t === 4 && inData && name === 'RandomSeed') { foundRandom = i64().toString(); continue; }
+              skipPayload(t, depth + 1, depth === 0 && name === 'Data', inData && name === 'WorldGenSettings');
+            }
+            break;
+          }
+          case 11: { const n = i32(); if (n < 0) throw new Error('neg'); need(n * 4); off += n * 4; break; }
+          case 12: { const n = i32(); if (n < 0) throw new Error('neg'); need(n * 8); off += n * 8; break; }
+          default: throw new Error('tag');
+        }
+      };
+      if (u8() !== 10) return null;
+      str();
+      skipPayload(10, 0, false, false);
+      return foundSeed ?? foundRandom;
+    } catch { return null; }
+  }
+
+  /**
+   * Remove world dimension folders so Minecraft generates a fresh map on next start. Always creates a pinned named
+   * backup first, keeps all settings/mods/plugins/whitelist/ops/bans, updates `level-seed` per chosen mode, and syncs
+   * back to the hosting group as a new revision.
+   */
+  async resetWorld(id: string, input: { seedMode: 'random' | 'same' | 'custom'; customSeed?: string }): Promise<{
+    serverId: string; backupSnapshotId: string; backupName: string; seedMode: 'random' | 'same' | 'custom'; removedFolders: string[];
+  }> {
+    if (!input || typeof input !== 'object' || !['random', 'same', 'custom'].includes(input.seedMode)) {
+      throw new Error('Choose how to pick the new world seed.');
+    }
+    const seedMode = input.seedMode;
+    const customSeed = seedMode === 'custom' ? String(input.customSeed ?? '').trim() : '';
+    if (seedMode === 'custom' && (!customSeed || customSeed.length > 128 || /[\x00-\x1f\x7f]/.test(customSeed) || /[\ud800-\udfff]/u.test(customSeed))) {
+      throw new Error('Enter a valid custom seed (1–128 characters).');
+    }
+    this.assertStopped();
+    const selected = this.selectedServer(id);
+    if (selected.group) {
+      const peer = this.saved.peers.find((entry) => entry.fingerprint === selected.group!.fingerprint);
+      if (!peer) throw new Error('The group’s host PC is not saved on this PC anymore.');
+      const friends = await relayFriends(this.identity, peer);
+      const isOwner = friends.owner === this.identity.fingerprint;
+      if (!isOwner && !friends.membersCanResetWorld) {
+        throw new Error('Only the group owner can reset this world. The owner can allow members in Group settings.');
+      }
+    }
+    const BACKUP_NAME = 'Before resetting world';
+    return this.operation('resetWorld', token => this.editGroupWorld(token, async () => {
+      this.cancelPendingCrashRestart();
+      const server = await this.editableServer(id);
+      await Promise.all([assertModInstallComplete(server.serverDir), assertServerFileTransactionsComplete(server.serverDir)]);
+      const ledger = this.ledger();
+      this.setBusy('resetWorld: backing up the world');
+      const safety = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+      await ledger.updateSnapshot(safety.id);
+      server.snapshotId = safety.id;
+      await this.persist();
+      await this.pinNamedBackup(server, safety.id, BACKUP_NAME);
+
+      this.setBusy('resetWorld: removing old world');
+      const propsPath = path.join(server.serverDir, 'server.properties');
+      const propsExisted = await stat(propsPath).then(() => true, () => false);
+      const propsRead = propsExisted ? await readManagedText(this.root, server.serverDir, 'server.properties') : null;
+      const propsText = propsRead?.text ?? '';
+      const propVals = readPropertyValues(propsText, ['level-name', 'level-seed']);
+      const rawLevelName = (propVals['level-name'] ?? 'world').trim();
+      const levelName = /^[A-Za-z0-9._ -]{1,64}$/.test(rawLevelName) && rawLevelName !== '.' && rawLevelName !== '..' ? rawLevelName : 'world';
+      const existingSeed = (propVals['level-seed'] ?? '').trim();
+
+      // Determine seed before deleting world/level.dat.
+      let nextSeed = '';
+      if (seedMode === 'custom') nextSeed = customSeed;
+      else if (seedMode === 'same') {
+        nextSeed = existingSeed || (await this.readLevelDatSeed(path.join(server.serverDir, levelName, 'level.dat'))) || '';
+      }
+
+      // Remove only world dimension folders (overworld / Paper nether & end / any directory with level.dat).
+      const PROTECTED = new Set(['mods', 'plugins', 'config', 'libraries', 'versions', 'logs', 'crash-reports', 'datapacks', 'cache']);
+      const candidates = new Set<string>([levelName, `${levelName}_nether`, `${levelName}_the_end`]);
+      const entries = await readdir(server.serverDir, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith('.') || PROTECTED.has(entry.name.toLowerCase())) continue;
+        const hasLevelDat = await stat(path.join(server.serverDir, entry.name, 'level.dat')).then((s) => s.isFile(), () => false);
+        if (hasLevelDat) candidates.add(entry.name);
+      }
+
+      const removedFolders: string[] = [];
+      for (const folder of candidates) {
+        let resolved: string;
+        try { resolved = await resolveServerPath(this.root, server.serverDir, folder, true); }
+        catch { continue; }
+        await rm(resolved, { recursive: true, force: true });
+        removedFolders.push(folder);
+      }
+
+      // Update level-seed in server.properties, keeping every other setting intact.
+      if (propsRead) {
+        const nextText = patchLevelSeed(propsRead.text, nextSeed);
+        if (nextText !== propsRead.text) {
+          await writeManagedText(this.root, server.serverDir, 'server.properties', nextText, propsRead.hash);
+        }
+      } else if (nextSeed) {
+        await writeFile(propsPath, `level-seed=${nextSeed}\n`, 'utf8');
+      }
+
+      // For solo worlds, record the post-reset snapshot so the pinned pre-reset backup stays distinct and restorable.
+      // (Group worlds create and park the post-reset snapshot automatically inside editGroupWorld.)
+      if (!server.group) {
+        const after = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+        await ledger.updateSnapshot(after.id);
+        server.snapshotId = after.id;
+        await this.persist();
+      }
+      this.log(`Reset world for ${server.name} (${seedMode === 'random' ? 'new random seed' : seedMode === 'same' ? 'same seed' : 'custom seed'}). Backup “${BACKUP_NAME}” is pinned in Backups.`, server.id);
+      this.emitStateEvent();
+      return { serverId: server.id, backupSnapshotId: safety.id, backupName: BACKUP_NAME, seedMode, removedFolders };
+    }));
   }
 
   /**

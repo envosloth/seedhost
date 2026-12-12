@@ -222,3 +222,38 @@
 .zip-import-error { margin: 12px 0 0; }
 .zip-import-eula { margin: 12px 0 0; }
 .location-dialog-footer { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* Properties autosave status & inline validation */
+.property-error { margin: 4px 0 0; color: var(--c-danger-text); font: var(--t-small); }
+.property-error[hidden] { display: none; }
+.property-row input[aria-invalid="true"], .property-row select[aria-invalid="true"],
+.property-row input[aria-invalid="true"]:focus, .property-row select[aria-invalid="true"]:focus { border-color: var(--c-danger-text); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-danger) 24%, transparent); }
+.properties-status { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: var(--r-full); font: var(--t-small); font-weight: 600; color: var(--c-text-2); background: var(--c-inset); }
+.properties-status[hidden] { display: none; }
+.properties-status[data-tone="ok"] { color: var(--c-running); background: color-mix(in srgb, var(--c-running) 14%, transparent); }
+.properties-status[data-tone="error"] { color: var(--c-danger-text); background: color-mix(in srgb, var(--c-danger-text) 14%, transparent); }
+
+/* Reset world card & dialog */
+#profile-details:not([open]) > :not(summary) { display: none; }
+.reset-world-card { display: grid; gap: var(--s-4); justify-items: start; border-color: color-mix(in srgb, var(--c-danger) 28%, var(--c-border)); }
+.reset-world-card h2 { margin: 0; }
+.reset-world-card > .field-help { margin: 0; color: var(--c-text-2); }
+.reset-world-card #reset-world-feedback:empty { display: none; }
+.reset-world-dialog { width: min(460px, calc(100vw - 48px)); }
+.reset-world-seeds { display: grid; gap: 8px; margin: 14px 0 0; padding: 0; border: 0; }
+.reset-world-seeds legend { margin-bottom: 6px; padding: 0; color: var(--c-text-2); font: var(--t-label); }
+#reset-world-dialog label.reset-world-option { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; margin: 0; padding: 11px 13px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--c-inset); cursor: pointer; transition: border-color var(--d-fast) ease, background-color var(--d-fast) ease; }
+#reset-world-dialog label.reset-world-option:hover { border-color: var(--c-border-strong); }
+#reset-world-dialog label.reset-world-option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+#reset-world-dialog label.reset-world-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+#reset-world-dialog label.reset-world-option input[type="radio"] { flex: none; width: 16px; min-width: 16px; height: 16px; min-height: 16px; padding: 0; margin: 2px 0 0; accent-color: var(--accent); box-shadow: none; }
+#reset-world-dialog label.reset-world-option span { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
+#reset-world-dialog label.reset-world-option strong { color: var(--c-text); font: var(--t-label); font-weight: 600; }
+#reset-world-dialog label.reset-world-option small { color: var(--c-text-2); font: var(--t-small); }
+.reset-world-custom-wrap { display: grid; gap: 6px; margin-top: 12px; }
+.reset-world-custom-wrap[hidden] { display: none; }
+.reset-world-custom-wrap label { font: var(--t-label); color: var(--c-text-2); }
+.reset-world-custom-wrap input { width: 100%; box-sizing: border-box; }
+#reset-world-dialog-error { margin-top: 10px; color: var(--c-danger-text); }
+#reset-world-dialog-error[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .reset-world-option { transition: none; } }

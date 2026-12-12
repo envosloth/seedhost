@@ -555,12 +555,20 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }
         case 'getHostingControlRoute':case 'setHostingControlRoute':case 'setGroupMemberInvites':{
           const host=helpers.list().map(entry=>entry.host.forGroupFingerprint(p.fingerprint)).find(Boolean);
-          if(!host)throw new Error('This group authority is not hosted on this PC. Ask the group owner to configure its control route.');
+          if(!host){
+            if(method==='getHostingControlRoute'){
+              const remote=await backend.getGroupSettings(p.fingerprint).catch(()=>null);
+              if(remote?.youOwn)return {fingerprint:p.fingerprint,remoteAuthority:true,listener:null,advertised:null,suggestions:[],reachability:'unverified',memberInvites:null,membersCanResetWorld:remote.membersCanResetWorld};
+            }
+            throw new Error('This group authority is not hosted on this PC. Ask the group owner to configure its control route.');
+          }
           if(method==='getHostingControlRoute')return host.controlRoute();
           if(method==='setGroupMemberInvites')return host.setMemberInvites(p.enabled as boolean);
 
           return host.setControlRoute({host:p.host,port:p.port});
         }
+        case 'setGroupMembersCanReset':return backend.setGroupMembersCanReset(p.fingerprint as string,p.enabled as boolean);
+        case 'resetWorld':return backend.resetWorld(p.id as string,{seedMode:p.seedMode as 'random'|'same'|'custom',...(p.customSeed!==undefined?{customSeed:p.customSeed as string}:{})});
         case 'listHostingGroups':return backend.listHostingGroups(helpers.list().flatMap(entry=>entry.host.localGroupFingerprints()));
         case 'sharedInstallLocation':{
           const info=await backend.sharedInstallLocationInfo(p.fingerprint);

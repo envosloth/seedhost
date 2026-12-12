@@ -9,7 +9,7 @@ import { validHostStats, validLiveStats, encodeLiveStats, legacyHostStats, liveF
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'set-members-can-reset' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** The only hostnames this app's public addresses take; shared by the relay store and its clients. */
@@ -53,6 +53,8 @@ export interface RelayFriends {
   custody: RelayFriendsCustody;
   /** A device name only when custody is held; otherwise null. */
   holder: string | null;
+  /** Whether non-owner members are allowed to reset the world (default false). */
+  membersCanResetWorld?: boolean;
 }
 type RelayPeer = TransferPeer & { name?: string };
 
@@ -145,16 +147,28 @@ export async function relayFriends(identity: PeerIdentity, relay: RelayPeer): Pr
   if (owner !== null && (!hex(owner) || !members.some(m => m.fingerprint === owner))) throw new Error('Invalid group owner');
   if (reply.canManage === true && owner !== identity.fingerprint) throw new Error('Invalid group permissions');
   const metadata = reply.serverMetadata === undefined ? {} : { serverMetadata: validateServerMetadata(reply.serverMetadata, owner) };
-  return { ...metadata, members, canManage: reply.canManage === true, owner: owner as string | null, custody: reply.custody as RelayFriendsCustody, holder: reply.holder === null ? null : friendName(reply.holder, 100) };
+  return { ...metadata, members, canManage: reply.canManage === true, owner: owner as string | null, custody: reply.custody as RelayFriendsCustody, holder: reply.holder === null ? null : friendName(reply.holder, 100), membersCanResetWorld: reply.membersCanResetWorld === true };
 }
 
-/** Appointed owner only. Durable pinned-authority readback precedes success. */
+/** Any authenticated group member may rename the group's world (last write wins). */
 export async function relaySetServerName(identity: PeerIdentity, relay: RelayPeer, name: string): Promise<void> {
-  const metadata = validateServerMetadata({ owner: identity.fingerprint, name }, identity.fingerprint);
+  const current = await relayFriends(identity, relay);
+  if (!current.owner) throw new Error('Only a group with an appointed owner can set the server name');
+  const metadata = validateServerMetadata({ owner: current.owner, name }, current.owner);
   const reply = await friendRequest(identity, relay, { ...relayRequest('server-metadata'), metadata });
   if (Object.keys(reply).join(',') !== 'type' || reply.type !== 'relay-metadata-saved') throw new Error('Invalid server metadata acknowledgment');
   const readback = await relayFriends(identity, relay);
-  if (readback.serverMetadata?.owner !== identity.fingerprint || readback.serverMetadata.name !== name) throw new Error('Canonical server name could not be verified');
+  if (!readback.serverMetadata || readback.serverMetadata.owner !== current.owner) throw new Error('Canonical server name could not be verified');
+}
+
+/** Owner-only group setting: allow or disallow members resetting the world. */
+export async function relaySetMembersCanResetWorld(identity: PeerIdentity, relay: RelayPeer, enabled: boolean): Promise<boolean> {
+  if (typeof enabled !== 'boolean') throw new Error('Invalid world reset setting');
+  const reply = await friendRequest(identity, relay, { ...relayRequest('set-members-can-reset'), enabled });
+  if (reply.type !== 'relay-members-can-reset' || reply.enabled !== enabled) throw new Error('World reset setting could not be verified');
+  const readback = await relayFriends(identity, relay);
+  if (readback.membersCanResetWorld !== enabled) throw new Error('World reset setting could not be verified');
+  return enabled;
 }
 
 export async function relayDisbandStatus(identity: PeerIdentity, relay: RelayPeer): Promise<{disbanded: boolean}> {

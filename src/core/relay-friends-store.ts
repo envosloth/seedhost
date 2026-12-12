@@ -15,6 +15,8 @@ export interface RelayConfig {
   history: string[];
   name?: string;
   memberInvites?: boolean;
+  /** Owner-only group setting: whether non-owner members may reset the world (default false). */
+  membersCanResetWorld?: boolean;
   /** Appointed locally; never inferred from invitation order or the current world holder. */
   owner?: string;
   /** Canonical world title, appointed-owner-authored; never local aliases or executable settings. */
@@ -98,6 +100,7 @@ export async function readRelayConfig(root: string, defaultName: string): Promis
         new Set(value.trusted.map((member) => member.fingerprint)).size !== value.trusted.length ||
         value.history.some((id) => !fingerprintOK(id)) || (value.name !== undefined && !friendName(value.name, 100)) ||
         (value.memberInvites !== undefined && typeof value.memberInvites !== 'boolean') ||
+        (value.membersCanResetWorld !== undefined && typeof value.membersCanResetWorld !== 'boolean') ||
         (value.owner !== undefined && (!fingerprintOK(value.owner) || !value.trusted.some(m => m.fingerprint === value.owner))) ||
         (value.disbandedBy !== undefined && (!fingerprintOK(value.disbandedBy) || value.trusted.length !== 0 || value.owner !== undefined)) ||
         (value.leftMembers !== undefined && (!Array.isArray(value.leftMembers) || value.leftMembers.some(id => !fingerprintOK(id) || value.trusted.some(m => m.fingerprint === id)) || new Set(value.leftMembers).size !== value.leftMembers.length)) ||
@@ -108,7 +111,7 @@ export async function readRelayConfig(root: string, defaultName: string): Promis
           Object.entries(value.redeemed).some(([hash, entry]) => !fingerprintOK(hash) || !fingerprintOK(entry?.fingerprint) || !Number.isSafeInteger(entry.expiresAt)))) ||
         !alwaysOnFieldsOK(value)) throw new Error();
   } catch { throw new Error('Invalid relay.json; it was left unchanged'); }
-  return { ...value, name: value.name ?? defaultName, memberInvites: value.memberInvites ?? true, redeemed: value.redeemed ?? {} };
+  return { ...value, name: value.name ?? defaultName, memberInvites: value.memberInvites ?? true, membersCanResetWorld: value.membersCanResetWorld === true, redeemed: value.redeemed ?? {} };
 }
 
 /** Atomic replace plus file and parent-directory sync; no bearer token is stored in relay config. */

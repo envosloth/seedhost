@@ -59,8 +59,6 @@ test('a member can change shared server properties and the version/type, and its
   await page.waitForFunction(() => !document.querySelector('#property-motd').disabled);
   assert.equal(await page.locator('#property-motd').isEnabled(), true);
   await page.locator('#property-motd').fill('Member motd');
-  assert.equal(await page.locator('#properties-save').isEnabled(), true);
-  await click('#properties-save');
   await page.waitForFunction(() => window.dashboardFixture.read().calls.some(c => c.method === 'saveServerSettings'));
   assert.equal(await page.locator('#settings-memory-slider').isEnabled(), true, 'RAM is this PC’s own setting');
   assert.equal(await page.locator('#upgrade-check').isEnabled(), true, 'version/type changes are shared edits too');

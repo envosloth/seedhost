@@ -69,6 +69,8 @@
     upgradeServer: 'Switching version: backup, mods, then a test start… this can take a few minutes.', listUpgradeVersions: 'Loading Minecraft versions…',
     previewOptimize: 'Checking this PC and the server…', optimizeServer: 'Optimizing: backup, measure, tune, test start… this can take a few minutes.', undoOptimize: 'Undoing Optimize…',
     renameServer: 'Renaming the server…', setServerIcon: 'Saving server photo…', setWindowTheme: 'Updating theme…', setBedrock: 'Changing Bedrock players…', leaveGroup: 'Leaving the group…',
+    resetWorld: 'Backing up and resetting the world…', 'resetWorld: backing up the world': 'Saving a backup before resetting the world…', 'resetWorld: removing old world': 'Replacing the world map…',
+    setGroupMembersCanReset: 'Saving group world-reset setting…',
     moveServerFiles: 'Moving this server’s files and backups…',
     sharedInstallLocation: 'Checking storage location and free space…',
     serverMoveInfo: 'Checking server size and drive space…',
@@ -207,6 +209,7 @@
     disbandGroup: 'Couldn’t disband the group', checkRelay: 'Couldn’t check the always-on PC',
     recoverStuckHosting: 'Couldn’t recover the shared world', withdrawDirectHandoff: 'Couldn’t withdraw the hand-off',
     renameServer: 'Couldn’t rename the server', setServerIcon: 'Couldn’t save server photo', setBedrock: 'Couldn’t change Bedrock players',
+    resetWorld: 'Couldn’t reset the world', setGroupMembersCanReset: 'Couldn’t update the world-reset setting',
   };
   // Stop is the one action that both stops the process and hands the world to the always-on PC. When the hand-off
   // step fails after the world was already stopped and saved, the app must say exactly that and keep a retry within
@@ -1912,9 +1915,9 @@
     $('server-toolbar').hidden = !server;
     for (const id of ['mods-details', 'profile-details', 'console-section', 'server-status']) $(id).hidden = !server;
     if (typeof window.seedServerHeader?.sync === 'function') {
-      const parked = Boolean(server?.group && ownership?.state === 'transferred' && ownership.owner === server.group.fingerprint && !hostedBy);
-      const canEditPhoto = Boolean(server) && isStopped() && !hostedBy && (ownsServer() || parked);
-      const photoBlockReason = !server ? '' : !isStopped() ? 'Stop the server to change its photo' : hostedBy ? `${hostedBy} is hosting right now` : 'Available when this PC holds the world';
+      const canEditGroupStopped = Boolean(server?.group && isStopped() && !hostedBy && ownership?.state === 'transferred' && ownership.owner !== state?.deviceId && !groupEditBlocker());
+      const canEditPhoto = Boolean(server) && isStopped() && !hostedBy && (ownsServer() || canEditGroupStopped);
+      const photoBlockReason = !server ? '' : !isStopped() ? 'Stop the server to change its photo' : hostedBy ? `${hostedBy} is hosting right now` : groupEditBlocker() || 'Available when this PC holds the world';
       window.seedServerHeader.sync({ state, blocked, publicStatus, keepOnline: keepOnline ?? keepOnlineLast, hostedBy, canEditPhoto, photoBlockReason, runAction });
     }
     $('console-tab').hidden = !server;
@@ -2517,23 +2520,24 @@
       }));
     }
     for (const button of $('friend-list').querySelectorAll('[data-remove-friend]')) button.disabled = !bridgeReady || isBusy();
-    // A group server's name belongs to the group: only its confirmed owner can rename inline (the group's host PC
-    // refuses anyone else anyway). A world that is not in a group is always renamed locally.
+    // Any authenticated group member can rename the world (last write wins). A solo world is renamed locally.
     const renameServer = state?.server;
+    // Keep the last verified membership steady across background polls so Disband, Leave, Group settings, and inline rename never blink.
+    const verifiedMember = !friendError && Boolean(friends?.members?.some(member => member.you === true && member.fingerprint === state?.deviceId));
     const ownsGroup = Boolean(renameServer?.group && context && renameServer.group.fingerprint === context && friends && !friendError && friends.owner === state?.deviceId);
-    renameAllowed = Boolean(renameServer) && (!renameServer.group || ownsGroup);
-    renameOwnerDenied = Boolean(renameServer?.group) && !ownsGroup;
+    const memberOfGroup = Boolean(renameServer?.group && context && renameServer.group.fingerprint === context && verifiedMember);
+    renameAllowed = Boolean(renameServer) && (!renameServer.group || memberOfGroup);
+    renameOwnerDenied = false;
     syncRenameNameControl(!bridgeReady || isBusy());
     if (!renameAllowed && !$('rename-server-form').hidden) closeRename(false);
     // Only the group owner can set up the group's shared address (playit.js draws that section on Tunnels).
     const groupOwner = String(Boolean(renameServer?.group && ownsGroup));
     const groupAddress = $('group-address');
     if (groupAddress?.dataset && groupAddress.dataset.groupOwner !== groupOwner) { groupAddress.dataset.groupOwner = groupOwner; window.dispatchEvent?.(new Event('seedhost-group-address-changed')); }
-    // Keep the last verified membership steady across background polls so Disband, Leave and Group settings never blink.
-    const verifiedMember = !friendError && Boolean(friends?.members?.some(member => member.you === true && member.fingerprint === state?.deviceId));
     window.seedDashboard.updateGroupMembership({ id: state?.server?.id, fingerprint: state?.relay?.fingerprint,
       owner: Boolean(verifiedMember && friends.canManage === true && friends.owner === state.deviceId),
       member: Boolean(verifiedMember && friends.canManage === false && friends.owner !== state.deviceId),
+      membersCanResetWorld: Boolean(verifiedMember && friends.membersCanResetWorld === true),
       closed: Boolean(groupClosed && !(friendsLoading && !friends) && state?.server?.group) });
   }
   function openFriendsDestination(destination) {
@@ -2610,6 +2614,7 @@
     return `Start needs attention: ${text || 'check the message above, then retry.'}`;
   }
   window.addEventListener('seedhost-account-changed', () => { void refresh(); void refreshFriends(); });
+  window.addEventListener('seedhost-group-settings-changed', () => { void refreshFriends(); });
   async function refreshFriends(foreground = false) {
     if (!bridgeReady || !friendContext || friendsInFlight) return;
     const token = ++friendRequest;

@@ -177,6 +177,7 @@ export class AlwaysOnHost {
     const port = this.relay?.endpoint?.port;
     return { fingerprint: this.identity.fingerprint, listener: this.relay?.endpoint ? { ...this.relay.endpoint } : null,
       memberInvites: config.memberInvites === true,
+      membersCanResetWorld: config.membersCanResetWorld === true,
       suggestions: port ? this.routes().map(route => ({ ...route, port })) : [],
       advertised, privateRoute: advertised ? isPrivateEndpointHost(advertised.host) : true, reachability: 'unverified' as const,
       directory: this.directoryHost?.status() ?? null,

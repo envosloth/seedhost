@@ -129,7 +129,8 @@ test('disband stale A-B-A completion cannot overwrite the newer group feedback',
 
 test('clearing a numeric property never silently saves zero', async () => {
   await reset();await click('#server-list [data-action="open"][data-id="alpha"]');await click('#world-settings-tab'); await click('#server-settings-tab');
-  await page.locator('#property-spawn-protection').fill('12');await page.locator('#property-spawn-protection').fill('');await click('#properties-save');await settle();
+  await page.locator('#property-spawn-protection').fill('12');await page.locator('#property-spawn-protection').fill('');await page.waitForTimeout(550);await settle();
+  assert.equal(await page.locator('#property-spawn-protection').getAttribute('aria-invalid'),'true');
   assert.equal((await fixture()).calls.some(c=>c.method==='saveServerSettings'),false);
 });
 
@@ -182,10 +183,14 @@ test('Hardcore and safe additional controls save only edited fields and verify r
   await reset(); await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#world-settings-tab'); await click('#server-settings-tab');
   for (const id of ['hardcore', 'allow-flight', 'spawn-protection']) assert.equal(await page.locator('#property-' + id).count(), 1);
   await page.locator('#property-hardcore').check(); await page.locator('#property-allow-flight').check(); await page.locator('#property-spawn-protection').fill('0');
-  await click('#properties-save'); await page.waitForFunction(() => document.querySelector('#properties-feedback').textContent.includes('Verified'));
-  const saved=(await fixture()).calls.find(c=>c.method==='saveServerSettings');
+  await page.waitForFunction(() => {
+    const calls = window.dashboardFixture.read().calls.filter(c => c.method === 'saveServerSettings');
+    const merged = Object.assign({}, ...calls.map(c => c.payload.settings));
+    return merged.hardcore === true && merged['allow-flight'] === true && merged['spawn-protection'] === 0;
+  });
+  const saved = Object.assign({}, ...(await fixture()).calls.filter(c => c.method === 'saveServerSettings').map(c => c.payload.settings));
   // Deliberate update: Hardcore always uses Hard difficulty, so turning it on saves difficulty=hard with it.
-  assert.deepEqual(saved.payload.settings,{difficulty:'hard',hardcore:true,'spawn-protection':0,'allow-flight':true});
+  assert.deepEqual(saved,{difficulty:'hard',hardcore:true,'spawn-protection':0,'allow-flight':true});
 });
 
 test('performance rounds measured floats to at most two decimals and rejects nonfinite or missing samples', async () => {
@@ -689,10 +694,16 @@ test('Server settings reads properties, sends only changed allowed keys, verifie
   assert.equal(await page.locator('#server-settings-tab').count(), 1, 'Server settings navigation exists'); await click('#world-settings-tab'); await click('#server-settings-tab');
   assert.equal(await page.locator('#server-settings-panel #profile-form').count(), 1, 'existing launch profile retained');
   await page.waitForFunction(() => document.querySelector('#property-motd').value === 'bravo world');
-  await page.bringToFront(); await page.locator('#property-motd').fill('Weekend world'); await page.locator('#property-max-players').fill('12'); await click('#properties-save');
-  await page.waitForFunction(() => document.querySelector('#properties-feedback').textContent.includes('Verified'));
-  const call = (await fixture()).calls.find(c => c.method === 'saveServerSettings');
-  assert.deepEqual(call.payload, { id: 'bravo', settings: { motd: 'Weekend world', 'max-players': 12 } });
+  await page.bringToFront(); await page.locator('#property-motd').fill('Weekend world'); await page.locator('#property-max-players').fill('12');
+  await page.waitForFunction(() => {
+    const calls = window.dashboardFixture.read().calls.filter(c => c.method === 'saveServerSettings');
+    const merged = Object.assign({}, ...calls.map(c => c.payload.settings));
+    return merged.motd === 'Weekend world' && merged['max-players'] === 12;
+  });
+  const calls = (await fixture()).calls.filter(c => c.method === 'saveServerSettings');
+  assert.equal(calls[0].payload.id, 'bravo');
+  const merged = Object.assign({}, ...calls.map(c => c.payload.settings));
+  assert.deepEqual(merged, { motd: 'Weekend world', 'max-players': 12 });
   const f = await fixture(); f.state.server.state = 'running'; f.state.server.ownership.state = 'hosting'; await set({ state: f.state });
   assert.equal(await page.locator('#property-motd').isDisabled(), true);
   assert.match(await page.locator('#properties-help').textContent(), /stop/i);
@@ -712,10 +723,15 @@ test('Server settings handles actual properties text values and preserves unsave
   await click('#dashboard-refresh');
   assert.equal(await page.locator('#property-pvp').isChecked(), false, 'polling cannot discard an unsaved checkbox edit');
   await page.bringToFront(); await page.locator('#property-max-players').fill('12');
-  await click('#properties-save');
-  await page.waitForFunction(() => document.querySelector('#properties-feedback').textContent.includes('Verified'));
-  const save = (await fixture()).calls.find(c => c.method === 'saveServerSettings');
-  assert.deepEqual(save.payload, { id: 'alpha', settings: { 'max-players': 12, pvp: false } }, 'only edited keys are submitted');
+  await page.waitForFunction(() => {
+    const calls = window.dashboardFixture.read().calls.filter(c => c.method === 'saveServerSettings');
+    const merged = Object.assign({}, ...calls.map(c => c.payload.settings));
+    return merged['max-players'] === 12 && merged.pvp === false;
+  });
+  const saves = (await fixture()).calls.filter(c => c.method === 'saveServerSettings');
+  assert.ok(saves.every(c => c.payload.id === 'alpha'));
+  const merged = Object.assign({}, ...saves.map(c => c.payload.settings));
+  assert.deepEqual(merged, { 'max-players': 12, pvp: false }, 'only edited keys are submitted');
 });
 
 test('Server files opens the selected managed directory without in-app browsing', async () => {
