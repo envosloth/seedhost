@@ -178,7 +178,7 @@ export async function relayFriends(identity: PeerIdentity, relay: RelayPeer): Pr
   if (owner !== null && (!hex(owner) || !members.some(m => m.fingerprint === owner))) throw new Error('Invalid group owner');
   if (reply.canManage === true && owner !== identity.fingerprint) throw new Error('Invalid group permissions');
   const metadata = reply.serverMetadata === undefined ? {} : { serverMetadata: validateServerMetadata(reply.serverMetadata, owner) };
-  return { ...metadata, members, canManage: reply.canManage === true, owner: owner as string | null, custody: reply.custody as RelayFriendsCustody, holder: reply.holder === null ? null : friendName(reply.holder, 100), membersCanResetWorld: reply.membersCanResetWorld === true };
+  return { ...metadata, members, canManage: reply.canManage === true, owner: owner as string | null, custody: reply.custody as RelayFriendsCustody, holder: reply.holder === null ? null : friendName(reply.holder, 100), ...(reply.membersCanResetWorld === true ? { membersCanResetWorld: true } : {}) };
 }
 
 /** Any authenticated group member may rename the group's world (last write wins). */
@@ -198,7 +198,7 @@ export async function relaySetMembersCanResetWorld(identity: PeerIdentity, relay
   const reply = await friendRequest(identity, relay, { ...relayRequest('set-members-can-reset'), enabled });
   if (reply.type !== 'relay-members-can-reset' || reply.enabled !== enabled) throw new Error('World reset setting could not be verified');
   const readback = await relayFriends(identity, relay);
-  if (readback.membersCanResetWorld !== enabled) throw new Error('World reset setting could not be verified');
+  if ((readback.membersCanResetWorld === true) !== enabled) throw new Error('World reset setting could not be verified');
   return enabled;
 }
 

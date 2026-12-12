@@ -1428,7 +1428,7 @@ export class RelayNode {
         await writeFrame(socket, { type: 'relay-friends', canManage: this.config.owner === source, owner: this.config.owner ?? null, members: this.config.trusted.map((member) => ({ ...member, you: member.fingerprint === source })),
           custody: !custody ? 'unknown' : custody.state === 'owned' ? 'parked' : custody.state === 'offered' ? 'pending' : 'held',
           holder: custody?.state === 'transferred' ? this.nameOf(custody.owner) : null,
-          membersCanResetWorld: this.config.membersCanResetWorld === true,
+          ...(this.config.membersCanResetWorld === true ? { membersCanResetWorld: true } : {}),
           ...(this.config.serverMetadata ? { serverMetadata: this.config.serverMetadata } : {}) });
         return;
       }

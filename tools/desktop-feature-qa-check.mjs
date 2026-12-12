@@ -291,8 +291,10 @@ export const SCENARIOS = [
   { name: 'rename-group-member', async run(qa) {
     await qa.reset(f => groupWorld(f, { role: 'member' })); await qa.open();
     await qa.page.waitForTimeout(500);
-    assert.equal(await qa.page.locator('#server-name.is-renamable').count(), 0, 'members cannot rename inline');
-    assert.equal(await qa.page.locator('#rename-server-form').isHidden(), true);
+    assert.equal(await qa.page.locator('#server-name.is-renamable').count(), 1, 'confirmed group members can rename inline');
+    await qa.page.locator('#server-name').click();
+    assert.equal(await qa.page.locator('#rename-server-form').isVisible(), true);
+    await qa.page.keyboard.press('Escape');
     await qa.audit({ clip: HEADER_CLIP, contrast: {} });
     await qa.shot('rename-group-member');
   } },

@@ -67,7 +67,7 @@ test('the start path never enables the always-on gateway or any helper role on i
   const run=new AsyncFunction('backend','helpers','publicAddress','readServerPort','appNotice',`const publishHolderEndpointNow=async()=>{};switch('startServer'){${block}}`);
   await run(backend,helpers,publicAddress,async()=>25565,null);
   assert.deepEqual(helperAccess,['runningGamePorts'],'only the port-collision read may touch the helper layer');
-  assert.deepEqual([...new Set(publicAccess)].sort(),['agentApproved','enable','invalidateVerification']);
+  assert.deepEqual([...new Set(publicAccess)].sort(),['agentApproved','enable','invalidateVerification','probeNow']);
 });
 
 test('isolated test-loopback harnesses never initiate real provider setup on Start',async()=>{

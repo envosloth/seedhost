@@ -549,8 +549,10 @@
     const node = $('properties-status');
     if (node) { node.textContent = text; node.dataset.tone = tone; node.hidden = !text; }
   }
+  const clearT = t => { if (t != null && typeof clearTimeout === 'function') clearTimeout(t); };
+  const setT = (fn, ms) => (typeof setTimeout === 'function' ? setTimeout(fn, ms) : null);
   function resetPropertiesAutosave() {
-    clearTimeout(propertiesSaveTimer); propertiesSaveTimer = null;
+    clearT(propertiesSaveTimer); propertiesSaveTimer = null;
     propertiesSaving = false; propertiesSaveQueued = false;
     propertiesDirty.clear();
     setPropertiesStatus('', '');
@@ -606,7 +608,7 @@
     setPropertiesStatus(propertiesStatusText, propertiesStatusTone);
   }
   async function savePropertiesNow() {
-    clearTimeout(propertiesSaveTimer); propertiesSaveTimer = null;
+    clearT(propertiesSaveTimer); propertiesSaveTimer = null;
     if (propertiesSaving) { propertiesSaveQueued = true; return; }
     if (blocked || !stoppedShared() || !dashboard || dashboard.settingsError) return;
     for (const field of propertiesDirty) {
@@ -653,14 +655,14 @@
     }
   }
   function schedulePropertiesAutosave(immediate = false) {
-    clearTimeout(propertiesSaveTimer); propertiesSaveTimer = null;
+    clearT(propertiesSaveTimer); propertiesSaveTimer = null;
     if (propertiesSaving) { propertiesSaveQueued = true; return; }
     if (blocked || !stoppedShared() || !dashboard || dashboard.settingsError) return;
     for (const field of propertiesDirty) {
       if (validatePropertyField(field)) { setPropertiesStatus('', ''); return; }
     }
     const delayMs = immediate ? 120 : 400;
-    propertiesSaveTimer = setTimeout(() => { propertiesSaveTimer = null; void savePropertiesNow(); }, delayMs);
+    propertiesSaveTimer = setT(() => { propertiesSaveTimer = null; void savePropertiesNow(); }, delayMs);
   }
   $('properties-form').addEventListener('input', event => {
     const field = event.target?.dataset?.field;
@@ -1027,7 +1029,7 @@
     btn.title = hint;
   }
   function selectedResetSeedMode() {
-    const checked = document.querySelector('#reset-world-dialog input[name="reset-world-seed-mode"]:checked');
+    const checked = document.querySelector?.('#reset-world-dialog input[name="reset-world-seed-mode"]:checked');
     return checked ? checked.value : 'random';
   }
   function syncResetDialogUi() {
@@ -1054,7 +1056,7 @@
     $('reset-world-dialog')?.showModal();
     $('reset-world-seed-random')?.focus();
   });
-  for (const radio of document.querySelectorAll('#reset-world-dialog input[name="reset-world-seed-mode"]')) {
+  for (const radio of document.querySelectorAll?.('#reset-world-dialog input[name="reset-world-seed-mode"]') ?? []) {
     radio.addEventListener('change', () => {
       setResetDialogError('');
       syncResetDialogUi();
@@ -1346,7 +1348,7 @@
     setHiddenIfChanged(groupDanger, !state?.relay?.fingerprint && !$('disband-feedback').textContent);
     const disbandBtn = $('disband-group');
     setHiddenIfChanged(disbandBtn, !owner);
-    setDisabledIfChanged(disbandBtn, !owner || !(stoppedOwned() || stoppedParkedInGroup()) || !state?.relay?.fingerprint);
+    $('disband-group').disabled = !owner || !(stoppedOwned() || stoppedParkedInGroup()) || !state?.relay?.fingerprint;
     const disbandTitle = !owner || !disbandBtn.disabled ? '' : 'Stop the server first. If someone else is hosting, they need to stop.';
     if (disbandBtn.title !== disbandTitle) disbandBtn.title = disbandTitle;
     if (pendingDisband && (disbandBtn.hidden || disbandBtn.disabled || pendingDisband.id !== selectedId() || pendingDisband.fingerprint !== state?.relay?.fingerprint)) clearDisbandConfirm();
@@ -1867,7 +1869,7 @@
     return Boolean(rc && rc.hosting && !rc.holderIsThisPc);
   }
   function resetRemoteConsole() {
-    clearTimeout(remoteConsoleTimer); remoteConsoleTimer = null;
+    clearT(remoteConsoleTimer); remoteConsoleTimer = null;
     remoteConsoleInFlight = false; remoteConsoleGen++;
     remoteConsole = null;
   }
@@ -1878,11 +1880,11 @@
   function syncRemoteConsole(immediate = false) {
     const id = selectedId();
     if (!remoteConsoleWanted() || !id) {
-      clearTimeout(remoteConsoleTimer); remoteConsoleTimer = null;
+      clearT(remoteConsoleTimer); remoteConsoleTimer = null;
       return;
     }
     if (remoteConsole && remoteConsole.serverId !== id) resetRemoteConsole();
-    if (immediate) { clearTimeout(remoteConsoleTimer); remoteConsoleTimer = null; }
+    if (immediate) { clearT(remoteConsoleTimer); remoteConsoleTimer = null; }
     if (!remoteConsoleInFlight && !remoteConsoleTimer) void pollRemoteConsole();
   }
   async function pollRemoteConsole() {
@@ -1923,7 +1925,7 @@
         errorCount: 0,
       };
       renderConsole();
-      window.dispatchEvent(new CustomEvent('seedhost-remote-console-changed', { detail: remoteConsole }));
+      window.dispatchEvent?.(new CustomEvent('seedhost-remote-console-changed', { detail: remoteConsole }));
     } catch {
       // Quiet reconnect on transient network drops: keep displayed lines and back off gently.
       if (gen !== remoteConsoleGen || selectedId() !== id) return;
@@ -1933,15 +1935,15 @@
     } finally {
       remoteConsoleInFlight = false;
       if (gen === remoteConsoleGen && remoteConsoleWanted()) {
-        clearTimeout(remoteConsoleTimer);
-        remoteConsoleTimer = setTimeout(() => { remoteConsoleTimer = null; void pollRemoteConsole(); }, nextDelay);
+        clearT(remoteConsoleTimer);
+        remoteConsoleTimer = setT(() => { remoteConsoleTimer = null; void pollRemoteConsole(); }, nextDelay);
       }
     }
   }
   function pollRemoteConsoleNow() {
     if (!remoteConsoleWanted()) return;
-    clearTimeout(remoteConsoleTimer);
-    remoteConsoleTimer = setTimeout(() => { remoteConsoleTimer = null; void pollRemoteConsole(); }, 80);
+    clearT(remoteConsoleTimer);
+    remoteConsoleTimer = setT(() => { remoteConsoleTimer = null; void pollRemoteConsole(); }, 80);
   }
   function logsFor(next) {
     const id = next?.servers?.find(s => s.active)?.id ?? next?.server?.id ?? null;
@@ -2670,7 +2672,7 @@
     syncRemoteConsole();
     renderConsole();
   }
-  document.addEventListener('visibilitychange', () => syncRemoteConsole(document.visibilityState === 'visible'));
-  window.addEventListener('seedhost-hosting-changed', () => syncRemoteConsole(true));
+  document.addEventListener?.('visibilitychange', () => syncRemoteConsole(document.visibilityState === 'visible'));
+  window.addEventListener?.('seedhost-hosting-changed', () => syncRemoteConsole(true));
   window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, setKeepOnlineAlerts, selectPage, logsFor, remoteConsoleState, pollRemoteConsoleNow, updateGroupMembership, updateLivePlayers, renderConsole, appendLogLine, clearLogs, notifyCrash, memory });
 })();

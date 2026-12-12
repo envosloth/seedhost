@@ -250,17 +250,24 @@ test('one-click initial A to B to A preserves unrelated worlds, latest mods/conf
 test('lost live-host observation after admitted spawn stays unknown without stranding orderly Stop', async t => {
   const { owner, member, relay, pin } = await fixture(t);
   await owner.parkAtRelay();
-  let connections = 0; const sockets = new Set();
-  const proxy = createServer(client => {
-    if (++connections === 7) { client.destroy(); return; } // Only post-spawn host-running telemetry is disconnected (status, claim status, canonical-title readback, claim, the keep-online check, host-start admission, then telemetry).
-    const upstream = connect(relay.endpoint.port, '127.0.0.1');
-    for (const socket of [client, upstream]) { sockets.add(socket); socket.on('error', () => {}); socket.on('close', () => sockets.delete(socket)); }
-    client.pipe(upstream); upstream.pipe(client);
-    client.on('close', () => upstream.destroy()); upstream.on('close', () => client.destroy());
-  });
-  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
-  t.after(async () => { for (const socket of sockets) socket.destroy(); await new Promise(resolve => proxy.close(resolve)); });
-  await member.addPeer({ name: relay.name, fingerprint: pin, host: '127.0.0.1', port: proxy.address().port });
+  // Disconnect specifically the post-spawn host-running telemetry session (the 2nd relay-host-accepted, after host-start),
+  // regardless of parallel group-address checks started while Minecraft loads.
+  let hostAccepts = 0;
+  const origHandle = relay.handle.bind(relay);
+  relay.handle = (socket, source) => {
+    const origWrite = socket.write.bind(socket);
+    socket.write = (packet, ...args) => {
+      if (Buffer.isBuffer(packet) && packet.length > 4) {
+        let body; try { body = JSON.parse(packet.subarray(4)); } catch {}
+        if (body?.type === 'relay-host-accepted' && ++hostAccepts === 2) {
+          socket.destroy();
+          return false;
+        }
+      }
+      return origWrite(packet, ...args);
+    };
+    return origHandle(socket, source);
+  };
   await member.startGroup(pin, true);
   assert.equal((await member.getState()).server.state, 'running');
   assert.equal((await member.checkRelay()).hosting, null);

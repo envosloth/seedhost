@@ -4379,8 +4379,8 @@ export class SeedHostApplication {
           } catch (error) {
             // Execution was already admitted and the tracked process is running. Lost telemetry is UNKNOWN,
             // not a failed launch or released authority; keep the hosting ledger so orderly Stop can publish.
+            this.hostSessionRevision = undefined;
             this.log('Hosting is running locally, but the group could not observe it: ' + String(error));
-            this.scheduleHostSessionReconnect();
           }
         }
         await this.timed('public address', () => this.startGameGateway());
