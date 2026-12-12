@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Faster public address startup
+
+- **Public address comes online within seconds of server start.** Both solo and hosting-group playit.gg agents now start in parallel while Minecraft loads instead of waiting until `Done!`, eliminating the fixed 1.5 s agent startup sleep, duplicate playit API round trips, and 15–30 s polling delays. Fast short-backoff reachability checks push the live status to the UI as soon as Minecraft actually answers through the tunnel.
+
 ## 0.9.3-beta
 
 Unsigned portable Windows and Linux x64 beta. Adds in-app updates on Linux (for both packaged Linux `.tar.gz` releases and existing Linux git source-checkout installs), ships verified portable `SeedHost-0.9.3-beta-linux-x64.tar.gz` archives alongside Windows `.zip` releases, and fixes two Linux mini-PC bugs in **Keep this group online** (allowing the group's home PC to re-enable its own switch and shortening playit's UNIX socket path under `$XDG_RUNTIME_DIR`). Keep independent world backups.

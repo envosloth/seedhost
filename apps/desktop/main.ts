@@ -365,9 +365,22 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         return publicAddress.newServerPort(id,occupied);
       },confirmIncomingHandoff:async(source,snapshot)=>{
         show();return incomingHandoff.request(source,snapshot.id);
+      },onServerSpawned:info=>{
+        if(process.env.SEEDHOST_TEST_LOOPBACK==='1'||!publicAddress)return;
+        // Start this PC's playit agent/tunnel in parallel while Minecraft loads (never opens playit sign-in).
+        void (async()=>{
+          try{
+            if(!await publicAddress.agentApproved())return;
+            const latest=await backend.getState();
+            const entry=latest.servers.find(server=>server.id===info.id)??(latest.server?.id===info.id?latest.server:null);
+            if(!entry||entry.sharedGroupAddress)return;
+            await publicAddress.enable(entry,latest.servers);
+          }catch{/* startServer / startGroup surfaces setup failures after start completes */}
+        })();
       },groupAddress:{vault:{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},
         api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,
-        openBrowser:async (url,onClosed)=>showPlayitApproval(url,{onClosed}),closeBrowser:url=>closePlayitApproval(url),trace:traceApproval}});
+        openBrowser:async (url,onClosed)=>showPlayitApproval(url,{onClosed}),closeBrowser:url=>closePlayitApproval(url),trace:traceApproval,
+        log:line=>console.log(line.replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300))}});
       await backend.open();
       // Micro-batch high-rate console/state push events (~32ms) so the UI renders live without IPC flooding.
       let pendingEvents:unknown[]=[];let flushTimer:ReturnType<typeof setTimeout>|undefined;
@@ -405,6 +418,11 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }});
       publicAddress=new PerServerPublicAddresses(root,{vault,
         api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,openBrowser:async url=>showPlayitApproval(url),trace:traceApproval,
+        log:line=>console.log(line.replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300)),
+        onServerStatusChange:(serverId,status)=>{
+          pushToRenderer({type:'public-status',serverId,status});
+          if(status.state==='reachable'){pushToRenderer({type:'state',state:null});void publishHolderEndpointNow();}
+        },
         servers:async()=>(await backend.getState()).servers,
         reservedPorts:async()=>helpers.runningGamePorts()});
       const initialState=await backend.getState();
@@ -588,8 +606,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
               if(latest.server?.id===world.id&&latest.server.serverDir!==world.dir)throw new Error('The selected server changed while starting; its public address was not changed.');
               // Never pops playit's sign-in on start; until this PC is approved the world stays LAN/relay-only.
               // A group with its shared address publishes that one (the backend started it); otherwise this PC's own.
-              if(await publicAddress.agentApproved())await publicAddress.enable(entry,latest.servers);
-              await publishBedrock(world.id);
+              if(await publicAddress.agentApproved()){await publicAddress.enable(entry,latest.servers);void publicAddress.probeNow(entry).catch(()=>undefined);}
+              void publishBedrock(world.id).catch(()=>undefined);
             }catch(error){
               appNotice='The group start succeeded, but its public address could not be set up: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300);
             }
@@ -736,7 +754,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           // Every group world: the read also brings the owner's server name to this PC, even for a world that is not
           // selected. It never waits on the group's host PC (cached answer now, a state event once a fresh one arrives).
           if(state.servers.some(entry=>entry.group))await Promise.all(state.servers.filter(entry=>entry.group).map(async entry=>{
-            const shared=await backend.groupAddressStatus(entry.id,15000).catch(()=>null);
+            const maxAge=entry.state==='running'?2000:15000;
+            const shared=await backend.groupAddressStatus(entry.id,maxAge).catch(()=>null);
             if(shared?.configured&&shared.address)sharedAddresses.set(entry.id,shared);
           }));
           const publicJoin=(entry:typeof state.servers[number])=>{
@@ -834,7 +853,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           // A group with its shared address (or Keep this group online): the Server page shows that one address
           // (the same on every member's PC), never creating a second personal address.
           if(selected.sharedGroupAddress&&method!=='publicAddressDisable'){
-            const view=await backend.groupAddressStatus(selected.id,method==='publicAddressStatus'?15000:0).catch(()=>null);
+            const maxAge=method!=='publicAddressStatus'?0:selected.state==='running'?1500:15000;
+            const view=await backend.groupAddressStatus(selected.id,maxAge).catch(()=>null);
             if(view?.configured&&view.address){
               const record=sharedJoinRecord(selected.id,view),verified=record.reachability==='verified';
               return {state:view.needsSetup?'error':verified?'reachable':'reserved',address:view.address,reservedAddress:view.address,joinAddress:verified?view.address:null,
@@ -1078,8 +1098,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
               if(!entry)throw new Error('The started world is no longer in the library; its public address was not changed.');
               if(latest.server?.id===world.id&&latest.server.serverDir!==world.dir)throw new Error('The selected server changed while starting; its public address was not changed.');
               // Never pops playit's sign-in on start; until this PC is approved the world stays LAN/relay-only.
-              if(await publicAddress.agentApproved())await publicAddress.enable(entry,latest.servers);
-              await publishBedrock(world.id);
+              if(await publicAddress.agentApproved()){await publicAddress.enable(entry,latest.servers);void publicAddress.probeNow(entry).catch(()=>undefined);}
+              void publishBedrock(world.id).catch(()=>undefined);
             }catch(error){
               appNotice='Server started, but its public address could not be set up: '+String((error as Error)?.message??error).replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300);
             }

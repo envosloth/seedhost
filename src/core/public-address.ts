@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
-import { chmod, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { chmod, mkdir, open, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { IdentityVault } from './identity-store.js';
@@ -146,6 +146,14 @@ export interface PublicAddressDeps {
   createVisibleMs?: number;
   /** How long a newly started agent may take to come online at playit before a tunnel can be made for it. */
   agentReadyMs?: number;
+  /** Agent id already verified by the caller (skips a duplicate /v1/agents/rundata call). */
+  knownAgentId?: string;
+  /** Called whenever status changes (for example when a fast reachability retry verifies the address). */
+  onStatusChange?: (status: PublicStatus) => void;
+  /** Plain-English timing / startup milestone log callback (never keys or secrets). */
+  log?: (line: string) => void;
+  /** Maximum grace wait for the agent binary to log startup before assuming it is alive (default 350 ms). */
+  agentStartupGraceMs?: number;
 }
 interface Saved { version: 1; enabled: boolean; agentId: string; encryptedKey: string; serverId?: string; tunnelId?: string; tunnelName?: string; target?: { host: string; port: number }; /** When the tunnelName reservation was made (ms). */ reservedAt?: number }
 /** A reservation whose exact name is still absent from playit's list after this long was never created. */
@@ -235,8 +243,20 @@ export class PublicAddress {
   private checkGeneration = 0;
   private verifiedTarget?: {host:string;port:number};
   private writing: Promise<void> = Promise.resolve();
+  private probeTimer?: NodeJS.Timeout;
+  private probeStartedAt = 0;
+  private lastAddress: string | null = null;
+  private lastDirect: DirectEndpoint | null = null;
+  private lastTunnelReady = false;
 
   constructor(root: string, private readonly deps: PublicAddressDeps) { this.dir = path.join(root, 'public-address'); }
+
+  private emitStatus(): void {
+    try { this.deps.onStatusChange?.(this.status()); } catch { /* listener never breaks the flow */ }
+  }
+  private stopFastProbe(): void {
+    if (this.probeTimer) { clearTimeout(this.probeTimer); this.probeTimer = undefined; }
+  }
 
   private get savedFile(): string { return path.join(this.dir, 'playit.json'); }
   private get binary(): { url: string; sha256: string; file: string } | null {
@@ -330,6 +350,7 @@ export class PublicAddress {
   }
   /** Host session/process/route changed: no cached sample or older check may advertise readiness. */
   invalidateVerification(readiness: PublicReadiness = 'game-failure'): void {
+    this.stopFastProbe();
     ++this.checkGeneration;
     this.verifiedTarget = undefined;
     this.progress = {...this.progress, state:this.progress.state === 'reachable' ? 'reserved' : this.progress.state, verifiedAt:null, readiness};
@@ -376,14 +397,17 @@ export class PublicAddress {
   /** Whether the last background failure is transient (network, a lagging provider list) rather than a refusal. */
   retryableFailure = false;
   private fail(error: unknown): void {
+    this.stopFastProbe();
     if (this.cancelled) return;
     const message = String((error as Error)?.message ?? error);
     this.retryableFailure = !(error instanceof PlayitApiRefusal) && !(error instanceof BindingFailure) && !/port|conflict|changed|damaged|declined|timed out|reserv/i.test(message);
-    if (missingAgent(error)) { this.progress = {...this.progress,state:'error',verifiedAt:null,readiness:'agent-failure',repairAction:'approve-new-agent',approveUrl:null,detail:'playit reports the approved agent is missing. Approve a new agent explicitly; existing world and old route reservations remain protected. No replacement was created.'}; return; }
+    if (missingAgent(error)) { this.progress = {...this.progress,state:'error',verifiedAt:null,readiness:'agent-failure',repairAction:'approve-new-agent',approveUrl:null,detail:'playit reports the approved agent is missing. Approve a new agent explicitly; existing world and old route reservations remain protected. No replacement was created.'}; this.emitStatus(); return; }
     this.progress = { state: 'error', address: this.progress.address, detail: String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300), approveUrl: null, verifiedAt: null, readiness: error instanceof BindingFailure ? error.readiness : 'provider-failure', repairAction: error instanceof BindingFailure ? error.repairAction : null };
+    this.emitStatus();
   }
 
   private async run(saved: Saved | null, epoch = this.epoch): Promise<void> {
+    const startedAt = performance.now();
     const executable = this.deps.externalAgent ? null : await this.ensureBinary();
     this.guard(epoch);
     let key: string;
@@ -394,27 +418,36 @@ export class PublicAddress {
       key = adopted && hexKey(adopted) ? adopted : await this.approve();
       this.guard(epoch);
       this.progress = { state: 'starting', address: null, detail: 'Approved. Starting the public address…', approveUrl: null };
-      const data = await this.deps.api(key, '/v1/agents/rundata');
-      this.guard(epoch);
-      if (!uuid(data?.agent_id)) throw new Error('playit did not return a valid agent');
-      saved = { version: 1, enabled: true, serverId: this.deps.serverId, agentId: data.agent_id, encryptedKey: this.deps.vault.encrypt(key).toString('base64') };
+      let agentId: string;
+      if (this.deps.knownAgentId && uuid(this.deps.knownAgentId)) {
+        agentId = this.deps.knownAgentId;
+      } else {
+        const data = await this.deps.api(key, '/v1/agents/rundata');
+        this.guard(epoch);
+        if (!uuid(data?.agent_id)) throw new Error('playit did not return a valid agent');
+        agentId = data.agent_id;
+      }
+      saved = { version: 1, enabled: true, serverId: this.deps.serverId, agentId, encryptedKey: this.deps.vault.encrypt(key).toString('base64') };
     }
     if (!hexKey(key)) throw new Error('The saved playit key is damaged. Turn the public address off and on again.');
     saved = { ...saved, enabled: true };
     await this.write(saved, epoch);
     this.guard(epoch);
     this.progress = { state: 'starting', address: this.progress.address, detail: 'Starting the public address…', approveUrl: null };
-    if (executable) await this.startAgent(executable, key, epoch);
+    if (executable) {
+      await this.startAgent(executable, key, epoch);
+      this.deps.log?.(`Public address: playit agent started in ${((performance.now() - startedAt) / 1000).toFixed(2)}s.`);
+    }
     this.guard(epoch);
     this.progress = { state: 'creating', address: this.progress.address, detail: 'Reserving your public address…', approveUrl: null };
     if (this.deps.agentOnly) {
-      this.progress = { state: 'reserved', address: null, detail: 'Approved agent ready.', approveUrl: null }; return;
+      this.progress = { state: 'reserved', address: null, detail: 'Approved agent ready.', approveUrl: null }; this.emitStatus(); return;
     }
-    await this.ensureTunnel(key, saved, epoch);
+    const tunnel = await this.ensureTunnel(key, saved, epoch);
     this.guard(epoch);
     // Status polls must not validate the intermediate reservation without a tunnel ID.
     this.progress = { ...this.progress, state: 'pending' };
-    await this.refresh(true);
+    await this.refresh(true, tunnel);
   }
 
   private async ensureBinary(): Promise<string> {
@@ -491,7 +524,11 @@ export class PublicAddress {
     try { this.guard(epoch); } catch (error) { await rm(secretFile, { force: true }); throw error; }
     const socket = playitSocketPath(this.dir);
     if (process.platform !== 'win32') await rm(socket, { force: true }).catch(() => undefined);
-    const child = spawn(executable, ['--secret-path', secretFile, '--socket-path', socket, '-l', path.join(this.dir, 'agent.log')], { stdio: 'ignore', windowsHide: true, detached: false });
+    const logFile = path.join(this.dir, 'agent.log');
+    const priorLog = await stat(logFile).catch(() => null);
+    const priorSize = priorLog?.size ?? -1;
+    const priorMtime = priorLog?.mtimeMs ?? 0;
+    const child = spawn(executable, ['--secret-path', secretFile, '--socket-path', socket, '-l', logFile], { stdio: 'ignore', windowsHide: true, detached: false });
     this.agent = child;
     child.once('exit', () => {
       if (this.agent !== child) return;
@@ -506,10 +543,40 @@ export class PublicAddress {
     });
     // The agent reads its key once at start; remove the plain copy shortly after.
     setTimeout(() => { if (this.agent === child || !this.agent && epoch === this.epoch) void rm(secretFile, { force: true }); }, 15000).unref();
+    // Resolve as soon as the agent writes startup output to its log (with a brief sanity beat so immediate post-log
+    // exits still reject), or after a short grace period while the process remains alive — no 1.5 s fixed sleep.
+    const graceMs = Math.max(50, this.deps.agentStartupGraceMs ?? 350);
     await new Promise<void>((resolve, reject) => {
-      const early = (code: number | null) => reject(new Error(`The playit app stopped right away (code ${code}). See ${path.join(this.dir, 'agent.log')}.`));
-      child.once('error', reject); child.once('exit', early);
-      setTimeout(() => { child.off('exit', early); child.off('error', reject); resolve(); }, 1500).unref();
+      let settled = false;
+      let confirmTimer: NodeJS.Timeout | undefined;
+      let pollTimer: NodeJS.Timeout | undefined;
+      let graceTimer: NodeJS.Timeout | undefined;
+      const cleanup = () => {
+        if (confirmTimer) { clearTimeout(confirmTimer); confirmTimer = undefined; }
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined; }
+        if (graceTimer) { clearTimeout(graceTimer); graceTimer = undefined; }
+        child.off('exit', early);
+        child.off('error', onError);
+      };
+      const finishOk = () => { if (settled) return; settled = true; cleanup(); resolve(); };
+      const finishErr = (err: Error) => { if (settled) return; settled = true; cleanup(); reject(err); };
+      const early = (code: number | null) => finishErr(new Error(`The playit app stopped right away (code ${code}). See ${logFile}.`));
+      const onError = (err: Error) => finishErr(err);
+      child.once('error', onError);
+      child.once('exit', early);
+      pollTimer = setInterval(() => {
+        if (settled || confirmTimer) return;
+        void stat(logFile).then((info) => {
+          if (settled || confirmTimer) return;
+          if (info.size > 0 && (info.size !== priorSize || info.mtimeMs > priorMtime)) {
+            confirmTimer = setTimeout(finishOk, 30);
+            confirmTimer.unref();
+          }
+        }).catch(() => undefined);
+      }, 25);
+      pollTimer.unref();
+      graceTimer = setTimeout(finishOk, graceMs);
+      graceTimer.unref();
     });
   }
 
@@ -555,7 +622,7 @@ export class PublicAddress {
     }
   }
 
-  private async ensureTunnel(key: string, saved: Saved, epoch: number): Promise<void> {
+  private async ensureTunnel(key: string, saved: Saved, epoch: number): Promise<any> {
     await this.deps.validateTarget?.(); this.guard(epoch);
     const target = this.deps.target();
     if (target === null) throw new Error('There is no world to point the address at right now');
@@ -610,12 +677,64 @@ export class PublicAddress {
     }
     if (!uuid(tunnel.id)) throw new Error('Invalid playit tunnel identity');
     if (tunnel.id !== saved.tunnelId || !saved.target) await this.write({ ...saved, target, tunnelId: tunnel.id }, epoch);
+    return tunnel;
   }
 
-  /** Re-check the tunnel and whether Minecraft answers through it. Cheap enough to call from a 15 s UI poll. */
-  async refresh(force = false): Promise<PublicStatus> {
-    if (!force && Date.now() - this.lastCheck < 10_000) return this.status();
+  /** Fast short-backoff reachability retry after Start so the address flips Online seconds after Minecraft answers. */
+  private scheduleFastProbe(epoch: number, check: number, target: { host: string; port: number }, attempt: number): void {
+    this.stopFastProbe();
+    if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled || this.stopping) return;
+    if (attempt === 0) this.probeStartedAt = Date.now();
+    if (Date.now() - this.probeStartedAt >= 30_000) return;
+    const backoff = this.lastTunnelReady
+      ? [200, 350, 550, 800, 1200, 1600, 2000]
+      : [1000, 1500, 2000, 2500, 3000];
+    const delay = backoff[Math.min(attempt, backoff.length - 1)]!;
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = undefined;
+      void this.runFastProbe(epoch, check, target, attempt);
+    }, delay);
+    this.probeTimer.unref();
+  }
+
+  private async runFastProbe(epoch: number, check: number, target: { host: string; port: number }, attempt: number): Promise<void> {
+    if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled || this.stopping) return;
+    if (!['pending', 'reserved'].includes(this.progress.state)) return;
+    if (!this.lastTunnelReady || !this.lastAddress) {
+      await this.refresh(true);
+      return;
+    }
+    const address = this.lastAddress, direct = this.lastDirect;
+    const numericAddress = direct ? `${direct.host}:${direct.port}` : null;
+    try {
+      const result = await this.deps.probe({ host: address, port: 25565, serverName: address, direct });
+      if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled || this.stopping) return;
+      const currentTarget = this.deps.target();
+      if (!currentTarget || currentTarget.host !== target.host || currentTarget.port !== target.port) {
+        this.progress = { ...this.progress, state: 'reserved', verifiedAt: null, readiness: 'route-changed', repairAction: 'review-provider-binding' };
+        this.emitStatus();
+        return;
+      }
+      const answered = result === true || typeof result === 'object' && result?.ok === true;
+      const nameReady = typeof result === 'object' && typeof result?.nameReady === 'boolean' ? result.nameReady : answered ? true : null;
+      if (answered) {
+        this.verifiedTarget = { ...target };
+        this.progress = { state: 'reachable', address, numericAddress, nameReady, detail: 'Minecraft status verified through the public address from this PC.', approveUrl: null, verifiedAt: Date.now(), readiness: 'verified' };
+        this.deps.log?.(`Public address: ${address} is online (${((Date.now() - this.probeStartedAt) / 1000).toFixed(1)}s after tunnel ready).`);
+        this.emitStatus();
+        return;
+      }
+      this.progress = { state: 'reserved', address, numericAddress, nameReady, detail: 'Address reserved; Minecraft did not answer. Recheck whenever someone is hosting the world.', approveUrl: null, verifiedAt: null, readiness: typeof result === 'object' && result?.failure === 'dns-failure' ? 'dns-failure' : 'game-failure' };
+    } catch { /* retry on next backoff tick */ }
+    this.scheduleFastProbe(epoch, check, target, attempt + 1);
+  }
+
+  /** Re-check the tunnel and whether Minecraft answers through it. Cheap enough to call from a UI poll. */
+  async refresh(force = false, prefetchedTunnel?: any): Promise<PublicStatus> {
+    const cooldown = this.progress.state === 'reachable' ? 10_000 : 1500;
+    if (!force && Date.now() - this.lastCheck < cooldown) return this.status();
     if (!['pending', 'reserved', 'reachable'].includes(this.progress.state)) return this.status();
+    this.stopFastProbe();
     this.lastCheck = Date.now();
     this.progress = { ...this.progress, verifiedAt: null, readiness: 'checking' };
     const epoch = this.epoch, check = ++this.checkGeneration;
@@ -623,33 +742,50 @@ export class PublicAddress {
     const target = this.deps.target();
     if (!saved?.enabled || target === null) { this.progress = { ...this.progress, state: 'reserved', verifiedAt: null, readiness: 'game-failure' }; return this.status(); }
     try {
-      const key = this.deps.vault.decrypt(Buffer.from(saved.encryptedKey, 'base64'));
-      const list = await this.deps.api(key, '/v1/tunnels/list');
-      if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled) return this.status();
-      if (!Array.isArray(list?.tunnels) || list.tunnels.length > 1000) throw new Error('Unexpected playit tunnel list');
-      const tunnel = Array.isArray(list?.tunnels) ? list.tunnels.find((t: any) => t.id === saved.tunnelId && this.matches(t, saved.agentId, target)) : undefined;
+      let tunnel = prefetchedTunnel;
+      let listedTunnels: any[] | null = null;
+      if (!tunnel) {
+        const key = this.deps.vault.decrypt(Buffer.from(saved.encryptedKey, 'base64'));
+        const list = await this.deps.api(key, '/v1/tunnels/list');
+        if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled) return this.status();
+        if (!Array.isArray(list?.tunnels) || list.tunnels.length > 1000) throw new Error('Unexpected playit tunnel list');
+        listedTunnels = list.tunnels;
+        tunnel = list.tunnels.find((t: any) => t.id === saved.tunnelId && this.matches(t, saved.agentId, target));
+      }
       if (!tunnel || saved.target && (saved.target.host !== target.host || saved.target.port !== target.port)) {
-        this.progress = { state: 'error', address: null, detail: 'The saved playit tunnel is missing or its route changed. It was not replaced or rebound. Review the saved binding in playit; verified replacement needs provider identity and absence proof.', approveUrl: null, verifiedAt: null, readiness: list.tunnels.some((t:any)=>t.id===saved.tunnelId) ? 'route-changed' : 'missing-binding', repairAction: 'provider-api-required' }; return this.status();
+        this.lastTunnelReady = false;
+        this.progress = { state: 'error', address: null, detail: 'The saved playit tunnel is missing or its route changed. It was not replaced or rebound. Review the saved binding in playit; verified replacement needs provider identity and absence proof.', approveUrl: null, verifiedAt: null, readiness: listedTunnels?.some((t:any)=>t.id===saved.tunnelId) ? 'route-changed' : 'missing-binding', repairAction: 'provider-api-required' }; this.emitStatus(); return this.status();
       }
       if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled) return this.status();
       const { hostname: address, direct } = tunnelEndpoints(tunnel);
       const numericAddress = direct ? `${direct.host}:${direct.port}` : null;
       const offline = tunnel.user_enabled === false || tunnel.disabled_by_admin === true || tunnel.origin?.details?.config_invalid ||
         (tunnel.offline_reasons != null && (!Array.isArray(tunnel.offline_reasons) || tunnel.offline_reasons.length));
-      if (!address || offline) { this.progress = { state: 'pending', address, numericAddress, nameReady: null, detail: offline ? 'Connecting to playit…' : 'playit is assigning your address (usually under a minute)…', approveUrl: null, readiness: offline ? 'agent-failure' : 'reserved', verifiedAt: null }; return this.status(); }
+      this.lastAddress = address;
+      this.lastDirect = direct;
+      this.lastTunnelReady = Boolean(address && !offline);
+      if (!address || offline) {
+        this.progress = { state: 'pending', address, numericAddress, nameReady: null, detail: offline ? 'Connecting to playit…' : 'playit is assigning your address (usually under a minute)…', approveUrl: null, readiness: offline ? 'agent-failure' : 'reserved', verifiedAt: null };
+        this.emitStatus();
+        if (!offline) this.scheduleFastProbe(epoch, check, target, 0);
+        return this.status();
+      }
       const result = await this.deps.probe({ host: address, port: 25565, serverName: address, direct });
       const answered = result === true || typeof result === 'object' && result?.ok === true;
       const nameReady = typeof result === 'object' && typeof result?.nameReady === 'boolean' ? result.nameReady : answered ? true : null;
       if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled) return this.status();
       const currentTarget = this.deps.target();
       if (!currentTarget || currentTarget.host !== target.host || currentTarget.port !== target.port) {
-        this.progress = {...this.progress,state:'reserved',verifiedAt:null,readiness:'route-changed',repairAction:'review-provider-binding'}; return this.status();
+        this.progress = {...this.progress,state:'reserved',verifiedAt:null,readiness:'route-changed',repairAction:'review-provider-binding'}; this.emitStatus(); return this.status();
       }
       this.verifiedTarget = answered ? {...target} : undefined;
       this.progress = answered
         ? { state: 'reachable', address, numericAddress, nameReady, detail: 'Minecraft status verified through the public address from this PC.', approveUrl: null, verifiedAt: Date.now(), readiness: 'verified' }
         : { state: 'reserved', address, numericAddress, nameReady, detail: 'Address reserved; Minecraft did not answer. Recheck whenever someone is hosting the world.', approveUrl: null, verifiedAt: null, readiness: typeof result === 'object' && result?.failure === 'dns-failure' ? 'dns-failure' : 'game-failure' };
-    } catch (error) { if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled) return this.status(); if (missingAgent(error)) this.fail(error); else this.progress = { ...this.progress, state: this.progress.address ? 'reserved' : 'pending', detail: 'Couldn’t reach playit to check the address. Reachability is not verified; it will retry.', verifiedAt: null, readiness: 'provider-failure',repairAction:null }; }
+      if (answered) this.deps.log?.(`Public address: ${address} is online.`);
+      else this.scheduleFastProbe(epoch, check, target, 0);
+      this.emitStatus();
+    } catch (error) { if (epoch !== this.epoch || check !== this.checkGeneration || this.cancelled) return this.status(); if (missingAgent(error)) this.fail(error); else { this.progress = { ...this.progress, state: this.progress.address ? 'reserved' : 'pending', detail: 'Couldn’t reach playit to check the address. Reachability is not verified; it will retry.', verifiedAt: null, readiness: 'provider-failure',repairAction:null }; this.emitStatus(); } }
     return this.status();
   }
 
@@ -703,11 +839,13 @@ export interface PublicServer { id: string; playerPort: number; state: string; g
 export const groupGatewayId = (groupFingerprint: string): string => `group-${groupFingerprint.slice(0, 40)}`;
 const isGroupGatewayId = (id: string): boolean => /^group-[a-f0-9]{40}$/.test(id);
 const GROUP_SHARED_DETAIL = 'This world uses the hosting group’s one shared public address, not an address of its own.';
-export type PerServerPublicDeps = Omit<PublicAddressDeps, 'target' | 'agentOnly' | 'validateTarget'> & {
+export type PerServerPublicDeps = Omit<PublicAddressDeps, 'target' | 'agentOnly' | 'validateTarget' | 'onStatusChange'> & {
   servers?: () => Promise<PublicServer[]>;
   reservedPorts?: () => Promise<number[]>;
   /** How long a failed Bedrock address waits before the app retries it while someone looks (default one minute). */
   bedrockRetryMs?: number;
+  /** Called when a server's public address status changes (for immediate UI push). */
+  onServerStatusChange?: (serverId: string, status: PublicStatus) => void;
 };
 
 /** One approved agent, independent pinned local-server tunnels. Never infers a world from a group/port. */
@@ -729,6 +867,14 @@ export class PerServerPublicAddresses {
       const gateway = isGroupGatewayId(id);
       binding = { port, generation: 0, public: new PublicAddress(path.join(this.root, 'public-servers', directory), {
         ...this.deps, serverId: id, agentOnly: false, externalAgent: true, openBrowser: undefined,
+        onStatusChange: () => {
+          if (!gateway && this.deps.onServerStatusChange) {
+            void this.deps.servers?.().then((list) => {
+              const cur = list.find((s) => s.id === id);
+              if (cur) this.deps.onServerStatusChange?.(id, this.status(cur));
+            }).catch(() => undefined);
+          }
+        },
         adoptKey: () => this.agentKey(), target: () => ({ host: '127.0.0.1', port }),
         validateTarget: async () => {
           // The group address points at this PC's own loopback player port for that group, never at a world.
@@ -990,6 +1136,16 @@ export class PerServerPublicAddresses {
       return this.status(server);
     }
     if (binding && !binding.pending && !binding.error && binding.port === server.playerPort) await binding.public.refresh(force);
+    return this.status(server);
+  }
+  /** Wait for an in-flight enable (if any) and run an immediate reachability check once the server is listening. */
+  async probeNow(server: PublicServer): Promise<PublicStatus> {
+    if (server.sharedGroupAddress === true) return this.status(server);
+    const binding = this.bindings.get(server.id);
+    if (!binding || binding.error || binding.port !== server.playerPort) return this.status(server);
+    if (binding.pending) await binding.pending.catch(() => undefined);
+    if (this.bindings.get(server.id) !== binding || binding.error) return this.status(server);
+    if (binding.public.status().state !== 'reachable') await binding.public.refresh(true);
     return this.status(server);
   }
   async disable(server: PublicServer): Promise<PublicStatus> {
