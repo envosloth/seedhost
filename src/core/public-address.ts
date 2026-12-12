@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { IdentityVault } from './identity-store.js';
 import { PlayitApiRefusal, safeDirectEndpoint, type DirectEndpoint } from './playit-network.js';
 import { ensureBedrockTunnel, removeBedrockTunnels } from './bedrock-tunnel.js';
+import { checkPlayitAddress, type HealthTarget } from './address-health.js';
 
 /*
  * One-click public address.
@@ -1084,6 +1085,80 @@ export class PerServerPublicAddresses {
     if (owner.state === 'ok') return this.enable(server, servers);
     await this.markPending(server.id);
     return this.connectAgent();
+  }
+  private recordFile(serverId: string): string {
+    return path.join(this.root, 'public-servers', createHash('sha256').update(serverId).digest('hex'), 'public-address', 'playit.json');
+  }
+  /** A world's saved own-address record (agent, key, tunnel), or null when there is none or it can't be read. */
+  private async savedRecord(serverId: string): Promise<{ agentId: string; tunnelId: string; key: string; enabled: boolean } | null> {
+    try {
+      const saved = JSON.parse(await readFile(this.recordFile(serverId), 'utf8'));
+      if (saved?.version !== 1 || saved.serverId !== serverId || !uuid(saved.agentId) || !uuid(saved.tunnelId) || typeof saved.encryptedKey !== 'string' || !saved.encryptedKey || saved.encryptedKey.length > 8192) return null;
+      return { agentId: saved.agentId, tunnelId: saved.tunnelId, key: this.deps.vault.decrypt(Buffer.from(saved.encryptedKey, 'base64')), enabled: saved.enabled === true };
+    } catch { return null; }
+  }
+  /**
+   * Address health: one target per world whose own address is on, never for a world that uses its group's one
+   * address or whose address is being set up right now. All worlds share one tunnel-list call per agent key.
+   */
+  async healthTargets(servers: PublicServer[]): Promise<HealthTarget[]> {
+    if (this.closed) return [];
+    const lists = new Map<string, Promise<any>>();
+    const api: PerServerPublicDeps['api'] = (key, route, payload) => {
+      if (route !== '/v1/tunnels/list') return this.deps.api(key, route, payload);
+      let read = lists.get(key);
+      if (!read) { read = this.deps.api(key, route, payload); lists.set(key, read); read.catch(() => undefined); }
+      return read;
+    };
+    const targets: HealthTarget[] = [];
+    for (const server of servers) {
+      if (server.sharedGroupAddress === true || isGroupGatewayId(server.id) || this.bindings.get(server.id)?.pending) continue;
+      const saved = await this.savedRecord(server.id);
+      if (!saved?.enabled) continue;
+      targets.push({ id: `own:${server.id}`, check: () => checkPlayitAddress(api, saved.key, saved) });
+    }
+    return targets;
+  }
+  /**
+   * "Set up a new address" for a world whose address was deleted on playit.gg, in one press. playit is asked again
+   * first: a deleted agent is replaced through reapprove() (one approval window); a deleted tunnel only loses this
+   * world's dead record, and the world gets a new tunnel from this PC's working agent. Refused while playit still
+   * has the address, and an uncertain answer (network) changes nothing.
+   */
+  async replaceDeleted(server: PublicServer, servers: PublicServer[]): Promise<PublicStatus> {
+    if (this.closed) throw new Error('Public address manager is closed');
+    if (server.sharedGroupAddress === true) throw new Error('This world uses its group’s shared address. Set that up in Group address on this tab.');
+    const saved = await this.savedRecord(server.id);
+    if (!saved) return this.enable(server, servers, { heal: true });
+    const verdict = await checkPlayitAddress(this.deps.api, saved.key, saved);
+    if (verdict.state === 'ok') throw new Error('playit still has this world’s address, so nothing was replaced. Press Try again instead.');
+    if (verdict.what === 'agent') return this.reapprove(server, servers);
+    const binding = this.bindings.get(server.id);
+    if (binding) { ++binding.generation; binding.pending = undefined; await binding.public.close(); this.bindings.delete(server.id); }
+    ++this.reservationRevision;
+    await rm(this.recordFile(server.id), { force: true });
+    return this.enable(server, servers);
+  }
+  private readonly leftoverNames = new Map<string, string>();
+  /**
+   * A world that now uses its group's one address but still has its own old address on this PC (its tunnel is
+   * stopped, not deleted): that tunnel and its name, else null. `lookup: false` never calls playit (the name is then
+   * only known once an earlier lookup found it).
+   */
+  async leftoverAddress(server: PublicServer, options: { lookup?: boolean } = {}): Promise<{ tunnelId: string; address: string | null } | null> {
+    if (server.sharedGroupAddress !== true) return null;
+    const saved = await this.savedRecord(server.id);
+    if (!saved) return null;
+    let address = this.leftoverNames.get(saved.tunnelId) ?? null;
+    if (!address && options.lookup !== false && !this.closed) {
+      try {
+        const list = await this.deps.api(saved.key, '/v1/tunnels/list');
+        const tunnel = Array.isArray(list?.tunnels) ? list.tunnels.find((entry: any) => entry?.id === saved.tunnelId) : undefined;
+        address = tunnel ? tunnelEndpoints(tunnel).hostname : null;
+        if (address) this.leftoverNames.set(saved.tunnelId, address);
+      } catch { /* the name stays unknown; the address can still be removed */ }
+    }
+    return { tunnelId: saved.tunnelId, address };
   }
   /** The heal step of a pressed enable: forget the dead agent (and records made with it), keeping `keep`'s binding
    *  object so its running flow continues. False when playit still has the agent (nothing is forgotten). */

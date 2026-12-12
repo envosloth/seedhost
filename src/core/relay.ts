@@ -952,6 +952,19 @@ export class RelayNode {
     } catch { return 'unreadable'; }
   }
 
+  /**
+   * The group's address was deleted on playit.gg (its agent or tunnel), as confirmed by the address check on this PC
+   * (the PC that holds the group's key). Members read it with the address, so every PC says it needs setting up
+   * again; the owner saving a new address clears it. Kept in memory only: the check confirms it again after a restart.
+   */
+  private sharedAddressGoneTunnel: string | null = null;
+  markSharedAddressGone(gone: boolean): void {
+    this.sharedAddressGoneTunnel = gone ? this.config.sharedAddress?.tunnelId ?? null : null;
+  }
+  get sharedAddressGone(): boolean {
+    return Boolean(this.sharedAddressGoneTunnel && this.sharedAddressGoneTunnel === this.config.sharedAddress?.tunnelId);
+  }
+
   /** Local only (the app on this PC, never a network request): turn the setting on/off for `device`, the app on this PC. */
   async setAlwaysOn(device: string, mode: AlwaysOnMode | null, options: { migrated?: boolean } = {}): Promise<void> {
     if (mode !== null && !alwaysOnModeOK(mode)) throw new Error('Unknown always-on mode');
@@ -1361,6 +1374,7 @@ export class RelayNode {
             if (config.owner !== source) throw new Error('Only the group owner can set the group’s public address');
             config.sharedAddress = { ...record, owner: source, keyEncrypted };
           });
+          this.sharedAddressGoneTunnel = null;
           await writeFrame(socket, { type: 'relay-shared-address-saved' });
           return;
         }
@@ -1370,7 +1384,9 @@ export class RelayNode {
         const hosting = Boolean(shared && this.currentHostSession(custody));
         if (request.op === 'shared-address') {
           // The group's canonical server name travels with it, so every member's page shows the owner's current name.
-          await writeFrame(socket, { type: 'relay-shared-address', configured: Boolean(shared), address: shared?.address ?? null, port: shared?.port ?? null, hosting, name: this.config.serverMetadata?.name ?? null });
+          // `gone`: its agent or tunnel was deleted on playit.gg; `owner`: who can set it up again (older apps ignore both).
+          await writeFrame(socket, { type: 'relay-shared-address', configured: Boolean(shared), address: shared?.address ?? null, port: shared?.port ?? null, hosting, name: this.config.serverMetadata?.name ?? null,
+            ...(shared && this.sharedAddressGone ? { gone: true } : {}), ...(this.config.owner ? { owner: this.config.owner } : {}) });
           return;
         }
         // The agent key itself: only the exact PC holding the hosting lease may ask for it, and only over the pinned

@@ -11,6 +11,7 @@ import { RelayNode, STUCK_HOST_TIMEOUT_MS } from '../dist/src/core/relay.js';
 import { PerServerPublicAddresses } from '../dist/src/core/public-address.js';
 import * as client from '../dist/src/core/relay-client.js';
 import { PlayitApiRefusal } from '../dist/src/core/playit-network.js';
+import { AddressHealthMonitor, groupHealthTargets } from '../dist/src/core/address-health.js';
 
 // One public playit.gg address per hosting group: the group owner approves ONE dedicated agent, the worlds born
 // from that group address are the same everywhere, and the agent itself runs only on the PC that currently holds
@@ -832,4 +833,41 @@ test('the group’s agent deleted on playit.gg: hosting says so, and one owner p
   assert.equal(Boolean(set.needsSetup), false);
   assert.deepEqual((await running(root)).up, ['owner'], 'the address runs from the hosting PC again, with no second press');
   await owner.stopServer(); await relay.settled();
+});
+
+test('the group’s address deleted on playit.gg while nobody hosts: the PC holding the group notices, owner and member both see it, and one owner press sets it up again', async (t) => {
+  const { owner, member, relay, peer, state, ownerDeps } = await fixture(t);
+  await owner.setUpGroupAddress();
+  await owner.parkAtRelay(); await relay.settled();
+  await member.joinHostingGroup({ code: (await owner.createInvite()).code, name: 'Member', serverId: null });
+  await member.claimPendingGroup(peer.fingerprint); await relay.settled();
+  await member.parkAtRelay(); await relay.settled();
+  // The PC that holds the group (its relay, normally the owner's PC) watches the group's address with the group's key.
+  let now = 0;
+  const monitor = new AddressHealthMonitor({ targets: async () => groupHealthTargets([{ fingerprint: relay.identity.fingerprint, holder: relay }], ownerDeps.api), timers: false, now: () => now, confirmMs: 10, intervalMs: 100 });
+  await monitor.tick();
+  assert.deepEqual(monitor.deleted(), [], 'a working address is left alone');
+  state.agentDeletedAt = state.approvals; state.tunnels.length = 0; // the owner deleted the group's agent on playit.gg
+  now += 100; await monitor.tick();
+  assert.equal((await member.groupAddressStatus()).needsSetup ?? false, false, 'one look is not enough');
+  now += 10; await monitor.tick();
+  assert.deepEqual(monitor.deleted(), [{ id: 'group:' + relay.identity.fingerprint, what: 'agent' }]);
+  const shared = await client.relaySharedAddress(member.identity, peer);
+  assert.equal(shared.gone, true, 'the group says its address is gone');
+  assert.equal(shared.owner, owner.identity.fingerprint, 'and who can set it up again');
+  const ownerView = await owner.groupAddressStatus();
+  assert.equal(ownerView.needsSetup, true); assert.equal(ownerView.deleted, true); assert.equal(ownerView.youOwn, true);
+  assert.match(ownerView.detail, /deleted on playit\.gg/);
+  const memberView = await member.groupAddressStatus();
+  assert.equal(memberView.needsSetup, true); assert.equal(memberView.deleted, true); assert.equal(memberView.youOwn, false);
+  assert.match(memberView.detail, /owner needs to set it up again/);
+  await assert.rejects(member.setUpGroupAddress(), /Only the group owner/);
+  // One owner press: a new approval, the group saves it, and everyone sees a working address again.
+  const set = await owner.setUpGroupAddress();
+  assert.equal(state.approvals, 2, 'one new approval');
+  assert.equal(Boolean(set.needsSetup), false);
+  assert.equal((await client.relaySharedAddress(member.identity, peer)).gone, false, 'the group’s flag is cleared');
+  assert.equal(Boolean((await member.groupAddressStatus()).needsSetup), false);
+  now += 100; await monitor.tick();
+  assert.deepEqual(monitor.deleted(), []);
 });

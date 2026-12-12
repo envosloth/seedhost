@@ -693,7 +693,11 @@ export async function relayPublic(identity: PeerIdentity, relay: RelayPeer, op: 
 }
 
 /** The group's one public playit address: identical on every PC, whether or not this PC is the one hosting. */
-export interface RelaySharedAddressView { configured: boolean; address: string | null; port: number | null; hosting: boolean; holder: string | null; name: string | null }
+export interface RelaySharedAddressView { configured: boolean; address: string | null; port: number | null; hosting: boolean; holder: string | null; name: string | null;
+  /** The group's agent or tunnel was deleted on playit.gg (false from groups on older versions, which can't tell). */
+  gone: boolean;
+  /** The group owner (who can set the address up again), or null from groups on older versions. */
+  owner: string | null }
 const playitHostname = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
 /** Anyone in the group may read the address; it is never a secret, only the agent key is. */
 export async function relaySharedAddress(identity: PeerIdentity, relay: RelayPeer): Promise<RelaySharedAddressView> {
@@ -706,7 +710,8 @@ export async function relaySharedAddress(identity: PeerIdentity, relay: RelayPee
   let name: string | null = null;
   try { if (typeof reply.name === 'string') name = validateServerMetadata({ owner: '0'.repeat(64), name: reply.name }, '0'.repeat(64)).name; }
   catch { name = null; }
-  return { configured: reply.configured === true, address, port, hosting: reply.hosting === true, holder, name };
+  const owner = typeof reply.owner === 'string' && /^[a-f0-9]{64}$/.test(reply.owner) ? reply.owner : null;
+  return { configured: reply.configured === true, address, port, hosting: reply.hosting === true, holder, name, gone: reply.configured === true && reply.gone === true, owner };
 }
 /** Appointed owner only: publish the group's dedicated agent and the one tunnel every member will use. */
 export async function relaySetSharedAddress(identity: PeerIdentity, relay: RelayPeer, record: { agentId: string; tunnelId: string; tunnelName: string; address: string; port: number }, key: string): Promise<void> {

@@ -34,7 +34,7 @@ import { findAlwaysOnPC, normalizePairingCode, pairingInvite, type FoundAlwaysOn
 import { readGameGateway, saveGameGatewayConfig, validateGameGateway } from './game-gateway-config.js';
 import { gatewayStatus, startHostGameGateway } from './game-gateway.js';
 import { privateLanAddresses, readServerPort } from './network-info.js';
-import { GROUP_ADDRESS_DELETED, GroupSharedAddress, groupAddressDir, groupAddressGoneAtPlayit, groupMembershipRefused, type SharedAddressDeps, type SharedAddressRecord, type SharedAddressStatus } from './group-address.js';
+import { GROUP_ADDRESS_DELETED, GROUP_ADDRESS_DELETED_MEMBER, GroupSharedAddress, groupAddressDir, groupAddressGoneAtPlayit, groupMembershipRefused, type SharedAddressDeps, type SharedAddressRecord, type SharedAddressStatus } from './group-address.js';
 import { PlayitCleanupJobs } from './playit-cleanup.js';
 import { GeyserDownloads, bedrockSupport, chooseBedrockPort, preferredBedrockPort, disableBedrock, enableBedrock, readBedrock, saveBedrockGroupAddress, withBedrockPort, type BedrockState } from './bedrock.js';
 import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
@@ -1285,8 +1285,16 @@ export class SeedHostApplication {
     const keepAddr = typeof keepOn?.address === 'string' && keepOn.address ? keepOn.address : null;
     const configured = Boolean((remote.configured && remote.address) || keepAddr);
     this.noteGroupAddressConfigured(fingerprint, configured);
+    // The group's agent or tunnel was deleted on playit.gg: found by the PC that holds the group's key (it checks every
+    // few minutes), or when hosting started here. Every PC says so; only the owner can set it up again.
+    const youOwn = remote.owner ? remote.owner === this.identity.fingerprint : undefined;
+    const deletedView = (address: string, port: number | null): SharedAddressStatus => ({ configured: true, address, port, hosting: remote.hosting, verifiedAt: null, needsSetup: true, deleted: true,
+      ...(youOwn === undefined ? {} : { youOwn }), detail: youOwn === false ? GROUP_ADDRESS_DELETED_MEMBER : GROUP_ADDRESS_DELETED });
+    const goneAtGroup = remote.configured && Boolean(remote.address) && (remote.gone || this.groupAddressGone.has(fingerprint));
     if (keepOn) {
       const address = keepAddr ?? (remote.configured ? remote.address : null);
+      if (address && goneAtGroup && address === remote.address) return deletedView(address, remote.port);
+      if (address && keepOn.addressDetail === GROUP_ADDRESS_DELETED) return deletedView(address, remote.port);
       if (!address) {
         if (keepOn.addressPhase === 'error' || keepOn.addressPhase === 'needs-setup') {
           return { configured: false, address: null, port: null, hosting: remote.hosting, verifiedAt: null, needsSetup: true, detail: keepOn.addressDetail || 'Set up the group’s address under Sharing → Group.' };
@@ -1308,7 +1316,7 @@ export class SeedHostApplication {
     if (!remote.configured || !remote.address) return { configured: false, address: null, port: null, hosting: false, detail: 'No public address is shared with this group yet.', verifiedAt: null };
     // "Someone is hosting" is not proof that players get in: only a real Minecraft answer through the address is.
     // Its agent or tunnel was deleted on playit.gg (found when hosting started here): it can't answer until set up again.
-    if (this.groupAddressGone.has(fingerprint)) return { configured: true, address: remote.address, port: remote.port, hosting: remote.hosting, verifiedAt: null, needsSetup: true, detail: GROUP_ADDRESS_DELETED };
+    if (goneAtGroup) return deletedView(remote.address, remote.port);
     const verifiedAt = remote.hosting && await this.answersThrough(remote.address) ? Date.now() : null;
     return { configured: true, address: remote.address, port: remote.port, hosting: remote.hosting, verifiedAt,
       detail: !remote.hosting ? 'Reserved for this group. It answers whenever someone is hosting.'
@@ -1547,7 +1555,7 @@ export class SeedHostApplication {
     if (!group) throw new Error('Join a hosting group before setting up its public address');
     // Setting up again an address that was deleted on playit.gg also works while this PC hosts the world: the new
     // address then starts right here, so hosting carries on with no second press.
-    const again = this.groupAddressGone.has(group.fingerprint);
+    const again = this.groupAddressGone.has(group.fingerprint) || this.groupAddressViews.get(group.fingerprint)?.view.deleted === true;
     if (!again) this.assertStopped();
     const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
     if (!peer) throw new Error('The group’s host PC is not saved on this PC anymore.');
@@ -1557,7 +1565,7 @@ export class SeedHostApplication {
       const existing = await relaySharedAddress(this.identity, peer);
       this.noteGroupAddressConfigured(group.fingerprint, Boolean(existing.configured));
       const keepBroken = this.groupKeepOnline.get(group.fingerprint)?.alwaysOn?.addressPhase === 'error';
-      if (existing.configured && !this.groupAddressGone.has(group.fingerprint) && !keepBroken) return this.groupAddressStatus(server.id);
+      if (existing.configured && !existing.gone && !this.groupAddressGone.has(group.fingerprint) && !keepBroken) return this.groupAddressStatus(server.id);
       if ((await relayFriends(this.identity, peer)).owner !== this.identity.fingerprint) throw new Error('Only the group owner can set up the group’s public address');
       const address = this.groupAddressFor(group.fingerprint);
       let provisioned: Awaited<ReturnType<GroupSharedAddress['provision']>>;
