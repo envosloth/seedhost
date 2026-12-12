@@ -11,8 +11,8 @@ import * as relayClient from '../dist/src/core/relay-client.js';
 import { createIdentity, listenPeer, writeFrame, readFrame } from '../dist/src/core/peer-transport.js';
 import { validateCall } from '../dist/src/core/ipc-policy.js';
 
-const scratch = process.env.TMPDIR || (process.platform === 'win32' && path.join(process.env.LOCALAPPDATA, 'hermes/cache/scratch'));
-if (!scratch) throw new Error('Hermes scratch TMPDIR required');
+const scratch = process.env.TMPDIR;
+if (!scratch) throw new Error('Disposable scratch TMPDIR required');
 
 async function seedServerDir(dir) {
   await mkdir(dir, { recursive: true });
