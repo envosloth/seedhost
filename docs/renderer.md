@@ -2,65 +2,76 @@
 
 ## Surface and files
 
-This is an **Operate** surface, not a marketing page or simulated dashboard:
+The renderer is the UI of the one app window. It is an **Operate** surface, not a marketing page or a simulated dashboard:
 
-- **Frameless window, no title strip:** the sidebar (with the brand at its top) reaches the top edge; a transparent, borderless drag row on the page carries the live activity line (`#activity-message`, with a ready / busy / offline dot) and minimize / fullscreen ⇄ borderless / close. The window test asserts there is no title band. Borderless offers only fullscreen; fullscreen offers only borderless. F11 toggles; Esc leaves fullscreen when no dialog or text field has focus.
-- **Splash** inside the one app window. It is never a second `BrowserWindow`, so QA's `firstWindow()` and `getAllWindows()[0]` stay the app window. It covers the first authoritative state read (at least 1.3 s, so the mark finishes drawing) and is never shown for more than 6 s. The first-run setup guide is modal and opens above it.
-- **Sidebar page tabs** (vertical ARIA tablist; arrow keys, Home and End move between them):
-  - **My server** (`#operate-panel`): a status marquee with four gauges and a ticker that mirrors state and offers no actions; the server card (getting started, how to join, lifecycle buttons, latest console line, always-on PC, technical details); backups; mods; advanced launch settings.
-  - **Console** (`#console-panel`): the tab is hidden until a server exists.
-  - **Friends** (`#peers-panel`): a Configure surface with **Invite a friend** / **I have an invitation** intent buttons, one focused form, local invitation review, group membership/custody, player-only instructions, and folded *Advanced: direct PC-to-PC transfers*.
-  - **Settings** (`#settings-panel`): category tabs **Appearance**, **Network** (displayed player address, relay) and **App** (close button, start at login).
-  - Only the selected tab is marked active, and focus stays on the tab that was clicked.
-  - **Setup guide** is a separate button that opens the dialog.
-- **Setup guide** (`#setup-dialog`): a two-column dialog with a rail (`.setup-rail`, the five `[data-setup-step]` buttons) and a content column. Game type (`.option-tile`) and memory (`.chip-options`) are radio tiles and chips. The hidden `#setup-loader`, `#setup-memory` and `#setup-runtime-memory` selects (`.select-bridge`, not tab-reachable) stay the form values the guide reads and validates. Picks write into them, and programmatic or `selectOption` changes flow back onto the tiles (`syncBridges`).
+- **Frameless window, no title strip:** the sidebar reaches the top edge, and a transparent drag row on the page carries the live activity line (`#activity-message`: Ready, a busy label, or offline) and the window controls. The controls are minimize, maximize ⇄ restore, and close. Double-clicking the drag row toggles maximize. The close button hides to the tray or quits safely, following **App settings → App → Close button (✕)**. F11 toggles fullscreen; Esc leaves it when no dialog or text field has focus. The window is resizable and frameless.
+- **Splash** inside the one app window. It is never a second `BrowserWindow`, so QA's `firstWindow()` and `getAllWindows()[0]` stay the app window. It covers the first authoritative state read (at least 450 ms, so the mark finishes drawing) and is never shown for more than 6 s. The first-run setup guide is modal and opens above it.
+- **Sidebar:** the brand (**Seed Hosting**, with an ALPHA chip), **Search or jump…** (`Ctrl K`, opens the command palette), the app places **Home** and **Friends**, the **Worlds** rail with a **+** button, then **Setup guide**, **App settings**, Profile, notifications, Quit safely, the version / update pill and the sidebar collapse button. The sidebar collapses to a 60 px icon rail (`Ctrl \`).
+- **Home** (`#home-panel`): a world library, not a server page. It has New server and Import actions, a running strip for the one world that can run at a time, and one card per world with its state pill (**Running on this PC**, **Hosted by \<name\>**, **Stopped** or **Failed**), join address and Copy button. Choosing a world opens its workspace.
+- **World workspace:** the header shows the server photo, the world name (click to rename), Start / Stop, and the address bubble (click to copy). Below it are **7 tabs**: **Overview**, **Console**, **Players**, **Mods**, **Backups**, **Sharing** (sub-tabs **Group**, **Addresses**) and **Settings** (sub-tabs **Server**, **Automation**, **Storage**). "Multi-host" is now **Sharing → Group**; "Tunnels" is now **Sharing → Addresses**. Sub-tabs are only on screen while their group is open, and each group remembers its last sub-tab.
+  - **Overview:** the server card (name, photo, start / stop, backup, free up space, console peek, technical details) and the group world card. The hosting banner is in the shared world header.
+  - **Console:** live output, filter, copy, clear, jump to latest, and the command line.
+  - **Players:** online players with OP / Kick / Ban, played-before list, whitelist, add-by-username.
+  - **Mods:** installed server and client mods, Modrinth search and install, client pack export.
+  - **Backups:** create, pin, restore, delete one, mirror to another drive, and free up space.
+  - **Sharing → Group:** hosting group members and invitations, **Keep this group online**, group settings (a sheet), and Disband / Leave with in-place confirmation.
+  - **Sharing → Addresses:** the public address card, the Bedrock players row, the group address, and the advanced "use your own playit.gg agent" panel.
+  - **Settings → Server:** server properties (auto-saved), Bedrock players, memory allocation, automation and crash recovery, the Minecraft version switch, advanced launch settings, and Reset world.
+  - **Settings → Automation:** schedules that run while the app is open.
+  - **Settings → Storage:** where the world's files and backups live, moving them, and opening the folder.
+- **Friends** (`#friends-panel`): the account strip, **Requests & invites**, **Your hosting groups** (with New group and how groups work), and the **Friends** list.
+- **Setup guide** (`#setup-dialog`): a two-column dialog with a rail (`.setup-rail`, five `[data-setup-step]` buttons) and a content column. The stages are **Your server**, **Public address**, **Memory**, **Friends** and **Done**. The first stage offers Create a new world, Install a modpack, Use a server I already have, or Join a friend's world. Game type is a set of `.option-tile` radios; memory is a slider with preset buttons. The hidden `#setup-loader` select (`.select-bridge`, not tab-reachable) stays the form value the guide reads and validates: picks write into it, and programmatic or `selectOption` changes flow back onto the tiles (`syncBridges`).
+- **App settings** (`#settings-panel`): four categories. **Appearance** holds theme (dark / light / system), accent colour, surface style (Soft / Tactile), density, motion and interface sounds. **App** holds the close button, start at login, start minimized to tray, the fullscreen shortcut and updates. **Advanced** holds the manual direct PC-to-PC transfers. **Storage** holds Free up space. There is no **Network** category any more: the old displayed-player-address and relay settings were removed when the group address moved into **Keep this group online** on Sharing → Group.
+- **Tooltips:** `tooltips.js` turns `data-hint` (and legacy `data-tooltip` / `title`) into one themed, viewport-clamped tooltip linked with `aria-describedby`. It shows after about 400 ms on hover, at once on keyboard focus, and closes on Esc, scroll, pointer down, window blur or page change.
 - **Memory sliders** (`#setup-runtime-memory` and Settings' `#settings-memory-slider`) share one guide in `dashboard.js` (`window.seedDashboard.memory`): `max` is this PC's memory from `state.system.totalMemoryMiB`, presets above it are disabled, and `.has-zones` paints the track from `--ram-low-end` / `--ram-high-start` (set through CSSOM, which the CSP allows) with `--warning` / `--success` / `--danger`. `#setup-memory-zone` / `#settings-memory-zone` (`.ram-zone[data-zone=low|good|high]`) name the zone, which is also in `aria-valuetext`.
-- **Brand:** the visible name is **Seed Hosting**; the mark (cream seed sprouting two green leaves on a fixed forest-green tile, independent of the accent) is the `#logo` symbol and `tools/generate-icon.mjs` uses the same geometry. Decorative `svg.phyllo` elements are filled at load with a golden-angle (sunflower) seed spiral.
+- **Brand:** the visible name is **Seed Hosting**. The mark is a cream seed sprouting two leaves on a fixed forest-green tile; the leaf and stem gradient follows the accent (`--a1` → `--a2`). `tools/generate-icon.mjs` rasterizes the same geometry. Decorative `svg.phyllo` elements are filled at load with a golden-angle (sunflower) seed spiral.
 - **Create a world:** `.world-preview` mirrors the form live (`renderWorldPreview`: name, game type, version, memory, and the missing items before creation). `#setup-random-name` rolls a friendly name.
 - **Page visibility** lives on the page wrappers. Sections the state hides (`#console-section`, `#mods-details`, …) are inside them, so the two never fight over `hidden`. `revealElement` opens the page or category that holds a control before validation focuses it. QA scripts do the same through `reveal()` in `tools/desktop-test-setup.mjs`, by clicking the real tabs.
-- **Appearance** (theme dark / light / system, five accents, surface Soft or Tactile, density, motion, close behavior) lives in `localStorage` under `seedhost.appearance`. It applies instantly and falls back to defaults if storage is unavailable. The Sound card next to it keeps interface sounds on/off and volume under `seedhost.sounds`. It is separate from the backend settings form; *Save settings* appears only on the Network and App categories, or while edits are unsaved.
-- **Design:** clean and crisp. Depth comes from tonal steps (page → card → raised control), hairline borders and tight shadows; inputs and tracks sit in inset wells. There is deliberately no bloom: no glows, cloud gradients or backdrop blur. The standard dark mode is a deep ink (`#0f1116` page, `#161920` cards). Tactile adds crisp bevels and console scanlines. Affordance never relies on shadow alone: accent colour, borders and focus rings carry it, and text tokens meet WCAG AA in both themes. No external assets, fonts, packages, or build step. Icons are an inline SVG sprite. `tools/generate-icon.mjs` rasterizes the same mark to `icon.png` (window and tray) and `icon-256.png` (Linux launcher).
-- **Layout:** the minimum window is **1000 × 700**. `tests/desktop-window.test.mjs` audits overlap, clipped text and horizontal overflow on every page and settings category, in both themes, compact density and fullscreen.
+- **Design:** the tokens are in `tokens.css`. Dark is the default theme and light is a full theme. Status colours never follow the accent: running is green, starting / warnings amber, failed red, "hosted by a friend" blue. The user picks one of **six accents**: Sprout (default), Lagoon, Ocean, Ink, Ember or Coral. Type is Segoe UI Variable → Inter → Cantarell → system, with Cascadia Mono for addresses and the console; no fonts are bundled. Depth comes from tonal surfaces, hairline borders and tight shadows, with inputs in inset wells. There is deliberately no bloom: no glows, cloud gradients or backdrop blur. Motion is 80 / 140 / 200 / 280 ms, and one reduced-motion rule set covers both the OS setting and **App settings → Appearance → Motion**. No external assets, fonts or renderer packages, and no renderer build step; icons are an inline SVG sprite, and `tools/generate-icon.mjs` makes `icon.png` (window and tray) and `icon-256.png` (Linux launcher).
+- **Layout:** one centred content column (`--content-max` 1120 px) on every page, with a 232 px sidebar (60 px collapsed). The BrowserWindow minimum is 960 × 660 (`apps/desktop/main.ts`); `tests/desktop-window.test.mjs` audits overlap, clipped text and horizontal overflow at 1000 × 700 and larger, on every page and settings category, in both themes, compact density and fullscreen.
 
-Runtime files are `apps/desktop/index.html`, `apps/desktop/style.css`, and `apps/desktop/renderer.js`. Main and preload are separate and are not implemented by these files.
+Runtime files are `apps/desktop/index.html`, the stylesheets (`tokens.css`, `style.css`, the screen layers and `components.css`), `apps/desktop/renderer.js`, `dashboard.js`, `nav.js`, `shell.js` and the feature scripts (`tooltips.js`, `sounds.js`, `hosting.js`, `accounts.js`, `profiles.js`, `server-header.js`, `optimize.js`, `performance.js`, `storage.js`, `mod-picker.js`, `bedrock.js`, `server-names.js` and others). Main and preload are separate and are not implemented by these files.
 
 ## Bridge contract
 
 The only privileged interface is `window.seedhost.call(method, payload)`, returning a Promise. Rejected promises show the actual error in a dismissible alert. The renderer contains no fallback data or standalone mock mode. Opening its HTML outside the Electron application, without a bridge, shows an honest unavailable error and blocks actions.
 
+The authoritative method list and payload validation live in `src/core/ipc-policy.ts`; `apps/desktop/preload.cts` mirrors the allowed names and `apps/desktop/main.ts` implements them. A representative sample:
+
 | Method | Payload |
 | --- | --- |
 | `getState` | None |
-| `importServer` | None; main opens the native folder picker |
+| `chooseServerImport` | None, or `{ path }` for a dropped folder; main opens the native picker for a `.zip` or any file inside a server folder |
 | `createSnapshot` | None |
 | `saveProfile` | `{ executable, args: string[] }` |
-| `startServer` | None |
-| `stopServer` | None |
+| `startServer` / `stopServer` | None |
 | `sendCommand` | `{ command }` |
-| `saveSettings` | `{ persistentAddress, gatewayAddress, startAtLogin }` |
+| `saveSettings` | `{ persistentAddress, gatewayAddress, startAtLogin }`; the UI no longer edits the first two and sends their saved values back unchanged |
 | `startPeerListener` | None |
 | `addPeer` | `{ name, fingerprint, host, port }` |
 | `sendSnapshot` | `{ fingerprint }` |
 | `previewInvite` | `{ code }`; local-only validated decoding, no token in result, no enrollment/network request |
 | `joinWithInvite` | `{ code, name }`; independently decoded native consent before enrollment |
-| `createInvite` / `listFriends` | None; require a configured relay |
-| `getWindowState` / `windowMinimize` / `windowToggleFullscreen` | None; returns `{ fullScreen, maximized }` |
-| `windowClose` | None; same as closing the window (hides to tray) |
+| `createInvite` / `listFriends` | None |
+| `keepOnlineStatus` | `{ fingerprint }` |
+| `keepOnlineSet` | `{ fingerprint, mode }` where mode is `off`, `address` or `server` |
+| `getWindowState` / `windowMinimize` / `windowToggleMaximize` / `windowToggleFullscreen` | None; returns `{ fullScreen, maximized }` |
+| `windowClose` | None; same as pressing the window's close button (hides to tray, or quits if so configured) |
 | `quitApp` | None; runs main's safe-quit path (busy / hosting checks and native confirmation) |
-| `groupHostingOverview` | None; for each group world in the library, `{ serverId, hosting, holder, holderName, holderIsThisPc, error }` from the relay's status |
+| `groupHostingOverview` | None; for each group world in the library, `{ serverId, hosting, holder, holderName, holderIsThisPc, error }` from the group PC's status |
 | `groupHostStats` | `{ id }`; `{ serverId, hosting, holder, holderName, holderIsThisPc, hostingForMs, endpoint, stats, statsAgeMs }`. Asking is what makes the host sample |
 
-`getState` returns `{ version, deviceId, settings, server, peers, logs, peerEndpoint, busy }` as specified by the app contract. `deviceId` is displayed and copied verbatim as the device fingerprint; main must supply its public peer identity, never a private key. Ownership is expected to be a ledger object with `state` and `owner`; hosting and snapshots require `state === 'owned'` and `owner === deviceId`. Missing, uncertain, foreign, offered, or transferred ownership fails closed.
+`getState` returns `{ version, deviceId, settings, server, peers, logs, peerEndpoint, busy }` plus the current extras (worlds, groups, public address, keep-online status and app preferences). `deviceId` is displayed and copied verbatim as the device fingerprint; main must supply its public peer identity, never a private key. Ownership is expected to be a ledger object with `state` and `owner`; hosting and snapshots require `state === 'owned'` and `owner === deviceId`. Missing, uncertain, foreign, offered, or transferred ownership fails closed.
 
 Process states recognized by the renderer are `offline`, `failed`, `starting`, `running`, and `stopping`. Only `offline` / `failed` are treated as stopped. Unknown process states block import, profile edits, snapshots, and start. Commands require `running`; Stop is available for `running` or `starting` when the app is not busy. Backend checks remain authoritative.
 
 ## Update and action rules
 
-- Initial authoritative read, then a one-second delay between reads while visible. Hidden windows stop scheduling polls; becoming visible reads immediately. Reads coalesce so no two `getState` requests overlap.
-- One mutation at a time. Local pending state and main’s `busy` disable mutations. Polling continues during a pending operation so actual logs / process state can update.
+- Initial authoritative read, then main's push events drive updates: about every 5 s when idle and 2 s while a server is active or a mutation is pending. A bridge without push events falls back to a 1 s poll. Hidden windows stop polling; becoming visible reads immediately. Reads coalesce so no two `getState` requests overlap.
+- One mutation at a time. Local pending state and main's `busy` disable mutations. Polling continues during a pending operation so actual logs / process state can update.
 - Every completed or rejected mutation gets an authoritative read-back after any older polling read finishes. Profile, settings, and peer saves explicitly compare the saved fields before clearing drafts.
 - State / connection failures disable actions. A later successful state read can clear a recovered connection error; polling does not dismiss an operation error.
-- Polls preserve unsaved profile and settings edits. Importing a different server resets that server’s profile draft. Start is blocked while its profile has unsaved edits.
+- Polls preserve unsaved profile and settings edits. Importing a different server resets that server's profile draft. Start is blocked while its profile has unsaved edits.
 - Snapshot creation and sending are unavailable while hosting, starting, stopping, or under uncertain ownership. Snapshot send requires a confirmation dialog showing the full recipient fingerprint and snapshot ID. A changed snapshot / removed peer invalidates that confirmation.
 - Empty console, absent server, no peers, and inactive listener states are explicit. Saved peers are not presented as connected peers. Counts come only from the actual returned peer array.
 
@@ -70,74 +81,46 @@ Process states recognized by the renderer are `offline`, `failed`, `starting`, `
 - Sound set (eight cues): `click` (a switch or segmented setting changed), `confirm` (a deliberate send or destructive step: delete, restore, leave or disband, invite or friend request sent), `success` (create, import, backup, save, join a group / accept an invitation or friend, create a hosting group, success toast), `error` (an error banner or error toast), `start` / `stop` (the user's own Start or Stop verified), `receive` (a new friend request or hosting invitation), `transfer` (an update download, mod install/update, export or backup mirror finished).
 - Central mapping: `ACTIONS` in `sounds.js` maps bridge method names (plus `errorShown`, `successShown`, `requestReceived`, `toggle`) to cues; `seedSounds.action(name)` is the only way callers sound. Anything not listed is silent, so new methods never chime by default. `runAction` sounds its method once after verified read-back (the toast it shows passes `null` so it is not doubled); `accounts.js` sounds each social action after the directory confirms it; `showToast` takes an optional fourth argument naming the action or `null`.
 - No spam: nothing plays until the user's first click or key press, so app load (first state read, post-update toast, requests already pending) is silent. Background polling never calls in; a failed state read (`showError(..., 'state')`) is shown but silent, and a re-shown identical banner does not re-sound. Requests are keyed by id (`seedSounds.once`) and the first request sync after sign-in is a silent baseline. An update download sounds only if the user started it. The same cue fired twice within 400 ms (banner + toast for one failure) is heard once.
-- Settings → Appearance → **Sound**: on/off (default on) and volume 0–100 % (default 40 %, peak gain 0.28 × volume) persist in `localStorage` under `seedhost.sounds`, like `seedhost.appearance`, and fall back to defaults if unreadable. Muting disables the slider and silences every cue.
+- **App settings → Appearance → Sound**: on/off (default on) and volume 0–100 % (default 40 %, peak gain 0.28 × volume) persist in `localStorage` under `seedhost.sounds`, like `seedhost.appearance`, and fall back to defaults if unreadable. Muting disables the slider and silences every cue.
 - Tests: `tests/sounds-mapping.test.mjs` (pure table, gesture arming, dedupe, storage round-trip in a VM) and `tests/sounds-renderer.test.mjs` (real renderer in headless Chromium with a TEST-ONLY bridge and a recording `AudioContext`; not audio-hardware or Electron evidence).
 
 ## Someone else is hosting
 
 - `apps/desktop/hosting.js` (`window.seedHosting`) owns the pure mapping and a small controller; `hosting.css` styles it.
-- **Home:** each card's state pill is `homeState(entry, remote, deviceId)`: **Running on this PC** (green), **Hosted by
-  <name>** (accent colour, tinted pill and a pulsing live ring, the card border picks up the accent), or **Stopped**
-  (grey). Only a group world whose relay reports a live host session for another PC is "hosted elsewhere"; an
-  unreachable relay is shown as Stopped, never as hosted. The overview (`groupHostingOverview`) is read every 5 s only
-  while Home is on screen and the window is visible.
-- **Server page:** `#hosted-elsewhere` sits in the shared server header (so it is on every section of that server). It
-  says who is hosting, since when, the published join address, and the host PC's CPU %, RAM used / total, server
-  memory, players online and uptime. `groupHostStats` is read every 5 s only while that server's page is open and
-  visible. `data-stats-state` is `live`, `stale` (older than 15 s: **Last updated Xs ago**, values dimmed), `waiting`
-  or `unavailable` (a plain message; the banner stays if Home already knows who hosts). The stat cells wrap onto a
-  second row (`auto-fit`) rather than cut a value off, so all five read in full at the minimum 1000 × 700 window.
-- **Server header agrees with the banner:** `seedHosting.hostedElsewhere(id)` returns the live remote host's name
-  (the page's own stats reply first, else Home's overview) and `seedhost-hosting-changed` fires when it changes.
-  While it names someone and this PC's copy is stopped, `renderer.js` shows the header pill as **Hosted by <name>**
-  (`.badge.is-elsewhere` with the same pulsing dot), replaces the "Press Start server to sync…" hint with
-  "<name> is hosting right now; you can host after they stop.", hides the group recovery line (the relay refusing
-  this PC's recovery read is the expected answer then, not an error) and gives the sidebar dot the accent colour.
-- Motion: the ring stops pulsing (a still ring remains) under `prefers-reduced-motion: reduce` and under the app's own
-  Motion setting (`data-motion="reduced"` / `"none"`).
-- Tests: `tests/hosting-indicator.test.mjs` (mapping in a VM; the real renderer in headless Chromium with a TEST-ONLY
-  bridge for Home, reduced motion, the banner's live / stale / unavailable states and poll scoping) and
-  `tests/host-stats-relay.test.mjs` (real in-process relay, real apps, the directory route). The visible Electron check
-  is `node tools/desktop-hosting-indicator-check.mjs --profile-root=<disposable dir>` (real relay, a real hosting app
-  with the fixture server process, Alice's real Electron app; writes screenshots of both pages).
+- **Home:** each card's state pill is `homeState(entry, remote, deviceId)`: **Running on this PC** (green), **Hosted by \<name\>** (accent colour, tinted pill and a pulsing live ring, the card border picks up the accent), or **Stopped** (grey). Only a group world whose group PC reports a live host session for another PC is "hosted elsewhere"; an unreachable group PC is shown as Stopped, never as hosted. The overview (`groupHostingOverview`) is read every 5 s only while Home is on screen and the window is visible.
+- **World header:** `#hosted-elsewhere` sits in the shared world header (so it is on every section of that world). It says who is hosting, since when, the published join address, and the host PC's CPU %, RAM used / total, server memory, players online and uptime. `groupHostStats` is read about once a second only while that world's page is open and visible. `data-stats-state` is `live`, `stale` (older than 5 s: **Last updated Xs ago**, values dimmed), `waiting` (up to 12 s for a first sample) or `unavailable` (a plain message; the banner stays if Home already knows who hosts). The stat cells wrap onto a second row (`auto-fit`) rather than cut a value off, so all five read in full at the minimum window.
+- **World header agrees with the banner:** `seedHosting.hostedElsewhere(id)` returns the live remote host's name (the page's own stats reply first, else Home's overview) and `seedhost-hosting-changed` fires when it changes. While it names someone and this PC's copy is stopped, `renderer.js` shows the header pill as **Hosted by \<name\>** (`.badge.is-elsewhere` with the same pulsing dot), replaces the "Press Start server to sync…" hint with "\<name\> is hosting right now; you can host after they stop.", hides the group recovery line (the group PC refusing this PC's recovery read is the expected answer then, not an error) and gives the sidebar dot the accent colour.
+- Motion: the ring stops pulsing (a still ring remains) under `prefers-reduced-motion: reduce` and under the app's own Motion setting (`data-motion="reduced"` / `"none"`).
+- Tests: `tests/hosting-indicator.test.mjs` (mapping in a VM; the real renderer in headless Chromium with a TEST-ONLY bridge for Home, reduced motion, the banner's live / stale / unavailable states and poll scoping) and `tests/host-stats-relay.test.mjs` (real in-process group PC, real apps, the directory route). The visible Electron check is `node tools/desktop-hosting-indicator-check.mjs --profile-root=<disposable dir>` (a real group PC, a real hosting app with the fixture server process, Alice's real Electron app; writes screenshots of both pages).
 
 ## Validation and security
 
-- CSP: `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'`.
-- No Node access, `require`, direct filesystem access, network requests, `innerHTML`, HTML parsing of logs, or executable strings in event attributes. Dynamic paths, filenames, log output, peer names, and pins are assigned with `textContent`, `.value`, and DOM creation APIs.
+- CSP: `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data: https://cdn.modrinth.com; object-src 'none'; base-uri 'none'; form-action 'none'`.
+- No Node access, `require`, direct filesystem access, network requests, or executable strings in event attributes. Untrusted data (paths, filenames, log output, peer names, pins) is never parsed as HTML or assigned through `innerHTML`; it uses `textContent`, `.value` and DOM creation APIs. Static markup may use `innerHTML` with fixed strings.
 - Java path is a single executable string, not a shell command. Arguments must be JSON containing an array of strings. NUL / line breaks are rejected. Forge / NeoForge argument-file entries are preserved literally. Prominent copy warns that JARs, mods, and executables run code on this PC.
 - Commands are one process-console line, not a shell command. Empty, NUL-containing, multiline, and over-4096-character input is rejected. Failed commands keep their input.
-- Peer fingerprints require **exactly 64 lowercase hexadecimal characters**. No whitespace stripping, case normalization, truncation, or guessed pin. Self-pins are rejected. Trust needs a recognizable name, separate host, and integer port from 1 through 65535.
-- Opted-in gateways require `hostname:port` with a port from 1 through 65535. Protocols, paths, and whitespace are rejected. Turning opt-in off disables the address input without discarding its draft.
+- Peer fingerprints require **exactly 64 lowercase hexadecimal characters**. No whitespace stripping, case normalization, truncation, or guessed pin. Self-pins are rejected. Trust needs a recognizable name, a separate ASCII DNS or IPv4 host, and an integer port from 1 through 65535 (IPv6 is not supported).
 - Explicit labels, visible focus rings, skip link, alert / status announcements, keyboard tab navigation, native disclosure controls, and a modal confirmation with Cancel focused first. Follow output can be turned off to read older console lines.
 
 ## Alpha honesty
 
-Direct hosting on **this Windows PC** is the default. A persistent address is optional and off by default. The gateway badge always says **Unconnected** because this contract has no gateway-connection operation or proof of public incoming reachability. Saving a preference does not connect, deploy, change a router / firewall, or prove public availability.
+Direct hosting on this PC is the default. A public address is optional and provided through playit.gg with an approved agent; it does not change a router or firewall, and an address is not proof of public reachability until the app verifies it. Shared hosting uses a Seed Hosting account and hosting groups through the configured account directory. **Keep this group online** is optional and belongs to the group, not to this PC's personal address.
 
-Hosting invitations enroll members of an existing optional relay. **Check invitation** only decodes metadata; it does not prove authenticity, reachability, or that the token is unused. **Review & join group** shows native consent based on the original code, not renderer-supplied preview details. Compare the full fingerprint through a trusted channel. There is no automatic discovery or NAT traversal. The advanced direct listener is explicitly loopback-only; a separately configured reachable relay is needed between separate PCs.
+Invitations are sent by username and accepted in the app. There is no automatic discovery or NAT traversal, and the advanced direct listener is explicitly loopback-only. Sending a snapshot shares server files, potentially including configuration or player data; it does not transfer hosting authority. A hand-off is a separate, explicitly confirmed action. The renderer warns before sending and reflects whatever ownership main actually returns.
 
-Sending shares server files, potentially including configuration or player data. It does not claim that an ownership handoff completed. The renderer warns before sending and reflects whatever ownership main actually returns.
-
-Start-at-login is labeled a saved preference only in this alpha, not a Windows startup registration. Close-to-tray is explained in the UI; actual tray / quit behavior belongs to main. No renderer control changes startup, router, firewall, services, or existing external servers.
+Start-at-login is applied as a real login item through Electron, not just a saved flag. Close-to-tray is explained in the UI; actual tray / quit behaviour belongs to main. No renderer control changes startup, router, firewall, services, or existing external servers.
 
 ## Verification performed
 
-- `command node --check apps/desktop/renderer.js`: passed (also `sounds.js`, `loading.js`, `notifications.js`).
-- Strict RED/GREEN development with a temporary **explicitly synthetic DOM + bridge** fixture harness outside the repository: **13 tests passed**. Covered empty states, literal untrusted strings, running / unknown / foreign-ownership locks, payloads and read-back, JSON validation, draft preservation, busy serialization, actual errors, manual trust / confirmation, opt-in settings, visible polling, and bridge recovery.
-- Headed Chromium loaded the actual local HTML / CSS / JS at **1100 × 760** with an explicitly synthetic bridge. Exercised import-state rendering, profile validation / save, listener / peer trust, send cancellation / confirmation, hosting locks, command errors / retry, settings save, and keyboard tabs. No horizontal overflow, no remote requests, and no page / console errors. Screenshots inspected for layout and copy.
+- `tests/desktop-window.test.mjs` drives the real Electron window at the minimum and larger sizes, on every page and settings category, in both themes, compact density and fullscreen, and checks overlap, clipped text and horizontal overflow.
+- UI states are captured and walked with `node tools/redesign-baseline.mjs --profile-root=<scratch> --out=<dir>` (57+ states with scroll parts), `node tools/redesign-walkthrough.mjs --profile-root=<scratch>` (keyboard journeys, focus rings, console errors), and `node tools/redesign-contrast-check.mjs <root>` (every accent × theme pair). These use a test-only fixture bridge: no real backend, playit or Minecraft.
+- Renderer-level suites include `tests/sounds-mapping.test.mjs`, `tests/sounds-renderer.test.mjs`, `tests/hosting-indicator.test.mjs`, `tests/dashboard-renderer.test.mjs` and `tests/beginner-ux-renderer.test.mjs`.
 - These are renderer / browser checks, **not Electron preload/main, Minecraft, Java-process, socket, public-connectivity, or real snapshot proof**. Parent integration verification must exercise the visible real Electron application and actual backend independently.
-- Sound cues: `tests/sounds-mapping.test.mjs` (4 cases) and `tests/sounds-renderer.test.mjs` (9 cases) over the real renderer with a TEST-ONLY bridge and a recording `AudioContext` (no audio device).
 
-Temporary harnesses and screenshots live under the Hermes scratch directory, not the app or repository; none is a production fallback.
+## Friends and hosting groups
 
-## Guided friends flow
-
-- A hosting invitation grants access to world/configuration files and the ability to share hosting. Players who only join Minecraft need a player address, not enrollment.
-- Without a relay, the join form is the default; the invite view offers **Set up shared hosting** rather than an unexplained disabled action.
-- The preview displays group name, endpoint and expiry using text nodes; the full fingerprint is under **Verify details with your friend**. Editing the code/name or closing setup invalidates pending and completed previews. Joining requires an exact current, unexpired preview. Main independently repeats decoding/validation.
-- Codes and display-name drafts are transient, not saved in onboarding progress or local storage. Guide closure and play-only navigation are blocked while a mutation is pending; once idle, closing clears invitation drafts. Native cancellation preserves entries for retry; errors never echo invitation tokens. A verified successful retry clears the earlier cancellation/failure notice.
-- Successful enrollment requires authoritative read-back of the relay and endpoint. Joining does not create/download/start a server. Clean stops attempt to park at the relay; an offline relay leaves the world local.
-- **Members confirmed** means a successful membership read, not online presence. A failed refresh clears stale members. Custody remains based only on the relay's ledger, never an unrelated local server.
-- **Leave group…** (members only, enabled once the world is handed back) opens an in-app confirmation (`#leave-confirm`, Cancel focused, Escape cancels) that names the world to be deleted from this PC; there is no native popup. When `leaveGroup` returns `deleted: true`, the renderer confirms from a fresh state read that the world and group are gone, then returns to Home with a toast. A mismatch is reported as unconfirmed, never as success.
-- `tools/desktop-friends-check.mjs` and `tests/friends-ux-desktop.test.mjs` exercise isolated visible Electron profiles and a real loopback relay. Timing-only IPC substitutions are explicitly labelled in their concurrency cases. They are not two-physical-PC or Minecraft-gameplay evidence.
+- The **Friends** page is where an account signs in, sends and answers friend requests, and sees hosting groups. Friendships share nothing by themselves.
+- A **hosting group** is made for one world from **Sharing → Group** or with **New group** on Friends. The owner invites friends by username; the invitee accepts on Friends. Accepting shares hosting and world-file access with the group, so only accept people you trust.
+- Group members take turns hosting one world. The ownership ledger decides who holds it; missing, uncertain or foreign ownership fails closed and the UI never claims a hand-off succeeded. **Keep this group online** can keep the group's address up and store the world between hosts.
+- **Leave group…** (members only) and **Disband** confirm in place (`#leave-confirm`, `#disband-confirm`, Cancel focused, Escape cancels); there is no native popup. When leaving deletes this PC's copy, the renderer confirms from a fresh state read that the world and group are gone, then returns to Home with a toast. A mismatch is reported as unconfirmed, never as success.
+- `tools/desktop-friends-check.mjs` and `tests/friends-ux-desktop.test.mjs` exercise isolated visible Electron profiles and a real loopback directory. Timing-only IPC substitutions are explicitly labelled in their concurrency cases. They are not two-physical-PC or Minecraft-gameplay evidence.
