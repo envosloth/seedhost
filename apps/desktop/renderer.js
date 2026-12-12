@@ -1889,7 +1889,10 @@
       profileDirty = false;
       for (const id of ['java-executable', 'java-args', 'start-timeout', 'stop-timeout']) $(id).removeAttribute('aria-invalid');
     }
-    $('app-version').textContent = state ? `v${state.version} · alpha` : 'App unavailable';
+    $('app-version').textContent = state ? `v${state.version}` : 'App unavailable';
+    const channel = /-(alpha|beta|test|rc)(?:\.|$)/i.exec(state?.version ?? '')?.[1]?.toUpperCase() ?? '';
+    if ($('app-channel').textContent !== channel) $('app-channel').textContent = channel;
+    $('app-channel').hidden = !channel;
     $('server-name').textContent = server?.name || 'No server yet';
     $('server-heading').textContent = serverKindLine(server);
     $('server-empty').hidden = Boolean(server);

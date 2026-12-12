@@ -28,6 +28,7 @@ async function reset(setup={}){
     case 'accountFriends':return clone(f.accountFriends);
     case 'accountFriendRequests':return clone(f.accountFriendRequests);
     case 'accountFriendPresence':return clone(f.presence);
+    case 'notify':return {level:'important',duplicate:false,shown:false,sound:true};
     case 'friendAlerts':f.alerts.push(clone(payload));return {count:payload.count,notified:false};
     case 'accountFriendAccept':{const r=f.accountFriendRequests.find(q=>q.id===payload.id);f.accountFriendRequests=f.accountFriendRequests.filter(q=>q.id!==payload.id);f.accountFriends=[...f.accountFriends,{username:r.from,since:1720000000000}];return {added:true,username:r.from};}
     case 'accountFriendDecline':f.accountFriendRequests=f.accountFriendRequests.filter(q=>q.id!==payload.id);return {declined:true,id:payload.id};
@@ -134,19 +135,22 @@ test('the Friends sidebar badge counts what is waiting and clears only when it i
  assert.deepEqual(alerts.at(-1),{count:0,alert:null},'the tray and taskbar are told everything was handled');
 });
 
-test('a new request plays the sound, shows a toast and asks the app for a Windows notification',async()=>{
+test('a new request plays the sound, shows a persistent banner and asks the app for a Windows notification',async()=>{
  await reset({accountFriends:[{username:'envo_sloth',since:1720000000000}]});
  await page.waitForFunction(()=>window.fixture.alerts.length>0);
  assert.deepEqual(await page.evaluate(()=>window.fixture.alerts[0]),{count:0,alert:null},'the first look is a quiet baseline');
- await page.evaluate(()=>{window.__cues=[];const once=window.seedSounds.once;window.seedSounds={...window.seedSounds,once:(id,cue)=>{window.__cues.push([id,cue]);return once(id,cue);}};});
+ await page.evaluate(()=>{window.__cues=[];window.seedSounds={...window.seedSounds,notify:()=>{window.__cues.push('notify');return true;}};});
  await set({accountRequests:[{id:'invite-2',from:'envo_sloth',group:'Clover Springs',controlEndpoint:{host:'192.168.1.5',port:8443}}]});
- await page.locator('#toast-stack .toast',{hasText:'envo_sloth invited you to their hosting group “Clover Springs”'}).waitFor();
+ await page.locator('#notify-banner',{hasText:'@envo_sloth sent a hosting invitation to “Clover Springs”'}).waitFor();
+ await page.waitForFunction(()=>window.__cues.length===1);
+ assert.deepEqual(await page.evaluate(()=>window.fixture.calls.filter(c=>c.method==='notify').map(c=>[c.payload.key,c.payload.destination])),[['group-invite:invite-2','hosting']]);
  await page.waitForFunction(()=>window.fixture.alerts.some(a=>a.alert));
  assert.deepEqual(await page.evaluate(()=>window.fixture.alerts.find(a=>a.alert)),{count:1,alert:{kind:'hosting',from:'envo_sloth',group:'Clover Springs'}});
- assert.deepEqual(await page.evaluate(()=>window.__cues),[['hosting:invite-2','requestReceived']]);
+ assert.deepEqual(await page.evaluate(()=>window.__cues),['notify']);
  // The same invitation on the next poll is not announced again.
  const before=await page.evaluate(()=>window.fixture.alerts.filter(a=>a.alert).length);
  await set({});await page.waitForTimeout(300);
+ assert.deepEqual(await page.evaluate(()=>window.__cues),['notify']);
  assert.equal(await page.evaluate(()=>window.fixture.alerts.filter(a=>a.alert).length),before);
  await set({accountFriendRequests:[{id:'22222222-2222-4222-8222-222222222222',from:'dave_digs',expiresAt:Date.now()+3600000}]});
  await page.waitForFunction(()=>window.fixture.alerts.some(a=>a.alert?.kind==='friend'));

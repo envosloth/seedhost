@@ -77,14 +77,14 @@ test('a world already in a group is not offered for a new group', async () => {
   assert.deepEqual(await page.locator('#friends-new-group-menu [data-new-group-world]').evaluateAll(n => n.map(b => b.dataset.newGroupWorld)), ['bravo']);
 });
 
-test('a new friend request toast offers View, which opens the inbox at Accept', async () => {
+test('a new friend request banner offers View, which opens the inbox at Accept', async () => {
   await reset();
   await signIn();
   await page.waitForFunction(() => window.dashboardFixture.read().alerts?.length > 0);
   await set({ accountFriendRequests: [{ id: '11111111-1111-4111-8111-111111111111', from: 'dave_digs', expiresAt: Date.now() + 3600000 }] });
-  const toast = page.locator('#toast-stack .toast', { hasText: 'dave_digs wants to be friends' });
-  await toast.waitFor();
-  await toast.locator('.toast-action', { hasText: 'View' }).click();
+  const banner = page.locator('#notify-banner', { hasText: '@dave_digs sent a friend request' });
+  await banner.waitFor();
+  await banner.locator('#notify-banner-view', { hasText: 'View' }).click();
   await page.waitForFunction(() => !document.querySelector('#friends-panel').hidden);
   await page.waitForFunction(() => document.activeElement?.matches('#friend-request-list [data-friend-accept]'));
 });

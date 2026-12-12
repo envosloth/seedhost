@@ -14,6 +14,7 @@ test('Guide asks before grouping and invites both existing and newly accepted fr
   await page.click('#nav-setup');await page.click('[data-setup-step="friends"]');
   assert.ok(await page.isVisible('#setup-create-group'));
   assert.equal(await page.isVisible('#setup-friend-username'),false);
+  await page.evaluate(()=>{window.guideCues=[];const sounds=window.seedSounds;window.seedSounds={...sounds,action:name=>{window.guideCues.push(name);return sounds.action(name);}};});
   await page.click('#setup-create-group');
   await page.click('#setup-invites button');
   await page.waitForFunction(()=>window.dashboardFixture.read().hostInvites?.includes('alice'));
@@ -22,6 +23,7 @@ test('Guide asks before grouping and invites both existing and newly accepted fr
   await page.evaluate(()=>{const f=window.dashboardFixture.read();f.accountFriends.push({username:'bobby',since:1720000000001});window.dashboardFixture.set(f);window.dispatchEvent(new Event('seedhost-account-changed'));});
   await page.waitForFunction(()=>window.dashboardFixture.read().hostInvites?.includes('bobby'));
   assert.deepEqual(await page.evaluate(()=>window.dashboardFixture.read().hostInvites),['alice','bobby']);
+  assert.deepEqual(await page.evaluate(()=>window.guideCues.filter(name=>['accountStartGroup','accountSend'].includes(name))),['accountStartGroup','accountSend'],'only confirmed, user-initiated actions play a cue, not the queued invite');
   await page.screenshot({path:path.join(process.env.TMPDIR,'guide095.png')});
   assert.deepEqual(errors,[]);
 });

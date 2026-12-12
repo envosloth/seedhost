@@ -774,7 +774,7 @@
     renderGuideGroup();
   }
   function newInvite(username){return {account:guideAccount(),username,serverId:selectedServerId,fingerprint:selectedGroupPin,stage:'pending',until:Date.now()+7*86400000};}
-  async function sendGuideInvite(row){
+  async function sendGuideInvite(row,manual=false){
     const key=inviteKey(row);
     if(sending.has(key)||row.account!==guideAccount()||!status?.online||!friends.some(f=>f.username===row.username))return;
     sending.add(key);
@@ -782,6 +782,7 @@
       const {username,fingerprint,serverId}=row;
       const response=await window.seedhost.call('accountSend',{username,fingerprint,serverId});
       if(response?.group!==fingerprint||response.username!==username)throw new Error('Could not verify the invitation.');
+      if(manual&&row.account===guideAccount()&&selectedGroupPin===fingerprint&&selectedServerId===serverId)window.seedSounds?.action('accountSend');
       rememberInvite({...row,stage:'sent'});
       if(selectedGroupPin===fingerprint)$('setup-friend-feedback').textContent=`Invited @${username}. ${response.versionWarning||''}`;
     } catch(e) {
@@ -808,7 +809,7 @@
       const row=rows.find(x=>x.username===f.username)??newInvite(f.username);
       const li=element('li',''),btn=element('button','button button-small',row.stage==='sent'?'Invited':row.stage==='retry'?'Retry':'Invite');
       btn.type='button';btn.disabled=working||!status.online||row.stage==='sent'||sending.has(inviteKey(row));
-      btn.onclick=()=>{btn.disabled=true;void sendGuideInvite(row);};
+      btn.onclick=()=>{btn.disabled=true;void sendGuideInvite(row,true);};
       li.append(element('span','',`@${f.username}`),btn);list.append(li);
     }
     for(const row of rows.filter(x=>x.stage==='pending')){
@@ -828,7 +829,7 @@
       const result=await window.seedhost.call('accountStartGroup');
       const live=await window.seedhost.call('getState');
       if(!result?.created||live?.server?.id!==id||!validPin(live.relay?.fingerprint))throw new Error('Could not confirm the group.');
-      if(current()){syncWorld(live);render();changed();}
+      if(current()){syncWorld(live);render();changed();window.seedSounds?.action('accountStartGroup');}
     });
   });
   function bindFriendAdd(formId,inputId,submitId,feedbackId){

@@ -6072,7 +6072,7 @@ export class SeedHostApplication {
           return { check: { ...group, closed: false, reachable: true,
             members: friends.members.map((member) => ({ name: member.name, you: member.you, owner: member.fingerprint === friends.owner })) }, wrongPeer: false };
         } catch (error) {
-          if (!deniedByRelay(error) && !/^Relay refused: Invite required; untrusted device refused/.test(String((error as Error).message))) return { check: { ...group, reachable: false, members: [] }, wrongPeer: wrongPeerAnswered(error) };
+          if (!deniedByRelay(error)) return { check: { ...group, reachable: false, members: [] }, wrongPeer: wrongPeerAnswered(error) };
           this.closedGroups.add(group.fingerprint);
           return { check: { ...group, closed: true, reachable: true, members: [] }, wrongPeer: false };
         } finally { clearTimeout(timer); }

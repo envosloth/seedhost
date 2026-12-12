@@ -300,11 +300,13 @@ const cases = {
     await shot(page, 'friends-roundtrip');
   },
   async ['guide-friends']() {
-    console.log('STEP guide Friends step: static instructions, no retired invitation UI, and Open Friends lands on the Friends page.');
+    console.log('STEP Multi-host group setup: no retired invitation UI; sign-in without a world goes to Friends.');
     const { page } = await launch('guide', true);
     await click(page, '#nav-setup'); await click(page, '[data-setup-step="friends"]'); await idle(page);
     const text = await page.locator('#setup-friends').textContent();
-    assert.match(text, /Friends page/);
+    assert.match(text, /Multi-host group/);
+    assert.equal(await page.locator('#setup-create-group').isVisible(), false, 'no world to group yet');
+    assert.equal(await page.locator('#setup-open-friends').isVisible(), true, 'account setup is available without a world');
     assert.doesNotMatch(text, /Invitation code|invitation code|friend code/i);
     assert.equal(await page.locator('#setup-friends #friend-code, #setup-friends #friends-controls, #setup-friends #account-card').count(), 0, 'guide holds no retired card or duplicated controls');
     await click(page, '#setup-open-friends'); await idle(page);

@@ -1509,7 +1509,7 @@
       },
     })), dashboard ? 'No schedules yet. Add one below.' : 'Refresh data to load schedules.', 'field-help empty-line');
     const owned = locallyOwned() || stoppedShared(), stopped = stoppedOwned(), canManage = canManagePlayers();
-    $('login-world-row').hidden=!!state?.server?.group || !/Win/i.test(navigator.platform);
+    $('login-world-row').hidden=!!state?.server?.group || !/Win/i.test(globalThis.navigator?.platform ?? '');
     $('login-world').checked=!!(state?.settings?.startAtLogin && dashboard?.hostingPrefs?.autoStart);
     $('login-world').disabled=blocked||unavailable;
     for (const b of $('auto-presets').querySelectorAll('button'))b.disabled=blocked||!owned||unavailable;

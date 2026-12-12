@@ -96,6 +96,11 @@ async function friendRequest(identity: PeerIdentity, relay: RelayPeer, request: 
     const frame: unknown = await readFrame(socket, 262144, replyTimeoutMs);
     if (!frame || typeof frame !== 'object' || Array.isArray(frame)) throw new Error('Invalid relay reply');
     const reply = frame as Record<string, unknown>;
+    // A closed relay admits former members for disband receipts only. Its pinned, explicit
+    // refusal of other operations has the same meaning as a refusal during admission.
+    if (reply.type === 'error' && reply.message === 'Invite required; untrusted device refused') {
+      throw new PeerTransportError('PEER_AUTHORIZATION_DENIED', 'Relay refused: Invite required; untrusted device refused');
+    }
     if (reply.type === 'error') throw new Error(`Relay refused: ${String(reply.message).slice(0, 512)}`);
     return reply;
   } finally { socket.destroy(); }
