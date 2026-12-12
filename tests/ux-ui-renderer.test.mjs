@@ -100,6 +100,7 @@ test('UX optional always-on role status lives in Multi-host without requiring gu
 test('UX social failed progress save cannot tick Friends optimistically',async t=>{
  const page=await renderer(t,{...appState(server()),account:{status:signedIn}});await page.locator('#nav-setup').click();await page.locator('[data-setup-step="friends"]').click();await settled(page);
  await page.evaluate(()=>{window.fixture.failure='saveOnboarding';const old=window.seedhost.call;window.seedhost.call=async(m,p)=>m==='accountFriendSend'?{sent:true,id:'request-1',username:p.username}:old(m,p);});
+ await page.locator('#setup-friend-only').click();
  await page.locator('#setup-friend-username').fill('sam');await page.locator('#setup-friend-send').click();await page.waitForFunction(()=>document.querySelector('#action-loading').hidden);
  assert.equal(await page.locator('[data-setup-step="friends"]').getAttribute('data-done'),'false');
  assert.equal(await page.evaluate(()=>window.fixture.state.onboarding.friendsConfigured),undefined);
@@ -107,6 +108,7 @@ test('UX social failed progress save cannot tick Friends optimistically',async t
 test('UX stale guide request cannot repopulate a reopened guide or persist social progress',async t=>{
  const page=await renderer(t,{...appState(server()),account:{status:signedIn}});await page.locator('#nav-setup').click();await page.locator('[data-setup-step="friends"]').click();await settled(page);
  await page.evaluate(()=>{const old=window.seedhost.call;window.seedhost.call=async(m,p)=>m==='accountFriendSend'?new Promise(resolve=>{window.finishSend=()=>resolve({sent:true,id:'late-request',username:p.username});}):old(m,p);});
+ await page.locator('#setup-friend-only').click();
  await page.locator('#setup-friend-username').fill('sam');await page.locator('#setup-friend-send').click();await page.waitForFunction(()=>!!window.finishSend);
  await page.locator('#setup-save-close').click();await settled(page);await page.locator('#nav-setup').click();
  await page.evaluate(()=>{document.querySelector('#setup-friend-feedback').textContent='New guide context';window.finishSend();});await page.waitForFunction(()=>document.querySelector('#action-loading').hidden);
@@ -144,6 +146,7 @@ test('UX library retains focused cards through unchanged and busy polling while 
 test('UX failed or malformed social acknowledgments cannot tick Friends; acceptance needs readback',async t=>{
  const page=await renderer(t,{...appState(server()),account:{status:signedIn,friendRequests:[{id:'request-1',from:'sam'}]}});await page.locator('#nav-setup').click();await page.locator('[data-setup-step="friends"]').click();await settled(page);
  await page.evaluate(()=>{const old=window.seedhost.call;window.seedhost.call=async(m,p)=>m==='accountFriendSend'?{sent:false,id:'request-2',username:p.username}:m==='accountFriendAccept'?{added:true,username:'sam'}:old(m,p);});
+ await page.locator('#setup-friend-only').click();
  await page.locator('#setup-friend-username').fill('taylor');await page.locator('#setup-friend-send').click();await page.waitForFunction(()=>document.querySelector('#setup-friend-feedback').textContent.includes('could not be confirmed'));
  assert.equal(await page.evaluate(()=>window.fixture.state.onboarding.friendsConfigured),undefined);
  await page.locator('#setup-friend-request-list [data-friend-accept="request-1"]').click();await page.waitForFunction(()=>document.querySelector('#setup-friend-feedback').textContent.includes('directory did not confirm'));
@@ -158,6 +161,7 @@ test('UX social guide marks validated request pending for its world and omits ga
  const state={...appState(server()),account:{status:signedIn}};
  const page=await renderer(t,state);await page.locator('#nav-setup').click();await page.locator('[data-setup-step="friends"]').click();await settled(page);
  await page.evaluate(()=>{const original=window.seedhost.call;window.seedhost.call=async(m,p)=>m==='accountFriendSend'?{sent:true,id:'fixture-request',username:p.username}:original(m,p);});
+ await page.locator('#setup-friend-only').click();
  await page.locator('#setup-friend-username').fill('sam');await page.locator('#setup-friend-send').click();
  await page.waitForFunction(()=>window.fixture.state.onboarding.friendsConfigured==='request-pending',{},{timeout:4000});
  assert.equal(await page.locator('[data-setup-step="friends"]').getAttribute('data-done'),'true');

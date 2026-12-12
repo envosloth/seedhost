@@ -230,6 +230,20 @@
           <button id="keep-online-banner-view" type="button" class="text-button">View</button>
         </div>
       </div>
+      <div id="disband-progress" class="keep-online-banner" role="status" hidden><p class="keep-online-banner-text" id="disband-message"></p><button class="button button-small" id="disband-act" type="button"></button></div>
+      <div id="address-health-banner" class="keep-online-banner" role="status" hidden>
+        <p class="keep-online-banner-text" id="address-health-text"></p>
+        <div class="keep-online-banner-actions"><button type="button" class="button button-small button-primary" id="address-health-primary"></button><button type="button" class="button button-small" id="address-health-keep">Keep</button></div>
+      </div>
+      <div id="notify-banner" class="keep-online-banner notify-banner" role="region" aria-label="Needs your attention" aria-live="polite" hidden>
+        <span class="keep-online-banner-dot" aria-hidden="true"></span>
+        <p id="notify-banner-text" class="keep-online-banner-text"></p>
+        <span id="notify-banner-more" class="notify-banner-more" hidden></span>
+        <div class="keep-online-banner-actions">
+          <button id="notify-banner-view" type="button" class="button button-small button-primary">View</button>
+          <button id="notify-banner-dismiss" type="button" class="icon-button icon-button-small" aria-label="Dismiss" data-hint="Dismiss"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
       <div id="update-banner" class="notice update-banner" role="status" aria-live="polite" hidden>
         <div class="update-banner-main">
           <span id="update-banner-pill" class="update-pill">Update available</span>
@@ -278,6 +292,7 @@
                   <li data-check="address"><strong>Share a public address</strong><span>Optional · friends join from anywhere with one address.</span></li>
                 </ol>
               </div>
+              <div id="old-address" class="card compact-heading" hidden><span>Previous address · <code id="old-address-value"></code></span><button class="button button-small" id="old-address-remove" type="button">Remove old address</button></div>
               <div id="public-card" class="public-card" data-state="off">
                 <div class="public-card-art" aria-hidden="true"><svg class="icon"><use href="#i-globe"/></svg></div>
                 <div class="public-card-body">
@@ -367,6 +382,7 @@
             <section id="mods-details" class="card mods-workspace" aria-label="Mods discovery and installed files">
               <div class="installed-mods-bar">
                 <h2 class="installed-mods-heading"><span id="mods-heading-title">Installed mods</span> <span id="mods-summary" class="summary-meta">Server &amp; client</span><span id="mod-updates-pill" class="mod-updates-pill" hidden></span></h2>
+                <button id="update-all-mods" type="button" class="button button-small mod-update-all" data-hint="Backs up the world, then updates every mod with an update." hidden><svg class="icon" aria-hidden="true"><use href="#i-update"/></svg><span>Update all</span></button>
                 <label for="installed-mod-query" class="sr-only">Find installed mods</label>
                 <div class="installed-mods-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="installed-mod-query" type="search" maxlength="200" placeholder="Filter installed mods" autocomplete="off"></div>
               </div>
@@ -652,6 +668,11 @@
               <label class="setting-row switch-row" for="sound-enabled" data-hint="Remembered on this PC. Off silences every interface cue."><span class="setting-label">Interface sounds</span><input id="sound-enabled" class="switch" type="checkbox" checked></label>
               <div class="setting-block"><label for="sound-volume" data-hint="Generated locally with no audio downloads. Quiet by default; applies to the next cue.">Volume<span id="sound-volume-value" class="ram-value-readout">40%</span></label><input id="sound-volume" class="ram-slider" type="range" min="0" max="100" step="5" value="40" aria-describedby="sound-help"><p id="sound-help" class="field-help">Generated locally; applies to next cue.</p></div>
             </div>
+            <div class="card settings-card">
+              <div class="settings-card-head"><div><h2 data-hint="Only things that need you: requests, invitations, crashes, failed backups and group hosting changes.">Notifications</h2></div></div>
+              <label class="setting-row switch-row" for="notify-windows" data-hint="Shown while Seed Hosting is in the tray or behind other windows. Focus assist still applies."><span class="setting-label">Windows notifications</span><input id="notify-windows" class="switch" type="checkbox" checked></label>
+              <label class="setting-row switch-row" for="notify-sound" data-hint="One chime for each important notification. Silent during Focus assist."><span class="setting-label">Notification sound</span><input id="notify-sound" class="switch" type="checkbox" checked></label>
+            </div>
           </div>
 
           <form id="settings-form" class="settings-form" novalidate>
@@ -702,7 +723,7 @@
         <button type="button" data-setup-step="server"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Your server</span><small>Create, import or join</small></span></button>
         <button type="button" data-setup-step="address"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Public address</span><small>One sign-in · anyone can join</small></span></button>
         <button type="button" data-setup-step="runtime"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Memory</span><small>Already set up for you</small></span></button>
-        <button type="button" data-setup-step="friends"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Friends</span><small>Optional · share hosting</small></span></button>
+        <button type="button" data-setup-step="friends"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Multi-host group</span><small>Optional · share hosting</small></span></button>
 
         <button type="button" data-setup-step="ready"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Done</span><small>Start and play</small></span></button>
       </nav>
@@ -754,6 +775,10 @@
               <div class="form-section-head"><span class="section-num" aria-hidden="true">3</span><div><label for="setup-version" class="section-title">Minecraft version</label><p class="field-help">Match the version in your players’ launcher. The right Java is set up for you.</p></div></div>
               <select id="setup-version" class="select-large"><option value="">Loading versions…</option></select>
               <label class="inline-check small-check"><input id="setup-all-versions" type="checkbox"> Show older versions</label>
+            </div>
+            <div class="form-section guide-pair">
+              <label for="setup-seed">Seed <span class="optional-tag">optional</span><input id="setup-seed" type="text" maxlength="128" placeholder="Random" autocomplete="off" data-hint="Text or a number. Leave blank for a random world."></label>
+              <label for="setup-type">World type<select id="setup-type"><option value="normal">Normal</option><option value="flat">Flat</option><option value="amplified" data-since="7">Amplified</option><option value="large_biomes" data-since="3">Large biomes</option></select></label>
             </div>
             <fieldset id="setup-world-rules" class="form-section setup-world-rules">
               <legend class="form-section-head"><span class="section-num" aria-hidden="true">4</span><span><span class="section-title">Difficulty</span><span class="field-help">You can change this later in the server’s Settings.</span></span></legend>
@@ -847,7 +872,26 @@
           <p id="setup-runtime-feedback" class="field-help" role="status"></p>
           <details class="setup-more"><summary>Using a modpack or custom start command?</summary><p>Modpack start files and arguments are kept as they are. For anything unusual, edit the full command yourself.</p><button id="setup-advanced" type="button" class="text-button">Open advanced launch settings</button></details>
         </section>
-        <section id="setup-friends" data-setup-panel="friends" hidden><h3>Friends <span class="optional-tag">optional</span></h3><p class="setup-lead">Add friends by username and answer friend requests right here when signed in. Friendships do not share hosting or world files; hosting invitations live on each world’s Sharing → Group page.</p><ul class="setup-points"><li><strong>Have a friend request?</strong> Sign in, then accept it below without leaving this guide. Hosting invitations are separate: they are on the Friends page.</li><li><strong>Starting a group?</strong> Sign in, then open a world and choose Sharing → Group, or press New group on the Friends page.</li><li><strong>Just playing on your own Wi-Fi?</strong> Skip this — friends can join your server directly.</li></ul><div id="setup-friends-slot"><form id="setup-friend-add-form" hidden><label for="setup-friend-username">Friend’s username</label><div class="account-input-row"><input id="setup-friend-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="off" spellcheck="false" required><button id="setup-friend-send" type="submit" class="button button-primary">Send friend request</button></div></form><ul id="setup-friend-request-list" aria-label="Friend requests in setup"></ul><p id="setup-friend-feedback" class="field-help" role="status"></p><p id="setup-friends-status" class="field-help" role="status">Open the Friends page to sign in, add friends by username and answer requests.</p><button id="setup-open-friends" type="button" class="button button-primary">Open Friends</button></div></section>
+        <section id="setup-friends" data-setup-panel="friends" hidden>
+          <h3>Multi-host group <span class="optional-tag">optional</span></h3>
+          <div id="setup-group-choice" class="card">
+            <h4>Share hosting with friends?</h4>
+            <p class="field-help">Members can host and change your world.</p>
+            <div class="page-actions"><button type="button" id="setup-create-group" class="button button-primary">Create group</button><button id="setup-friend-only" type="button" class="button">Just add a friend</button><button id="setup-group-skip" class="button" type="button">Not now</button></div>
+          </div>
+          <div id="setup-friends-slot">
+            <button id="setup-open-friends" type="button" class="button button-primary">Sign in or create account</button>
+            <p id="setup-friends-status" class="field-help" role="status"></p>
+            <div id="setup-group-people" hidden>
+              <h4 id="setup-invite-title">Invite to host</h4><ul id="setup-invites" class="dashboard-list"></ul>
+              <form id="setup-friend-add-form" hidden><label for="setup-friend-username">New friend</label>
+                <div class="account-input-row"><input id="setup-friend-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" placeholder="Username" autocomplete="off" spellcheck="false" required><button id="setup-friend-send" type="submit" class="button button-primary">Add &amp; invite</button></div>
+                <p id="setup-invite-help" class="field-help">After acceptance, we’ll send a hosting invitation.</p>
+              </form><div id="setup-pending"></div><ul id="setup-friend-request-list" aria-label="Friend requests in setup"></ul>
+            </div>
+            <p id="setup-friend-feedback" class="field-help" role="status"></p>
+          </div>
+        </section>
         <section id="setup-ready" data-setup-panel="ready" hidden><h3 id="setup-ready-title">You’re all set</h3><ul id="setup-ready-list" class="setup-summary"></ul><div class="setup-howto"><h4>How to play</h4><ol><li>Close this guide and press <strong>Start server</strong>.</li><li>Open Minecraft Java Edition → <strong>Multiplayer</strong> → <strong>Add Server</strong>.</li><li>Use the address <code>localhost</code> on this PC. Friends use the addresses shown under your server.</li></ol></div><p id="setup-ready-copy" class="field-help">You can reopen this guide any time from the sidebar.</p></section>
       </div>
       <footer class="setup-footer"><button id="setup-back" type="button" class="button">Back</button><p id="setup-status" class="setup-status" role="status" aria-live="polite"></p><button id="setup-later" type="button" class="text-button">Set up later</button><button id="setup-unskip" type="button" class="text-button" hidden>Undo skip</button><button id="setup-skip" type="button" class="button" hidden>Skip</button><button id="setup-next" type="button" class="button button-primary">Next</button></footer>

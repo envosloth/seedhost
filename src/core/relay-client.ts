@@ -9,7 +9,7 @@ import { validHostStats, validLiveStats, encodeLiveStats, legacyHostStats, liveF
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'set-members-can-reset' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2' | 'host-console' | 'host-console-command';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-notice' | 'disband-ack' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'set-members-can-reset' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2' | 'host-console' | 'host-console-command';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** Bounded shared group console parameters (memory-safe, zero impact on Minecraft). */
@@ -200,6 +200,12 @@ export async function relaySetMembersCanResetWorld(identity: PeerIdentity, relay
   const readback = await relayFriends(identity, relay);
   if ((readback.membersCanResetWorld === true) !== enabled) throw new Error('World reset setting could not be verified');
   return enabled;
+}
+
+export async function relayDisbandNotice(identity: PeerIdentity, relay: RelayPeer, ack = false) {
+  const reply = await friendRequest(identity, relay, relayRequest(ack ? 'disband-ack' : 'disband-notice'));
+  if (reply.type !== 'disband-receipt' || reply.recipient !== identity.fingerprint) throw new Error('Unconfirmed group closure');
+  return {owner: friendName(reply.owner, 100), name: friendName(reply.name, 100)};
 }
 
 export async function relayDisbandStatus(identity: PeerIdentity, relay: RelayPeer): Promise<{disbanded: boolean}> {

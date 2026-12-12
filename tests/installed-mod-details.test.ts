@@ -28,7 +28,7 @@ async function fakeModrinth(t: TestContext) {
   const state = { tamper: false };
   let base = '';
   const version = (v: string) => ({
-    id: `lith${v.replaceAll('.', '')}`, project_id: 'lith', name: `Lithium ${v}`, version_number: v, version_type: 'release', loaders: ['fabric'], game_versions: ['1.21.1'], dependencies: [],
+    id: `lith${v.replaceAll('.', '')}`, project_id: 'lith', name: `Lithium ${v}`, version_number: v, version_type: 'release', date_published: `2026-0${['1.0.0', '1.1.0', '1.2.0'].indexOf(v) + 1}-01T00:00:00Z`, loaders: ['fabric'], game_versions: ['1.21.1'], dependencies: [],
     files: [{ hashes: { sha512: state.tamper && v === published[0] ? 'f'.repeat(128) : sha512(jars.get(v)!), sha1: 'x' }, url: `${base}/cdn/${v}.jar`, filename: `lithium-${v}.jar`, primary: true, size: jars.get(v)!.length, file_type: null }],
   });
   const byHash = (hash: string) => published.find((v) => sha512(jars.get(v)!) === hash);
@@ -54,6 +54,8 @@ async function fakeModrinth(t: TestContext) {
           icon_url: 'https://cdn.modrinth.com/data/lith/icon.webp', client_side: 'optional', server_side: 'optional', project_type: 'mod' }] : []);
       }
       if (url.pathname === '/v2/project/lith/version') return json(published.map(version));
+      const exact = /^\/v2\/version\/lith(\d+)$/.exec(url.pathname);
+      if (exact) { const v = published.find((p) => p.replaceAll('.', '') === exact[1]); return v ? json(version(v)) : json({ error: 'not_found' }, 404); }
       if (url.pathname === '/v2/project/lith') return json({ id: 'lith', slug: 'lithium', title: 'Lithium', client_side: 'optional', server_side: 'optional', project_type: 'mod' });
       const match = /^\/cdn\/([\d.]+)\.jar$/.exec(url.pathname);
       if (match && jars.has(match[1]!)) { response.writeHead(200, { 'content-type': 'application/java-archive' }); return response.end(jars.get(match[1]!)); }
@@ -112,7 +114,7 @@ test('updating a mod swaps in the newest compatible version and records it; fail
 
   // A newer release whose download fails verification: nothing is lost.
   published.unshift('1.2.0'); state.tamper = true;
-  await assert.rejects(host.updateMod({ kind: 'server', name: 'lithium-1.1.0.jar' }), /previous version was put back/);
+  await assert.rejects(host.updateMod({ kind: 'server', name: 'lithium-1.1.0.jar' }), /Kept the old version/);
   assert.deepEqual(await readFile(path.join(serverDir, 'mods', 'lithium-1.1.0.jar')), jars.get('1.1.0'));
   assert.equal((await host.getState()).server!.mods.server.find((mod) => mod.name === 'lithium-1.1.0.jar')?.source?.versionNumber, '1.1.0', 'index restored');
   assert.equal((await readdir(path.join(serverDir, 'mods'))).includes('lithium-1.2.0.jar'), false);

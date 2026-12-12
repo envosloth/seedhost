@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### 0.9.5-test.1 · Local Windows preview
+
+- Setup: pick a seed and terrain, then choose whether friends can host. Invite existing friends or send an invitation after a friend accepts.
+- Automation: editable restart warnings, idle shutdown, welcome notes, rotating messages and scheduled commands. A new host must enable incoming commands locally.
+- Addresses: offer to retire a redundant address and flag deleted playit agents or tunnels after confirmation.
+- Notifications: highlight invites, decisions, hosting changes and failures. Routine activity stays in the bell list.
+- Disband: wait for the latest world before closing the group. Members remove their handed-back copies on confirmed closure, not on network errors.
+
+### Group lifecycle & Reset world
+
+- **Reset world → Same seed works on Minecraft 26.x.** Newer worlds keep their seed in a different file, so "Same seed" quietly picked a random one. It now keeps the exact seed (also for older versions), saves it in server.properties so later resets keep it too, and if a seed really can't be found it stops and changes nothing instead of using a random one.
+
+### Mods
+
+- **Update really updates.** The update shown on a mod and the version its **Update** button installs now come from the same check, so pressing Update installs exactly the version shown and the banner goes away. A mod is only offered a newer version on the same release track or a more stable one (a release is never offered a beta or alpha), and never an older one.
+- **Update all.** When two or more mods have updates, **Update all** in the Mods tab backs up the world once, updates each mod, and says which were updated and which weren't (and why).
+- **A failed update stops nagging.** If an update can't be installed, the old version is kept, the reason is shown, and that version is no longer offered.
+- **Mod list repairs itself.** A mod recorded twice in the world's mod list is now read as one instead of breaking the list.
+
 ## 0.9.4-beta
 
 Unsigned portable Windows and Linux x64 beta. Adds a real-time shared live console for hosting groups (with authenticated member commands), faster parallel playit.gg public address startup, an info-only Keep this group online view for non-owner members with stable outage hysteresis, collaborative group rename/photo edits, Reset world with seed choice and automatic pinned backup, debounced server properties autosave, one-step Import, standout Optimize CTA, and flicker-free Group refreshes. Keep independent world backups.

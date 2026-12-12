@@ -49,19 +49,21 @@
     publicAddressReplace: 'Setting up a new address…',
     oldAddressRemove: 'Removing the old address…',
     oldAddressKeep: 'Keeping the old address…',
+    removeDisbandedCopy: 'Removing the closed group’s copy…',
     'disbandGroup: taking the world back': 'Taking the world back from the always-on PC before disbanding…',
     groupHandback: 'Handing the group’s world back so anyone in the group can start it…',
     'groupHandback: handing back': 'Handing the group’s world back so anyone in the group can start it…',
     'startGroup: handing back': 'The server didn’t start, so the world is going back to the group…',
     'startGroup: waiting for hand-back': 'Another PC has the world without hosting it. Getting it back from that PC…',
     'groupEdit: waiting for hand-back': 'Another PC has the world without hosting it. Getting it back from that PC before making your change…',
-    addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', undoModChange: 'Putting back the mods that last worked…', exportClientPack: 'Exporting the client pack…',
+    addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', updateAllMods: 'Updating mods…', undoModChange: 'Putting back the mods that last worked…', exportClientPack: 'Exporting the client pack…',
     parkAtRelay: 'Giving the world back to the group…', claimFromRelay: 'Taking over hosting…', checkRelay: 'Checking the always-on PC…',
     saveModTarget: 'Saving mod compatibility…', installMod: 'Reviewing / installing mod and dependencies…',
     createInvite: 'Creating an invitation code…', joinWithInvite: 'Joining the group…',
     alwaysOnEnable: 'Setting up this PC as the always-on PC…', alwaysOnDisable: 'Turning off the always-on PC…', alwaysOnNewCode: 'Making a new code…',
     keepOnlineSet: 'Changing who keeps the group online…', keepOnlineApprove: 'Answering the request to keep the group online…',
     keepOnlineSetUpAddress: 'Setting up the group’s address…', keepOnlineRequests: 'Checking group requests…',
+    notify: 'Sending a notification…', notifySettings: 'Reading notification settings…', saveNotifySettings: 'Saving notification settings…',
     pairAlwaysOn: 'Finding your always-on PC and connecting…', publicAddressEnable: 'Setting up your public address…', publicAddressDisable: 'Turning off the public address…', setupFabricMods: 'Installing your mods/plugins and anything they need…',
     saveAppHostingPrefs: 'Saving startup preferences…', saveServerHostingPrefs: 'Saving automation preferences…',
     pickBackupMirrorDir: 'Choosing backup mirror folder…', mirrorLatestBackup: 'Mirroring latest backup to external folder…', pinSnapshot: 'Updating backup pin…',
@@ -190,7 +192,7 @@
     sendSnapshot: 'Couldn’t send the snapshot', handoff: 'Couldn’t hand off hosting', sendCommand: 'Couldn’t send the command', groupConsoleCommand: 'Couldn’t send the command',
     startPeerListener: 'Couldn’t start the listener', cleanUp: 'Couldn’t free up space', addMods: 'Couldn’t add the mods',
     deleteSnapshot: 'Couldn’t delete the backup', scanStorage: 'Couldn’t check what can be freed', freeUpSpace: 'Couldn’t free up space',
-    removeMod: 'Couldn’t remove the mod', updateMod: 'Couldn’t update the mod', undoModChange: 'Couldn’t undo the mod change', exportClientPack: 'Couldn’t export the client pack', installMod: 'Couldn’t install the mod',
+    removeMod: 'Couldn’t remove the mod', updateMod: 'Couldn’t update the mod', updateAllMods: 'Couldn’t update the mods', undoModChange: 'Couldn’t undo the mod change', exportClientPack: 'Couldn’t export the client pack', installMod: 'Couldn’t install the mod',
     saveModTarget: 'Couldn’t save mod compatibility', createInvite: 'Couldn’t create an invitation', joinWithInvite: 'Couldn’t join the group',
     parkAtRelay: 'Couldn’t give the world back to the group', claimFromRelay: 'Couldn’t take over hosting', saveOnboarding: 'Couldn’t save your setup progress',
     saveGameGateway: 'Couldn’t save the player address', checkGameGateway: 'Couldn’t test the player address', recoverStopped: 'Couldn’t recover ownership',
@@ -526,6 +528,12 @@
     // Server stage: a plain choice first; the creation or modpack form appears only once the user picks it.
     $('setup-intro').hidden = Boolean(server) || setupMode !== 'choose';
     $('setup-choices').hidden = Boolean(server) || setupMode !== 'choose';
+    const minor = Number(/^1[.](\d+)/.exec($('setup-version').value)?.[1] ?? 99);
+    for (const option of $('setup-type')?.options ?? []) {
+      option.hidden = minor < Number(option.dataset.since ?? (option.value === 'flat' ? 1 : 0));
+      if (option.selected && option.hidden) $('setup-type').value = 'normal';
+    }
+    $('setup-seed').disabled = $('setup-type').disabled = blocked;
     $('setup-create-form').hidden = Boolean(server) || setupMode !== 'create';
     if ($('setup-modpack-form')) $('setup-modpack-form').hidden = Boolean(server) || setupMode !== 'modpack';
     $('setup-name').disabled = blocked || Boolean(server);
@@ -710,6 +718,7 @@
       $('setup-custom-java-args').value = JSON.stringify(profileCustomJavaArgs(setupServer()), null, 2);
       $('setup-runtime-feedback').textContent = '';
       // Preserve a saved release even when offline; metadata never overwrites an explicit draft.
+      $('setup-seed').value = ''; $('setup-type').value = 'normal';
       $('setup-version').replaceChildren();
       renderVersions();
       setupReturnFocus = document.activeElement;
@@ -844,7 +853,7 @@
     $('account-open').focus();
     if (!$('account-open').disabled) $('account-open').click();
   }
-  $('setup-open-friends').addEventListener('click', () => { if (!$('setup-open-friends').disabled) void routeGuideToAccountJoin(); });
+  $('setup-open-friends').addEventListener('click', () => { if (!$('setup-open-friends').disabled) { if (state?.server && !$('account-open').disabled) $('account-open').click(); else void routeGuideToAccountJoin(); } });
   // A page change closes the guide, so it can never float over a different workspace.
   window.addEventListener('seedhost-page-changed', () => { if ($('setup-dialog').open && !isBusy()) closeSetup(); });
   $('setup-next').addEventListener('click', () => saveSetup(setupSteps[Math.min(setupSteps.length - 1, setupSteps.indexOf(setupDraft.step) + 1)], setupDraft.step === 'ready'));
@@ -1052,7 +1061,7 @@
     $('setup-error').hidden = true;
     // Empty Java = automatic. Pressing Create is the EULA agreement shown beside the button.
     const hardcore = $('setup-hardcore').checked, difficulty = hardcore ? 'hard' : $('setup-difficulty').value;
-    if (!await createOrImportForGuide('createServer', { ...draft, difficulty, hardcore, javaExecutable: '', eulaAccepted: true })) return;
+    if (!await createOrImportForGuide('createServer', { ...draft, difficulty, hardcore, ...($('setup-seed').value.trim() ? {seed:$('setup-seed').value.trim()} : {}), ...($('setup-type').value !== 'normal' ? {worldType:$('setup-type').value} : {}), javaExecutable: '', eulaAccepted: true })) return;
     const serverId = setupServerId;
     const current = () => generation === setupGeneration && setupServerId === serverId && state.server?.id === serverId && $('setup-dialog').open;
     if (!current()) return;
@@ -1789,6 +1798,7 @@
     const agentsButton = $('app-notice-agents');
     if (agentsButton) agentsButton.hidden = !(notice && notice === state?.appNotice && state?.appNoticeAction === 'playit-agents');
     $('incoming-handoff').hidden = !valid;
+    window.seedNotifications?.handoff?.(valid ? offer : null);
     if (valid) {
       const remaining = handoffDeadline(offer) - now;
       $('incoming-handoff-copy').textContent = `${offer.source} wants to hand a world over to this PC (backup “${offer.snapshotId}”). Nothing is answered until you choose, and an unanswered offer is declined automatically after 2 minutes.`;
@@ -1811,6 +1821,44 @@
   });
   // hosting.js learned that another PC started or stopped hosting the open group server: redraw the header.
   window.addEventListener('seedhost-hosting-changed', () => { if (state) render(); });
+  function renderAddressHealth(blocked) {
+    const banner = $('address-health-banner');
+    if (!banner) return;
+    const health = state?.addressHealth;
+    const offers = health?.offers ?? [], gone = health?.deleted ?? [];
+    const current = state?.server?.id;
+    const old = offers.find(o => o.serverId === current);
+    $('old-address').hidden = !old;
+    if (old) {
+      $('old-address-value').textContent = old.oldAddress || 'This PC’s address';
+      const remove = $('old-address-remove');
+      remove.disabled = blocked || old.removing;
+      remove.onclick = () => runAction('oldAddressRemove', { id: old.serverId });
+    }
+    const relevant = a => a.find(x => x.serverId === current) || a[0];
+    const lost = relevant(gone);
+    const item = lost || relevant(offers.filter(o => !o.kept && !o.removing));
+    banner.hidden = !item;
+    if (!item) return;
+    const id = item.serverId, group = item.kind === 'group', member = group && !item.owner;
+    const text = lost ? `${item.name}: ${group ? 'the group address' : 'the address'} was deleted on playit.gg.${member ? ' Ask the group owner to replace it.' : ''}`
+      : `${item.name} now uses ${item.groupAddress}. Remove ${item.oldAddress || 'its old address'}?`;
+    const msg = $('address-health-text'), primary = $('address-health-primary'), keep = $('address-health-keep');
+    if (msg.textContent !== text) msg.textContent = text;
+    const label = lost ? 'Set up a new address' : 'Remove';
+    if (primary.textContent !== label) primary.textContent = label;
+    keep.hidden = !!lost; primary.hidden = member;
+    keep.disabled = primary.disabled = blocked || publicBusy;
+    keep.onclick = () => runAction('oldAddressKeep', { id });
+    primary.onclick = async () => {
+      if (!lost) return runAction('oldAddressRemove', { id });
+      if (member || (state?.server?.id !== id && !await runAction('selectServer', { id })) || state?.server?.id !== id) return;
+      window.seedDashboard?.selectPage(group ? 'peers' : 'tunnels', true);
+      if (group) await runAction('groupAddressSetup');
+      else await publicAction('publicAddressReplace');
+    };
+  }
+
   function render() {
     const server = state?.server;
     const blocked = !bridgeReady || isBusy();
@@ -1818,6 +1866,18 @@
     if (publicStatus) renderPublicCard();
     renderGroupRecovery();
     renderAppNotices(blocked);
+    const closingGroup = state?.groupDisbands?.waiting?.[0], notice = closingGroup || state?.groupDisbands?.notices?.[0];
+    if ($('disband-progress')) {
+      $('disband-progress').hidden = !notice;
+      if (notice) {
+        const act = $('disband-act');
+        $('disband-message').textContent = notice.text;
+        act.textContent = closingGroup ? 'Cancel disband' : 'Dismiss';
+        act.disabled = blocked;
+        act.onclick = () => closingGroup ? runAction('cancelDisband',{fingerprint:notice.fingerprint}) : runAction('dismissDisbandNotice',{id:notice.id});
+      }
+    }
+    renderAddressHealth(blocked);
     if (updateInfo?.staged) renderUpdates();
     const active = !isStopped() || isHosting();
     const profileEditable = !blocked && Boolean(server) && !active;
@@ -2176,6 +2236,9 @@
     $('mods-summary').textContent = server?.modsError ? `${extCap} unavailable` : server ? `${total} installed` : 'Server & client';
     $('mod-updates-pill').hidden = !updates;
     $('mod-updates-pill').textContent = updates ? `${updates} update${updates === 1 ? '' : 's'} available` : '';
+    // Update all only when there is more than one: a single update has its own button on the mod.
+    $('update-all-mods').hidden = updates < 2;
+    $('update-all-mods').disabled = !editable;
     $('add-server-mods').disabled = !editable;
     $('add-client-mods').disabled = !editable;
     $('export-client-pack').disabled = !bridgeReady || isBusy() || Boolean(server?.modsError) || !mods.client.length;
@@ -2550,6 +2613,8 @@
     if (button) button.focus();
   }
   window.addEventListener('seedhost-notification-open', async event => {
+    if (event.detail?.destination === 'group') { void openKeepOnlineGroup(event.detail.fingerprint ?? null, event.detail.serverId ?? null); return; }
+    if (event.detail?.destination === 'home') { window.seedDashboard.selectPage('home', true); return; }
     if (event.detail?.destination !== 'server') {
       openFriendsDestination(event.detail?.destination === 'hosting' ? 'hosting' : 'friends');
       return;
@@ -2708,6 +2773,7 @@
   function renderKeepOnlineBannerAndBadges() {
     const list = Array.isArray(keepOnlineRequestsList) ? keepOnlineRequestsList : [];
     const ownerReqs = list.filter(entry => entry && entry.role === 'owner');
+    window.seedNotifications?.keepOnline?.(list);
     const alertIds = ownerReqs.map(entry => entry.serverId || state?.servers?.find(s => s.group?.fingerprint === entry.fingerprint)?.id || null).filter(Boolean);
     window.seedDashboard?.setKeepOnlineAlerts?.(alertIds);
     const navAlert = $('nav-keep-online-alert');
@@ -3477,16 +3543,28 @@
       const update = event.target.closest('button[data-mod-action="update"]');
       if (update) {
         if (update.disabled) return;
+        // Success or not, the mod list is read again so the banner always matches what is installed.
         return runAction('updateMod', { kind: update.dataset.kind, name: update.dataset.mod }, (result) => {
           modDetailsKey = null; renderMods();
           window.seedToast?.(result?.updated ? `${result.title} updated to ${result.to}` : `${result?.title || 'This mod'} is already up to date`, 'success');
-        });
+        }, () => { modDetailsKey = null; renderMods(); });
       }
       const button = event.target.closest('button[data-name]');
       if (!button || button.disabled) return;
       return runAction('removeMod', { kind: button.dataset.kind, name: button.dataset.name });
     });
   }
+  $('update-all-mods').addEventListener('click', () => {
+    if ($('update-all-mods').disabled) return;
+    return runAction('updateAllMods', undefined, (result) => {
+      modDetailsKey = null; renderMods();
+      const updated = Array.isArray(result?.updated) ? result.updated : [], failed = Array.isArray(result?.failed) ? result.failed : [];
+      if (updated.length) window.seedToast?.(`Updated ${updated.length} mod${updated.length === 1 ? '' : 's'}`, 'success');
+      for (const mod of failed.slice(0, 3)) window.seedToast?.(`${mod.title} not updated: ${mod.reason}`, 'error', 8000);
+      if (failed.length > 3) window.seedToast?.(`${failed.length - 3} more not updated`, 'error', 8000);
+      if (!updated.length && !failed.length) window.seedToast?.('Every mod is up to date', 'success');
+    }, () => { modDetailsKey = null; renderMods(); });
+  });
   $('export-client-pack').addEventListener('click', () => {
     if ($('export-client-pack').disabled) return;
     return runAction('exportClientPack');
@@ -3991,6 +4069,10 @@
       if (msg.type === 'updated' && typeof msg.version === 'string' && msg.version) { window.seedToast?.(`Updated to Seed Hosting v${msg.version}`, 'success'); return; }
       if (msg.type === 'open-friends') { openFriendsDestination(msg.destination === 'hosting' ? 'hosting' : 'friends'); return; }
       if (msg.type === 'keep-online-requests' && Array.isArray(msg.requests)) { keepOnlineRequestsList = msg.requests; renderKeepOnlineBannerAndBadges(); return; }
+      // The main process found an important event itself (someone started or stopped hosting a group world).
+      if (msg.type === 'notify' && msg.event && typeof msg.event === 'object') { window.seedNotifications?.post?.(msg.event); return; }
+      if (msg.type === 'notify-sound') { window.seedSounds?.notify?.(); return; }
+      if (msg.type === 'open-notification') { window.dispatchEvent(new CustomEvent('seedhost-notification-open', { detail: { destination: msg.destination, serverId: msg.serverId, fingerprint: msg.fingerprint } })); return; }
       if (msg.type === 'open-keep-online') { void openKeepOnlineGroup(msg.fingerprint ?? null, msg.serverId ?? null); return; }
       if (msg.type === 'public-status' && typeof msg.serverId === 'string' && msg.status) {
         if (syncPublicContext() === msg.serverId) { publicStatus = msg.status; renderPublicCard(); }
@@ -4009,8 +4091,11 @@
             window.seedDashboard?.updateLivePlayers?.(ev.serverId, ev.online);
           } else if (ev.type === 'crash' && typeof ev.serverId === 'string' && ev.diagnosis) {
             window.seedDashboard?.notifyCrash?.(ev.serverId, ev.diagnosis);
+            // The notification system shows it (banner, red badges, Windows notification), so no extra toast.
             window.seedNotifications?.crash?.(ev.serverId, ev.diagnosis);
-            window.seedToast?.(ev.diagnosis.headline || 'Server crashed unexpectedly', 'error');
+            needsState = true;
+          } else if (ev.type === 'backup-failed' && typeof ev.serverId === 'string') {
+            window.seedNotifications?.backupFailed?.(ev.serverId, typeof ev.message === 'string' ? ev.message : '');
             needsState = true;
           } else if (ev.type === 'state') {
             needsState = true;

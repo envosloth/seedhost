@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { appendFile, lstat, mkdir, rename, stat } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { loadAccountServiceConfig } from '../../src/core/account-service-config.js';
 import { AccountIntegration } from '../../src/core/account-integration.js';
@@ -26,6 +26,7 @@ import { GroupHelpers } from './group-helpers.js';
 import { KeepOnlineService } from '../../src/core/keep-online-service.js';
 import { createFriendAlerts, paintBadge } from './friend-alerts.js';
 import { createKeepOnlineAlerts } from './keep-online-alerts.js';
+import { createFocusAssistProbe, createNotifyCenter, hostingTransitions, type NotifyEvent } from './notify-center.js';
 import { InlineHandoffConsent } from './inline-consent.js';
 import { PerServerPublicAddresses, playitClaim } from '../../src/core/public-address.js';
 import { playitCleanupNotice } from '../../src/core/playit-cleanup.js';
@@ -253,33 +254,47 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     const trayBadgeIcon=nativeImage.createFromBitmap(paintBadge(trayIcon.toBitmap(),trayIcon.getSize().width,trayIcon.getSize().height),trayIcon.getSize());
     const overlayIcon=nativeImage.createFromBitmap(paintBadge(Buffer.alloc(16*16*4,0),16,16),{width:16,height:16});
     const shownNotifications=new Set<Notification>();
+    const windowHidden=()=>window.isDestroyed()||!window.isVisible()||window.isMinimized()||!window.isFocused();
+    // The one notification system (notify-center.ts): important events only, one Windows notification per event (with
+    // its sound) while the window is out of sight, or the in-app sound while it is in view. Settings and the events
+    // already announced live in <profile>/notifications.json.
+    const notifyFile=path.join(root,'notifications.json');
+    const notifyCenter=createNotifyCenter({
+      read:async()=>{try{return await readFile(notifyFile,'utf8');}catch{return null;}},
+      write:async text=>{const temp=notifyFile+'.'+process.pid+'.tmp';await writeFile(temp,text,'utf8');await rename(temp,notifyFile);},
+      windowHidden,
+      doNotDisturb:createFocusAssistProbe(),
+      notify:(message,options,onClick)=>{
+        if(!Notification.isSupported())return false;
+        const note=new Notification({title:message.title,body:message.body,icon:image,silent:options.silent});
+        shownNotifications.add(note);
+        note.on('click',()=>{shownNotifications.delete(note);onClick();});
+        note.on('close',()=>shownNotifications.delete(note));
+        note.show();return true;
+      },
+      open:target=>{show();pushToRenderer({type:'open-notification',...target});},
+      playSound:()=>pushToRenderer({type:'notify-sound'}),
+    });
+    const notifyReady=notifyCenter.load().catch(()=>{});
+    const postNotification=(event:NotifyEvent)=>{void notifyReady.then(()=>notifyCenter.post(event,{push:true})).catch(()=>{});};
+    // Friend requests and hosting invitations: the count on the tray and taskbar. The window's notification system
+    // announces each new one (it knows the request ids), so this path never shows a second Windows notification.
     const friendAlerts=createFriendAlerts({
       setTooltip:text=>{if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed())tray.setToolTip(text);},
       setBadge:count=>{
         if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed())tray.setImage(count?trayBadgeIcon:trayIcon);
         if(process.platform==='win32'&&!window.isDestroyed())window.setOverlayIcon(count?overlayIcon:null,count?`${count} waiting in Friends`:'');
       },
-      windowHidden:()=>window.isDestroyed()||!window.isVisible()||window.isMinimized()||!window.isFocused(),
-      notify:(message,onClick)=>{
-        if(!Notification.isSupported())return false;
-        const note=new Notification({title:message.title,body:message.body,icon:image});
-        shownNotifications.add(note);
-        note.on('click',()=>{shownNotifications.delete(note);onClick();});
-        note.on('close',()=>shownNotifications.delete(note));
-        note.show();return true;
-      },
+      windowHidden,
+      notify:()=>false,
       openFriends:destination=>{show();pushToRenderer({type:'open-friends',destination});},
     });
-    // Requests to keep a group online: a Windows notification for the group owner (click opens the group), and the list
-    // for the window's banner and red badges.
+    // Requests to keep a group online: announced through the notification system (click opens the group), and the list
+    // goes to the window for its banner and red badges.
     const keepOnlineAlerts=createKeepOnlineAlerts({
-      notify:(message,onClick)=>{
-        if(!Notification.isSupported())return false;
-        const note=new Notification({title:message.title,body:message.body,icon:image});
-        shownNotifications.add(note);
-        note.on('click',()=>{shownNotifications.delete(note);onClick();});
-        note.on('close',()=>shownNotifications.delete(note));
-        note.show();return true;
+      notify:(message,_onClick,entry)=>{
+        postNotification({key:`keep-online:${entry.fingerprint}:${String(entry.device??'').slice(0,64)}:${Number(entry.at)||0}`,kind:'keep-online-request',title:message.title,body:message.body,destination:'group',fingerprint:entry.fingerprint,...(entry.serverId?{serverId:entry.serverId}:{})});
+        return true;
       },
       openGroup:(fingerprint,serverId)=>{show();pushToRenderer({type:'open-keep-online',fingerprint,serverId});},
       push:requests=>pushToRenderer({type:'keep-online-requests',requests}),
@@ -370,7 +385,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         return publicAddress.newServerPort(id,occupied);
       },confirmIncomingHandoff:async(source,snapshot)=>{
         show();return incomingHandoff.request(source,snapshot.id);
-      },onServerSpawned:info=>{
+      },onMemberCopyRemoved:async id=>{await publicAddress.release(id);},onServerSpawned:info=>{
         if(process.env.SEEDHOST_TEST_LOOPBACK==='1'||!publicAddress)return;
         // Start this PC's playit agent/tunnel in parallel while Minecraft loads (never opens playit sign-in).
         void (async()=>{
@@ -472,6 +487,20 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
       })().catch(error=>{console.log('Keep online requests: '+String((error as Error)?.message??error).slice(0,200));return keepOnlineRequests;}).finally(()=>{keepOnlineRequestRun=null;});
       void refreshKeepOnlineRequests();
       setInterval(()=>{void refreshKeepOnlineRequests?.();},20_000).unref();
+      // Someone else starting or stopping a group world: asked of each group every 30 s, announced once per change.
+      if(process.env.SEEDHOST_TEST_LOOPBACK!=='1'){
+        let hostingKnown:ReturnType<typeof hostingTransitions>['next']=new Map();let hostingRun:Promise<void>|null=null;
+        const watchGroupHosting=()=>hostingRun??=(async()=>{
+          const state=await backend.getState();
+          const servers=(state.servers??[]) as Array<{id:string;name:string;group?:unknown}>;
+          if(!servers.some(entry=>entry.group))return;
+          const {next,events}=hostingTransitions(hostingKnown,await backend.groupHostingOverview(),new Map(servers.map(entry=>[entry.id,entry.name])),Date.now());
+          hostingKnown=next;
+          for(const event of events){postNotification(event);pushToRenderer({type:'notify',event});}
+        })().catch(error=>console.log('Group hosting watch: '+String((error as Error)?.message??error).slice(0,200))).finally(()=>{hostingRun=null;});
+        void watchGroupHosting();
+        setInterval(()=>{void watchGroupHosting();},30_000).unref();
+      }
       // Once per start, in the background: withdraw invitations still delivered for groups closed on this PC (closed
       // before this version, or while the directory was unreachable). Friends' apps also drop one their group refuses.
       void helpers.disbandedGroupFingerprints().then(closed=>accounts.retractClosedGroups(closed)).then(results=>{
@@ -635,6 +664,9 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'checkHostingGroups':return backend.checkHostingGroups(helpers.list().flatMap(entry=>entry.host.localGroupFingerprints()));
         case 'accountFriendPresence':return accounts.socialPresence();
         case 'friendAlerts':return friendAlerts.update(p as Parameters<typeof friendAlerts.update>[0]);
+        case 'notify':await notifyReady;return notifyCenter.post(p as NotifyEvent);
+        case 'notifySettings':await notifyReady;return notifyCenter.settings();
+        case 'saveNotifySettings':await notifyReady;return notifyCenter.saveSettings(p);
         case 'startGroup':{
           const installOptions=p.locationToken===undefined?undefined:p.locationToken===null?{location:null}:{location:resolvePickedLocation(p.locationToken as string)};
           let captured:{id:string;dir:string}|null=null;
@@ -700,6 +732,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           }
           return left;
         }
+        case 'cancelDisband':return backend.cancelDisband(p.fingerprint);
+        case 'dismissDisbandNotice':return backend.dismissDisbandNotice(p.id);
         case 'disbandGroup':{
           const epoch=publicSelectionEpoch,state=await backend.getState();
           if(!state.server||state.server.id!==p.id||state.relay?.fingerprint!==p.fingerprint)throw new Error('The selected server or group changed. Refresh before continuing.');
@@ -710,6 +744,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           if(epoch!==publicSelectionEpoch||latest.server?.id!==p.id||latest.relay?.fingerprint!==p.fingerprint)throw new Error('The selected server or group changed. Refresh before continuing.');
           // Verified disband, then a bounded best-effort withdrawal of the invitations already delivered for that group.
           const closed=await accounts.disbandGroup(p.id,p.fingerprint);
+          if(!closed.disbanded)return closed;
           // The group's address went from playit.gg with it (or is removed once playit can be reached).
           const notice=typeof playitCleanupNotice==='function'?playitCleanupNotice('The group was closed.',{groupAddress:(closed as any)?.playit?.groupAddress}):null;
           if(notice){appNotice=notice.text;appNoticeAction=notice.agents?{notice:notice.text,page:'playit-agents'}:null;}
@@ -1312,6 +1347,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'removeMod':return backend.removeMod(p.kind,p.name);
         case 'describeInstalledMods':return backend.describeInstalledMods();
         case 'updateMod':return backend.updateMod({kind:p.kind,name:p.name});
+        case 'updateAllMods':return backend.updateAllMods();
         case 'exportClientPack':{
           const state=await backend.getState();
           const saved=await dialog.showSaveDialog(window,{title:'Save the client mod pack',buttonLabel:'Save pack',defaultPath:path.join(app.getPath('downloads'),(state.server?.name||'server').replace(/[^\w .-]+/g,'_')+' client mods.zip'),filters:[{name:'Zip archive',extensions:['zip']}]});

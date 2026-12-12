@@ -5,16 +5,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isServerId, newServerId } from './saved-state.js';
 import { syncDirectory } from './snapshots.js';
 
-export type ScheduleAction = 'backup' | 'stop' | 'restart' | 'command';
+export type ScheduleAction = 'backup' | 'stop' | 'restart' | 'command' | 'welcome' | 'announce' | 'idle';
 export const RESTART_WARN_PRESETS = [0, 10, 30, 60, 300] as const;
 
 export interface ServerSchedule {
   id: string; serverId: string; name: string; action: ScheduleAction; command?: string;
-  intervalMinutes: number; dailyTime?: string; warnSeconds?: number;
+  intervalMinutes: number; dailyTime?: string; warnSeconds?: number; firstOnly?: boolean; skipEmpty?: boolean; warning?: string;
   enabled: boolean; nextRunAt: number; lastRunAt: number | null; lastOutcome: string | null;
 }
 export type ScheduleInput = Pick<ServerSchedule, 'name' | 'action' | 'intervalMinutes' | 'enabled'> & {
-  id?: string; command?: string; dailyTime?: string; warnSeconds?: number;
+  id?: string; command?: string; dailyTime?: string; warnSeconds?: number; firstOnly?: boolean; skipEmpty?: boolean; warning?: string;
 };
 
 export function validScheduledCommand(value: unknown): value is string {
@@ -42,14 +42,20 @@ export function computeNextScheduleRun(input: Pick<ServerSchedule, 'intervalMinu
 
 export function validateScheduleInput(value: unknown): ScheduleInput {
   const input = value as Record<string, unknown>;
-  const allowed = ['id', 'name', 'action', 'command', 'intervalMinutes', 'dailyTime', 'warnSeconds', 'enabled'];
+  const allowed = ['id', 'name', 'action', 'command', 'intervalMinutes', 'dailyTime', 'warnSeconds', 'firstOnly', 'skipEmpty', 'warning', 'enabled'];
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !allowed.includes(key)) ||
       typeof input.name !== 'string' || !input.name.trim() || input.name.length > 60 || /[\x00-\x1f\x7f]/.test(input.name) ||
-      (typeof input.action !== 'string' || !['backup', 'stop', 'restart', 'command'].includes(input.action)) ||
+      (typeof input.action !== 'string' || !['backup', 'stop', 'restart', 'command', 'announce', 'welcome', 'idle'].includes(input.action)) ||
       !Number.isInteger(input.intervalMinutes) || Number(input.intervalMinutes) < 1 || Number(input.intervalMinutes) > 10080 ||
       typeof input.enabled !== 'boolean' ||
       ('id' in input && !isServerId(input.id)) ||
-      (input.action === 'command' ? !validScheduledCommand(input.command) : 'command' in input) ||
+      (['command','announce','welcome'].includes(input.action) ? !validScheduledCommand(input.command) : 'command' in input) ||
+      (['announce','welcome'].includes(input.action) && Buffer.byteLength(String(input.command)) > 800) ||
+      (input.action==='announce' && String(input.command).split('|').some(line=>!line.trim())) ||
+      ('firstOnly' in input && (input.action!=='welcome'||typeof input.firstOnly!=='boolean')) ||
+      ('skipEmpty' in input && (input.action!=='restart'||typeof input.skipEmpty!=='boolean')) ||
+      ('warning' in input && (input.action!=='restart'||!validScheduledCommand(input.warning)||input.warning.length>160)) ||
+      ('dailyTime' in input && ['welcome','idle'].includes(input.action)) ||
       ('dailyTime' in input && input.dailyTime !== undefined && !validDailyTime(input.dailyTime)) ||
       ('warnSeconds' in input && input.warnSeconds !== undefined && (input.action !== 'restart' && input.action !== 'stop' || !Number.isInteger(input.warnSeconds) || Number(input.warnSeconds) < 0 || Number(input.warnSeconds) > 600))) {
     throw new Error('Invalid server schedule (1–10080 minutes or HH:MM daily time; one bounded command line)');
@@ -60,7 +66,10 @@ export function validateScheduleInput(value: unknown): ScheduleInput {
     action: input.action as ScheduleAction,
     intervalMinutes: Number(input.intervalMinutes),
     enabled: input.enabled,
-    ...(input.action === 'command' ? { command: input.command as string } : {}),
+    ...(input.command !== undefined ? { command: input.command as string } : {}),
+    ...(typeof input.firstOnly==='boolean'?{firstOnly:input.firstOnly}:{}),
+    ...(typeof input.skipEmpty==='boolean'?{skipEmpty:input.skipEmpty}:{}),
+    ...(typeof input.warning==='string'?{warning:input.warning}:{}),
   };
   if (typeof input.dailyTime === 'string') result.dailyTime = input.dailyTime;
   if (typeof input.warnSeconds === 'number') result.warnSeconds = input.warnSeconds;
@@ -75,7 +84,7 @@ export function createSchedule(serverId: string, input: ScheduleInput, now = Dat
 
 function validateSavedSchedule(value: unknown): ServerSchedule {
   const record = value as ServerSchedule;
-  const allowed = ['id', 'serverId', 'name', 'action', 'command', 'intervalMinutes', 'dailyTime', 'warnSeconds', 'enabled', 'nextRunAt', 'lastRunAt', 'lastOutcome'];
+  const allowed = ['id', 'serverId', 'name', 'action', 'command', 'intervalMinutes', 'dailyTime', 'warnSeconds', 'firstOnly', 'skipEmpty', 'warning', 'enabled', 'nextRunAt', 'lastRunAt', 'lastOutcome'];
   if (!record || typeof record !== 'object' || !isServerId(record.id) || !isServerId(record.serverId) ||
       !Number.isSafeInteger(record.nextRunAt) || record.nextRunAt < 0 || !(record.lastRunAt === null || Number.isSafeInteger(record.lastRunAt) && record.lastRunAt >= 0) ||
       !(record.lastOutcome === null || typeof record.lastOutcome === 'string' && record.lastOutcome.length <= 300) ||
@@ -86,7 +95,10 @@ function validateSavedSchedule(value: unknown): ServerSchedule {
     action: record.action,
     intervalMinutes: record.intervalMinutes,
     enabled: record.enabled,
-    ...(record.action === 'command' ? { command: record.command } : {}),
+    ...(record.command!==undefined ? { command: record.command } : {}),
+    ...(record.firstOnly!==undefined?{firstOnly:record.firstOnly}:{}),
+    ...(record.skipEmpty!==undefined?{skipEmpty:record.skipEmpty}:{}),
+    ...(record.warning!==undefined?{warning:record.warning}:{}),
     ...(record.dailyTime !== undefined ? { dailyTime: record.dailyTime } : {}),
     ...(record.warnSeconds !== undefined ? { warnSeconds: record.warnSeconds } : {}),
   });
@@ -144,4 +156,21 @@ export async function writeSchedules(root: string, jobs: ServerSchedule[], expec
     return createHash('sha256').update(bytes).digest('hex');
   }
   finally { await rm(temporary, { force: true }); }
+}
+
+export function announcement(messages:string,index:number) {
+  const items=messages.split('|').map(s=>s.trim());
+  return `say ${items[index % items.length]}`;
+}
+export function welcome(message:string,name:string) {
+  if(!/^[A-Za-z0-9_]{1,16}$/.test(name)) throw new Error('Invalid player name');
+  const command=`tell ${name} ${message.replaceAll('{player}',name)}`;
+  if(!validScheduledCommand(command))throw new Error('Welcome message is too long');
+  return command;
+}
+export function idleSince(previous:number|null, count:number|null, now:number) {
+  return count===0 ? previous ?? now : null;
+}
+export function countdown(seconds:number) {
+  return [...new Set([seconds,600,300,120,60,30,10,9,8,7,6,5,4,3,2,1].filter(s=>s>0 && s<=seconds))];
 }

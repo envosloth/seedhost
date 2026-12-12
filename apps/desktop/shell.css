@@ -393,6 +393,9 @@ body.in-workspace .page-header .page-lead { margin-top: 4px; font-size: var(--fs
 .mod-update-copy { color: var(--accent-text); font-weight: 600; font-size: var(--fs-small); }
 .mod-update-strip .mod-update { display: inline-flex; align-items: center; gap: 6px; }
 .mod-update-strip .mod-update .icon { width: 14px; height: 14px; }
+.installed-mods-bar .mod-update-all { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; }
+.installed-mods-bar .mod-update-all[hidden] { display: none; }
+.installed-mods-bar .mod-update-all .icon { width: 14px; height: 14px; }
 
 .mod-card-foot { display: flex; align-items: center; gap: 10px; margin-top: auto; padding: 9px 10px 9px 14px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 35%, transparent); }
 .mod-card-meta { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; color: var(--dim, var(--muted)); font-size: var(--fs-micro); }
@@ -434,6 +437,9 @@ body.in-workspace .page-header .page-lead { margin-top: 4px; font-size: var(--fs
 .mods-workspace .installed-mods-bar { padding: 6px 18px 0; }
 .mods-workspace .installed-mods-bar .installed-mods-heading { margin: 0; padding: 0; }
 .mod-card-title-row .mod-downloads { flex: none; margin-left: auto; padding-left: 6px; color: var(--dim, var(--muted)); font-size: var(--fs-micro); white-space: nowrap; }
+/* The mod's name wins over its version chip when a card is narrow: the chip shortens first. */
+.mod-card-title-row .mod-card-title { flex: 0 1 auto; min-width: min(10ch, 100%); }
+.mod-card-title-row .mod-chip { flex: 0 4 auto; min-width: 5ch; }
 
 /* ---------- Setup guide: public address (playit.gg, once per PC) ---------- */
 .setup-address-card { position: relative; display: flex; gap: 20px; padding: 22px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--surface-fill); transition: border-color var(--d-slow) ease, background-color var(--d-slow) ease; }

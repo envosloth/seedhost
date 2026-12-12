@@ -442,7 +442,7 @@
   const addressesBedrock = el('section', 'card dashboard-card addresses-bedrock'); addressesBedrock.id = 'addresses-bedrock';
   addressesBedrock.innerHTML = '<div class="addresses-bedrock-head"><h2>Bedrock players</h2><button id="addresses-bedrock-open" type="button" class="button button-small">Bedrock setting</button></div>'
     + '<p id="addresses-bedrock-status" class="field-help"></p><div id="addresses-bedrock-slot" class="addresses-bedrock-slot"></div>';
-  tunnelsBody.append(tunnelsScope, $('public-card'), addressesBedrock, ...[$('group-address'), $('group-address-kept')].filter(Boolean), $('playit-panel'));
+  tunnelsBody.append(tunnelsScope, $('old-address'), $('public-card'), addressesBedrock, ...[$('group-address'), $('group-address-kept')].filter(Boolean), $('playit-panel'));
   function renderAddressesBedrock() {
     const server = state?.server ?? null, bedrock = server?.bedrock;
     addressesBedrock.hidden = !server || !bedrock || (!bedrock.supported && !bedrock.enabled);
@@ -1326,7 +1326,7 @@
   // Disband ends the group for everyone, so it takes a deliberate second click in the app too (Cancel first).
   const disbandConfirm = el('div', 'inline-confirm'); disbandConfirm.id = 'disband-confirm'; disbandConfirm.hidden = true;
   disbandConfirm.setAttribute('role', 'alertdialog'); disbandConfirm.setAttribute('aria-labelledby', 'disband-confirm-title'); disbandConfirm.setAttribute('aria-describedby', 'disband-confirm-text');
-  disbandConfirm.innerHTML = '<strong id="disband-confirm-title" class="inline-confirm-title"></strong><p id="disband-confirm-text" class="field-help">Every member and every open invitation loses access to the group. Your world, its backups and your friendships stay. This can’t be undone.</p><div class="inline-confirm-actions"><button id="disband-confirm-no" type="button" class="button button-small">Cancel</button><button id="disband-confirm-yes" type="button" class="button button-danger">Disband group</button></div>';
+  disbandConfirm.innerHTML = '<strong id="disband-confirm-title" class="inline-confirm-title"></strong><p id="disband-confirm-text" class="field-help">Every member and every open invitation loses access to the group. Members’ copies and backups are deleted after your PC gets the latest world. Your world, its backups and your friendships stay. This can’t be undone.</p><div class="inline-confirm-actions"><button id="disband-confirm-no" type="button" class="button button-small">Cancel</button><button id="disband-confirm-yes" type="button" class="button button-danger">Disband group</button></div>';
   $('disband-feedback').before(disbandConfirm);
   let pendingDisband = null;
   function clearDisbandConfirm() { pendingDisband = null; disbandConfirm.hidden = true; }
@@ -1420,11 +1420,44 @@
     if (!ok) { $('disband-feedback').textContent = 'Disband not confirmed or cancelled. No local disconnect is claimed; check the error above before retrying.'; return; }
     const saved = await window.seedhost.call('getState').catch(() => null);
     if (!current()) return;
+    if (result?.waitingFor) { $('disband-feedback').textContent = `Waiting for ${result.waitingFor} to return the world.`; return; }
     $('disband-feedback').textContent = result?.disbanded === true && result.serverId === id && result.fingerprint === fingerprint && saved?.server?.id === id && saved.relay === null ? 'Verified disband and local group removal. Worlds, backups and account friendships are kept.' : 'Group removal could not be confirmed. Refresh and check the group is online before retrying.';
   });
 
   const schedulerBody = addPage('scheduler', 'Scheduler', 'Jobs while app is open', 'i-settings');
-  schedulerBody.innerHTML += '<section class="card dashboard-card"><p id="scheduler-help" class="field-help">Schedules run only while this app is open on this PC. Backups need the world stopped here; restart, stop and command schedules need it running here.</p><ul id="schedule-list" class="dashboard-list" aria-label="Server schedules"></ul><h2 id="schedule-form-title">New schedule</h2><form id="schedule-form" class="dashboard-form"><div><label for="schedule-name">Name</label><input type="text" id="schedule-name" maxlength="80" required autocomplete="off"></div><div><label for="schedule-action">Action</label><select id="schedule-action"><option value="backup">Save backup</option><option value="restart">Restart server (with countdown)</option><option value="stop">Stop server</option><option value="command">Console command</option></select></div><div id="schedule-warn-field" hidden><label for="schedule-warn">In-game warning before restart</label><select id="schedule-warn"><option value="300">5 minutes before</option><option value="60" selected>1 minute before</option><option value="30">30 seconds before</option><option value="0">No countdown</option></select></div><div id="schedule-command-field" hidden><label for="schedule-command">One console command</label><input type="text" id="schedule-command" maxlength="4096" autocomplete="off" spellcheck="false"></div><div><label for="schedule-cadence">Timing</label><select id="schedule-cadence"><option value="interval">Every N minutes</option><option value="daily">Daily at clock time</option></select></div><div id="schedule-interval-field"><label for="schedule-interval">Interval (minutes)</label><input id="schedule-interval" type="number" min="1" step="1" value="60" required></div><div id="schedule-daily-field" hidden><label for="schedule-daily-time">Daily time (24h local)</label><input id="schedule-daily-time" type="time" value="04:00"></div><label class="inline-check"><input id="schedule-enabled" type="checkbox" checked> Enabled</label><div class="page-actions"><button id="schedule-save" type="submit" class="button button-primary">Save schedule</button><button id="schedule-cancel" type="button" class="button" hidden>Cancel edit</button></div></form><p id="schedule-feedback" class="field-help" role="status"></p></section>';
+  schedulerBody.innerHTML += '<section class="card dashboard-card"><p id="scheduler-help" class="field-help">Schedules run only while this app is open on this PC. Backups need the world stopped here; restart, stop and command schedules need it running here.</p><ul id="schedule-list" class="dashboard-list" aria-label="Server schedules"></ul><h2 id="schedule-form-title">New schedule</h2><form id="schedule-form" class="dashboard-form"><div><label for="schedule-name">Name</label><input type="text" id="schedule-name" maxlength="80" required autocomplete="off"></div><div><label for="schedule-action">Action</label><select id="schedule-action"><option value="backup">Save backup</option><option value="restart">Restart server (with countdown)</option><option value="stop">Stop server</option><option value="command">Console command</option><option value="announce">Announcement</option><option value="welcome">Welcome players</option><option value="idle">Stop when empty</option></select></div><div id="schedule-warn-field" hidden><label for="schedule-warn">In-game warning before restart</label><select id="schedule-warn"><option value="600">10 minutes before</option><option value="300">5 minutes before</option><option value="60" selected>1 minute before</option><option value="30">30 seconds before</option><option value="0">No countdown</option></select></div><div id="schedule-command-field" hidden><label id="schedule-label" for="schedule-command">One console command</label><input type="text" id="schedule-command" maxlength="4096" autocomplete="off" spellcheck="false"></div><div><label for="schedule-cadence">Timing</label><select id="schedule-cadence"><option value="interval">Every N minutes</option><option value="daily">Daily at clock time</option></select></div><div id="schedule-interval-field"><label id="schedule-mins" for="schedule-interval">Interval (minutes)</label><input id="schedule-interval" type="number" min="1" step="1" value="60" required></div><div id="schedule-daily-field" hidden><label for="schedule-daily-time">Daily time (24h local)</label><input id="schedule-daily-time" type="time" value="04:00"></div><label id="restart-copy" hidden>Countdown message<input id="warn-copy" type="text" maxlength="160" placeholder="Restarting in {time}"></label><label id="restart-skip" class="inline-check" hidden><input id="schedule-skip" type="checkbox"> Skip if empty</label><label id="first-join" class="inline-check" hidden><input id="schedule-first" type="checkbox"> First welcome only on this PC</label><label class="inline-check"><input id="schedule-enabled" type="checkbox" checked> Enabled</label><div class="page-actions"><button id="schedule-save" type="submit" class="button button-primary">Save schedule</button><button id="schedule-cancel" type="button" class="button" hidden>Cancel edit</button></div></form><p id="schedule-feedback" class="field-help" role="status"></p></section>';
+  schedulerBody.insertAdjacentHTML('afterbegin', `<section class="card dashboard-card" id="auto-presets">
+    <div class="compact-heading"><h2>Quick setup</h2><span class="field-help">Edit before saving</span></div>
+    <div class="auto-presets">
+      <button class="button" type="button" data-preset="restart"><strong>Nightly restart</strong><small>04:00 · 5 min warning</small></button>
+      <button class="button" type="button" data-preset="idle"><strong>Stop when empty</strong><small>After 15 minutes</small></button>
+      <button class="button" type="button" data-preset="welcome"><strong>Welcome players</strong><small>On join · private</small></button>
+      <button class="button" type="button" data-preset="announce"><strong>Announcements</strong><small>Rotate tips every 30 min</small></button>
+    </div>
+    <label class="inline-check" id="login-world-row" data-hint="Opens Seed Hosting in the tray at Windows sign-in and starts this world. Only one world can start automatically."><input type="checkbox" id="login-world">Start this world at Windows sign-in</label>
+    <p class="field-help" id="login-world-status" role="status"></p></section>`);
+  $('login-world').addEventListener('change', async () => {
+    const id=selectedId(),enabled=$('login-world').checked,settings=state?.settings;
+    if (!id || blocked || state?.server?.group || !settings) return;
+    const done=$('login-world-status');
+    const saved=await hooks.runAction('saveServerHostingPrefs',{id,autoStart:enabled});
+    if (!saved || selectedId()!==id) { done.textContent='Could not change startup.';return; }
+    if (enabled) {
+      const ok=await hooks.runAction('saveAppHostingPrefs',{startMinimizedToTray:true}) && await hooks.runAction('saveSettings',{startAtLogin:true,persistentAddress:!!settings.persistentAddress,gatewayAddress:settings.gatewayAddress||''});
+      if (!ok) {done.textContent='Check startup in App settings.';return;}
+    }
+    await refreshDashboard(true);
+    done.textContent=enabled?'Starts in the tray at sign-in.':'This world will not start automatically.';
+  });
+  $('auto-presets').addEventListener('click',event=>{
+    const b=event.target.closest('[data-preset]'); if(!b||b.disabled)return;
+    resetSchedule();const action=b.dataset.preset;
+    $('schedule-action').value=action;$('schedule-name').value=b.querySelector('strong').textContent;
+    $('schedule-cadence').value=action==='restart'?'daily':'interval';
+    $('schedule-interval').value=action==='idle'?'15':'30';$('schedule-warn').value='300';
+    $('schedule-command').value=action==='welcome'?'Welcome, {player}!':action==='announce'?'Welcome to the server! | Remember to set your spawn.':'';
+    syncScheduleFormFields(); $('schedule-name').focus();$('schedule-form-title').scrollIntoView({block:'nearest'});
+  });
   let editingSchedule = null;
   const stoppedOwned = () => !blocked && locallyOwned() && state?.server?.ownership?.state === 'owned' && ['offline', 'failed'].includes(state?.server?.state) && !state?.server?.modInstallError;
   // Stopped and resting on its own group's always-on PC: Disband takes it back to this PC first.
@@ -1437,15 +1470,22 @@
   const stoppedShared = () => stoppedOwned() || (stoppedGroupCopy() && !groupEditBlocker());
   const stoppedLocal = () => stoppedOwned() || stoppedGroupCopy();
   const dateLabel = value => value ? new Date(value).toLocaleString() : 'Not scheduled';
-  const SCHEDULE_ACTIONS = { backup: 'Save backup', restart: 'Restart', stop: 'Stop server', command: 'Console command' };
+  const SCHEDULE_ACTIONS = { announce: 'Announcement', idle: 'Stop when empty', welcome: 'Welcome', backup: 'Save backup', restart: 'Restart', stop: 'Stop server', command: 'Console command' };
   function syncScheduleFormFields() {
     const action = $('schedule-action').value;
     const daily = $('schedule-cadence').value === 'daily';
-    $('schedule-command-field').hidden = action !== 'command';
+    const eventBased=action==='idle'||action==='welcome';
+    $('schedule-command-field').hidden = !['command','welcome','announce'].includes(action);
+    $('schedule-command').required=!$('schedule-command-field').hidden;
+    $('schedule-label').textContent=action==='welcome'?'Welcome message · {player} inserts their name':action==='announce'?'Messages · separate with |':'One console command';
+    $('schedule-mins').textContent=action==='idle'?'Empty for (minutes)':'Interval (minutes)';
+    $('schedule-cadence').parentElement.hidden=eventBased;
+    $('first-join').hidden=action!=='welcome';
+    $('restart-skip').hidden=$('restart-copy').hidden=action!=='restart';
     $('schedule-warn-field').hidden = action !== 'restart';
-    $('schedule-interval-field').hidden = daily;
-    $('schedule-daily-field').hidden = !daily;
-    $('schedule-interval').required = !daily;
+    $('schedule-interval-field').hidden = action==='welcome'||(!eventBased&&daily);
+    $('schedule-daily-field').hidden = eventBased||!daily;
+    $('schedule-interval').required = !$('schedule-interval-field').hidden;
   }
   function resetSchedule() { editingSchedule = null; $('schedule-form').reset(); $('schedule-cadence').value = 'interval'; $('schedule-warn').value = '60'; $('schedule-daily-time').value = '04:00'; $('schedule-form-title').textContent = 'New schedule'; $('schedule-cancel').hidden = true; syncScheduleFormFields(); }
   function renderSchedules() {
@@ -1459,18 +1499,23 @@
       sig: JSON.stringify(job),
       build: () => {
         const item = el('li', 'dashboard-list-row'); const copy = el('div', 'dashboard-row-copy'); copy.append(el('strong', '', job.name));
-        const cadenceText = job.dailyTime ? `daily at ${job.dailyTime}` : `every ${job.intervalMinutes} minutes`;
+        const cadenceText = job.action==='welcome'?(job.firstOnly?'first join':'every join'):job.action==='idle'?`${job.intervalMinutes} minutes empty`:job.dailyTime ? `daily at ${job.dailyTime}` : `every ${job.intervalMinutes} minutes`;
         const warnText = job.action === 'restart' && typeof job.warnSeconds === 'number' ? (job.warnSeconds > 0 ? ` · ${job.warnSeconds}s warning` : ' · immediate') : '';
         copy.append(el('p', 'field-help', `${SCHEDULE_ACTIONS[job.action] || job.action}${warnText} · ${cadenceText} · ${job.enabled ? 'On' : 'Paused'}`));
-        copy.append(el('p', 'field-help', `Next: ${dateLabel(job.nextRunAt)} · Last: ${job.lastRunAt ? dateLabel(job.lastRunAt) : 'Never'} · ${job.lastOutcome == null ? 'No outcome yet' : typeof job.lastOutcome === 'string' ? job.lastOutcome : JSON.stringify(job.lastOutcome)}`));
+        copy.append(el('p', 'field-help', `${['idle','welcome'].includes(job.action)?'On event':`Next: ${dateLabel(job.nextRunAt)}`} · Last: ${job.lastRunAt ? dateLabel(job.lastRunAt) : 'Never'} · ${job.lastOutcome == null ? 'No outcome yet' : typeof job.lastOutcome === 'string' ? job.lastOutcome : JSON.stringify(job.lastOutcome)}`));
         const actions = el('div', 'page-actions');
         for (const [action, text] of [['edit', 'Edit'], ['run', 'Run now'], ['delete', 'Delete']]) { const b = button(text); b.dataset.jobAction = action; b.dataset.jobId = job.id; actions.append(b); }
         item.append(copy, actions); return item;
       },
     })), dashboard ? 'No schedules yet. Add one below.' : 'Refresh data to load schedules.', 'field-help empty-line');
-    const owned = locallyOwned(), stopped = stoppedOwned(), canManage = canManagePlayers();
+    const owned = locallyOwned() || stoppedShared(), stopped = stoppedOwned(), canManage = canManagePlayers();
+    $('login-world-row').hidden=!!state?.server?.group || !/Win/i.test(navigator.platform);
+    $('login-world').checked=!!(state?.settings?.startAtLogin && dashboard?.hostingPrefs?.autoStart);
+    $('login-world').disabled=blocked||unavailable;
+    for (const b of $('auto-presets').querySelectorAll('button'))b.disabled=blocked||!owned||unavailable;
     for (const b of $('schedule-list').querySelectorAll('button[data-job-action]')) {
       const job = jobById.get(b.dataset.jobId), action = b.dataset.jobAction;
+      b.hidden=action==='run'&&['idle','welcome'].includes(job?.action);
       b.disabled = blocked || unavailable || !owned || (action === 'run' && !(job?.action === 'backup' ? stopped : canManage));
       b.title = action === 'run' && b.disabled ? (job?.action === 'backup' ? 'Stop this owned server before saving a backup' : 'Start this owned server before running this job') : '';
     }
@@ -1492,14 +1537,14 @@
   $('schedule-cancel').addEventListener('click', resetSchedule);
   $('schedule-form').addEventListener('submit', async event => {
     event.preventDefault(); if ($('schedule-save').disabled) return;
-    const action = $('schedule-action').value, daily = $('schedule-cadence').value === 'daily';
+    const action = $('schedule-action').value, daily = !['welcome','idle'].includes(action) && $('schedule-cadence').value === 'daily';
     const interval = daily ? 1440 : Number($('schedule-interval').value), command = $('schedule-command').value;
     const dailyTime = $('schedule-daily-time').value;
     const warnSeconds = Number($('schedule-warn').value);
     if (!daily && (!Number.isSafeInteger(interval) || interval < 1 || !/^[0-9]+$/.test($('schedule-interval').value))) { $('schedule-feedback').textContent = 'Use a positive whole number of minutes.'; return; }
     if (daily && !/^([01]\d|2[0-3]):[0-5]\d$/.test(dailyTime)) { $('schedule-feedback').textContent = 'Choose a valid 24-hour daily time (HH:MM).'; return; }
     if (action === 'command' && (!command.trim() || /[\x00\x0d\x0a]/.test(command))) { $('schedule-feedback').textContent = 'Enter exactly one console command.'; return; }
-    const schedule = { ...(editingSchedule ? { id: editingSchedule } : {}), name: $('schedule-name').value.trim(), action, ...(action === 'command' ? { command } : {}), ...(action === 'restart' ? { warnSeconds } : {}), ...(daily ? { dailyTime } : {}), intervalMinutes: interval, enabled: $('schedule-enabled').checked };
+    const schedule = { ...(editingSchedule ? { id: editingSchedule } : {}), name: $('schedule-name').value.trim(), action, ...(['announce','welcome','command'].includes(action) ? { command } : {}), ...(action==='welcome'?{firstOnly:$('schedule-first').checked}:{}), ...(action === 'restart' ? { warnSeconds,skipEmpty:$('schedule-skip').checked,...($('warn-copy').value.trim()?{warning:$('warn-copy').value.trim()}:{}) } : {}), ...(daily ? { dailyTime } : {}), intervalMinutes: interval, enabled: $('schedule-enabled').checked };
     if (await panelAction('saveServerSchedule', { schedule }, 'schedule-feedback', d => d.schedules?.some(j => Object.entries(schedule).every(([k, v]) => j[k] === v)), 'Verified saved schedule.')) resetSchedule();
   });
   $('schedule-list').addEventListener('click', async event => {
@@ -1511,6 +1556,7 @@
       $('schedule-interval').value = job.intervalMinutes;
       $('schedule-daily-time').value = job.dailyTime || '04:00';
       $('schedule-warn').value = typeof job.warnSeconds === 'number' ? String(job.warnSeconds) : '60';
+      $('schedule-skip').checked=!!job.skipEmpty;$('warn-copy').value=job.warning||'';$('schedule-first').checked=!!job.firstOnly;
       $('schedule-enabled').checked = job.enabled; $('schedule-command').value = job.command || '';
       syncScheduleFormFields(); $('schedule-form-title').textContent = 'Edit schedule'; $('schedule-cancel').hidden = false; $('schedule-name').focus(); return;
     }
@@ -1519,7 +1565,7 @@
       resetSchedule();
       // Undo saves the same schedule again (as a new one: its run history is not restored).
       const id = selectedId(), generation = selectionGeneration;
-      const copy = { name: job.name, action: job.action, ...(job.action === 'command' ? { command: job.command } : {}), ...(job.action === 'restart' && typeof job.warnSeconds === 'number' ? { warnSeconds: job.warnSeconds } : {}), ...(job.dailyTime ? { dailyTime: job.dailyTime } : {}), intervalMinutes: job.intervalMinutes, enabled: job.enabled };
+      const copy = { name: job.name, action: job.action, ...(job.command ? {command:job.command} : {}), ...(job.warning?{warning:job.warning}:{}), ...(job.skipEmpty?{skipEmpty:true}:{}), ...(job.firstOnly?{firstOnly:true}:{}), ...(job.action === 'restart' && typeof job.warnSeconds === 'number' ? { warnSeconds: job.warnSeconds } : {}), ...(job.dailyTime ? { dailyTime: job.dailyTime } : {}), intervalMinutes: job.intervalMinutes, enabled: job.enabled };
       window.seedToast?.(`Deleted “${job.name}”`, 'success', 6000, null, { label: 'Undo', title: 'Add this schedule back', run: () => {
         if (selectedId() !== id || generation !== selectionGeneration) return;
         void panelAction('saveServerSchedule', { schedule: copy }, 'schedule-feedback', d => d.schedules?.some(j => j.name === copy.name && j.action === copy.action), `Added “${job.name}” back.`);
@@ -2183,6 +2229,14 @@
   const railList = $('rail-servers');
   let railSignature = null;
   let keepOnlineAlertServers = new Set();
+  // Worlds with an important notification nobody has seen yet (notifications.js): the same red dot.
+  let notifyAlertServers = new Set();
+  function setNotifyAlerts(serverIds) {
+    const next = new Set(Array.isArray(serverIds) ? serverIds.filter(id => typeof id === 'string' && id) : []);
+    if (next.size === notifyAlertServers.size && [...next].every(id => notifyAlertServers.has(id))) return;
+    notifyAlertServers = next;
+    renderRail();
+  }
   function setKeepOnlineAlerts(serverIds) {
     const next = new Set(Array.isArray(serverIds) ? serverIds.filter(id => typeof id === 'string' && id) : []);
     if (next.size === keepOnlineAlertServers.size && [...next].every(id => keepOnlineAlertServers.has(id))) return;
@@ -2194,7 +2248,7 @@
     const servers = Array.isArray(state?.servers) ? state.servers : [];
     const runningServer = Boolean(state?.server && (!['offline', 'failed'].includes(state.server.state) || state.server.ownership?.state === 'hosting'));
     const inWorkspace = !GLOBAL_PAGES.includes(currentPage) && Boolean(state?.server);
-    const alertKey = [...keepOnlineAlertServers].sort();
+    const alertKey = [...new Set([...keepOnlineAlertServers, ...notifyAlertServers])].sort();
     const signature = JSON.stringify([servers.map(e => [e.id, e.name, e.state, e.active, e.icon ?? null]), blocked, runningServer, inWorkspace, alertKey]);
     if (signature === railSignature) return; railSignature = signature;
     $('rail-empty').hidden = servers.length > 0;
@@ -2242,7 +2296,7 @@
       const stateText = entry.state && entry.state !== 'offline' ? (processLabels[entry.state] || '') : '';
       setText(stateEl, stateText);
       stateEl.hidden = !stateText;
-      const hasAlert = keepOnlineAlertServers.has(entry.id);
+      const hasAlert = keepOnlineAlertServers.has(entry.id) || notifyAlertServers.has(entry.id);
       let alertEl = open.querySelector('.rail-alert');
       if (hasAlert && !alertEl) {
         alertEl = el('span', 'rail-alert'); alertEl.setAttribute('aria-hidden', 'true');
@@ -2300,6 +2354,8 @@
     if (name === 'console' && $('follow-logs').checked) $('console-output').scrollTop = $('console-output').scrollHeight;
     syncRoute();
     if (focus) $(name + '-tab').focus();
+    // Seeing the place a notification is about clears its badge.
+    window.seedNotifications?.seen?.(['home', 'friends', 'settings'].includes(name) ? { page: name } : { serverId: state?.server?.id });
     // Ordinary page changes are observable so the guide closes instead of floating over another workspace.
     if (pageChanged) window.dispatchEvent(new Event('seedhost-page-changed'));
   }
@@ -2674,5 +2730,5 @@
   }
   document.addEventListener?.('visibilitychange', () => syncRemoteConsole(document.visibilityState === 'visible'));
   window.addEventListener?.('seedhost-hosting-changed', () => syncRemoteConsole(true));
-  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, setKeepOnlineAlerts, selectPage, logsFor, remoteConsoleState, pollRemoteConsoleNow, updateGroupMembership, updateLivePlayers, renderConsole, appendLogLine, clearLogs, notifyCrash, memory });
+  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, setKeepOnlineAlerts, setNotifyAlerts, selectPage, logsFor, remoteConsoleState, pollRemoteConsoleNow, updateGroupMembership, updateLivePlayers, renderConsole, appendLogLine, clearLogs, notifyCrash, memory });
 })();

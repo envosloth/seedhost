@@ -8,6 +8,7 @@ import { isGameVersion, isModLoader, isProjectKey, validateModCategory, validate
 import { accountPassword, accountUsername } from './accounts.js';
 import { MAX_PROFILE_BATCH, MAX_PROFILE_PHOTO_BYTES, profileBio, profileColor } from './account-profile.js';
 import { validateOnboarding } from './onboarding.js';
+import { NOTIFY_DESTINATIONS, NOTIFY_KINDS } from './notify-kinds.js';
 import { validateSimpleProfileInput } from './java-arguments.js';
 import { SUPPORTED_SERVER_LOADERS, type ServerLoader } from './server-setup.js';
 import { MIN_BACKUP_RETENTION, MAX_BACKUP_RETENTION } from './hosting-prefs.js';
@@ -16,10 +17,10 @@ import { isMinecraftPlayerName, isOperatorPlayerAction } from './player-admin.js
 import { isStorageCategory, isStorageScope } from './storage-cleanup.js';
 /** Optional mod browser filters: a fixed category and "works on" choice, validated against fixed lists. */
 const modFilters=(p:Record<string,unknown>)=>({...('category' in p?{category:validateModCategory(p.category)}:{}),...('environment' in p?{environment:validateModEnvironment(p.environment)}:{})});
-const NO_PAYLOAD=new Set(['keepOnlineRequests','checkHostingGroups','accountFriendPresence','undoModChange','pickMrpack','exportClientMrpack','playitAgentStatus','playitAgentConnect','playitAgentOpenApproval','describeInstalledMods','listHostingGroups','accountFriends','accountFriendRequests','accountStartGroup','accountStatus','accountRequests','accountLogout','playitStatus','playitImport','playitCheck','playitCreate','playitDisconnect','playitSetup','getState','importServer','createSnapshot','startServer','stopServer','startPeerListener','cleanUp','parkAtRelay','claimFromRelay','checkRelay','syncGroupWorld','exportClientPack','createInvite','listFriends','listSnapshots','listServerVersions','discoverJava','pickJava','checkGameGateway','alwaysOnStatus','alwaysOnDisable','alwaysOnNewCode','groupRecoveryStatus','groupAddressSetup','groupHostingOverview',
+const NO_PAYLOAD=new Set(['notifySettings','updateAllMods','keepOnlineRequests','checkHostingGroups','accountFriendPresence','undoModChange','pickMrpack','exportClientMrpack','playitAgentStatus','playitAgentConnect','playitAgentOpenApproval','describeInstalledMods','listHostingGroups','accountFriends','accountFriendRequests','accountStartGroup','accountStatus','accountRequests','accountLogout','playitStatus','playitImport','playitCheck','playitCreate','playitDisconnect','playitSetup','getState','importServer','createSnapshot','startServer','stopServer','startPeerListener','cleanUp','parkAtRelay','claimFromRelay','checkRelay','syncGroupWorld','exportClientPack','createInvite','listFriends','listSnapshots','listServerVersions','discoverJava','pickJava','checkGameGateway','alwaysOnStatus','alwaysOnDisable','alwaysOnNewCode','groupRecoveryStatus','groupAddressSetup','groupHostingOverview',
   // Window chrome acts only on the trusted app window.
   'getWindowState','windowMinimize','windowToggleMaximize','windowToggleFullscreen','windowClose','quitApp','updateStatus','updateCheck','updateDownload','updateInstall']);
-const METHODS=new Set(['resetWorld','setGroupMembersCanReset','deleteSnapshot','scanStorage','freeUpSpace','chooseServerImport','chooseServerZip','importServerZip','chooseServerFolder','importServerFolder','clearConsole','getPlayerHead','setWindowTheme','checkHostingGroups','accountFriendPresence','friendAlerts','saveAppHostingPrefs','saveServerHostingPrefs','pickBackupMirrorDir','mirrorLatestBackup','pinSnapshot','listCrashReports','readCrashReport','manageOperator','probeTickHealth','searchModpacks','createServerFromMrpack','previewServerUpgrade','listUpgradeVersions','upgradeServer','previewOptimize','optimizeServer','undoOptimize','forceStopServer','respondIncomingHandoff','openServerFolder','getHostingControlRoute','setHostingControlRoute','setGroupMemberInvites','updateMod','claimPendingGroup','startGroup','recoverStuckHosting','withdrawDirectHandoff','groupHostStats','groupHostConsole','groupConsoleCommand','getServerPerformance',...DASHBOARD_METHODS,...NO_PAYLOAD,'leaveGroup','disbandGroup','renameServer','setServerIcon','setBedrock','publicAddressStatus','publicAddressEnable','publicAddressDisable','publicAddressReapprove','publicAddressOpenApproval','publicAddressReplace','oldAddressRemove','oldAddressKeep','accountUpdateProfile','accountProfiles','accountProfileSave','accountProfilePhoto','accountRegister','accountLogin','accountSend','accountAccept','accountDecline','accountFriendSend','accountFriendAccept','accountFriendDecline','accountFriendRemove','removeFriend','saveProfile','sendCommand','saveSettings','addPeer','sendSnapshot','handoff','recoverStopped','groupRecoveryStatus','saveRelay','addMods','removeMod','searchMods','installMod','saveModTarget','openModPage','previewInvite','joinWithInvite','saveOnboarding','restoreSnapshot','createServer','configureSimpleProfile','saveGameGateway','openSetupLink','selectServer','deleteServer','alwaysOnEnable','pairAlwaysOn','setupFabricMods','searchSetupMods','sharedInstallLocation','serverMoveInfo','pickServerLocation','moveServerFiles','keepOnlineStatus','keepOnlineSet','keepOnlineApprove','keepOnlineSetUpAddress']);
+const METHODS=new Set(['cancelDisband','dismissDisbandNotice','notify','saveNotifySettings','resetWorld','setGroupMembersCanReset','deleteSnapshot','scanStorage','freeUpSpace','chooseServerImport','chooseServerZip','importServerZip','chooseServerFolder','importServerFolder','clearConsole','getPlayerHead','setWindowTheme','checkHostingGroups','accountFriendPresence','friendAlerts','saveAppHostingPrefs','saveServerHostingPrefs','pickBackupMirrorDir','mirrorLatestBackup','pinSnapshot','listCrashReports','readCrashReport','manageOperator','probeTickHealth','searchModpacks','createServerFromMrpack','previewServerUpgrade','listUpgradeVersions','upgradeServer','previewOptimize','optimizeServer','undoOptimize','forceStopServer','respondIncomingHandoff','openServerFolder','getHostingControlRoute','setHostingControlRoute','setGroupMemberInvites','updateMod','claimPendingGroup','startGroup','recoverStuckHosting','withdrawDirectHandoff','groupHostStats','groupHostConsole','groupConsoleCommand','getServerPerformance',...DASHBOARD_METHODS,...NO_PAYLOAD,'leaveGroup','disbandGroup','renameServer','setServerIcon','setBedrock','publicAddressStatus','publicAddressEnable','publicAddressDisable','publicAddressReapprove','publicAddressOpenApproval','publicAddressReplace','oldAddressRemove','oldAddressKeep','accountUpdateProfile','accountProfiles','accountProfileSave','accountProfilePhoto','accountRegister','accountLogin','accountSend','accountAccept','accountDecline','accountFriendSend','accountFriendAccept','accountFriendDecline','accountFriendRemove','removeFriend','saveProfile','sendCommand','saveSettings','addPeer','sendSnapshot','handoff','recoverStopped','groupRecoveryStatus','saveRelay','addMods','removeMod','searchMods','installMod','saveModTarget','openModPage','previewInvite','joinWithInvite','saveOnboarding','restoreSnapshot','createServer','configureSimpleProfile','saveGameGateway','openSetupLink','selectServer','deleteServer','alwaysOnEnable','pairAlwaysOn','setupFabricMods','searchSetupMods','sharedInstallLocation','serverMoveInfo','pickServerLocation','moveServerFiles','keepOnlineStatus','keepOnlineSet','keepOnlineApprove','keepOnlineSetUpAddress']);
 function boundedString(v:unknown,max:number):v is string{return typeof v==='string'&&v.length<=max&&!v.includes('\0');}
 function fingerprint(v:unknown):v is string{return typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);}
 function locationToken(v:unknown):v is string|null{return v===null||(typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v));}
@@ -116,6 +117,10 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'leaveGroup':
       if(Object.keys(p).sort().join(',')!=='fingerprint,id'||(p.id!==null&&!isServerId(p.id))||!fingerprint(p.fingerprint))throw new Error('Invalid server group');
       return {id:p.id,fingerprint:p.fingerprint};
+    case 'cancelDisband':
+      if(Object.keys(p).join(',')!=='fingerprint'||!fingerprint(p.fingerprint))throw new Error('Invalid group');return {fingerprint:p.fingerprint};
+    case 'dismissDisbandNotice':
+      if(Object.keys(p).join(',')!=='id'||typeof p.id!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(p.id))throw new Error('Invalid notice');return {id:p.id};
     case 'disbandGroup':
       if(Object.keys(p).sort().join(',')!=='fingerprint,id'||!isServerId(p.id)||!fingerprint(p.fingerprint))throw new Error('Invalid server group');
       return {id:p.id,fingerprint:p.fingerprint};
@@ -169,7 +174,9 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
       return {id:p.id,locationToken:p.locationToken};
     case 'createServer':
       // The setup guide may add its world choices: difficulty and Hardcore (both optional).
-      if(Object.keys(p).filter(key=>key!=='difficulty'&&key!=='hardcore').sort().join(',')!=='eulaAccepted,gameVersion,javaExecutable,loader,memoryMiB,name'||
+      if(Object.keys(p).filter(key=>!['difficulty','hardcore','seed','worldType'].includes(key)).sort().join(',')!=='eulaAccepted,gameVersion,javaExecutable,loader,memoryMiB,name'||
+        (p.seed!==undefined&&(!boundedString(p.seed,128)||/[\x00-\x1f\x7f]/.test(p.seed)))||
+        (p.worldType!==undefined&& !['normal','flat','amplified','large_biomes'].includes(p.worldType as string))||
         (p.difficulty!==undefined&&!['peaceful','easy','normal','hard'].includes(p.difficulty as string))||(p.hardcore!==undefined&&typeof p.hardcore!=='boolean')||
         !boundedString(p.name,80)||!p.name.trim()||/[\x00-\x1f]/.test(p.name)||
         !(SUPPORTED_SERVER_LOADERS as readonly string[]).includes(String(p.loader))||!isGameVersion(p.gameVersion)||
@@ -214,6 +221,18 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'setWindowTheme':
       if(Object.keys(p).join(',')!=='theme'||(p.theme!=='dark'&&p.theme!=='light'&&p.theme!=='system'))throw new Error('Invalid window theme');
       return {theme:p.theme};
+    case 'notify':{
+      // One important event for the notification system: bounded plain text, a known kind and destination.
+      const keys=Object.keys(p).sort().join(',');
+      const allowed=['body,destination,key,kind,title','body,destination,key,kind,serverId,title','body,destination,fingerprint,key,kind,title','body,destination,fingerprint,key,kind,serverId,title'];
+      const line=(v:unknown,max:number,empty=false)=>boundedString(v,max)&&(empty||v.trim().length>0)&&!/[\u0000-\u001f\u007f]/.test(v);
+      if(!allowed.includes(keys)||!line(p.key,300)||typeof p.kind!=='string'||!Object.hasOwn(NOTIFY_KINDS,p.kind)||!line(p.title,160)||!line(p.body,200,true)||!(NOTIFY_DESTINATIONS as readonly string[]).includes(p.destination as string)
+        ||(p.serverId!==undefined&&!isServerId(p.serverId))||(p.fingerprint!==undefined&&!fingerprint(p.fingerprint)))throw new Error('Invalid notification');
+      return {key:p.key,kind:p.kind,title:p.title,body:p.body,destination:p.destination,...(p.serverId!==undefined?{serverId:p.serverId}:{}),...(p.fingerprint!==undefined?{fingerprint:p.fingerprint}:{})};
+    }
+    case 'saveNotifySettings':
+      if(Object.keys(p).sort().join(',')!=='sound,windows'||typeof p.windows!=='boolean'||typeof p.sound!=='boolean')throw new Error('Invalid notification settings');
+      return {windows:p.windows,sound:p.sound};
     case 'saveAppHostingPrefs':
       if(Object.keys(p).join(',')!=='startMinimizedToTray'||typeof p.startMinimizedToTray!=='boolean')throw new Error('Invalid app hosting preferences');
       return {startMinimizedToTray:p.startMinimizedToTray};

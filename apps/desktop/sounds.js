@@ -98,6 +98,19 @@
     }
   }
   const action = (name) => { const cue = actionSound(name); return cue ? play(cue) : false; };
+  // An important notification while the window is in view. The main process has already applied the user's
+  // "Notification sound" switch and Focus Assist, so this plays even before the first click and with interface
+  // sounds off; a volume of 0 still means silence.
+  function notify() {
+    if (settings.volume <= 0) return false;
+    const ctx = ensureContext();
+    if (!ctx) return false;
+    const now = Date.now();
+    if (now - (lastPlayed.get('receive') ?? -Infinity) < COALESCE_MS) return false;
+    lastPlayed.set('receive', now);
+    try { synthesize(ctx, CUES.receive); } catch { return false; }
+    return true;
+  }
   // Event identity dedupe: a refresh that re-reports the same id (a friend request, an invitation) stays silent.
   const heard = new Set();
   function once(key, name) {
@@ -142,7 +155,7 @@
   renderControls();
 
   window.seedSounds = Object.freeze({
-    names: () => Object.keys(CUES), actions: () => ({ ...ACTIONS }), actionSound, action, once, play,
+    names: () => Object.keys(CUES), actions: () => ({ ...ACTIONS }), actionSound, action, once, play, notify,
     enabled: () => settings.enabled, volume: () => settings.volume, setEnabled, setVolume,
   });
 })();

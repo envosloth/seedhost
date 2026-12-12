@@ -86,7 +86,7 @@
   }
   function showGroupConfirm(box,g,kind){
     const text=kind==='disband'
-      ?`Disband “${g.name}”? Everyone else will be removed from this hosting group; your world stays on this PC.`
+      ?`Disband “${g.name}”? Everyone else will be removed from this hosting group; their copies and backups will be deleted after the latest world reaches this PC.`
       :`Leave “${g.name}”? You’ll stop sharing hosting with this group.`;
     const cancel=element('button','button button-small','Cancel');cancel.type='button';
     const confirmBtn=element('button','button button-small button-danger',kind==='disband'?'Disband group':'Leave group');confirmBtn.type='button';
@@ -460,7 +460,8 @@
     $('account-mode').textContent=mode==='register'?'Already have an account? Sign in':'New here? Create an account';
     for(const id of ['account-username','account-password','account-submit','account-mode','account-offline'])$(id).disabled=working;
     const setupStatus=$('setup-friends-status');
-    if(setupStatus) setupStatus.textContent=signedIn?`Signed in as @${status.username}. Add friends and accept requests here; friendships do not grant hosting or world-file access.`:'Open the Friends page to sign in, add friends by username and answer requests.';
+    if(setupStatus) setupStatus.textContent=!selectedServerId?'Create or select a world first.':signedIn?(hasGroup?`Hosting group · ${serverName}`:''):'Sign in to share hosting.';
+    renderGuideGroup();
     $('setup-friend-add-form').hidden=!signedIn||!friendSeamAvailable;
     $('setup-open-friends').hidden=signedIn;
     $('setup-friend-request-list').hidden=!signedIn;
@@ -498,12 +499,12 @@
     const items=[];
     for(const r of activeFriendReqs){
       const from=String(r.from).toLowerCase();
-      items.push({key:'friend:'+r.id,kind:'friend',from,toast:`${r.from} wants to be friends`});
+      items.push({key:'friend:'+r.id,kind:'friend',from});
     }
     for(const r of newestFirst(activeHostingReqs)){
       const from=String(r.from||'').toLowerCase();
       const groupName=validText(r.group)?String(r.group).replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,100):'';
-      items.push({key:'hosting:'+r.id,kind:'hosting',from,group:groupName,toast:`${r.from} invited you to their hosting group “${groupName}”`});
+      items.push({key:'hosting:'+r.id,kind:'hosting',from,group:groupName});
     }
     if(!alertsPrimed){
       for(const it of items)alertSeen.add(it.key);
@@ -516,8 +517,7 @@
     for(const it of fresh){
       alertSeen.add(it.key);
       if(alertSeen.size>500)alertSeen.delete(alertSeen.values().next().value);
-      // View opens Friends at the request (the same place a click on the Windows notification goes).
-      window.seedToast?.(it.toast,'info',8000,null,{label:'View',title:'Open Friends at this request',run:()=>window.dispatchEvent(new CustomEvent('seedhost-notification-open',{detail:{destination:it.kind==='hosting'?'hosting':'friends'}}))});
+      // No toast: the notification system (notifications.js) shows the banner, the badges and the Windows notification.
     }
     let alertPayload=null;
     for(const it of fresh){
@@ -713,6 +713,8 @@
     friendSeamAvailable=settled.every(r=>r.status==='fulfilled'&&Array.isArray(r.value));
     if(!friendSeamAvailable){ friendRequests=[]; friends=[]; return true; }
     friendRequests=settled[0].value.filter(validFriendRequest); friends=settled[1].value.filter(validFriend);
+    for(const row of inviteRows())if(row.stage==='pending'&&row.account===guideAccount()&&friends.some(f=>f.username===row.username))void sendGuideInvite(row);
+    renderGuideGroup();
     return true;
   }
   async function acceptFriendRequest(r,feedbackId='account-friends-feedback'){
@@ -757,18 +759,92 @@
       $('account-friends-feedback').textContent=`@${username} was removed from your friends. They keep no hosting or world-file access from this.`;
     });
   }
+  // Scope deferred invitations to the original directory, account and group, never the selected world on retry.
+  const guideStorage='seedhost.guide.invites.v1';
+  function inviteRows(){
+    try {return JSON.parse(localStorage.getItem(guideStorage)||'[]').filter(x=>x && x.until>Date.now() && validPin(x.fingerprint) && validUsername(x.username));} catch {return [];}
+  }
+  function guideAccount(){return JSON.stringify([status?.directoryFingerprint,status?.username]);}
+  const sending=new Set();
+  const inviteKey=row=>JSON.stringify([row.account,row.serverId,row.fingerprint,row.username]);
+  function rememberInvite(row){
+    const rest=inviteRows().filter(x=>inviteKey(x)!==inviteKey(row));
+    if(row.stage)rest.push(row);
+    localStorage.setItem(guideStorage,JSON.stringify(rest.slice(-200)));
+    renderGuideGroup();
+  }
+  function newInvite(username){return {account:guideAccount(),username,serverId:selectedServerId,fingerprint:selectedGroupPin,stage:'pending',until:Date.now()+7*86400000};}
+  async function sendGuideInvite(row){
+    const key=inviteKey(row);
+    if(sending.has(key)||row.account!==guideAccount()||!status?.online||!friends.some(f=>f.username===row.username))return;
+    sending.add(key);
+    try {
+      const {username,fingerprint,serverId}=row;
+      const response=await window.seedhost.call('accountSend',{username,fingerprint,serverId});
+      if(response?.group!==fingerprint||response.username!==username)throw new Error('Could not verify the invitation.');
+      rememberInvite({...row,stage:'sent'});
+      if(selectedGroupPin===fingerprint)$('setup-friend-feedback').textContent=`Invited @${username}. ${response.versionWarning||''}`;
+    } catch(e) {
+      rememberInvite({...row,stage:'retry'});
+      if(selectedGroupPin===row.fingerprint)$('setup-friend-feedback').textContent=message(e);
+    } finally {sending.delete(key);renderGuideGroup();}
+  }
+  function renderGuideGroup(){
+    if(!$('setup-group-choice'))return;
+    $('setup-group-choice').hidden=hasGroup||!selectedServerId;
+    $('setup-create-group').disabled=!status?.online||!status?.signedIn||working;
+    $('setup-friend-only').hidden=!status?.signedIn || $('setup-group-people').dataset.only===selectedServerId;
+    $('setup-group-people').hidden=(!hasGroup && !!selectedServerId && !$('setup-friend-only').hidden)||!status?.signedIn;
+    $('setup-invite-title').hidden=$('setup-invite-help').hidden=!hasGroup;
+    $('setup-friend-send').textContent=hasGroup?'Add & invite':'Send friend request';
+    $('setup-invites').hidden=!hasGroup;
+    if(!hasGroup||!status?.signedIn)return;
+    const rows=inviteRows().filter(x=>x.account===guideAccount()&&x.fingerprint===selectedGroupPin&&x.serverId===selectedServerId);
+    const list=$('setup-invites'),pending=$('setup-pending');
+    const signature=JSON.stringify([selectedGroupPin,rows,friends.map(f=>f.username),status.online,working,[...sending]]);
+    if(list.dataset.sig===signature)return;
+    list.dataset.sig=signature;list.replaceChildren();pending.replaceChildren();
+    for(const f of friends){
+      const row=rows.find(x=>x.username===f.username)??newInvite(f.username);
+      const li=element('li',''),btn=element('button','button button-small',row.stage==='sent'?'Invited':row.stage==='retry'?'Retry':'Invite');
+      btn.type='button';btn.disabled=working||!status.online||row.stage==='sent'||sending.has(inviteKey(row));
+      btn.onclick=()=>{btn.disabled=true;void sendGuideInvite(row);};
+      li.append(element('span','',`@${f.username}`),btn);list.append(li);
+    }
+    for(const row of rows.filter(x=>x.stage==='pending')){
+      const item=element('div',''),cancel=element('button','text-button','Cancel invite');
+      cancel.type='button';cancel.disabled=sending.has(inviteKey(row));cancel.onclick=()=>rememberInvite({...row,stage:null});
+      item.append(element('span','',`@${row.username} · Waiting for acceptance`),cancel);pending.append(item);
+    }
+  }
+  $('setup-friend-only')?.addEventListener('click',()=>{$('setup-group-people').dataset.only=selectedServerId;renderGuideGroup();$('setup-friend-username').focus();});
+  $('setup-group-skip')?.addEventListener('click',()=>$('setup-skip').click());
+  $('setup-create-group')?.addEventListener('click',()=>{
+    const id=selectedServerId;
+    if(!id||hasGroup||working||!status?.online)return;
+    void withOp('setup-friend-feedback',async current=>{
+      const check=await window.seedhost.call('getState');
+      if(!current()||check?.server?.id!==id||check.relay)return;
+      const result=await window.seedhost.call('accountStartGroup');
+      const live=await window.seedhost.call('getState');
+      if(!result?.created||live?.server?.id!==id||!validPin(live.relay?.fingerprint))throw new Error('Could not confirm the group.');
+      if(current()){syncWorld(live);render();changed();}
+    });
+  });
   function bindFriendAdd(formId,inputId,submitId,feedbackId){
     $(formId).addEventListener('submit',event=>{
       event.preventDefault(); if($(submitId).disabled||!$(formId).reportValidity())return;
       const username=$(inputId).value.trim().toLowerCase();
       if(!validUsername(username)){$(feedbackId).textContent='Enter a username: 3–24 letters, numbers or underscores.';return;}
       if(status?.username===username){$(feedbackId).textContent='That is your own username. Sign in as a different account to add friends by username.';return;}
+      const invite=feedbackId==='setup-friend-feedback'&&hasGroup?newInvite(username):null;
       const recordGuide=feedbackId==='setup-friend-feedback'?window.seedGuideFriends?.capture():null;
       void withOp(feedbackId, async current=>{
         const result=await window.seedhost.call('accountFriendSend',{username});
         if(!current())return;
         const mutual=result?.added===true&&result.username===username;
         if(!mutual&&(result?.sent!==true||result.username!==username||!validText(result.id)))throw new Error('The friend request could not be confirmed. Refresh and check before retrying.');
+        if(invite)rememberInvite(invite);
         if(!await readLists(current))return;
         if(recordGuide && !await recordGuide(mutual?'accepted':'request-pending',current))return;
         if(!current())return;
@@ -842,6 +918,7 @@
       if(g.serverId!==selectedServerId){await window.seedhost.call('selectServer',{id:g.serverId});if(!current())return;}
       const result=await window.seedhost.call('disbandGroup',{id:g.serverId,fingerprint:g.fingerprint});
       if(!current())return;
+      if(result?.waitingFor){$('hosting-group-feedback').textContent=`Waiting for ${result.waitingFor} to return the world.`;changed();return;}
       if(result?.disbanded!==true)throw new Error('Disband could not be confirmed. Check groups before retrying.');
       groupChecks.delete(g.fingerprint);
       hostingGroups=hostingGroups.filter(entry=>entry.fingerprint!==g.fingerprint);

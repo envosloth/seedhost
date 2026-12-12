@@ -6,7 +6,7 @@ import { modTarget, readModIndex, sourceMatches, writeModIndex, type IndexedMod,
 import { assertModInstallComplete } from './mod-transaction.js';
 export { assertModInstallComplete } from './mod-transaction.js';
 
-export interface InstallModInput { projectId: string; targets?: ModSide[] }
+export interface InstallModInput { projectId: string; targets?: ModSide[]; /** Install exactly this version of the project (an update the person was offered). */ versionId?: string }
 export interface InstalledMod { projectId: string; title: string; versionId: string; versionNumber: string; filename: string; targets: ModSide[] }
 
 /** Resolve first, verify all downloads second, publish both folders and metadata last; never silently upgrade. */
@@ -14,6 +14,7 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
   await assertModInstallComplete(serverDir);
   if (!input || !isProjectKey(input.projectId)) throw new Error('Invalid Modrinth project id');
   if (input.targets !== undefined && (!Array.isArray(input.targets) || !input.targets.length || input.targets.length > 2 || input.targets.some((side) => !isModKind(side)) || new Set(input.targets).size !== input.targets.length)) throw new Error('Invalid mod targets');
+  if (input.versionId !== undefined && !isProjectKey(input.versionId)) throw new Error('Invalid Modrinth version id');
   const index = await readModIndex(serverDir);
   const target = await modTarget(serverDir, index);
   assertModTarget(target);
@@ -56,7 +57,7 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
     if (selected.size > 100) throw new Error('Mod dependency graph exceeds the safety limit');
     for (const dependency of version.requiredProjects) await visit(dependency.projectId, dependency.versionId, merged, depth + 1);
   };
-  await visit(input.projectId, null, input.targets, 0);
+  await visit(input.projectId, input.versionId ?? null, input.targets, 0);
 
   for (const mod of selected.values()) {
     for (const conflict of mod.version.incompatibleProjects) {
