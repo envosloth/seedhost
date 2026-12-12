@@ -2,7 +2,7 @@ import { createHash, createPrivateKey, randomUUID, X509Certificate } from 'node:
 import { mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { TLSSocket } from 'node:tls';
-import { connectPeer, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
+import { connectPeer, isRetryablePeerError, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { RelayTooOld, type RelayOperation } from './relay-client.js';
 import { receiveSnapshot } from './transfers.js';
 import { friendName, fingerprintOK, alwaysOnModeOK, readRelayConfig, type AlwaysOnMode } from './relay-friends-store.js';
@@ -75,8 +75,25 @@ function parseView(reply: Record<string, unknown>): AlwaysOnView {
   };
 }
 
-export async function relayAlwaysOnStatus(identity: PeerIdentity, relay: RelayPeer): Promise<AlwaysOnView> {
-  return parseView(await ask(identity, relay, request('always-on-status')));
+export async function relayAlwaysOnStatus(identity: PeerIdentity, relay: RelayPeer, options: { retries?: number; retryDelayMs?: number } = {}): Promise<AlwaysOnView> {
+  const retries = Math.max(0, options.retries ?? 1);
+  const retryDelayMs = Math.max(10, options.retryDelayMs ?? 350);
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return parseView(await ask(identity, relay, request('always-on-status')));
+    } catch (error) {
+      lastError = error;
+      if (attempt >= retries || error instanceof RelayTooOld || !isRetryablePeerError(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  }
+  throw lastError;
+}
+
+/** Owner-only remote Turn off: turns Keep this group online off on whichever PC currently keeps it online. */
+export async function relayKeepOnlineDisable(identity: PeerIdentity, relay: RelayPeer): Promise<AlwaysOnView> {
+  return parseView(await ask(identity, relay, request('keep-online-disable')));
 }
 
 export async function relayKeepOnlineRequest(identity: PeerIdentity, relay: RelayPeer, mode: AlwaysOnMode): Promise<AlwaysOnView> {

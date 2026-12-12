@@ -60,14 +60,14 @@ export class RelayRendezvous {
     const previous = this.hosts.get(fingerprint);
     this.hosts.set(fingerprint, entry);
     if (previous && previous.socket !== socket) previous.socket.destroy();
-    socket.setKeepAlive(true, 20000);
+    socket.setKeepAlive(true, 10000);
     socket.once('close', () => { if (this.hosts.get(fingerprint) === entry) this.hosts.delete(fingerprint); });
     try { await writeFrame(socket, { type: 'account-result', data: { hosting: true } }); }
     catch (error) { if (this.hosts.get(fingerprint) === entry) this.hosts.delete(fingerprint); throw error; }
     void (async () => {
       try {
         for (;;) {
-          const frame = await readFrame(socket, 256, 100000);
+          const frame = await readFrame(socket, 256, 75000);
           if (!frame || frame.type !== 'relay-ping' || Object.keys(frame).length !== 1) throw new Error('Invalid relay control frame');
           await writeFrame(socket, { type: 'relay-pong' });
         }
@@ -166,11 +166,11 @@ export class DirectoryRelayHost {
   }
 
   private async run(): Promise<void> {
-    let delay = 1000;
+    let delay = 250;
     while (!this.stopped) {
       if (this.current.state !== 'online') this.current = { ...this.current, state: this.current.state === 'off' ? 'connecting' : this.current.state };
       let wait = delay;
-      try { await this.session(); delay = 1000; wait = 1000; }
+      try { await this.session(); delay = 250; wait = 250; }
       catch (error) {
         if (this.stopped) break;
         const unsupported = (error as Error)?.message === UNSUPPORTED;
@@ -190,10 +190,10 @@ export class DirectoryRelayHost {
     const socket = await connectPeerDirect(this.identity, this.endpoint.fingerprint, this.endpoint.host, this.endpoint.port);
     this.control = socket;
     if (this.stopped) { socket.destroy(); return; }
-    const pingMs = this.options.pingMs ?? 25000;
+    const pingMs = this.options.pingMs ?? 15000;
     let ping: NodeJS.Timeout | undefined;
     try {
-      socket.setKeepAlive(true, 20000);
+      socket.setKeepAlive(true, 10000);
       await writeFrame(socket, { type: 'account', version: 1, op: 'relay-host', payload: {} });
       const reply = await readFrame(socket, 4096, 10000);
       if (reply?.type === 'account-error') throw new Error(String(reply.message ?? 'Directory refused'));
@@ -202,7 +202,7 @@ export class DirectoryRelayHost {
       ping = setInterval(() => { void writeFrame(socket, { type: 'relay-ping' }).catch(() => socket.destroy()); }, pingMs);
       ping.unref?.();
       for (;;) {
-        const frame = await readFrame(socket, 4096, Math.min(120000, pingMs * 3));
+        const frame = await readFrame(socket, 4096, Math.min(90000, Math.max(pingMs * 2 + 5000, pingMs * 3)));
         if (frame?.type === 'relay-pong') continue;
         if (frame?.type === 'relay-incoming' && typeof frame.session === 'string' && SESSION.test(frame.session)) { void this.acceptSession(frame.session); continue; }
         throw new Error('Invalid directory frame');
@@ -242,9 +242,7 @@ export class DirectoryRelayHost {
 
 /** Friend side: the second route connectPeer() uses when the group's host PC cannot be reached directly. */
 export function directoryRouteFallback(endpoint: AccountEndpoint): PeerRouteFallback {
-  return async (identity, fingerprint) => {
-    // The directory itself is only ever reached directly.
-    if (fingerprint === endpoint.fingerprint) return null;
+  const attemptConnect = async (identity: PeerIdentity, fingerprint: string): Promise<TLSSocket> => {
     const socket = await connectPeerDirect(identity, endpoint.fingerprint, endpoint.host, endpoint.port);
     try {
       await writeFrame(socket, { type: 'account', version: 1, op: 'relay-connect', payload: { fingerprint } });
@@ -256,5 +254,20 @@ export function directoryRouteFallback(endpoint: AccountEndpoint): PeerRouteFall
       if (reply?.type !== 'account-result' || reply.data?.spliced !== true) throw new PeerTransportError('PEER_DISCONNECTED', 'the SeedHost directory sent an invalid relay reply');
       return socket;
     } catch (error) { socket.destroy(); throw error; }
+  };
+  return async (identity, fingerprint) => {
+    // The directory itself is only ever reached directly.
+    if (fingerprint === endpoint.fingerprint) return null;
+    try {
+      return await attemptConnect(identity, fingerprint);
+    } catch (error) {
+      // A host PC reconnecting to the directory leaves a ~250 ms gap; retry once silently before reporting offline.
+      const msg = String((error as Error)?.message ?? '');
+      if (error instanceof PeerTransportError && error.code === 'PEER_DISCONNECTED' && (msg === HOST_OFFLINE_MESSAGE || /did not answer in time/i.test(msg))) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        return attemptConnect(identity, fingerprint);
+      }
+      throw error;
+    }
   };
 }

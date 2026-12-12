@@ -6,6 +6,12 @@
 .keep-online-heading h3 { margin: 0; font: var(--t-heading); color: var(--c-text); }
 .keep-online-heading .field-help { margin: var(--s-2) 0 0; max-width: 62ch; }
 .keep-online-card .keep-online-toggle { display: inline-flex; flex: none; align-items: center; gap: var(--s-4); margin: 0; color: var(--c-text-2); font: var(--t-label); cursor: pointer; }
+.keep-online-card .keep-online-toggle[hidden] { display: none; }
+.keep-online-owner-actions { display: flex; flex: none; flex-wrap: wrap; gap: var(--s-3); }
+.keep-online-owner-actions[hidden] { display: none; }
+.keep-online-move-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--c-border-strong); border-radius: var(--r-md); background: var(--c-inset); }
+.keep-online-move-panel[hidden] { display: none; }
+.keep-online-move-panel .field-help { margin: 0; color: var(--c-text-2); flex: 1 1 240px; }
 .keep-online-toggle input.switch { margin: 0; }
 .keep-online-toggle:has(input:disabled) { cursor: not-allowed; color: var(--c-text-3); }
 

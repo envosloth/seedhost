@@ -22,7 +22,7 @@ import { durableJSON, fingerprintOK, friendName, validateServerMetadata, readRel
 export const HOME_CHUNK_BYTES = 512 * 1024;
 /** How long a copied group waits for the new PC to confirm it before the move is treated as cancelled. */
 export const MOVE_CONFIRM_MS = 10 * 60_000;
-export const KEEP_ONLINE_OPS = ['always-on-status', 'keep-online-request', 'keep-online-approve', 'keep-online-withdraw', 'always-on-yield', 'home-move', 'home-move-status', 'home-move-done'] as const;
+export const KEEP_ONLINE_OPS = ['always-on-status', 'keep-online-request', 'keep-online-approve', 'keep-online-withdraw', 'keep-online-disable', 'always-on-yield', 'home-move', 'home-move-status', 'home-move-done'] as const;
 /** An unanswered request to keep the group online lapses after a week (the asking PC may be long gone). */
 export const KEEP_ONLINE_REQUEST_TTL_MS = 7 * 24 * 3600_000;
 /** The request still counts: allowed ones always (the move follows), unanswered ones until they lapse. */
@@ -138,6 +138,8 @@ export class RelayNode {
   private game?: RelayGameGateway;
   /** Optional one-click public address for this relay's player gateway; any member can turn it on. */
   publicAddress?: PublicAddress;
+  /** Local callback when Keep this group online is turned off remotely by the group owner. */
+  onAlwaysOnChanged?: () => Promise<void> | void;
   /** Running same-PC owner application binding only; no file paths or remote commands on the wire. */
   publishStoppedInitial?: (group: string, owner: string) => Promise<void>;
   private initialPublication?: Promise<void>;
@@ -886,6 +888,21 @@ export class RelayNode {
     });
   }
 
+  /** Owner-only remote Turn off: stop keeping this group online on this PC and clear any pending request. */
+  private async disableKeepOnline(source: string): Promise<void> {
+    await this.mutate(async config => {
+      if (config.moving || config.movedTo) throw new Error('This group is moving to another PC; try again in a minute');
+      this.requireMember(source, config);
+      if (config.owner !== source) throw new Error('Only the group owner can turn Keep this group online off from another PC');
+      delete config.alwaysOn;
+      delete config.keepOnline;
+      config.alwaysOnDecided = true;
+    });
+    this.setKeepOnlineAddress(null);
+    await this.game?.validate();
+    await this.onAlwaysOnChanged?.();
+  }
+
   /** Mode B: a member pressed Start while this PC runs the world because nobody else was hosting. */
   private async yieldFor(source: string): Promise<void> {
     const on = this.config.alwaysOn;
@@ -1063,6 +1080,11 @@ export class RelayNode {
       }
       if (request.op === 'keep-online-withdraw') {
         await this.withdrawKeepOnline(source);
+        await writeFrame(socket, this.alwaysOnView(source));
+        return;
+      }
+      if (request.op === 'keep-online-disable') {
+        await this.disableKeepOnline(source);
         await writeFrame(socket, this.alwaysOnView(source));
         return;
       }

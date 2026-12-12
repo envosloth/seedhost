@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Keep this group online: member info view & stable connection
+
+- **Info-only view when another PC keeps the group online.** Non-owner members no longer see the turn-on switch or mode choices once another PC keeps the group online — they see who keeps it online, the copyable group address, the mode, and whether that PC is online (with a relative *"last seen"* time when offline). Group owners see the same info plus **Turn off** and **Move to another PC**, while the keeper PC retains its full controls.
+- **No more brief false "disconnected" errors.** Shortened directory keepalive intervals and reconnect backoffs, added silent single-retry recovery on transient blips, and added a ~35-second sustained-outage threshold before reporting the keeper PC offline (recovering cleanly without layout shift or flicker).
+
 ## 0.9.3-beta
 
 Unsigned portable Windows and Linux x64 beta. Adds in-app updates on Linux (for both packaged Linux `.tar.gz` releases and existing Linux git source-checkout installs), ships verified portable `SeedHost-0.9.3-beta-linux-x64.tar.gz` archives alongside Windows `.zip` releases, and fixes two Linux mini-PC bugs in **Keep this group online** (allowing the group's home PC to re-enable its own switch and shortening playit's UNIX socket path under `$XDG_RUNTIME_DIR`). Keep independent world backups.

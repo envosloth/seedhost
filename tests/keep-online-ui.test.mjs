@@ -129,14 +129,16 @@ test('on here but offline: the address problem is said plainly and the missing a
   assert.equal(await page.locator('#keep-online-address').evaluate(n => n.classList.contains('is-missing')), true);
 });
 
-test('a friend in Address + hand-offs mode sees who keeps it online, who hosts now and what Start does', async () => {
+test('a friend in Address + hand-offs mode sees info only (no switch/modes), who keeps it online, who hosts now and what Start does', async () => {
   await open({ ...base, mode: 'address', keptBy: 'Mini PC', youOwn: false }, { hosting: 'Bob' });
-  assert.equal(await page.locator('#keep-online-switch').isChecked(), false);
+  assert.equal(await page.locator('#keep-online-switch').isVisible(), false, 'member sees info only while another PC keeps it online');
+  assert.equal(await page.locator('#keep-online-modes').isVisible(), false, 'mode choices stay hidden for members');
+  assert.equal(await page.locator('#keep-online-owner-actions').isVisible(), false, 'owner actions stay hidden for members');
   assert.equal(await text('#keep-online-by'), 'Mini PC');
   assert.match(await text('#keep-online-online'), /^Online/);
   await page.waitForFunction(() => document.getElementById('keep-online-host').textContent === 'Bob');
   assert.match(await text('#keep-online-explain'), /The world stays on Mini PC between hosts, so you can press Start even when the last host’s PC is off\..*Start hosts it on your PC/s);
-  assert.match(await text('#keep-online-switch-help'), /asks the group owner/i);
+  assert.match(await text('#keep-online-switch-help'), /Managed by Mini PC\./);
   assert.equal(await text('#keep-online-address'), 'Shown on Mini PC', 'a member is never shown a made-up address');
 });
 
