@@ -119,7 +119,7 @@ test('Settings: Hardcore sets difficulty to Hard and locks it with the reason; o
   assert.equal(await page.locator('#property-difficulty').inputValue(), 'hard');
   assert.equal(await page.locator('#property-difficulty').isDisabled(), true);
   assert.equal((await page.locator('#property-difficulty-lock').textContent()).trim(), 'Hardcore worlds always use Hard difficulty');
-  await click('#properties-save'); await page.waitForFunction(() => document.querySelector('#properties-feedback').textContent.includes('Verified'));
+  await page.waitForFunction(() => document.querySelector('#properties-feedback').textContent.includes('Verified'));
   const saved = (await fixture()).calls.find(c => c.method === 'saveServerSettings');
   assert.deepEqual(saved.payload.settings, { difficulty: 'hard', hardcore: true });
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await ready();

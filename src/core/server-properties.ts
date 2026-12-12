@@ -153,6 +153,14 @@ export function readPropertyValues(text: string, keys: readonly string[]): Recor
   return result;
 }
 
+/** Update only `level-seed` in server.properties, keeping every other setting and comment intact. */
+export function patchLevelSeed(text: string, seed: string): string {
+  if (typeof seed !== 'string' || seed.length > 128 || /[\x00-\x1f\x7f]/.test(seed) || /[\ud800-\udfff]/u.test(seed)) {
+    throw new Error('Enter a seed of up to 128 characters with no control characters.');
+  }
+  return writePropertyPatch(text, { 'level-seed': seed });
+}
+
 function writePropertyPatch(text: string, patch: Record<string, string>): string {
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/\r\n|\r|\n/);

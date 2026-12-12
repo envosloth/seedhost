@@ -1013,8 +1013,8 @@ export class RelayNode {
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
-          Object.keys(request).length !== (request.op === 'host-start' && request.tunnels === true ? 8 : ['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' || request.op === 'keep-online-approve' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'shared-address-set' || request.op === 'keep-online-request' || request.op === 'home-move-status' || request.op === 'home-move-done' ? 4 : 3)) {
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'set-members-can-reset', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
+          Object.keys(request).length !== (request.op === 'host-start' && request.tunnels === true ? 8 : ['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' || request.op === 'keep-online-approve' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'set-members-can-reset' || request.op === 'shared-address-set' || request.op === 'keep-online-request' || request.op === 'home-move-status' || request.op === 'home-move-done' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
       await this.reload();
@@ -1093,10 +1093,20 @@ export class RelayNode {
       if (request.op === 'server-metadata') {
         await this.mutate(async config => {
           this.requireMember(source, config);
-          if (config.owner !== source) throw new Error('Only the appointed group owner can set the server name');
-          config.serverMetadata = validateServerMetadata(request.metadata, source);
+          if (!config.owner) throw new Error('Only a group with an appointed owner can set the server name');
+          config.serverMetadata = validateServerMetadata(request.metadata, config.owner);
         });
         await writeFrame(socket, { type: 'relay-metadata-saved' });
+        return;
+      }
+      if (request.op === 'set-members-can-reset') {
+        if (typeof request.enabled !== 'boolean') throw new Error('Invalid world reset setting');
+        await this.mutate(async config => {
+          this.requireMember(source, config);
+          if (config.owner !== source) throw new Error('Only the group owner can change who can reset the world');
+          config.membersCanResetWorld = request.enabled as boolean;
+        });
+        await writeFrame(socket, { type: 'relay-members-can-reset', enabled: request.enabled });
         return;
       }
       if (request.op === 'withdraw-offer') {
@@ -1273,6 +1283,7 @@ export class RelayNode {
         await writeFrame(socket, { type: 'relay-friends', canManage: this.config.owner === source, owner: this.config.owner ?? null, members: this.config.trusted.map((member) => ({ ...member, you: member.fingerprint === source })),
           custody: !custody ? 'unknown' : custody.state === 'owned' ? 'parked' : custody.state === 'offered' ? 'pending' : 'held',
           holder: custody?.state === 'transferred' ? this.nameOf(custody.owner) : null,
+          membersCanResetWorld: this.config.membersCanResetWorld === true,
           ...(this.config.serverMetadata ? { serverMetadata: this.config.serverMetadata } : {}) });
         return;
       }

@@ -108,7 +108,7 @@ test('Performance: before the first reading the cards say Measuring… (muted), 
   await page.waitForFunction(() => document.querySelector('#performance-cpu').textContent === '40%', null, { timeout: 5000 });
 });
 
-test('Server settings: grouped sections with plain labels; edits show an unsaved count and Save clears it', async () => {
+test('Server settings: grouped sections with plain labels; edits autosave and clear the pending indicator', async () => {
   await reset(); await openWorld(); await openSub('world-settings-tab', 'server-settings-tab');
   const headings = await page.locator('#properties-form .settings-group-title').allTextContents();
   assert.deepEqual(headings, ['World', 'Players', 'Performance', 'Connection']);
@@ -116,12 +116,10 @@ test('Server settings: grouped sections with plain labels; edits show an unsaved
   assert.doesNotMatch(await page.locator('#properties-help').textContent(), /Indeterminate/);
   assert.equal(await page.locator('#properties-dirty').textContent(), '');
   await page.locator('#property-max-players').fill('12');
-  assert.equal(await page.locator('#properties-dirty').textContent(), '1 unsaved change');
   await page.locator('#property-pvp').uncheck();
-  assert.equal(await page.locator('#properties-dirty').textContent(), '2 unsaved changes');
-  await click('#properties-save');
-  await page.waitForFunction(() => document.querySelector('#properties-feedback').textContent.startsWith('Verified'));
-  assert.deepEqual((await calls('saveServerSettings'))[0].payload, { id: 'alpha', settings: { 'max-players': 12, pvp: false } });
+  await page.waitForFunction(() => document.querySelector('#properties-feedback').textContent.startsWith('Verified') && document.querySelector('#properties-status').textContent === 'Saved');
+  const merged = Object.assign({}, ...(await calls('saveServerSettings')).map(c => c.payload.settings));
+  assert.deepEqual(merged, { 'max-players': 12, pvp: false });
   assert.equal(await page.locator('#properties-dirty').textContent(), '');
 });
 

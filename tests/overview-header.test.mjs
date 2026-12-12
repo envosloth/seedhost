@@ -70,19 +70,20 @@ test('inline click-to-rename replaces Rename button, handles Enter/Esc/blur, and
   await page.locator('#server-name').evaluate(() => document.querySelector('#rename-server-input').blur());
   await page.waitForFunction(() => document.querySelector('#server-name')?.textContent?.trim() === 'Birch Ridge');
 
-  // Non-owner in a group world cannot rename and sees why on hover.
+  // Confirmed non-owner member in a group world can also rename the world.
   await qa.reset(f => {
     f.state.relay = { name: 'Friends SMP', fingerprint: PIN, parkOnStop: true };
     f.state.server.group = { name: 'Friends SMP', fingerprint: PIN, parkOnStop: true };
     f.state.servers[0].group = { fingerprint: PIN, parkOnStop: true };
-    f.responses = { listFriends: { value: { owner: 'f'.repeat(64), canManage: false, members: [{ fingerprint: 'f'.repeat(64), name: 'Owner', you: false }, { fingerprint: f.state.deviceId, name: 'You', you: true }] } } };
+    f.responses = { listFriends: { value: { owner: 'f'.repeat(64), canManage: false, custody: 'parked', holder: null, members: [{ fingerprint: 'f'.repeat(64), name: 'Owner', you: false }, { fingerprint: f.state.deviceId, name: 'You', you: true }] } } };
   });
   await openWorld('alpha');
   await page.waitForTimeout(300);
   await page.locator('#server-name').click();
-  assert.equal(await page.locator('#rename-server-form').isVisible(), false, 'non-owner cannot open rename');
-  const hint = (await page.locator('#server-name').getAttribute('data-hint')) || (await page.locator('#server-name').getAttribute('title')) || '';
-  assert.match(hint, /owner/i);
+  assert.equal(await page.locator('#rename-server-form').isVisible(), true, 'confirmed group member can open inline rename');
+  await page.locator('#rename-server-input').fill('Member Grove');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('#server-name')?.textContent?.trim() === 'Member Grove');
 });
 
 test('no visible Stopped/Online pill; Start sits right next to name and follows length; address bubble sits top-right', async () => {

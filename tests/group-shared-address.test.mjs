@@ -533,8 +533,10 @@ test('an owner rename reaches every member without anyone re-downloading the wor
   await member.groupAddressStatus();
   assert.equal((await member.getState()).server.name, 'Renamed World');
   const memberId = (await member.getState()).server.id;
-  await assert.rejects(() => member.renameServer(memberId, 'Member Rename'), /owner/i, 'only the group owner names the group’s server');
-  assert.equal((await member.getState()).server.name, 'Renamed World');
+  await member.renameServer(memberId, 'Member Rename');
+  assert.equal((await member.getState()).server.name, 'Member Rename');
+  await owner.groupAddressStatus();
+  assert.equal((await owner.getState()).server.name, 'Member Rename');
 });
 
 test('a PC removed from the group loses any leftover copy of the group key the next time it looks', async (t) => {
@@ -598,9 +600,9 @@ test('the desktop app can rename a server through its own window (validated IPC,
   const renderer = await readFile('apps/desktop/renderer.js', 'utf8');
   assert.match(renderer, /runAction\('renameServer'/);
   assert.doesNotMatch(renderer, /\bprompt\(/, 'renaming uses the app’s own UI, not a native prompt');
-  // Members are not offered inline rename the group's host PC would refuse: only the confirmed group owner can rename.
-  assert.match(renderer, /renameAllowed = Boolean\(renameServer\) && \(!renameServer\.group \|\| ownsGroup\)/);
-  assert.match(renderer, /const ownsGroup = Boolean\([^;]*friends\.owner === state\?\.deviceId\)/);
+  // Confirmed group members (as well as solo owners) can use inline rename; non-members/unconfirmed states are guarded.
+  assert.match(renderer, /renameAllowed = Boolean\(renameServer\) && \(!renameServer\.group \|\| memberOfGroup\)/);
+  assert.match(renderer, /const memberOfGroup = Boolean\(renameServer\?\.group && context && renameServer\.group\.fingerprint === context && verifiedMember\)/);
 });
 
 /** Move only Date.now forward (as tests/relay-stuck-host-recovery.test.mjs does): the relay's ten-minute window. */

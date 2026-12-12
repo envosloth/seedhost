@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Group edits, Reset world & properties autosave
+
+- **Any group member can rename and change the server photo.** Confirmed hosting-group members can now rename a shared world inline and upload or remove its 64×64 server photo while the server is stopped, syncing cleanly to the rest of the group (last write wins).
+- **Reset world with seed choice.** Added a **Reset world** danger section at the bottom of **Settings → Server** that always creates a pinned backup (`Before resetting world`) first, lets you choose **New random seed** (default), **Same seed** (preserving `level-seed` or the existing `level.dat` seed), or **My own seed**, and removes only world map folders while keeping settings, mods, ops, bans, and whitelist intact.
+- **Owner control for group resets.** On hosting-group worlds, **Reset world** is owner-only by default; the group owner can allow members to reset the world via **Members can reset the world** in **Group settings**.
+- **Server properties autosave.** Removed the **Save properties** button in **Settings → Server**; changes now autosave with a short debounce (showing a **Saved** pill and inline validation errors for invalid numbers without saving invalid values) and take effect on the next start.
+
 ## 0.9.3-beta
 
 Unsigned portable Windows and Linux x64 beta. Adds in-app updates on Linux (for both packaged Linux `.tar.gz` releases and existing Linux git source-checkout installs), ships verified portable `SeedHost-0.9.3-beta-linux-x64.tar.gz` archives alongside Windows `.zip` releases, and fixes two Linux mini-PC bugs in **Keep this group online** (allowing the group's home PC to re-enable its own switch and shortening playit's UNIX socket path under `$XDG_RUNTIME_DIR`). Keep independent world backups.

@@ -66,11 +66,10 @@ test('new member Start publishes the owner title and later hosting aliases canno
  try {assert.deepEqual((await client.relayFriends(owner.identity,{fingerprint:peer.fingerprint,...restarted.endpoint})).serverMetadata,saved.serverMetadata);}finally{await restarted.close();}
 });
 
-test('real pinned TLS rejects nonowner, untrusted and malformed metadata without altering the durable title',async t=>{
+test('real pinned TLS rejects untrusted and malformed metadata without altering the durable title, while allowing member rename',async t=>{
  const {relay,owner,member,peer}=await fixture(t);
  await member.joinHostingGroup({code:(await owner.createInvite()).code,name:'Member',serverId:null});await owner.parkAtRelay();await relay.settled();
  const before=await readFile(path.join(relay.root,'relay.json'),'utf8');
- await assert.rejects(client.relaySetServerName(member.identity,peer,'Member local alias'),/owner/i);
  const outsider=await createIdentity();await assert.rejects(client.relaySetServerName(outsider,peer,'Intruder'),/untrusted|denied|refused/i);
  await assert.rejects(client.relayFriends(owner.identity,{...peer,fingerprint:outsider.fingerprint}),/identity|pin|certificate|fingerprint/i);
  for(const metadata of [{owner:member.identity.fingerprint,name:'Wrong owner'},{owner:owner.identity.fingerprint,name:' '},{owner:owner.identity.fingerprint,name:'x'.repeat(101)},{owner:owner.identity.fingerprint,name:'bad\nname'},{owner:owner.identity.fingerprint,name:'World',playitKey:'not allowed'},{owner:owner.identity.fingerprint,name:'World',executable:'not allowed'}]) {
@@ -82,6 +81,8 @@ test('real pinned TLS rejects nonowner, untrusted and malformed metadata without
  await assert.rejects(client.relayFriends(member.identity,peer),/metadata/i);
  const state=await member.getState();await assert.rejects(member.claimPendingGroup(peer.fingerprint),/metadata/i);assert.deepEqual((await member.getState()).servers,state.servers);assert.deepEqual((await member.getState()).pendingGroups,state.pendingGroups);
  corrupt=false;await member.claimPendingGroup(peer.fingerprint);await relay.settled();assert.equal((await member.getState()).server.name,'The Owner World');
+ await client.relaySetServerName(member.identity,peer,'Member Renamed World');
+ assert.equal((await client.relayFriends(owner.identity,peer)).serverMetadata?.name,'Member Renamed World');
 });
 
 test('local owner untrust permits restart and a trusted replacement canonical title without resurrecting the former owner',async t=>{

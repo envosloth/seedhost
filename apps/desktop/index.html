@@ -849,6 +849,8 @@
       <h3 class="sheet-section-title">Members</h3>
       <label class="switch-row" for="hosting-members-invite" data-hint="Off: only you invite. On: any member can invite people who can host."><span><strong id="hosting-members-invite-label">Members can invite people</strong></span><input id="hosting-members-invite" class="switch" type="checkbox" role="switch" disabled></label>
       <p id="hosting-members-invite-feedback" class="field-help" role="status" aria-live="polite"></p>
+      <label class="switch-row" for="hosting-members-reset" data-hint="Off: only you can reset the world. On: any member can reset it (a backup is always saved first)."><span><strong id="hosting-members-reset-label">Members can reset the world</strong></span><input id="hosting-members-reset" class="switch" type="checkbox" role="switch" disabled></label>
+      <p id="hosting-members-reset-feedback" class="field-help" role="status" aria-live="polite"></p>
     </section>
     <section class="sheet-section" aria-labelledby="hosting-route-heading">
       <h3 id="hosting-route-heading" class="sheet-section-title group-setting-title" data-hint="Most groups never change this. Does not create a tunnel — set an address only if you already have an existing port forward or shared VPN to this PC.">Invitation address <span class="pill">Advanced</span></h3>
@@ -908,6 +910,25 @@
     <footer class="location-dialog-footer">
       <button id="location-cancel" type="button" class="button">Cancel</button>
       <button id="location-confirm" type="button" class="button button-primary">Download &amp; start</button>
+    </footer>
+  </dialog>
+  <dialog id="reset-world-dialog" class="sheet account-dialog reset-world-dialog" aria-labelledby="reset-world-title">
+    <div class="sheet-head"><div><h2 id="reset-world-title">Reset world</h2></div><button id="reset-world-close" type="button" class="icon-button" aria-label="Close Reset world" data-hint="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <p class="field-help">Always saves a backup first, then replaces the world map. Settings, mods, ops, bans and whitelist stay.</p>
+    <fieldset class="reset-world-seeds">
+      <legend>New world seed</legend>
+      <label class="reset-world-option" for="reset-world-seed-random"><input id="reset-world-seed-random" type="radio" name="reset-world-seed-mode" value="random" checked><span><strong>New random seed</strong><small>Generates a brand-new map.</small></span></label>
+      <label class="reset-world-option" for="reset-world-seed-same"><input id="reset-world-seed-same" type="radio" name="reset-world-seed-mode" value="same"><span><strong>Same seed</strong><small>Rebuilds the same terrain fresh.</small></span></label>
+      <label class="reset-world-option" for="reset-world-seed-custom"><input id="reset-world-seed-custom" type="radio" name="reset-world-seed-mode" value="custom"><span><strong>My own seed</strong><small>Type any seed number or text.</small></span></label>
+    </fieldset>
+    <div id="reset-world-custom-wrap" class="reset-world-custom-wrap" hidden>
+      <label for="reset-world-custom-seed">Seed</label>
+      <input id="reset-world-custom-seed" type="text" maxlength="128" autocomplete="off" spellcheck="false" placeholder="Enter a seed number or phrase">
+    </div>
+    <p id="reset-world-dialog-error" class="field-help is-error" role="alert" hidden></p>
+    <footer class="location-dialog-footer">
+      <button id="reset-world-cancel" type="button" class="button">Cancel</button>
+      <button id="reset-world-confirm" type="button" class="button button-danger-solid">Back up and reset</button>
     </footer>
   </dialog>
   <dialog id="server-photo-dialog" class="account-dialog server-photo-dialog" aria-labelledby="server-photo-title">
