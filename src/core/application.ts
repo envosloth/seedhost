@@ -21,7 +21,7 @@ import { addMods, addModBatch, exportClientPack, isModKind, isModName, listMods,
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSearchFilters, type ModSide, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
-import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayLiveStats, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, type RelayCustody, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
+import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayLiveStats, relayHostConsole, relayHostConsoleCommand, HOST_CONSOLE_RING_MAX, HOST_CONSOLE_MIN_ASK_MS, HOST_CONSOLE_DEMAND_MS, validateConsoleCommand, type RelayConsoleCommandRequest, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relayDisbandGroup, relayDisbandStatus, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, type RelayCustody, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
 import { relayAlwaysOnStatus, relayAlwaysOnYield, type AlwaysOnView } from './keep-online.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
@@ -158,6 +158,10 @@ interface ApplicationOptions {
   groupLeaseGraceMs?: number;
   /** How often that PC confirms its lease while it runs the group's agent. Default 15 s (a quarter of a shorter grace). */
   groupLeaseCheckMs?: number;
+  /** Host-side per-member rate limit for forwarded group console commands (default: 5 per 5 seconds). */
+  groupConsoleRateLimit?: { max: number; windowMs: number };
+  /** Base reconnect delay (ms) when a retained group host control session drops (default 500 ms). */
+  groupHostReconnectMs?: number;
   /** Live host-stats sampling cadence; defaults are HOST_STATS_INTERVAL_MS / HOST_STATS_DEMAND_MS. Tests shorten them. */
   hostStatsTiming?: { intervalMs?: number; demandMs?: number };
   /**
@@ -324,6 +328,20 @@ export class SeedHostApplication {
   private opened = false;
   private saved: SavedState = { version: 2, settings: defaultSettings(), servers: [], activeServerId: null, peers: [], pendingGroups: [], activation: null };
   private groupHostSession?: RelayHostSession;
+  /** Retained host-session reconnect context & shared group console state while hosting. */
+  private hostSessionRevision?: { generation: number; snapshotId: string; lineage: string; reservation: string; serverId: string; relayFingerprint: string };
+  private hostSessionReconnectTimer?: NodeJS.Timeout;
+  private hostSessionReconnectAttempt = 0;
+  private lastPublishedEndpoint: { address: string; verifiedAt: number } | null = null;
+  private hostConsoleWantedUntil = 0;
+  private hostConsoleReady = false;
+  private hostConsoleServerId?: string;
+  private hostConsoleQueue: string[] = [];
+  private hostConsoleFlushTimer?: NodeJS.Timeout;
+  private hostConsoleMembersCache?: { fingerprint: string; fetchedAt: number; members: Map<string, string> };
+  private readonly hostConsoleCommandTimes = new Map<string, number[]>();
+  /** Per relay: pace consecutive shared-console reads cleanly inside the relay ask interval. */
+  private readonly liveConsoleNextAsk = new Map<string, number>();
   /** Live stats are sampled only while a group member is viewing them (the relay forwards their requests). */
   private hostStatsWantedUntil = 0;
   private hostStatsTimer?: NodeJS.Timeout;
@@ -1641,6 +1659,7 @@ export class SeedHostApplication {
     }
     ring.push(bounded);
     this.emitEvent({ type: 'log', serverId: id, line: bounded });
+    this.queueHostConsoleLine(id, bounded);
   }
 
   private serverLogs(id: string): string[] {
@@ -4056,7 +4075,7 @@ export class SeedHostApplication {
           }
           if (this.process === launched) this.emitStateEvent();
           if ((state !== 'offline' && state !== 'failed') || this.process !== launched || this.controlledProcess === launched) return;
-          this.groupHostSession?.close(); this.groupHostSession = undefined;
+          this.closeGroupHostSession();
           void this.closeGameGateway();
           this.unexpectedExit = ledger;
           const exitServerId = server.id, exitServerDir = server.serverDir, isGroup = Boolean(server.group);
@@ -4074,11 +4093,12 @@ export class SeedHostApplication {
           const authority = await ledger.status();
           if (!authority.lineage) throw new Error('Group hosting requires verified lineage');
           try {
-            this.groupHostSession = await openRelayHostSession(this.identity, this.requireRelay(), revision!, { onStatsWanted: () => this.hostStatsWanted() });
+            await this.openGroupHostSession(revision!, server.id, server.group.fingerprint);
           } catch (error) {
             // Execution was already admitted and the tracked process is running. Lost telemetry is UNKNOWN,
             // not a failed launch or released authority; keep the hosting ledger so orderly Stop can publish.
             this.log('Hosting is running locally, but the group could not observe it: ' + String(error));
+            this.scheduleHostSessionReconnect();
           }
         }
         await this.timed('public address', () => this.startGameGateway());
@@ -4270,7 +4290,7 @@ export class SeedHostApplication {
         await process.forceStop();
         if (process.pid !== undefined) throw new Error('The owned Java process is still running.');
         this.failedStop = undefined;
-        this.groupHostSession?.close(); this.groupHostSession = undefined;
+        this.closeGroupHostSession();
         this.log('Java process force-stopped. Save unverified; existing world files and last verified backup were retained. No group ownership was released.');
       } finally { this.controlledProcess = undefined; }
     });
@@ -4357,7 +4377,7 @@ export class SeedHostApplication {
           if (process.pid !== undefined) this.failedStop = { serverId: server.id, attemptId: randomUUID(), process };
           throw error;
         }
-        this.groupHostSession?.close(); this.groupHostSession = undefined;
+        this.closeGroupHostSession();
         // createSnapshot returns only after objects, the manifest and their directories are flushed,
         // so the ledger never points at a revision that a power cut could lose.
         this.setBusy('stopServer: saving');
@@ -6100,6 +6120,7 @@ export class SeedHostApplication {
    * clear). Never fails hosting — a missing session is a quiet no-op and any transport failure is logged.
    */
   async publishHostEndpoint(endpoint: { address: string; verifiedAt: number } | null): Promise<void> {
+    this.lastPublishedEndpoint = endpoint ? { ...endpoint } : null;
     const session = this.groupHostSession;
     if (!session) return;
     try {
@@ -6108,6 +6129,180 @@ export class SeedHostApplication {
     } catch (error) {
       this.log('Join address telemetry could not be published: ' + String((error as Error)?.message ?? error).slice(0, 300));
     }
+  }
+
+  private clearHostConsoleState(): void {
+    clearTimeout(this.hostConsoleFlushTimer);
+    this.hostConsoleFlushTimer = undefined;
+    this.hostConsoleQueue = [];
+    this.hostConsoleReady = false;
+    this.hostConsoleWantedUntil = 0;
+  }
+
+  private closeGroupHostSession(): void {
+    clearTimeout(this.hostSessionReconnectTimer);
+    this.hostSessionReconnectTimer = undefined;
+    this.hostSessionReconnectAttempt = 0;
+    this.hostSessionRevision = undefined;
+    this.lastPublishedEndpoint = null;
+    this.hostConsoleServerId = undefined;
+    this.hostConsoleMembersCache = undefined;
+    this.clearHostConsoleState();
+    this.groupHostSession?.close();
+    this.groupHostSession = undefined;
+  }
+
+  private async openGroupHostSession(revision: { generation: number; snapshotId: string; lineage: string; reservation: string }, serverId: string, relayFingerprint: string): Promise<void> {
+    clearTimeout(this.hostSessionReconnectTimer);
+    this.hostSessionReconnectTimer = undefined;
+    this.hostSessionRevision = { ...revision, serverId, relayFingerprint };
+    this.hostConsoleServerId = serverId;
+    this.clearHostConsoleState();
+    const peer = this.saved.peers.find((entry) => entry.fingerprint === relayFingerprint);
+    if (!peer) throw new Error('Group relay peer is missing');
+    const session = await openRelayHostSession(this.identity, peer, revision, {
+      onStatsWanted: () => this.hostStatsWanted(),
+      onConsoleWanted: () => this.hostConsoleWanted(session),
+      onConsoleCommand: (req) => this.handleRemoteConsoleCommand(session, req),
+      onClose: () => {
+        if (this.groupHostSession === session) {
+          this.groupHostSession = undefined;
+          this.clearHostConsoleState();
+          this.scheduleHostSessionReconnect();
+        }
+      },
+    });
+    if (!this.opened || this.process?.state !== 'running' || this.hostSessionRevision?.reservation !== revision.reservation) {
+      session.close();
+      return;
+    }
+    this.groupHostSession = session;
+    this.hostSessionReconnectAttempt = 0;
+    if (this.lastPublishedEndpoint) {
+      void session.sendEndpoint(this.lastPublishedEndpoint).catch(() => {});
+    }
+  }
+
+  private scheduleHostSessionReconnect(): void {
+    if (!this.opened || this.hostSessionReconnectTimer) return;
+    const rev = this.hostSessionRevision;
+    if (!rev || this.process?.state !== 'running' || this.activeServer()?.id !== rev.serverId) return;
+    const base = Number.isSafeInteger(this.options.groupHostReconnectMs) && (this.options.groupHostReconnectMs as number) >= 20 ? this.options.groupHostReconnectMs as number : 500;
+    const delayMs = Math.min(10000, base * Math.min(16, 2 ** this.hostSessionReconnectAttempt));
+    this.hostSessionReconnectAttempt = Math.min(10, this.hostSessionReconnectAttempt + 1);
+    this.hostSessionReconnectTimer = setTimeout(() => {
+      this.hostSessionReconnectTimer = undefined;
+      const current = this.hostSessionRevision;
+      if (!this.opened || !current || this.process?.state !== 'running' || this.activeServer()?.id !== current.serverId || this.groupHostSession) return;
+      void this.openGroupHostSession({
+        generation: current.generation, snapshotId: current.snapshotId, lineage: current.lineage, reservation: current.reservation,
+      }, current.serverId, current.relayFingerprint).catch(() => {
+        this.scheduleHostSessionReconnect();
+      });
+    }, delayMs);
+    this.hostSessionReconnectTimer.unref?.();
+  }
+
+  /** A group member opened Console: announce console support and flush recent bounded backlog without blocking Minecraft. */
+  private hostConsoleWanted(session: RelayHostSession): void {
+    if (this.groupHostSession !== session || !this.opened) return;
+    this.hostConsoleWantedUntil = Date.now() + HOST_CONSOLE_DEMAND_MS;
+    if (this.hostConsoleReady) return;
+    this.hostConsoleReady = true;
+    const serverId = this.hostConsoleServerId;
+    const backlog = serverId ? this.serverLogs(serverId).slice(-HOST_CONSOLE_RING_MAX) : [];
+    void session.sendConsoleReady()
+      .then(() => (backlog.length && this.groupHostSession === session ? session.sendConsoleLines(backlog, true) : undefined))
+      .catch(() => {});
+  }
+
+  private queueHostConsoleLine(serverId: string, line: string): void {
+    const session = this.groupHostSession;
+    if (!session || !this.hostConsoleReady || this.hostConsoleServerId !== serverId || Date.now() > this.hostConsoleWantedUntil) return;
+    this.hostConsoleQueue.push(line);
+    if (this.hostConsoleQueue.length > HOST_CONSOLE_RING_MAX) {
+      this.hostConsoleQueue.splice(0, this.hostConsoleQueue.length - HOST_CONSOLE_RING_MAX);
+    }
+    if (this.hostConsoleFlushTimer) return;
+    this.hostConsoleFlushTimer = setTimeout(() => {
+      this.hostConsoleFlushTimer = undefined;
+      const active = this.groupHostSession;
+      if (!active || active !== session || !this.hostConsoleQueue.length) { this.hostConsoleQueue = []; return; }
+      const batch = this.hostConsoleQueue.splice(0, this.hostConsoleQueue.length);
+      void active.sendConsoleLines(batch, false).catch(() => {});
+    }, 40);
+    this.hostConsoleFlushTimer.unref?.();
+  }
+
+  /** Host-side independent membership verification: never trust the sender identity from a single frame alone. */
+  private async verifyGroupConsoleSender(relayFingerprint: string, senderFingerprint: string): Promise<string | null> {
+    if (!fingerprintOK(senderFingerprint)) return null;
+    const peer = this.saved.peers.find((entry) => entry.fingerprint === relayFingerprint);
+    if (!peer) return null;
+    const now = Date.now();
+    const cached = this.hostConsoleMembersCache;
+    if (cached && cached.fingerprint === relayFingerprint && now - cached.fetchedAt < 15000 && cached.members.has(senderFingerprint)) {
+      return cached.members.get(senderFingerprint)!;
+    }
+    try {
+      const info = await relayFriends(this.identity, peer);
+      const members = new Map<string, string>();
+      for (const m of info.members) members.set(m.fingerprint, m.name);
+      this.hostConsoleMembersCache = { fingerprint: relayFingerprint, fetchedAt: Date.now(), members };
+      return members.get(senderFingerprint) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Validate, authorize, rate-limit, attribute and execute a forwarded group member command on this hosting PC. */
+  private async evaluateRemoteConsoleCommand(sender: string, command: string): Promise<{ ok: boolean; error?: string; attributed?: string }> {
+    const rev = this.hostSessionRevision;
+    const server = this.activeServer();
+    if (!rev || !server || server.id !== rev.serverId || server.group?.fingerprint !== rev.relayFingerprint || this.process?.state !== 'running') {
+      return { ok: false, error: 'This PC is not hosting that world right now.' };
+    }
+    let cleanCommand: string;
+    try { cleanCommand = validateConsoleCommand(command); }
+    catch (error) { return { ok: false, error: (error as Error).message }; }
+    const memberName = await this.verifyGroupConsoleSender(rev.relayFingerprint, sender);
+    if (!memberName) {
+      return { ok: false, error: 'Only current group members can send console commands.' };
+    }
+    const rl = this.options.groupConsoleRateLimit;
+    const max = rl && Number.isSafeInteger(rl.max) && rl.max >= 1 ? rl.max : 5;
+    const windowMs = rl && Number.isSafeInteger(rl.windowMs) && rl.windowMs >= 100 ? rl.windowMs : 5000;
+    const now = Date.now();
+    const recent = (this.hostConsoleCommandTimes.get(sender) ?? []).filter((at) => now - at < windowMs);
+    if (recent.length >= max) {
+      return { ok: false, error: 'Too many commands at once — wait a few seconds and try again.' };
+    }
+    recent.push(now);
+    this.hostConsoleCommandTimes.set(sender, recent);
+    if (this.hostConsoleCommandTimes.size > 256) this.hostConsoleCommandTimes.clear();
+    const tag = friendName(memberName, 40).replace(/^@+/, '').replace(/\s+/g, '_') || 'member';
+    const attributed = `@${tag}: ${cleanCommand}`;
+    // Log first so both host and every group viewer see who sent the command right before Minecraft's response.
+    this.log(attributed, server.id);
+    try {
+      this.process.sendCommand(cleanCommand);
+    } catch (error) {
+      return { ok: false, error: (error as Error).message || 'Could not send command to Minecraft.' };
+    }
+    return { ok: true, attributed };
+  }
+
+  private async handleRemoteConsoleCommand(session: RelayHostSession, req: RelayConsoleCommandRequest): Promise<void> {
+    if (this.groupHostSession !== session) return;
+    const verdict = await this.evaluateRemoteConsoleCommand(req.sender, req.command);
+    if (this.groupHostSession === session) {
+      await session.sendConsoleCommandResult({ id: req.id, ...verdict }).catch(() => {});
+    }
+  }
+
+  /** Test-only seam to exercise host-side membership enforcement directly against forged sender fingerprints. */
+  async handleRemoteConsoleCommandForTest(sender: string, _senderName: string, command: string): Promise<{ ok: boolean; error?: string; attributed?: string }> {
+    return this.evaluateRemoteConsoleCommand(sender, command);
   }
 
   /** Sampling cadence actually in use (diagnostics and tests). */
@@ -6264,6 +6459,25 @@ export class SeedHostApplication {
     if (next > now) await new Promise((resolve) => setTimeout(resolve, next - now));
     const reply = await relayLiveStats(this.identity, peer);
     return { serverId, ...reply, holderIsThisPc: reply.holder === this.identity.fingerprint };
+  }
+
+  /** Read the shared live console (backlog + incremental lines) from the group's active host PC. Mixed-version safe. */
+  async groupHostConsole(serverId: string, after = 0) {
+    if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid console cursor');
+    const { peer } = this.groupPeer(serverId);
+    const now = Date.now(), next = Math.max(now, (this.liveConsoleNextAsk.get(peer.fingerprint) ?? 0));
+    this.liveConsoleNextAsk.set(peer.fingerprint, next + HOST_CONSOLE_MIN_ASK_MS + 10);
+    if (next > now) await new Promise((resolve) => setTimeout(resolve, next - now));
+    const reply = await relayHostConsole(this.identity, peer, after);
+    return { serverId, ...reply, holderIsThisPc: reply.holder === this.identity.fingerprint };
+  }
+
+  /** Send a console command as an authenticated member to the PC currently hosting this group world. */
+  async groupConsoleCommand(serverId: string, command: string) {
+    const clean = validateConsoleCommand(command);
+    const { peer } = this.groupPeer(serverId);
+    const res = await relayHostConsoleCommand(this.identity, peer, clean);
+    return { serverId, sent: true, attributed: res.attributed };
   }
 
   /** Home: for every group server in the library, whether some PC is hosting it right now and who. Read-only. */
@@ -7304,7 +7518,7 @@ export class SeedHostApplication {
     if (this.process?.pid) await this.stopServer();
     await this.stopGroupSharedAddress().catch(() => undefined);
     if (this.listener) { await this.listener.close(); this.listener = undefined; }
-    this.groupHostSession?.close(); this.groupHostSession = undefined;
+    this.closeGroupHostSession();
     clearTimeout(this.hostStatsTimer); this.hostStatsTimer = undefined; this.hostStatsWantedUntil = 0; this.hostStatsRunning = false;
     if (this.installs.size) await Promise.allSettled([...this.installs.values()]);
     this.opened = false;

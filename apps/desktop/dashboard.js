@@ -1608,11 +1608,104 @@
 
   let dashboard = null, dashboardId = null, dashboardRequest = 0, dashboardInFlight = false, requestedAt = 0, dashboardStateLogs = null;
   let renderedConsoleKey = null;
+  const REMOTE_CONSOLE_POLL_MS = 500;
+  let remoteConsole = null, remoteConsoleTimer = null, remoteConsoleInFlight = false, remoteConsoleGen = 0;
   const selectedId = () => state?.servers?.find(s => s.active)?.id ?? state?.server?.id ?? null;
   const reason = error => (error?.message || String(error)).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '');
   const sampled = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-  function logsFor(next) { const id = next?.servers?.find(s => s.active)?.id ?? next?.server?.id ?? null; return dashboard && dashboard.serverId === id && Array.isArray(dashboard.logs) && JSON.stringify(next?.logs || []) === dashboardStateLogs ? dashboard.logs : next?.logs || []; }
+  function remoteConsoleState(id = selectedId()) {
+    return remoteConsole && id && remoteConsole.serverId === id ? remoteConsole : null;
+  }
+  function isViewingRemoteConsole(next = state) {
+    const id = next?.servers?.find(s => s.active)?.id ?? next?.server?.id ?? null;
+    if (!id || !next?.server?.group || ['running', 'starting'].includes(next.server.state)) return false;
+    const rc = remoteConsoleState(id);
+    return Boolean(rc && rc.hosting && !rc.holderIsThisPc);
+  }
+  function resetRemoteConsole() {
+    clearTimeout(remoteConsoleTimer); remoteConsoleTimer = null;
+    remoteConsoleInFlight = false; remoteConsoleGen++;
+    remoteConsole = null;
+  }
+  function remoteConsoleWanted() {
+    return currentPage === 'console' && document.visibilityState !== 'hidden' &&
+      Boolean(state?.server?.group) && !['running', 'starting'].includes(state?.server?.state);
+  }
+  function syncRemoteConsole(immediate = false) {
+    const id = selectedId();
+    if (!remoteConsoleWanted() || !id) {
+      clearTimeout(remoteConsoleTimer); remoteConsoleTimer = null;
+      return;
+    }
+    if (remoteConsole && remoteConsole.serverId !== id) resetRemoteConsole();
+    if (immediate) { clearTimeout(remoteConsoleTimer); remoteConsoleTimer = null; }
+    if (!remoteConsoleInFlight && !remoteConsoleTimer) void pollRemoteConsole();
+  }
+  async function pollRemoteConsole() {
+    if (!remoteConsoleWanted() || remoteConsoleInFlight || typeof window.seedhost?.call !== 'function') return;
+    const id = selectedId(), gen = remoteConsoleGen;
+    if (!id) return;
+    remoteConsoleInFlight = true;
+    const after = remoteConsole && remoteConsole.serverId === id && remoteConsole.hosting ? remoteConsole.cursor : 0;
+    let nextDelay = REMOTE_CONSOLE_POLL_MS;
+    try {
+      const res = await window.seedhost.call('groupHostConsole', { id, after });
+      if (gen !== remoteConsoleGen || selectedId() !== id) return;
+      if (!res || typeof res !== 'object' || res.serverId !== id) return;
+      const prev = remoteConsole && remoteConsole.serverId === id ? remoteConsole : null;
+      const sessionChanged = !prev || prev.sessionId !== (res.sessionId ?? null) || !prev.hosting;
+      const clearedBeforeSeq = sessionChanged ? 0 : (prev.clearedBeforeSeq || 0);
+      const base = (sessionChanged || res.reset) ? [] : prev.lines.slice();
+      const seen = new Set(base.map(l => l.seq));
+      const incoming = Array.isArray(res.lines) ? res.lines : [];
+      for (const entry of incoming) {
+        if (!entry || typeof entry.seq !== 'number' || typeof entry.text !== 'string') continue;
+        if (entry.seq <= clearedBeforeSeq || seen.has(entry.seq)) continue;
+        seen.add(entry.seq);
+        base.push({ seq: entry.seq, text: entry.text });
+      }
+      if (base.length > 400) base.splice(0, base.length - 400);
+      remoteConsole = {
+        serverId: id,
+        supported: res.supported !== false,
+        hosting: res.hosting === true,
+        holder: res.holder ?? null,
+        holderName: res.holderName ?? null,
+        holderIsThisPc: res.holderIsThisPc === true,
+        sessionId: res.sessionId ?? null,
+        cursor: Number.isSafeInteger(res.cursor) && res.cursor >= 0 ? res.cursor : 0,
+        lines: res.hosting === true ? base : [],
+        clearedBeforeSeq: res.hosting === true ? clearedBeforeSeq : 0,
+        errorCount: 0,
+      };
+      renderConsole();
+      window.dispatchEvent(new CustomEvent('seedhost-remote-console-changed', { detail: remoteConsole }));
+    } catch {
+      // Quiet reconnect on transient network drops: keep displayed lines and back off gently.
+      if (gen !== remoteConsoleGen || selectedId() !== id) return;
+      const errors = (remoteConsole?.serverId === id ? (remoteConsole.errorCount || 0) : 0) + 1;
+      if (remoteConsole && remoteConsole.serverId === id) remoteConsole.errorCount = errors;
+      nextDelay = Math.min(3000, REMOTE_CONSOLE_POLL_MS * Math.min(6, errors + 1));
+    } finally {
+      remoteConsoleInFlight = false;
+      if (gen === remoteConsoleGen && remoteConsoleWanted()) {
+        clearTimeout(remoteConsoleTimer);
+        remoteConsoleTimer = setTimeout(() => { remoteConsoleTimer = null; void pollRemoteConsole(); }, nextDelay);
+      }
+    }
+  }
+  function pollRemoteConsoleNow() {
+    if (!remoteConsoleWanted()) return;
+    clearTimeout(remoteConsoleTimer);
+    remoteConsoleTimer = setTimeout(() => { remoteConsoleTimer = null; void pollRemoteConsole(); }, 80);
+  }
+  function logsFor(next) {
+    const id = next?.servers?.find(s => s.active)?.id ?? next?.server?.id ?? null;
+    if (isViewingRemoteConsole(next)) return remoteConsoleState(id)?.lines.map(l => l.text) || [];
+    return dashboard && dashboard.serverId === id && Array.isArray(dashboard.logs) && JSON.stringify(next?.logs || []) === dashboardStateLogs ? dashboard.logs : next?.logs || [];
+  }
   function classifyLog(line) {
+    if (/^@[^\s:]{1,40}:\s/.test(line)) return 'command';
     if (/\/(ERROR|FATAL)\]|Exception|Error:|Caused by:|\tat\s/.test(line)) return 'error';
     if (/\/WARN\]|\[WARN\]|Warning/i.test(line)) return 'warn';
     if (/Done \(|joined the game|SeedHost:/.test(line)) return 'success';
@@ -1621,6 +1714,11 @@
   function buildLogLineNode(line) {
     const kind = classifyLog(line);
     const span = el('span', 'log-line log-' + kind);
+    const cmd = /^(@[^\s:]{1,40}:)(\s.*)$/.exec(line);
+    if (cmd) {
+      span.append(el('span', 'log-cmd-user', cmd[1]), textNode(cmd[2]));
+      return span;
+    }
     const m = /^(\[\d{2}:\d{2}:\d{2}\])(\s+\[[^\]]+\]:)?(.*)$/.exec(line);
     if (m) {
       span.append(el('span', 'log-ts', m[1]));
@@ -1687,7 +1785,40 @@
       if (warns !== consoleWarns || errs !== consoleErrs || !consoleCountsPainted) { consoleWarns = warns; consoleErrs = errs; consoleCountsPainted = true; paintConsoleCounts(); }
       if ($('follow-logs').checked) $('console-output').scrollTop = $('console-output').scrollHeight;
     }
-    $('console-empty').hidden = logs.length > 0;
+    const rc = remoteConsoleState(selectedId());
+    const remoteHosting = Boolean(state?.server?.group && !['running', 'starting'].includes(state?.server?.state) && rc && rc.hosting && !rc.holderIsThisPc);
+    const emptyEl = $('console-empty');
+    if (emptyEl) {
+      emptyEl.hidden = logs.length > 0;
+      const p = emptyEl.querySelector('p');
+      if (p) {
+        let title = 'No process output yet.', sub = 'Start your server to see live output here.';
+        if (remoteHosting) {
+          const who = rc.holderName || 'another PC';
+          if (rc.supported === false) { title = `${who}’s PC doesn’t share its console yet.`; sub = 'Ask them to update Seed Hosting.'; }
+          else { title = `Waiting for console output from ${who}…`; sub = 'Live output and commands appear here.'; }
+        } else if (state?.server?.group && !['running', 'starting'].includes(state?.server?.state)) {
+          title = 'Nobody is hosting right now.';
+          sub = 'Start the server or wait for a friend to host.';
+        }
+        const sig = title + '\0' + sub;
+        if (p.dataset.emptySig !== sig) {
+          p.dataset.emptySig = sig;
+          p.replaceChildren(textNode(title), el('span', '', sub));
+        }
+      }
+    }
+    const helpEl = $('console-help');
+    if (helpEl) {
+      if (remoteHosting && rc.supported !== false) {
+        const who = rc.holderName || 'the host';
+        setText(helpEl, `Commands run on ${who}’s PC.`);
+        helpEl.dataset.hint = 'Everyone in the group sees who sent each command.';
+      } else {
+        setText(helpEl, 'Commands work while running.');
+        helpEl.dataset.hint = 'Stop the server before saving a backup.';
+      }
+    }
     $('console-peek-line').textContent = logs.at(-1) || 'No process output yet.';
     if ($('console-jump')) $('console-jump').hidden = $('follow-logs').checked || logs.length === 0;
   }
@@ -1728,6 +1859,14 @@
   $('console-clear')?.addEventListener('click', () => {
     const id = selectedId();
     if (!id) return;
+    if (isViewingRemoteConsole(state)) {
+      const rc = remoteConsoleState(id);
+      if (rc) { rc.clearedBeforeSeq = rc.cursor; rc.lines = []; }
+      renderedConsoleKey = null;
+      renderConsole();
+      $('console-output').focus();
+      return;
+    }
     clearLogs(id);
     // The app clears its copy too, so the next refresh doesn't bring the old lines back.
     window.seedhost?.call('clearConsole', { id }).catch(() => window.seedToast?.('Couldn’t clear the console', 'error'));
@@ -1891,6 +2030,7 @@
     renderPlayers(); renderSchedules(); renderProperties(); renderBedrock(); renderMemoryCard(); renderFiles(); renderLifecycleStepper();
 
     if (dashboardPages.has(currentPage) && !dashboard && !dashboardInFlight) void refreshDashboard();
+    syncRemoteConsole(currentPage === 'console');
   }
 
   function selectPage(name, focus = false) {
@@ -2274,7 +2414,7 @@
     state = next; blocked = busy;
     if (selectedId() !== dashboardId) {
       selectionGeneration++;
-      memoryDirty = false; renderedConsoleKey = null; renderedLines = [];
+      memoryDirty = false; renderedConsoleKey = null; renderedLines = []; resetRemoteConsole();
       dismissedCrashAt = null; liveCrashOverride = null;
       dashboardRequest++; dashboardInFlight = false; dashboard = null; dashboardId = selectedId(); requestedAt = 0; propertiesDirty.clear(); resetFiles(); resetSchedule(); resetUpgrade(); resetCrashReports(); clearOperatorConfirm(); clearPlayerConfirm(); clearLeaveConfirm(); clearDisbandConfirm(); $('operator-feedback').textContent = ''; $('schedule-feedback').textContent = ''; $('player-feedback').textContent = ''; $('disband-feedback').textContent = ''; $('hosting-prefs-feedback').textContent = ''; renderDashboard();
     }
@@ -2283,7 +2423,10 @@
     renderCrashStart();
     renderGroupActions();
     if (dashboardPages.has(currentPage) && !blocked && !dashboardInFlight && Date.now() - requestedAt >= DASHBOARD_SAMPLE_INTERVAL) void refreshDashboard();
+    syncRemoteConsole();
     renderConsole();
   }
-  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, setKeepOnlineAlerts, selectPage, logsFor, updateGroupMembership, updateLivePlayers, renderConsole, appendLogLine, clearLogs, notifyCrash, memory });
+  document.addEventListener('visibilitychange', () => syncRemoteConsole(document.visibilityState === 'visible'));
+  window.addEventListener('seedhost-hosting-changed', () => syncRemoteConsole(true));
+  window.seedDashboard = Object.freeze({ bind, update, renderServers, refreshServers, setKeepOnlineAlerts, selectPage, logsFor, remoteConsoleState, pollRemoteConsoleNow, updateGroupMembership, updateLivePlayers, renderConsole, appendLogLine, clearLogs, notifyCrash, memory });
 })();

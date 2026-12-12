@@ -31,7 +31,7 @@
     createServer: 'Setting up your world — downloading and checking the official files (and Java, if needed)… this can take a few minutes.', saveOnboarding: 'Saving…',
     configureSimpleProfile: 'Saving Java and memory…', pickJava: 'Checking the Java you chose…', restoreSnapshot: 'Restoring backup…',
     saveGameGateway: 'Saving…', checkGameGateway: 'Testing the player address…', selectServer: 'Switching server…', deleteServer: 'Deleting the server and its backups…',
-    sendCommand: 'Sending command…', saveSettings: 'Saving preferences…', startPeerListener: 'Starting peer listener…',
+    sendCommand: 'Sending command…', groupConsoleCommand: 'Sending command to host…', saveSettings: 'Saving preferences…', startPeerListener: 'Starting peer listener…',
     addPeer: 'Saving trusted peer…', sendSnapshot: 'Sending snapshot…', handoff: 'Transferring hosting ownership…',
     cleanUp: 'Freeing up space…', saveRelay: 'Saving…',
     deleteSnapshot: 'Deleting the backup…', scanStorage: 'Checking what can be freed…', freeUpSpace: 'Freeing up space…',
@@ -181,7 +181,7 @@
     forceStopServer: 'Couldn’t confirm the server stopped', stopServer: 'Couldn’t stop the server', createSnapshot: 'Couldn’t save a backup', restoreSnapshot: 'Couldn’t restore the backup',
     saveProfile: 'Couldn’t save the launch settings', configureSimpleProfile: 'Couldn’t save Java and memory', pickJava: 'Couldn’t use that Java',
     saveSettings: 'Couldn’t save your settings', saveRelay: 'Couldn’t save the relay', addPeer: 'Couldn’t save the trusted peer',
-    sendSnapshot: 'Couldn’t send the snapshot', handoff: 'Couldn’t hand off hosting', sendCommand: 'Couldn’t send the command',
+    sendSnapshot: 'Couldn’t send the snapshot', handoff: 'Couldn’t hand off hosting', sendCommand: 'Couldn’t send the command', groupConsoleCommand: 'Couldn’t send the command',
     startPeerListener: 'Couldn’t start the listener', cleanUp: 'Couldn’t free up space', addMods: 'Couldn’t add the mods',
     deleteSnapshot: 'Couldn’t delete the backup', scanStorage: 'Couldn’t check what can be freed', freeUpSpace: 'Couldn’t free up space',
     removeMod: 'Couldn’t remove the mod', updateMod: 'Couldn’t update the mod', undoModChange: 'Couldn’t undo the mod change', exportClientPack: 'Couldn’t export the client pack', installMod: 'Couldn’t install the mod',
@@ -1932,10 +1932,7 @@
     const logs = window.seedDashboard.logsFor(state);
     $('console-peek').hidden = !server || !logs.length;
     $('console-peek-line').textContent = logs.length ? logs[logs.length - 1] : 'No process output yet.';
-    $('console-state').textContent = server?.state === 'running' ? 'Running' : server ? PROCESS_LABELS[server.state] || 'Unknown' : 'Not running';
-    $('console-state').className = server?.state === 'running' ? 'badge is-running' : ['starting', 'stopping'].includes(server?.state) ? 'badge is-working' : 'badge';
-    $('server-command').disabled = blocked || server?.state !== 'running';
-    $('send-command').disabled = $('server-command').disabled || !$('server-command').value.trim();
+    renderConsoleControls(blocked);
     $('console-empty').hidden = Boolean(logs.length);
     $('device-fingerprint').value = state?.deviceId || '';
     $('copy-fingerprint').disabled = !bridgeReady || !state?.deviceId;
@@ -3468,12 +3465,34 @@
     input.setSelectionRange(input.value.length, input.value.length);
     $('send-command').disabled = input.disabled || !input.value.trim();
   });
+  function renderConsoleControls(blocked = !bridgeReady || isBusy()) {
+    const server = state?.server;
+    const rc = server ? window.seedDashboard?.remoteConsoleState?.(server.id) : null;
+    const localRunning = server?.state === 'running';
+    const remoteHosting = Boolean(!localRunning && server?.group && rc && rc.hosting && !rc.holderIsThisPc);
+    const remoteWho = remoteHosting ? (rc.holderName || hostedElsewhereBy() || 'another PC') : null;
+    $('console-state').textContent = localRunning ? 'Running'
+      : remoteHosting ? `Hosted by ${remoteWho}`
+      : server ? (PROCESS_LABELS[server.state] || 'Unknown') : 'Not running';
+    $('console-state').className = localRunning ? 'badge is-running'
+      : remoteHosting ? 'badge is-elsewhere'
+      : ['starting', 'stopping'].includes(server?.state) ? 'badge is-working' : 'badge';
+    const canSend = !blocked && (localRunning || (remoteHosting && rc.supported !== false));
+    $('server-command').disabled = !canSend;
+    $('send-command').disabled = $('server-command').disabled || !$('server-command').value.trim();
+  }
+  window.addEventListener('seedhost-remote-console-changed', () => renderConsoleControls());
   $('command-form').addEventListener('submit', (event) => {
     event.preventDefault();
     if ($('send-command').disabled) return;
     const command = $('server-command').value;
     if (!command.trim() || /[\0\r\n]/.test(command) || command.length > 4096) return invalid('server-command', 'Enter one command line (up to 4096 characters), without NUL characters or line breaks.');
-    return runAction('sendCommand', { command }, () => {
+    const server = state?.server;
+    const rc = server ? window.seedDashboard?.remoteConsoleState?.(server.id) : null;
+    const isRemote = Boolean(server && server.state !== 'running' && rc && rc.hosting && !rc.holderIsThisPc && rc.supported !== false);
+    const method = isRemote ? 'groupConsoleCommand' : 'sendCommand';
+    const payload = isRemote ? { id: server.id, command } : { command };
+    return runAction(method, payload, () => {
       const trimmed = command.trim();
       if (commandHistory.at(-1) !== trimmed) {
         commandHistory.push(trimmed);
@@ -3482,6 +3501,7 @@
       commandHistoryIndex = -1;
       commandHistoryDraft = '';
       $('server-command').value = '';
+      if (isRemote) window.seedDashboard?.pollRemoteConsoleNow?.();
     });
   });
   $('follow-logs').addEventListener('change', () => {

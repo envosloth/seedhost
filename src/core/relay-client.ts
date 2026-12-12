@@ -9,8 +9,39 @@ import { validHostStats, validLiveStats, encodeLiveStats, legacyHostStats, liveF
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2' | 'host-console' | 'host-console-command';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
+
+/** Bounded shared group console parameters (memory-safe, zero impact on Minecraft). */
+export const HOST_CONSOLE_RING_MAX = 400;
+export const HOST_CONSOLE_LINE_MAX = 512;
+export const HOST_CONSOLE_MIN_ASK_MS = 50;
+export const HOST_CONSOLE_SIGNAL_MS = 8000;
+export const HOST_CONSOLE_DEMAND_MS = 25000;
+export const HOST_CONSOLE_COMMAND_MAX = 1024;
+export interface ConsoleLineEntry { seq: number; text: string }
+export interface RelayHostConsole {
+  supported: boolean;
+  hosting: boolean;
+  holder: string | null;
+  holderName: string | null;
+  sessionId: string | null;
+  cursor: number;
+  reset: boolean;
+  lines: ConsoleLineEntry[];
+}
+export interface RelayConsoleCommandRequest { id: string; sender: string; senderName: string; command: string }
+export interface RelayConsoleCommandResult { id: string; ok: boolean; error?: string; attributed?: string }
+export function sanitizeConsoleLine(line: unknown): string {
+  return String(line ?? '').replace(/[\u0000\r\n]+/g, ' ').slice(0, HOST_CONSOLE_LINE_MAX);
+}
+export function validateConsoleCommand(command: unknown): string {
+  if (typeof command !== 'string') throw new Error('Enter a console command.');
+  if (/[\u0000\r\n]/.test(command)) throw new Error('Commands must be a single line without control characters.');
+  const trimmed = command.trim();
+  if (!trimmed || trimmed.length > HOST_CONSOLE_COMMAND_MAX) throw new Error('Enter a command up to 1024 characters.');
+  return trimmed;
+}
 
 /** The only hostnames this app's public addresses take; shared by the relay store and its clients. */
 export const HOST_ENDPOINT_ADDRESS = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
@@ -344,10 +375,22 @@ export interface RelayHostSession {
    * has said it understands it, otherwise the original seven numbers an older relay accepts.
    */
   sendStats(stats: HostStats | LiveStats): Promise<void>;
+  /** Announce to a newer relay that this host supports shared live console and remote member commands. */
+  sendConsoleReady(): Promise<void>;
+  /** Stream bounded console lines (each <= 512 chars, chunked <= 3600 bytes per frame) over the retained session. */
+  sendConsoleLines(lines: string[], backlog?: boolean): Promise<void>;
+  /** Answer a forwarded member console command after host-side membership + rate-limit verification. */
+  sendConsoleCommandResult(result: RelayConsoleCommandResult): Promise<void>;
 }
 export interface RelayHostSessionOptions {
   /** Called when the relay says a group member is viewing this host's stats. Throttled by the relay. */
   onStatsWanted?: () => void;
+  /** Called when a newer relay says a group member is viewing this host's console. */
+  onConsoleWanted?: () => void;
+  /** Called when a newer relay forwards an authenticated member's console command. Host must verify membership itself. */
+  onConsoleCommand?: (request: RelayConsoleCommandRequest) => void | Promise<void>;
+  /** Called once when the retained host session socket closes unexpectedly. */
+  onClose?: () => void;
 }
 /** Keep authenticated liveness separate from durable custody; a disconnect never releases the world. */
 export async function openRelayHostSession(identity: PeerIdentity, relay: RelayPeer, revision: { generation: number; snapshotId: string; lineage: string; reservation: string }, options: RelayHostSessionOptions = {}): Promise<RelayHostSession> {
@@ -358,10 +401,19 @@ export async function openRelayHostSession(identity: PeerIdentity, relay: RelayP
     if (reply?.type === 'error') throw new Error(`Relay refused: ${String(reply.message).slice(0, 512)}`);
     if (!reply || Object.keys(reply).join(',') !== 'type' || reply.type !== 'relay-host-accepted') throw new Error('Group host session could not be verified');
     socket.on('error', () => {});
+    let closedByCaller = false;
+    let notifiedClose = false;
+    const notifyClose = () => {
+      if (closedByCaller || notifiedClose) return;
+      notifiedClose = true;
+      try { options.onClose?.(); } catch { /* never crash on reconnect callback */ }
+    };
+    socket.once('close', notifyClose);
+    socket.once('end', notifyClose);
     const relayFeatures = { compactStats: false };
     attachRelaySignalParser(socket, options, relayFeatures);
     return {
-      close: () => socket.destroy(),
+      close: () => { closedByCaller = true; socket.destroy(); },
       sendStats: async (stats) => {
         const live = validLiveStats(stats) ? stats : validHostStats(stats) ? liveFromLegacy(stats) : null;
         if (!live) throw new Error('Invalid host stats');
@@ -373,6 +425,35 @@ export async function openRelayHostSession(identity: PeerIdentity, relay: RelayP
           ? { type: 'host-endpoint', address: null, verifiedAt: null }
           : { type: 'host-endpoint', address: endpoint.address, verifiedAt: endpoint.verifiedAt });
       },
+      sendConsoleReady: async () => {
+        await writeFrame(socket, { type: 'host-console-ready' });
+      },
+      sendConsoleLines: async (lines, backlog = false) => {
+        if (!lines.length) return;
+        let batch: string[] = [];
+        let batchBytes = 48;
+        const flush = async () => {
+          if (!batch.length) return;
+          const payload = { type: 'host-console', backlog: Boolean(backlog), lines: batch };
+          batch = [];
+          batchBytes = 48;
+          await writeFrame(socket, payload);
+        };
+        for (const raw of lines) {
+          const clean = sanitizeConsoleLine(raw);
+          const est = Buffer.byteLength(JSON.stringify(clean)) + 2;
+          if (batch.length >= 48 || (batch.length > 0 && batchBytes + est > 3500)) await flush();
+          batch.push(clean);
+          batchBytes += est;
+        }
+        await flush();
+      },
+      sendConsoleCommandResult: async (result) => {
+        const frame: Record<string, unknown> = { type: 'host-console-command-result', id: result.id, ok: Boolean(result.ok) };
+        if (typeof result.error === 'string' && result.error) frame.error = result.error.slice(0, 300);
+        if (typeof result.attributed === 'string' && result.attributed) frame.attributed = sanitizeConsoleLine(result.attributed);
+        await writeFrame(socket, frame);
+      },
     };
   } catch (error) { socket.destroy(); throw error; }
 }
@@ -382,25 +463,40 @@ function pickStats(stats: HostStats): HostStats {
     playersOnline: stats.playersOnline, playersMax: stats.playersMax, uptimeSeconds: stats.uptimeSeconds };
 }
 
-/** Incremental reader for the relay's small signals on a retained host session. Anything unexpected closes only this session. */
+/** Incremental reader for the relay's small signals and forwarded console commands on a retained host session. Anything unexpected closes only this session. */
 function attachRelaySignalParser(socket: TLSSocket, options: RelayHostSessionOptions, features: { compactStats: boolean }): void {
   let buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   socket.on('data', (chunk: Buffer) => {
     buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
-    if (buffer.length > 4096) { socket.destroy(); return; }
+    if (buffer.length > 16384) { socket.destroy(); return; }
     let offset = 0;
     while (buffer.length - offset >= 4) {
       const length = buffer.readUInt32BE(offset);
-      if (length < 1 || length > 256) { socket.destroy(); return; }
+      if (length < 1 || length > 4096) { socket.destroy(); return; }
       if (buffer.length - offset < 4 + length) break;
       let frame: unknown;
       try { frame = JSON.parse(buffer.subarray(offset + 4, offset + 4 + length).toString('utf8')); } catch { frame = null; }
       offset += 4 + length;
       const record = frame as Record<string, unknown> | null;
-      if (record && typeof record === 'object' && Object.keys(record).join(',') === 'type' && (record.type === 'stats-wanted' || record.type === 'stats-wanted-2')) {
+      if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
+      const keys = Object.keys(record).sort().join(',');
+      if (keys === 'type' && (record.type === 'stats-wanted' || record.type === 'stats-wanted-2')) {
         // The second frame of a newer relay's signal only says it accepts the compact frame; the first already asked.
         if (record.type === 'stats-wanted-2') { features.compactStats = true; continue; }
         try { options.onStatsWanted?.(); } catch { /* a listener failure never breaks the session */ }
+      } else if (keys === 'type' && record.type === 'console-wanted') {
+        try { options.onConsoleWanted?.(); } catch { /* never break host session */ }
+      } else if (record.type === 'host-console-command' && keys === 'command,id,sender,senderName,type' &&
+          typeof record.id === 'string' && record.id.length > 0 && record.id.length <= 64 &&
+          hex(record.sender) && typeof record.senderName === 'string' && typeof record.command === 'string') {
+        try {
+          void Promise.resolve(options.onConsoleCommand?.({
+            id: record.id,
+            sender: record.sender,
+            senderName: record.senderName.slice(0, 100),
+            command: record.command.slice(0, HOST_CONSOLE_COMMAND_MAX),
+          })).catch(() => {});
+        } catch { /* never break host session */ }
       }
     }
     if (offset > 0) buffer = buffer.subarray(offset);
@@ -472,6 +568,77 @@ function hostStatsReply<T>(reply: Record<string, unknown>, stats: T | null) {
   return { hosting: true as const, holder: reply.holder as string, holderName: typeof reply.holderName === 'string' ? friendName(reply.holderName, 100) : null,
     hostingForMs: ms(reply.hostingForMs), endpoint: validHostEndpoint(reply.endpoint) ? { address: reply.endpoint.address, verifiedAt: reply.endpoint.verifiedAt } : null,
     stats, statsAgeMs: stats ? ms(reply.statsAgeMs) : null };
+}
+
+/** Relays that don't yet support `host-console`: remembered briefly so older relays degrade quietly with zero errors. */
+const olderConsoleRelays = new Map<string, number>();
+
+/** Read the shared live console backlog / incremental delta from the active group host. Mixed-version safe. */
+export async function relayHostConsole(identity: PeerIdentity, relay: RelayPeer, after = 0): Promise<RelayHostConsole> {
+  if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid console cursor');
+  const emptyUnsupported: RelayHostConsole = { supported: false, hosting: false, holder: null, holderName: null, sessionId: null, cursor: 0, reset: false, lines: [] };
+  const olderAt = olderConsoleRelays.get(relay.fingerprint);
+  if (olderAt !== undefined && Date.now() - olderAt <= OLDER_RELAY_RECHECK_MS) return emptyUnsupported;
+  let reply: Record<string, unknown>;
+  try {
+    reply = await friendRequest(identity, relay, { ...relayRequest('host-console'), after });
+  } catch (error) {
+    if (/Unsupported relay request/.test((error as Error)?.message ?? '')) {
+      olderConsoleRelays.set(relay.fingerprint, Date.now());
+      if (olderConsoleRelays.size > 64) olderConsoleRelays.clear();
+      return emptyUnsupported;
+    }
+    throw error;
+  }
+  olderConsoleRelays.delete(relay.fingerprint);
+  if (reply.type !== 'relay-host-console' ||
+      Object.keys(reply).sort().join(',') !== 'cursor,holder,holderName,hosting,lines,reset,sessionId,supported,type' ||
+      typeof reply.hosting !== 'boolean' || typeof reply.supported !== 'boolean' || typeof reply.reset !== 'boolean' ||
+      !Number.isSafeInteger(reply.cursor) || (reply.cursor as number) < 0 || !Array.isArray(reply.lines)) {
+    throw new Error('Invalid shared console reply');
+  }
+  if (!reply.hosting) {
+    return { supported: reply.supported, hosting: false, holder: null, holderName: null, sessionId: null, cursor: 0, reset: false, lines: [] };
+  }
+  if (!hex(reply.holder)) throw new Error('Invalid shared console reply');
+  const lines: ConsoleLineEntry[] = [];
+  for (const item of reply.lines.slice(-HOST_CONSOLE_RING_MAX)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    if (!Number.isSafeInteger(entry.seq) || (entry.seq as number) < 1 || typeof entry.text !== 'string') continue;
+    lines.push({ seq: entry.seq as number, text: sanitizeConsoleLine(entry.text) });
+  }
+  const sessionId = typeof reply.sessionId === 'string' && reply.sessionId.length > 0 && reply.sessionId.length <= 64 ? reply.sessionId : null;
+  return {
+    supported: reply.supported,
+    hosting: true,
+    holder: reply.holder,
+    holderName: typeof reply.holderName === 'string' ? friendName(reply.holderName, 100) : null,
+    sessionId,
+    cursor: reply.cursor as number,
+    reset: reply.reset,
+    lines,
+  };
+}
+
+/** Send a console command from an authenticated group member to the currently hosting PC. */
+export async function relayHostConsoleCommand(identity: PeerIdentity, relay: RelayPeer, command: string): Promise<{ ok: true; attributed: string }> {
+  const clean = validateConsoleCommand(command);
+  let reply: Record<string, unknown>;
+  try {
+    reply = await friendRequest(identity, relay, { ...relayRequest('host-console-command'), command: clean }, 10000);
+  } catch (error) {
+    if (/Unsupported relay request/.test((error as Error)?.message ?? '')) {
+      olderConsoleRelays.set(relay.fingerprint, Date.now());
+      throw new Error('This group’s always-on PC is running an older Seed Hosting that doesn’t support shared console commands yet.');
+    }
+    throw error;
+  }
+  if (reply.type !== 'relay-host-console-command' || Object.keys(reply).sort().join(',') !== 'attributed,ok,type' ||
+      reply.ok !== true || typeof reply.attributed !== 'string') {
+    throw new Error('Invalid console command reply');
+  }
+  return { ok: true, attributed: sanitizeConsoleLine(reply.attributed) };
 }
 
 /** A member's Start may request ONLY the enrolled owner's bound, safely stopped initial revision. */

@@ -7,7 +7,7 @@ import { createIdentity, isVerifiedPeerSocket, listenPeer, readFrame, readInvite
 import { OwnershipLedger, canAcceptOffer } from './ownership.js';
 import { receiveSnapshot, sendSnapshot } from './transfers.js';
 import { loadManifest, pruneStore, syncDirectory } from './snapshots.js';
-import { RELAY_PROTOCOL_VERSION, validHostEndpoint, type HostEndpoint, type RelayCustody } from './relay-client.js';
+import { RELAY_PROTOCOL_VERSION, validHostEndpoint, HOST_CONSOLE_RING_MAX, HOST_CONSOLE_MIN_ASK_MS, HOST_CONSOLE_SIGNAL_MS, sanitizeConsoleLine, validateConsoleCommand, type ConsoleLineEntry, type HostEndpoint, type RelayCustody } from './relay-client.js';
 import { encodeInvite, USERNAME_INVITE_HOURS, type CreatedInvite } from './invites.js';
 import { validHostStats, decodeLiveStats, legacyHostStats, liveFromLegacy, HOST_STATS_MIN_ASK_MS, HOST_STATS_SIGNAL_MS, type LiveStats } from './host-stats.js';
 import { RelayGameGateway, type GameRoute, type GameGatewayOptions } from './game-gateway.js';
@@ -30,8 +30,28 @@ export function liveKeepOnlineRequest(ask: KeepOnlineRequest | undefined, now = 
   return ask && (ask.approved || now - ask.at < KEEP_ONLINE_REQUEST_TTL_MS) ? ask : undefined;
 }
 
-/** A retained, authenticated host control session: liveness, the published join address and the latest live stats. */
-interface HostSession { socket: TLSSocket; generation: number; snapshotId: string; endpoint: HostEndpoint | null; since: number; stats: LiveStats | null; statsAt: number; signalAt: number }
+/** A retained, authenticated host control session: liveness, join address, live stats, and bounded shared console. */
+interface PendingConsoleCommand {
+  resolve: (result: { ok: boolean; error?: string; attributed?: string }) => void;
+  timer: NodeJS.Timeout;
+}
+interface HostSession {
+  socket: TLSSocket;
+  generation: number;
+  snapshotId: string;
+  sessionId: string;
+  endpoint: HostEndpoint | null;
+  since: number;
+  stats: LiveStats | null;
+  statsAt: number;
+  signalAt: number;
+  consoleReady: boolean;
+  consoleSignalAt: number;
+  consoleLines: ConsoleLineEntry[];
+  consoleSeq: number;
+  consoleWaiters: Set<() => void>;
+  pendingCommands: Map<string, PendingConsoleCommand>;
+}
 
 export interface RelayOptions {
   name?: string;
@@ -42,6 +62,8 @@ export interface RelayOptions {
   vault?: IdentityVault;
   /** How long a holder that never ran the world must be silent before any member may release it. Default IDLE_RELEASE_MS. */
   idleReleaseMs?: number;
+  /** Per-member console command rate limit on the relay (default: 5 commands per 5 seconds). */
+  consoleCommandRateLimit?: { max: number; windowMs: number };
 }
 
 /**
@@ -144,6 +166,13 @@ export class RelayNode {
   private hostSessions = new Map<string, HostSession>();
   /** When each member last asked for live stats (host-stats-2), for the per-viewer rate limit. */
   private statsAsks = new Map<string, number>();
+  /** Per-viewer rate limit for shared console reads (host-console). */
+  private consoleAsks = new Map<string, number>();
+  /** Per-member sliding window timestamps for forwarded console commands (host-console-command). */
+  private consoleCommands = new Map<string, number[]>();
+  private readonly consoleCommandRateLimit: { max: number; windowMs: number };
+  /** Preserved console ring across a short host-session reconnect for the exact same revision. */
+  private lastConsoleState?: { owner: string; generation: number; snapshotId: string; sessionId: string; consoleLines: ConsoleLineEntry[]; consoleSeq: number };
   /** Last authenticated contact per device (epoch ms). Authoritative in memory; persisted to contacts.json. */
   private contacts: Record<string, number> = {};
   private contactsLoaded = false;
@@ -165,6 +194,11 @@ export class RelayNode {
     if (!Number.isInteger(this.keepRevisions) || this.keepRevisions < 1) throw new RangeError('keepRevisions must be a positive integer');
     this.log = options.log ?? ((line) => console.log(line));
     this.vault = options.vault;
+    const rl = options.consoleCommandRateLimit;
+    this.consoleCommandRateLimit = {
+      max: rl && Number.isSafeInteger(rl.max) && rl.max >= 1 ? rl.max : 5,
+      windowMs: rl && Number.isSafeInteger(rl.windowMs) && rl.windowMs >= 100 ? rl.windowMs : 5000,
+    };
     this.defaultName = friendName(options.name ?? 'SeedHost relay', 100);
     if (Buffer.byteLength(this.defaultName) > 100) throw new Error('Relay name must fit in 100 UTF-8 bytes');
   }
@@ -749,7 +783,7 @@ export class RelayNode {
     });
   }
 
-  /** Accepts ONLY the exact host-endpoint and host-stats frames from the authenticated holder; anything else is ignored. */
+  /** Accepts ONLY the exact host-endpoint, host-stats and host-console frames from the authenticated holder; anything else is ignored. */
   private acceptHostFrame(session: HostSession, who: string, body: Buffer): void {
     let frame: unknown;
     try { frame = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)); }
@@ -771,6 +805,41 @@ export class RelayNode {
       session.statsAt = Date.now();
       return;
     }
+    if (record && typeof frame === 'object' && !Array.isArray(frame) && record.type === 'host-console-ready') {
+      if (Object.keys(record).join(',') !== 'type') return;
+      session.consoleReady = true;
+      this.wakeConsoleWaiters(session);
+      return;
+    }
+    if (record && typeof frame === 'object' && !Array.isArray(frame) && record.type === 'host-console') {
+      if (Object.keys(record).sort().join(',') !== 'backlog,lines,type' || typeof record.backlog !== 'boolean' || !Array.isArray(record.lines) || record.lines.length > 64) return;
+      session.consoleReady = true;
+      if (!record.backlog || session.consoleLines.length === 0) {
+        for (const item of record.lines) {
+          if (typeof item !== 'string') continue;
+          const text = sanitizeConsoleLine(item);
+          session.consoleLines.push({ seq: ++session.consoleSeq, text });
+        }
+        if (session.consoleLines.length > HOST_CONSOLE_RING_MAX) {
+          session.consoleLines.splice(0, session.consoleLines.length - HOST_CONSOLE_RING_MAX);
+        }
+      }
+      this.wakeConsoleWaiters(session);
+      return;
+    }
+    if (record && typeof frame === 'object' && !Array.isArray(frame) && record.type === 'host-console-command-result') {
+      if (typeof record.id !== 'string' || typeof record.ok !== 'boolean') return;
+      const pending = session.pendingCommands.get(record.id);
+      if (!pending) return;
+      session.pendingCommands.delete(record.id);
+      clearTimeout(pending.timer);
+      pending.resolve({
+        ok: record.ok,
+        ...(typeof record.error === 'string' ? { error: record.error.slice(0, 300) } : {}),
+        ...(typeof record.attributed === 'string' ? { attributed: sanitizeConsoleLine(record.attributed) } : {}),
+      });
+      return;
+    }
     if (!record || typeof frame !== 'object' || Array.isArray(frame) ||
         Object.keys(record).sort().join(',') !== 'address,type,verifiedAt' || record.type !== 'host-endpoint') {
       this.log(`Relay ${who}: ignored malformed join-address frame.`); return;
@@ -778,6 +847,37 @@ export class RelayNode {
     if (record.address === null && record.verifiedAt === null) { session.endpoint = null; return; }
     if (!validHostEndpoint(record)) { this.log(`Relay ${who}: ignored malformed join-address frame.`); return; }
     session.endpoint = { address: record.address, verifiedAt: record.verifiedAt };
+  }
+
+  private wakeConsoleWaiters(session: HostSession): void {
+    for (const wake of [...session.consoleWaiters]) {
+      session.consoleWaiters.delete(wake);
+      try { wake(); } catch { /* ignore */ }
+    }
+  }
+
+  /** Wait briefly for the host to announce console support or push initial backlog lines. */
+  private waitForConsole(session: HostSession, timeoutMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => { clearTimeout(timer); session.consoleWaiters.delete(done); resolve(); };
+      const timer = setTimeout(done, timeoutMs);
+      timer.unref?.();
+      session.consoleWaiters.add(done);
+    });
+  }
+
+  /** Tell the host someone is viewing its console: 25-byte frame, safe to ignore on older 0.9.3 hosts. */
+  private signalConsoleWanted(session: HostSession): void {
+    const now = Date.now();
+    const minGap = session.consoleReady ? HOST_CONSOLE_SIGNAL_MS : 1000;
+    if (now - session.consoleSignalAt < minGap) return;
+    session.consoleSignalAt = now;
+    void writeFrame(session.socket, { type: 'console-wanted' }).catch(() => {});
+  }
+
+  /** Test-only helper: simulate a transient network drop on retained host sessions without stopping Minecraft. */
+  dropHostSessionsForTest(): void {
+    for (const session of this.hostSessions.values()) session.socket.destroy();
   }
 
   /** The live host session that matches the current custody exactly, as `status` reports it; otherwise null. */
@@ -905,7 +1005,7 @@ export class RelayNode {
       if ((op === 'home-move-status' || op === 'home-move-done') && source === moved.device) return;
       throw new Error(`This group now runs on ${this.nameOf(moved.device) ?? 'another member'}’s PC. Seed Hosting reconnects to it by itself; try again in a minute.`);
     }
-    if (moving && Date.now() - moving.at < MOVE_CONFIRM_MS && !['status', 'friends', 'always-on-status', 'leave-status', 'disband-status', 'gateway-status', 'host-stats', 'host-stats-2', 'shared-address', 'recovery-status', 'home-move-status'].includes(op)) {
+    if (moving && Date.now() - moving.at < MOVE_CONFIRM_MS && !['status', 'friends', 'always-on-status', 'leave-status', 'disband-status', 'gateway-status', 'host-stats', 'host-stats-2', 'host-console', 'shared-address', 'recovery-status', 'home-move-status'].includes(op)) {
       throw new Error(`This group is moving to ${this.nameOf(moving.to) ?? 'another member'}’s PC; try again in a minute.`);
     }
   }
@@ -1013,8 +1113,8 @@ export class RelayNode {
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
-          Object.keys(request).length !== (request.op === 'host-start' && request.tunnels === true ? 8 : ['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' || request.op === 'keep-online-approve' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'shared-address-set' || request.op === 'keep-online-request' || request.op === 'home-move-status' || request.op === 'home-move-done' ? 4 : 3)) {
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', 'host-console', 'host-console-command', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
+          Object.keys(request).length !== (request.op === 'host-start' && request.tunnels === true ? 8 : ['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' || request.op === 'keep-online-approve' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'shared-address-set' || request.op === 'keep-online-request' || request.op === 'home-move-status' || request.op === 'home-move-done' || request.op === 'host-console' || request.op === 'host-console-command' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
       await this.reload();
@@ -1147,11 +1247,34 @@ export class RelayNode {
         if (request.op === 'host-running') {
           const previous = this.hostSessions.get(source);
           previous?.socket.destroy();
-          // A reconnecting session for the same revision keeps its "hosting since" time.
-          const since = previous && previous.generation === request.generation && previous.snapshotId === request.snapshotId ? previous.since : Date.now();
-          const session: HostSession = { socket, generation: request.generation as number, snapshotId: request.snapshotId as string, endpoint: null, since, stats: null, statsAt: 0, signalAt: 0 };
+          const gen = request.generation as number, snap = request.snapshotId as string;
+          const sameRev = previous && previous.generation === gen && previous.snapshotId === snap;
+          const preserved = !sameRev && this.lastConsoleState && this.lastConsoleState.owner === source && this.lastConsoleState.generation === gen && this.lastConsoleState.snapshotId === snap ? this.lastConsoleState : null;
+          // A reconnecting session for the same revision keeps its "hosting since" time and console ring.
+          const since = sameRev ? previous.since : Date.now();
+          const session: HostSession = {
+            socket, generation: gen, snapshotId: snap,
+            sessionId: sameRev ? previous.sessionId : preserved ? preserved.sessionId : randomUUID(),
+            endpoint: sameRev ? previous.endpoint : null,
+            since, stats: sameRev ? previous.stats : null, statsAt: sameRev ? previous.statsAt : 0, signalAt: 0,
+            consoleReady: false, consoleSignalAt: 0,
+            consoleLines: sameRev ? previous.consoleLines : preserved ? preserved.consoleLines : [],
+            consoleSeq: sameRev ? previous.consoleSeq : preserved ? preserved.consoleSeq : 0,
+            consoleWaiters: new Set(), pendingCommands: new Map(),
+          };
           this.hostSessions.set(source, session);
-          const clear = () => { if (this.hostSessions.get(source) === session) this.hostSessions.delete(source); };
+          const clear = () => {
+            if (this.hostSessions.get(source) === session) {
+              this.lastConsoleState = { owner: source, generation: session.generation, snapshotId: session.snapshotId, sessionId: session.sessionId, consoleLines: session.consoleLines, consoleSeq: session.consoleSeq };
+              this.hostSessions.delete(source);
+            }
+            this.wakeConsoleWaiters(session);
+            for (const [id, pending] of session.pendingCommands) {
+              clearTimeout(pending.timer);
+              session.pendingCommands.delete(id);
+              pending.resolve({ ok: false, error: 'The host disconnected before confirming the command.' });
+            }
+          };
           socket.once('close', clear); socket.once('end', clear); socket.on('error', clear);
           // Incremental telemetry reader on the retained socket: idle sessions have no finite deadline, so the
           // request/readFrame loop (which validates a finite deadline <= 120 s) must never be used here.
@@ -1294,6 +1417,89 @@ export class RelayNode {
           type, hosting: true, holder: custody.owner, holderName: this.nameOf(custody.owner), hostingForMs: Math.max(0, now - current.session.since),
           endpoint: current.session.endpoint ? { ...current.session.endpoint } : null, stats, statsAgeMs: stats ? Math.max(0, now - current.session.statsAt) : null,
         } : { type, hosting: null, holder: null, holderName: null, hostingForMs: null, endpoint: null, stats: null, statsAgeMs: null });
+        return;
+      }
+      if (request.op === 'host-console') {
+        const after = request.after;
+        if (!Number.isSafeInteger(after) || (after as number) < 0) throw new Error('Invalid console cursor');
+        const now = Date.now(), last = this.consoleAsks.get(source) ?? 0;
+        if (now - last < HOST_CONSOLE_MIN_ASK_MS && now >= last) throw new Error('Asking for live console too often; wait a moment.');
+        this.consoleAsks.set(source, now);
+        if (this.consoleAsks.size > 256) this.consoleAsks.clear();
+        const custody = await withRelayLock(this.root, async () => { await this.reload(); this.requireMember(source); return this.custody(); });
+        const current = this.currentHostSession(custody);
+        if (!current || !custody) {
+          await writeFrame(socket, { type: 'relay-host-console', hosting: false, supported: true, holder: null, holderName: null, sessionId: null, cursor: 0, reset: false, lines: [] });
+          return;
+        }
+        const session = current.session;
+        this.signalConsoleWanted(session);
+        if (!session.consoleReady || ((after as number) === 0 && session.consoleLines.length === 0)) {
+          await this.waitForConsole(session, 350);
+          // Give the host a brief beat to push its initial backlog right after announcing readiness.
+          if (session.consoleReady && (after as number) === 0 && session.consoleLines.length === 0) {
+            await this.waitForConsole(session, 150);
+          }
+        }
+        const cursor = session.consoleSeq;
+        const oldest = session.consoleLines.length ? session.consoleLines[0]!.seq : cursor + 1;
+        const reset = (after as number) > 0 && ((after as number) > cursor || (after as number) < oldest - 1);
+        let lines = (after as number) === 0 || reset ? session.consoleLines.slice() : session.consoleLines.filter((entry) => entry.seq > (after as number));
+        // Keep well inside the 256 KiB frame cap even with maximum-length lines.
+        let approxBytes = 256;
+        let start = lines.length;
+        while (start > 0) {
+          const nextBytes = lines[start - 1]!.text.length * 3 + 24;
+          if (approxBytes + nextBytes > 220000) break;
+          approxBytes += nextBytes;
+          start--;
+        }
+        if (start > 0) lines = lines.slice(start);
+        await writeFrame(socket, {
+          type: 'relay-host-console', hosting: true, supported: session.consoleReady,
+          holder: custody.owner, holderName: this.nameOf(custody.owner), sessionId: session.sessionId,
+          cursor, reset, lines,
+        });
+        return;
+      }
+      if (request.op === 'host-console-command') {
+        const command = validateConsoleCommand(request.command);
+        const custody = await withRelayLock(this.root, async () => { await this.reload(); this.requireMember(source); return this.custody(); });
+        const now = Date.now();
+        const history = (this.consoleCommands.get(source) ?? []).filter((at) => now - at < this.consoleCommandRateLimit.windowMs);
+        if (history.length >= this.consoleCommandRateLimit.max) {
+          throw new Error('Too many commands at once — wait a few seconds and try again.');
+        }
+        const current = this.currentHostSession(custody);
+        if (!current || !custody) throw new Error('Nobody is hosting this world right now.');
+        const session = current.session;
+        if (!session.consoleReady) {
+          this.signalConsoleWanted(session);
+          await this.waitForConsole(session, 350);
+          if (!session.consoleReady) throw new Error('The host’s PC is running an older Seed Hosting that doesn’t support shared console commands.');
+        }
+        if (session.pendingCommands.size >= 16) throw new Error('Too many commands are waiting on the host right now; try again in a moment.');
+        history.push(now);
+        this.consoleCommands.set(source, history);
+        if (this.consoleCommands.size > 256) this.consoleCommands.clear();
+        const id = randomUUID();
+        const senderName = this.nameOf(source) ?? 'member';
+        const verdict = await new Promise<{ ok: boolean; error?: string; attributed?: string }>((resolve) => {
+          const timer = setTimeout(() => {
+            session.pendingCommands.delete(id);
+            resolve({ ok: false, error: 'The host didn’t confirm the command in time.' });
+          }, 6000);
+          timer.unref?.();
+          session.pendingCommands.set(id, { resolve, timer });
+          void writeFrame(session.socket, { type: 'host-console-command', id, sender: source, senderName, command }).catch(() => {
+            if (session.pendingCommands.delete(id)) {
+              clearTimeout(timer);
+              resolve({ ok: false, error: 'Could not reach the host’s console session.' });
+            }
+          });
+        });
+        if (!verdict.ok) throw new Error(verdict.error || 'The host refused the command.');
+        await writeFrame(socket, { type: 'relay-host-console-command', ok: true, attributed: verdict.attributed ?? `@${senderName}: ${command}` });
         return;
       }
       if (request.op === 'status') {
