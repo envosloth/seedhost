@@ -328,10 +328,12 @@ test('bottom-left Profile works signed out and preserves the current page', asyn
   await reset();
   assert.equal(await page.locator('.sidebar-footer #profile-open').count(), 1, 'Profile button stays in sidebar footer');
   await click('#profile-open');
-  assert.equal(await page.locator('#profile-dialog').isVisible(), true);
+  assert.equal(await page.locator('#account-dialog').isVisible(), true);
   assert.equal(await page.locator('#account-profile-form').isVisible(), false);
-  assert.equal(await page.locator('#profile-signin').isDisabled(), true, 'unconfigured directory cannot sign in');
-  await page.locator('#profile-dialog').press('Escape');
+  assert.equal(await page.locator('#account-submit').isDisabled(), true, 'unconfigured directory cannot sign in');
+  assert.equal(await page.locator('#account-password').isDisabled(), true);
+  assert.equal(await page.locator('#account-unavailable').isVisible(), true);
+  await page.locator('#account-dialog').press('Escape');
   assert.equal(await page.locator('#home-panel').isVisible(), true);
 });
 
@@ -380,7 +382,7 @@ test('cached signed-in and offline accounts retain a visible reauthentication pa
   await click('#profile-signin');
   assert.equal(await page.locator('#account-dialog').isVisible(),true);
   assert.equal(await page.locator('#profile-dialog').isVisible(),false);
-  assert.equal(await page.locator('#account-submit').textContent(),'Sign in');
+  assert.equal(await page.locator('#account-submit').textContent(),'Log in');
 });
 
 test('Profile rejects a mismatched account response rather than reporting saved', async () => {

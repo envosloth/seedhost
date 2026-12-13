@@ -2486,6 +2486,7 @@
     }
     node.append(label); return node;
   }
+  const worldScenes = ['alpine', 'mesa', 'grove', 'lagoon', 'birch', 'canyon', 'coast', 'orchard', 'fjord', 'marsh', 'highlands', 'sunset'];
   let lastServersArgs = null;
   /** hosting.js calls this when the hosting overview changes, so cards update without waiting for the next state read. */
   function refreshServers() { if (lastServersArgs) renderServers(...lastServersArgs); }
@@ -2542,7 +2543,7 @@
       const row = el('li', entry.active ? 'server-row is-current' : 'server-row'); row.dataset.serverId = entry.id; row.dataset.action = 'open'; row.dataset.id = entry.id; row.dataset.cardSignature = cardSig;
       // The same landscape follows a world through renames, reordering and live updates.
       const scene = Array.from(entry.id).reduce((sum, ch, i) => sum + (i + 1) * ch.charCodeAt(0), 0);
-      row.dataset.scene = ['alpine', 'mesa', 'grove', 'lagoon'][scene % 4];
+      row.dataset.scene = worldScenes[scene % worldScenes.length];
       const top = el('div', 'server-card-top');
       const art = el('span', 'server-card-art'); art.setAttribute('aria-hidden', 'true');
       if (entry.icon && prevImg && prevImg.getAttribute('src') === entry.icon) { art.classList.add('has-photo'); art.append(prevImg); }

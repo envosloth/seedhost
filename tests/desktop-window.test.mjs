@@ -168,8 +168,13 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
     await page.locator('label.option-tile:has(input[value="fabric"])').click();
     assert.equal(await page.locator('#setup-loader').inputValue(), 'fabric', 'game type tile sets the form value');
     assert.equal(await page.locator('#setup-memory, #setup-memory-chips').count(), 0, 'Create no longer offers a duplicate RAM choice');
-    // The rail's decoration is a sunflower-seed spiral, not a grid.
-    assert.ok(await page.locator('.setup-rail .phyllo circle').count() > 60, 'seed-spiral pattern is drawn');
+    // The animated rail uses the same twelve pixel-art frames as startup.
+    const sprout = page.locator('.setup-rail .setup-art .sprout img');
+    assert.ok(await sprout.isVisible(), 'the setup sprout is visible in the minimum window');
+    assert.ok(await sprout.evaluate(async image => {
+      await image.decode();
+      return image.naturalWidth === 12 * image.naturalHeight && image.currentSrc === document.querySelector('.splash-logo').currentSrc;
+    }), 'the rail and splash share a complete sprout strip');
     // Creating a world is interactive: a live preview follows every choice, dice suggest a name, readiness is explained.
     await page.locator('#setup-name').fill('Mossy Hollow');
     assert.equal(await page.locator('#world-preview-name').textContent(), 'Mossy Hollow');

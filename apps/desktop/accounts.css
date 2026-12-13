@@ -1,16 +1,38 @@
 .account-dialog { position:fixed; inset:0; margin:auto; width:min(460px,calc(100vw - 48px)); height:fit-content; max-height:calc(100vh - 48px); overflow:auto; padding:32px; color:var(--text); background:var(--surface-fill); border:1px solid var(--line-strong); border-radius:var(--r-xl); box-shadow:var(--sh-raise); }
 .account-dialog::backdrop { background:var(--backdrop); }
 .account-dialog[open] { animation:account-enter .28s cubic-bezier(.2,.8,.2,1) both; }
-.account-logo { width:58px; height:58px; display:block; margin-bottom:20px; }
+.account-brand { display:flex; align-items:center; gap:var(--s-5); font:var(--t-heading); letter-spacing:-.02em; }
+.account-logo { width:var(--s-10); height:var(--s-10); image-rendering:pixelated; }
+#account-dialog { width:min(424px, calc(100vw - var(--s-8))); padding:var(--s-8) var(--s-9); max-height:calc(100dvh - var(--s-8)); }
+#account-dialog[open] { animation:account-arrive var(--d-base) var(--ease-out); }
+@keyframes account-arrive { from { transform:translateY(8px) scale(.985); } }
+#account-close { margin-inline-start:auto; width:var(--s-10); height:var(--s-10); }
+#account-title { margin:var(--s-8) 0 var(--s-7); font:var(--t-display); letter-spacing:-.035em; text-wrap:balance; }
+#account-dialog[open] #account-title { animation:login-in var(--d-base) var(--ease-out); }
+#account-dialog[open] #account-form[data-mode='register'] #account-title { animation-name:signup-in; }
+@keyframes login-in { from { opacity:0; transform:translateX(-8px); } }
+@keyframes signup-in { from { opacity:0; transform:translateX(8px); } }
+#account-form label { font:var(--t-label); color:var(--c-text-2); }
+#account-form input { min-height:44px; padding-inline:var(--s-5); font:var(--t-body-lg); background:var(--c-inset); }
+#account-form input:not(:disabled) { border-color:var(--c-text-disabled); }
+#account-form input:focus { border-color:var(--accent-text); box-shadow:0 0 0 1px var(--accent-text); }
+#account-form .field-help { font:var(--t-small); margin-top:var(--s-3); color:var(--c-text-2); }
+#account-form #account-submit { margin-top:var(--s-8); min-height:44px; }
+#account-form .text-button { min-height:var(--s-10); color:var(--accent-text); }
+#account-form #account-offline { color:var(--c-text-2); }
+#account-error:not([hidden]) { margin-top:var(--s-5); overflow-wrap:anywhere; }
+@media (max-width: 460px), (max-height: 600px) {
+  #account-dialog { padding:var(--s-6) var(--s-7); }
+  #account-title { margin:var(--s-5) 0; }
+}
 .account-dialog h1 { margin:4px 0 8px; font-size:var(--fs-display); letter-spacing:-.6px; }
-.account-intro { color:var(--muted); margin-bottom:24px; }
 .account-dialog label { display:block; margin:16px 0 6px; }
 .account-dialog input { width:100%; }
 .account-dialog #account-submit, .account-dialog #profile-save { width:100%; margin-top:22px; }
 .profile-button { width:100%; justify-content:flex-start; min-width:0; }
 .profile-button #profile-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .account-request p.field-help { font-weight:400; margin-top:8px; }
-.account-footer { display:grid; gap:12px; justify-items:start; margin-top:18px; }
+.account-footer { display:grid; justify-items:center; margin-top:var(--s-5); color:var(--c-text-2); font:var(--t-body); }
 .account-invite-form { margin:20px 0; }
 .account-invite-form > label { display:block; margin-bottom:8px; font-weight:600; }
 .account-input-row { display:flex; gap:12px; align-items:center; margin:8px 0; }

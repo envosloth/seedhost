@@ -56,6 +56,39 @@ input[type="text"], input[type="password"], input[type="number"], input[type="se
 input[type="text"]:hover:not(:disabled), input[type="password"]:hover:not(:disabled), input[type="number"]:hover:not(:disabled), input[type="search"]:hover:not(:disabled), textarea:hover:not(:disabled), select:hover:not(:disabled) { border-color: var(--c-border-strong); }
 input:focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); outline: none; }
 input::placeholder, textarea::placeholder { color: var(--c-text-3); }
+/* Keep platform selection, typeahead and keyboard behaviour. Only single-value
+   menus use the themed picker; hidden bridges and list boxes stay untouched. */
+@supports (appearance: base-select) {
+  select:not(.select-bridge, [multiple], [size]), select::picker(select) { appearance: base-select; }
+  select:not(.select-bridge, [multiple], [size]) {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--s-4);
+    min-width: 0; padding-inline: var(--s-5); background-image: none;
+    cursor: pointer; text-align: start; font-weight: 400;
+  }
+  select::picker-icon {
+    content: ''; flex: none; width: 7px; height: 7px; margin: 0 var(--s-2) var(--s-2) auto;
+    border: solid var(--c-text-2); border-width: 0 2px 2px 0;
+    transform: rotate(45deg); transition: transform var(--d-fast) var(--ease-standard);
+  }
+  select:open::picker-icon { transform: translateY(3px) rotate(225deg); }
+  select:open, select:focus-visible { border-color: var(--accent-text); box-shadow: 0 0 0 1px var(--accent-text); }
+  select::picker(select) {
+    margin-block: var(--s-2); padding: var(--s-2); max-height: min(320px, 42vh);
+    border: 1px solid var(--c-border-strong); border-radius: var(--r-lg); box-shadow: var(--e-2);
+    background: var(--c-surface-1); color: var(--c-text); font: var(--t-body); overscroll-behavior: contain;
+    animation: picker-in var(--d-fast) var(--ease-out);
+  }
+  select:not(.select-bridge, [multiple], [size]) option {
+    display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-5);
+    min-height: var(--h-md); border-radius: var(--r-sm); overflow-wrap: anywhere; cursor: pointer;
+  }
+  select option::checkmark { order: 1; margin-inline-start: auto; color: var(--accent-text); }
+  select option:checked { background: var(--accent-soft); color: var(--accent-text); }
+  select option:not(:disabled):is(:hover, :focus-visible) { background: var(--c-surface-3); }
+  select option:focus-visible { outline: 1px solid var(--accent-text); outline-offset: -1px; }
+  select option:disabled { color: var(--c-text-disabled); cursor: not-allowed; }
+  @keyframes picker-in { from { opacity: 0; transform: translateY(-3px); } }
+}
 input.switch { transition: background-color var(--d-fast) var(--ease-standard), border-color var(--d-fast) var(--ease-standard); }
 input.switch::after { transition: transform var(--d-base) var(--ease-spring), background-color var(--d-fast) var(--ease-standard); }
 input.switch:checked { background: var(--accent); border-color: transparent; }

@@ -13,7 +13,7 @@ input:not([type]):focus-visible, :is(input[type='text'], input[type='search'], t
 
 /* Chrome and rail */
 .sidebar-brand { margin: var(--s-3) 0 var(--s-4); padding-inline: var(--s-4); }
-.brand-logo { width: 30px; height: 30px; }
+.brand-logo { width: var(--s-9); height: var(--s-9); }
 .brand-name { font: var(--t-heading); letter-spacing: -.025em; }
 .sidebar-brand .chip { color: var(--c-text-2); background: var(--c-surface-2); padding: var(--s-1) var(--s-3); border-radius: var(--r-xs); text-transform: capitalize; letter-spacing: 0; box-shadow: none; }
 .sidebar-brand .chip[hidden] { display: none; }
@@ -43,11 +43,34 @@ input:not([type]):focus-visible, :is(input[type='text'], input[type='search'], t
 .home-library [data-scene='alpine'] { --scene: url('alpine.png'); }
 .home-library [data-scene='mesa'] { --scene: url('mesa.png'); }
 .home-library [data-scene='lagoon'] { --scene: url('lagoon.png'); }
+.home-library [data-scene='birch'] { --scene: url('birch.png'); }
+.home-library [data-scene='canyon'] { --scene: url('canyon.png'); }
+.home-library [data-scene='coast'] { --scene: url('coast.png'); }
+.home-library [data-scene='orchard'] { --scene: url('orchard.png'); }
+.home-library [data-scene='fjord'] { --scene: url('fjord.png'); }
+.home-library [data-scene='marsh'] { --scene: url('marsh.png'); }
+.home-library [data-scene='highlands'] { --scene: url('highlands.png'); }
+.home-library [data-scene='sunset'] { --scene: url('sunset.png'); }
 .home-library .server-card-top {
   align-items: flex-start; min-height: clamp(92px, 10vw, 120px); padding: var(--s-5);
   margin: calc(-1 * var(--s-6)) calc(-1 * var(--s-6)) var(--s-1);
   border-radius: calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px) 0 0;
-  background: var(--scene) center 48% / cover no-repeat; image-rendering: pixelated;
+  position: relative; isolation: isolate; overflow: clip; background: var(--c-surface-2);
+}
+/* Extend the image beyond the clip so soft edges never reveal the surface underneath. */
+.home-library .server-card-top::before, #home-panel .server-empty::before {
+  content: ''; position: absolute; inset: calc(-3 * var(--landscape-blur)); z-index: -1; pointer-events: none;
+  filter: blur(var(--landscape-blur));
+}
+.home-library .server-card-top::before {
+  background: var(--scene) center 48% / cover no-repeat;
+  transition: transform var(--d-slow) var(--ease-out);
+}
+/* Only the landscape moves. The server photo, status and pointer targets stay put. */
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  :root:not([data-motion='reduced'], [data-motion='none']) .home-library .server-row[aria-disabled='false']:is(:hover, :has(.server-row-name:focus-visible)) .server-card-top::before {
+    transform: scale(1.045);
+  }
 }
 #server-list .server-card-top .server-card-art { height: 40px; width: 40px; color: var(--c-landscape-ink); background: var(--c-landscape-shade); border-color: var(--c-photo-edge); box-shadow: var(--e-key); image-rendering: auto; }
 .home-library .server-card-art .icon { width: 22px; height: 22px; }
@@ -65,8 +88,8 @@ input:not([type]):focus-visible, :is(input[type='text'], input[type='search'], t
 .home-running { background: color-mix(in srgb, var(--c-running) 6%, var(--c-surface-1)); border-color: color-mix(in srgb, var(--c-running) 24%, var(--c-border-subtle)); }
 #home-panel .server-empty { position: relative; isolation: isolate; overflow: hidden; border-color: var(--c-border); }
 #home-panel .server-empty::before {
-  content: ''; position: absolute; inset: 0 0 auto auto; width: 53%; height: 232px; z-index: -1;
-  background: url('grove.png') 32% center / cover; image-rendering: pixelated;
+  bottom: auto; left: auto; width: 53%; height: 232px;
+  background: url('grove.png') 32% center / cover;
   mask-image: linear-gradient(to right, transparent 26%, black 76%), linear-gradient(black 55%, transparent);
   mask-composite: intersect;
 }
@@ -129,15 +152,13 @@ body.sidebar-collapsed .rail-heading::after { content: none; }
 .setup-steps button:not([aria-current='step']) .step-dot { border-color: var(--c-border-strong); color: var(--c-text-2); }
 .setup-steps button[data-done='true']:not([aria-current='step']) .step-dot { background: var(--c-running-soft); color: var(--c-running); }
 .setup-rail .setup-steps button[aria-current='step'] .step-dot { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-.setup-rail .setup-rail-note, .setup-rail .setup-steps button .step-copy small { color: var(--c-text-3); }
+.setup-rail .setup-steps button .step-copy small { color: var(--c-text-3); }
 .setup-rail .setup-steps button { color: var(--c-text-2); }
 .setup-rail .setup-steps button:not(:disabled):hover { background: var(--c-surface-2); color: var(--c-text); }
 .setup-rail .setup-steps button[aria-current='step'] { background: var(--accent-soft); color: var(--c-text); }
 .setup-rail .setup-steps button:focus-visible { outline-color: var(--accent-text); }
 .setup-rail .setup-steps button + button::before { background: var(--c-border-strong); }
-.setup-rail .setup-art { width: 100%; min-height: 0; isolation: isolate; }
-.setup-rail .setup-art .phyllo { opacity: .22; animation: none; }
-.setup-rail .setup-art-logo { width: 64px; height: 64px; filter: none; }
+
 .setup-header .eyebrow, .choice-card .choice-tag { text-transform: none; letter-spacing: 0; font: var(--t-small); color: var(--accent-text); }
 .setup-header .eyebrow { color: var(--c-text-3); }
 .setup-body .setup-choices { gap: var(--s-5); }
@@ -147,7 +168,7 @@ body.sidebar-collapsed .rail-heading::after { content: none; }
 .setup-body .choice-card:not(:disabled):active { transform: scale(.98); }
 .setup-body .choice-card .choice-icon { width: 40px; height: 40px; margin-bottom: var(--s-2); border-radius: var(--r-md); background: var(--accent-soft); border: 0; color: var(--accent-text); box-shadow: none; }
 .setup-body .choice-card:first-child .choice-icon { background: var(--accent); color: var(--accent-fg); }
-.setup-body .choice-card .choice-go { padding-top: var(--s-2); }
+
 .setup-body p#setup-intro { margin-block: 0 var(--s-5); font: var(--t-body-lg); }
 @media (max-height: 750px) {
   .setup-dialog .setup-main { padding-block: var(--s-6); }

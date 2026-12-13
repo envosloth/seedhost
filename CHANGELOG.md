@@ -2,11 +2,17 @@
 
 ## Unreleased
 
+- When you're signed out, Profile opens a centred window with Username and Password. Choose Log in or Sign up. Switching keeps your username and clears your password.
+- The new pixel-art icon grows from a seed on a block at startup and when you open the setup guide. With reduced motion on, the finished sprout appears immediately.
+- Setup now shows your step number and illustrated starting choices instead of the green stripe. There’s more space below Create my world, and changing game types keeps the form in place.
+- Difficulty and other dropdowns now match your theme. The Hardcore checkmark pops into place without a mouse-click outline. Keyboard focus stays visible.
+- Setup shows mods and plugins in a grid first. Switch to a list beside Search without losing your picks. The repeated loader, version and sort line is gone.
+- Home gently zooms the scenery when you point at a world or focus its name. The buttons stay put. Turn on reduced motion in Settings or on your PC to skip the animation.
 - Removed the extra outline around the borderless window on Windows. Hovering over the Setup guide’s X no longer shows a tooltip.
 - The middle window button now switches between fullscreen and a resizable borderless window. Minimize and Close stay beside it. F11 and Escape still work.
-- Home gives each world a landscape so you can recognise it even before you add a photo. Your photo stays on the card.
+- Home now uses twelve original, text-free landscapes, from cherry orchards to glacial inlets. They load from your PC with a soft blur behind the controls. Your own world photos stay sharp.
 - Screen readers now announce your worlds as a list, with separate controls to open a world, copy its address or delete it.
-- Seed Hosting has a new sprout icon, clearer controls, and more readable text in both themes. The sidebar now shows the actual app version and keeps the collapse button within reach during updates.
+- Both themes have clearer controls and more readable text. The sidebar now shows the actual app version and keeps the collapse button within reach during updates.
 - The first setup screen fits all four choices in a smaller window. Your worlds, tools and settings are still in the same places.
 - At high zoom, Home switches to the compact sidebar so you can still read world names and addresses.
 

@@ -194,13 +194,55 @@ test('New group works from the keyboard: Enter opens it on the first world, arro
   assert.equal(await page.locator('#friends-new-group').getAttribute('aria-expanded'), 'false');
 });
 
-test('signed out, Profile shows only the account part, without a switch', async () => {
+test('signed out, Profile opens a centred login, switching to sign up keeps only the username', async () => {
   await reset();
+  await set({ accountStatus: { configured: true, signedIn: false, online: true, detail: 'Signed out' },
+    responses: { accountLogin: { error: 'Login refused' }, accountRegister: { error: 'Username taken' } } });
+  await page.locator('#account-dialog[open]').waitFor();
+  await click('#account-offline');
   await click('#profile-open');
-  await page.locator('#profile-dialog[open]').waitFor();
-  assert.equal(await page.locator('#profile-nav').isVisible(), false);
-  assert.equal(await page.locator('#profile-signin').isVisible(), true);
-  assert.match(await page.locator('#profile-signin').getAttribute('class'), /button-primary/);
+  const dialog = page.locator('#account-dialog');
+  assert.equal(await dialog.isVisible(), true, 'no intermediate profile sheet');
+  assert.equal(await page.locator('#profile-dialog').isVisible(), false);
+  const user = dialog.getByLabel('Username', { exact: true });
+  const password = dialog.getByLabel('Password', { exact: true });
+  assert.equal(await user.evaluate(node => node === document.activeElement), true);
+  assert.equal(await password.getAttribute('autocomplete'), 'current-password');
+  await dialog.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)));
+  assert.ok(await dialog.evaluate(node => {
+    const b = node.getBoundingClientRect();
+    return Math.abs(b.left + b.width / 2 - innerWidth / 2) < 2 && Math.abs(b.top + b.height / 2 - innerHeight / 2) < 2;
+  }));
+  await user.fill('fixture_user');
+  await password.fill('test-fixture-only');
+  await password.press('Enter');
+  await page.locator('#account-error:visible').waitFor();
+  assert.equal((await calls('accountLogin')).length, 1);
+  assert.equal(await password.inputValue(), '');
+  await password.fill('test-fixture-only');
+  await dialog.getByRole('button', { name: 'Sign up', exact: true }).click();
+  const animation = () => page.locator('#account-title').evaluate(node => getComputedStyle(node).animationName);
+  assert.notEqual(await animation(), 'none', 'mode change gives feedback without remounting the form');
+  assert.equal(await user.inputValue(), 'fixture_user');
+  assert.equal(await password.inputValue(), '');
+  assert.equal(await password.getAttribute('autocomplete'), 'new-password');
+  assert.equal(await page.locator('#account-error').isVisible(), false);
+  await password.fill('test-fixture-only');
+  await click('#account-submit');
+  await page.locator('#account-error:visible').waitFor();
+  assert.equal((await calls('accountRegister')).length, 1);
+  await password.fill('test-fixture-only');
+  await click('#account-close');
+  assert.equal(await password.inputValue(), '');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'profile-open');
+  await click('#profile-open');
+  assert.equal(await password.getAttribute('autocomplete'), 'current-password');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await click('#account-mode');
+  assert.equal(await page.locator('#account-title').evaluate(node => getComputedStyle(node).animationDuration), '0s');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.keyboard.press('Escape');
+  assert.equal(await dialog.isVisible(), false);
 });
 
 // Review round 2: the member's Leave flow spoke of "the relay" and "SeedHost backups". It is plain words now.

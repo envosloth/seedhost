@@ -414,19 +414,7 @@
     void $('setup-random-name').offsetWidth; // Restart the roll animation.
     $('setup-random-name').classList.add('is-rolling');
   });
-  // Sunflower seed-head pattern (golden-angle phyllotaxis) for the decorative art.
-  for (const svg of document.querySelectorAll('svg.phyllo')) {
-    const count = Number(svg.dataset.seeds) || 120;
-    const step = 92 / Math.sqrt(count);
-    for (let n = 1; n <= count; n++) {
-      const angle = n * 2.399963229728653, radius = step * Math.sqrt(n);
-      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      dot.setAttribute('cx', (radius * Math.cos(angle)).toFixed(2));
-      dot.setAttribute('cy', (radius * Math.sin(angle)).toFixed(2));
-      dot.setAttribute('r', (1.1 + 2.7 * n / count).toFixed(2));
-      svg.append(dot);
-    }
-  }
+
   for (const group of document.querySelectorAll('[data-bridge]')) {
     const select = $(group.dataset.bridge);
     group.addEventListener('change', (event) => {
@@ -512,7 +500,10 @@
       button.title = { complete: 'Configured', skipped: 'Skipped — you can set this up any time', pending: 'Not set up yet', unavailable: 'Unavailable until the problem is repaired' }[button.dataset.status];
       button.disabled = blocked;
     }
-    $('setup-title').textContent = server ? 'Setup guide' : 'Welcome to Seed Hosting';
+    $('setup-position').textContent = `Step ${setupSteps.indexOf(step) + 1} of ${setupSteps.length}`;
+    const choosingWorld = step === 'server' && !server;
+    const titles = { choose: 'Welcome to Seed Hosting', create: 'Create a new world', modpack: 'Install a modpack' };
+    $('setup-title').textContent = choosingWorld ? titles[setupMode] : 'Setup guide';
     for (const id of ['setup-back', 'setup-later', 'setup-save-close', 'setup-skip', 'setup-unskip', 'setup-next']) $(id).disabled = blocked;
     $('setup-back').hidden = step === 'server' && (setupMode === 'choose' || Boolean(server));
     $('setup-skip').hidden = !['address', 'friends', 'gateway'].includes(step) || setupChecks()[step] === 'complete';
@@ -545,7 +536,8 @@
     renderSetupAddress(blocked);
     renderSetupMods(blocked, server);
     renderSetupModpack(blocked, server);
-    $('setup-status').textContent = blocked ? busyLabels[pendingMethod || state?.busy] || 'Saving…' : 'Progress is saved automatically.';
+    $('setup-status').textContent = blocked ? busyLabels[pendingMethod || state?.busy] || 'Saving…'
+      : choosingWorld ? 'You can reopen setup from the sidebar.' : 'Progress is saved automatically.';
     // Ready stage.
     $('setup-ready-title').textContent = setupProgress()?.completed && setupChecks().ready === 'complete' ? 'You’re all set' : 'Almost there';
     renderReadySummary();
@@ -1077,6 +1069,12 @@
   let setupChoosing = null; // { id, value } while the "where should it go?" choice is open on one result
   const modPicker = window.seedModPicker;
   const setupFilters = modPicker.createFilters({ id: 'setup-mod-filters', host: $('setup-mod-filters'), sort: $('setup-mod-sort'), onChange: () => void searchSetupMods(0) });
+  // Change only the presentation: preserve the result nodes, active placement choice and scrollport.
+  const setupLayouts = $('setup-mod-layout').querySelectorAll('button');
+  for (const button of setupLayouts) button.addEventListener('click', () => {
+    $('setup-mod-list').dataset.layout = button.dataset.layout;
+    for (const option of setupLayouts) option.setAttribute('aria-pressed', String(option === button));
+  });
   const filterNote = filters => filters.describe().map(text => ` · ${text}`).join('');
   let setupModHits = [], setupModLoading = false, setupModQuery = null, setupModContext = null, setupModRequest = 0, setupModNotice = '';
   let setupModOffset = 0, setupModTotal = 0, setupModSort = 'downloads';
@@ -1124,13 +1122,20 @@
     if ($('setup-mods').hidden) setupFilters.close();
     if ($('setup-mods').hidden) return;
     if ($('setup-mods-title')) $('setup-mods-title').textContent = isPlugin ? 'Plugins' : 'Mods';
+    $('setup-mod-list').setAttribute('aria-label', isPlugin ? 'Plugins' : 'Mods');
+    $('setup-mod-query').setAttribute('aria-label', `Search ${kindWord}`);
     if ($('setup-mods-help')) $('setup-mods-help').textContent = isPlugin ? `Pick any ${loaderLabel} plugins from Modrinth. Players join with normal Vanilla Minecraft — no client installs needed.` : `Pick any ${loaderLabel} mods from Modrinth. Only ones that work with your version are shown; required extras are added for you.`;
     if ($('setup-mod-query')) $('setup-mod-query').placeholder = isPlugin ? 'Search plugins — e.g. EssentialsX, LuckPerms, Chunky' : 'Search mods — e.g. Sodium, Lithium, Waystones';
     if (version && !setupModLoading && setupModQuery === null && !setupModNotice) queueMicrotask(() => void searchSetupMods());
     for (const id of ['setup-mod-query', 'setup-mod-sort']) $(id).disabled = blocked || !version;
     $('setup-mod-search').disabled = blocked || !version || setupModLoading;
     setupFilters.sync({ disabled: blocked || !version, plugin: isPlugin });
-    $('setup-mod-status').textContent = (!version ? `Choose a Minecraft version to see compatible ${kindWord}.` : setupModLoading ? 'Searching Modrinth…' : setupModNotice || `${setupModQuery ? `Results for “${setupModQuery}”` : `${loaderLabel} ${kindWord} for ${version}`} · ${sortLabel('setup-mod-sort')}${filterNote(setupFilters)}.`) + sortScopeNote(setupModSort);
+    const status = $('setup-mod-status');
+    const message = !version ? `Choose a Minecraft version to see compatible ${kindWord}.` : setupModLoading ? 'Searching Modrinth…' : setupModNotice;
+    // Successful searches need no extra row. Keep active filters and page-only sorting accessible.
+    status.classList.toggle('sr-only', !message);
+    const notice = message || (setupFilters.describe().join(' · ') + sortScopeNote(setupModSort)).trim();
+    if (status.textContent !== notice) status.textContent = notice;
     $('setup-mod-list').setAttribute('aria-busy', String(setupModLoading));
     $('setup-mod-previous').disabled = blocked || setupModLoading || setupModOffset === 0;
     $('setup-mod-next').disabled = blocked || setupModLoading || !setupModHits.length || setupModOffset + MOD_PAGE_SIZE >= setupModTotal || setupModOffset + MOD_PAGE_SIZE > 10000;
@@ -1143,13 +1148,20 @@
         setupModTitles.set(hit.projectId, hit.title);
         const picked = setupPickedMods.has(hit.projectId);
         const row = element('li', 'setup-mod' + (picked ? ' is-picked' : ''));
-        let icon;
-        if (hit.iconUrl) { icon = element('img'); icon.src = hit.iconUrl; icon.alt = ''; icon.loading = 'lazy'; icon.referrerPolicy = 'no-referrer'; }
-        else icon = element('span', 'setup-mod-icon');
-        const copy = element('div');
-        copy.append(element('strong', '', hit.title), element('span', '', hit.description || `by ${hit.author}`));
+        const icon = element('span', 'setup-mod-icon', hit.title.slice(0, 1).toUpperCase());
+        icon.setAttribute('aria-hidden', 'true');
+        if (hit.iconUrl) {
+          const image = element('img'); image.alt = ''; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
+          image.addEventListener('error', () => image.remove(), { once: true });
+          image.src = hit.iconUrl; icon.append(image);
+        }
+        const copy = element('div', 'setup-mod-copy');
+        const heading = element('strong', '', hit.title); heading.title = hit.title;
+        const description = element('span', 'setup-mod-description', hit.description || `by ${hit.author}`);
+        description.title = description.textContent;
+        copy.append(heading, description);
         if (picked && !isPlugin && setupPickedPlace.has(hit.projectId)) copy.append(element('span', 'setup-mod-place', modPicker.placeLabel(setupPickedPlace.get(hit.projectId))));
-        const button = element('button', 'button button-small' + (picked ? '' : ' button-primary'), picked ? 'Added ✓' : 'Add');
+        const button = element('button', 'button button-small', picked ? 'Added ✓' : 'Add');
         button.type = 'button'; button.dataset.setupMod = hit.projectId; button.disabled = blocked;
         button.setAttribute('aria-pressed', String(picked)); button.setAttribute('aria-label', `${picked ? 'Remove' : 'Add'} ${hit.title}`);
         row.append(icon, copy, button);
