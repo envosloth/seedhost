@@ -323,3 +323,27 @@ body.sidebar-collapsed dialog.notifications-popover { left: calc(var(--sidebar-r
 #notifications-list > li .text-button:hover { text-decoration: underline; }
 #notifications-list > li .field-help { margin: var(--s-1) 0 0; color: var(--c-text-3); font: var(--t-small); }
 #notifications-list > li.field-help { padding: var(--s-5) var(--s-6); color: var(--c-text-2); }
+/* Two levels: what needs you is marked red and stays bold until seen; quiet entries read as history. */
+#notifications-list > li.notification-important::before { background: #e5484d; box-shadow: 0 0 0 3px rgba(229, 72, 77, .22); }
+:root[data-theme="light"] #notifications-list > li.notification-important::before { background: #c8102e; box-shadow: 0 0 0 3px rgba(200, 16, 46, .16); }
+#notifications-list > li[data-level="quiet"] .text-button { color: var(--c-text-2); }
+#notifications-list > li[data-level="quiet"].notification-unread .text-button { font-weight: 500; }
+/* The bell's count only shows what needs you, in red. */
+.sidebar-footer #notifications-count.icon-badge.is-important { background: #e5484d; color: #ffffff; }
+:root[data-theme="light"] .sidebar-footer #notifications-count.icon-badge.is-important { background: #c8102e; }
+/* The general "needs you" banner reuses the request banner's look (keep-online.css). */
+.notify-banner-more { flex: none; color: var(--c-text-2); font: var(--t-label); }
+.notify-banner-more[hidden] { display: none; }
+.notify-banner .keep-online-banner-text { overflow-wrap: anywhere; }
+.notify-banner:not([hidden]) { animation: seed-banner-in var(--d-fast, 160ms) var(--ease-out, ease-out); }
+@keyframes seed-banner-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .notify-banner:not([hidden]) { animation: none; } }
+:root[data-motion="reduced"] .notify-banner:not([hidden]) { animation: none; }
+
+.guide-pair{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px}
+.guide-pair label{display:grid;gap:6px;align-items:center;grid-template-columns:auto 1fr}
+.guide-pair :is(input,select){width:100%;grid-column:1/-1;margin:0}
+#setup-group-choice,#setup-group-people{display:grid;gap:12px}
+#setup-invites,#setup-pending{display:grid;gap:6px;padding:0;max-height:205px;overflow:auto}
+#setup-invites li,#setup-pending>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 10px;border-radius:10px;background:var(--surface-2)}
+#setup-friends [hidden]{display:none!important}

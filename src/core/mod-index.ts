@@ -44,7 +44,17 @@ export async function readModIndex(serverDir: string): Promise<ModIndex> {
       size += bytesRead;
     }
     if (size > LIMIT) throw new Error('Server mod index is too large');
-    return validateIndex(JSON.parse(data.subarray(0, size).toString('utf8')));
+    const parsed = JSON.parse(data.subarray(0, size).toString('utf8')) as ModIndex;
+    // A file recorded twice (same side, same name) is one mod: keep the first record rather than refusing the whole list.
+    if (parsed && Array.isArray(parsed.mods)) {
+      const seen = new Set<string>();
+      parsed.mods = parsed.mods.filter((mod) => {
+        const key = `${mod?.kind}:${typeof mod?.name === 'string' ? mod.name.toLowerCase() : ''}`;
+        if (typeof mod?.name === 'string' && seen.has(key)) return false;
+        seen.add(key); return true;
+      });
+    }
+    return validateIndex(parsed);
   } finally { await handle.close(); }
 }
 

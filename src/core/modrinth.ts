@@ -144,6 +144,28 @@ const ICON_HOSTS = new Set(['cdn.modrinth.com']);
 const str = (value: unknown, max: number) => typeof value === 'string' ? value.slice(0, max) : '';
 const isSha512 = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{128}$/.test(value);
 
+/** release 0, beta 1, alpha (or anything unknown) 2: lower is more stable. */
+const channelRank = (type: unknown) => type === 'release' ? 0 : type === 'beta' ? 1 : 2;
+
+/**
+ * The one "what should this mod update to" rule, for raw Modrinth versions. Only versions for this loader and
+ * Minecraft version with a file, on the installed version's channel or a more stable one (a release install is offered
+ * releases only; a beta install betas and releases; an alpha install anything), published after the installed one.
+ * The newest of those wins; null means up to date.
+ */
+export function chooseModUpdate(versions: Array<Record<string, unknown>>, installed: Record<string, unknown>, target: { loader: ModLoader; gameVersion: string }): Record<string, unknown> | null {
+  const loaders = compatibleModrinthLoaders(target.loader);
+  const time = (v: Record<string, unknown>) => Date.parse(str(v.date_published, 40));
+  const since = time(installed);
+  if (!Number.isFinite(since)) return null;
+  const rank = channelRank(installed.version_type);
+  return versions
+    .filter((v) => v && v.id !== installed.id && Array.isArray(v.files) && v.files.length && Array.isArray(v.game_versions) && v.game_versions.includes(target.gameVersion)
+      && Array.isArray(v.loaders) && v.loaders.some((loader) => typeof loader === 'string' && loaders.includes(loader))
+      && channelRank(v.version_type) <= rank && time(v) > since)
+    .sort((a, b) => time(b) - time(a))[0] ?? null;
+}
+
 /**
  * Minimal Modrinth v2 client. Only HTTPS to api.modrinth.com and downloads from Modrinth's CDN are allowed by
  * default; every downloaded file is checked against the SHA-512 published in its version metadata.
@@ -279,6 +301,31 @@ export class ModrinthClient {
       .sort((a, b) => rank(a.version_type) - rank(b.version_type) || str(b.date_published, 40).localeCompare(str(a.date_published, 40)))[0];
     if (!chosen) throw new Error(`${title} has no version for ${target.loader} ${target.gameVersion}`);
     return parseVersion(chosen);
+  }
+
+  /**
+   * The version an installed mod should update to, or null: the one rule both the Update banner and the Update button
+   * use (see chooseModUpdate). One request for the project's versions on this loader and Minecraft version; the
+   * installed version is looked up by id only when it isn't among them.
+   */
+  async updateFor(projectId: string, installedVersionId: string, target: { loader: ModLoader; gameVersion: string }): Promise<ModVersion | null> {
+    assertModTarget(target);
+    if (!isProjectKey(projectId) || !isProjectKey(installedVersionId)) throw new Error('Invalid Modrinth project or version id');
+    const params = new URLSearchParams({ loaders: JSON.stringify(compatibleModrinthLoaders(target.loader)), game_versions: JSON.stringify([target.gameVersion]) });
+    const versions = await this.json(`/project/${encodeURIComponent(projectId)}/version?${params}`);
+    if (!Array.isArray(versions)) throw new Error('Modrinth returned an unexpected version list');
+    const list = versions.filter((v): v is Record<string, unknown> => Boolean(v) && typeof v === 'object');
+    let installed = list.find((v) => v.id === installedVersionId);
+    if (!installed) {
+      const value = await this.json(`/version/${encodeURIComponent(installedVersionId)}`) as Record<string, unknown>;
+      if (!value || value.id !== installedVersionId || value.project_id !== projectId) throw new Error('Modrinth returned an unexpected version');
+      installed = value;
+    }
+    const chosen = chooseModUpdate(list, installed, target);
+    if (!chosen) return null;
+    const version = parseVersion(chosen);
+    if (version.projectId !== projectId) throw new Error('Modrinth version identity mismatch');
+    return version;
   }
 
   /** Identify files by SHA-512: which Modrinth version (and project) each installed jar is. Unknown hashes are absent. */

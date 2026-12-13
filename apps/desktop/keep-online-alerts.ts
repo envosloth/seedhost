@@ -15,7 +15,7 @@ export interface KeepOnlineAlertEntry {
 }
 export interface KeepOnlineAlertDeps {
   /** Shows one notification; `onClick` runs when it is clicked. Returns false when notifications are unavailable. */
-  notify(message: { title: string; body: string }, onClick: () => void): boolean;
+  notify(message: { title: string; body: string }, onClick: () => void, entry: KeepOnlineAlertEntry): boolean;
   /** Brings the window back and opens the group's Sharing → Group page. */
   openGroup(fingerprint: string, serverId: string | null): void;
   /** Sends the current list to the window (banner and badges). */
@@ -46,7 +46,7 @@ export function createKeepOnlineAlerts(deps: KeepOnlineAlertDeps) {
         if (notified.has(key)) continue;
         notified.add(key);
         if (notified.size > 200) notified.delete(notified.values().next().value as string);
-        if (deps.notify(keepOnlineAlertMessage(entry), () => deps.openGroup(entry.fingerprint, entry.serverId)) === true) count++;
+        if (deps.notify(keepOnlineAlertMessage(entry), () => deps.openGroup(entry.fingerprint, entry.serverId), entry) === true) count++;
       }
       return { notified: count };
     },

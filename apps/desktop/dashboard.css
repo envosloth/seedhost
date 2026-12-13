@@ -257,3 +257,12 @@
 #reset-world-dialog-error { margin-top: 10px; color: var(--c-danger-text); }
 #reset-world-dialog-error[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .reset-world-option { transition: none; } }
+
+.auto-presets{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:12px 0 16px}
+.auto-presets .button{display:grid;gap:6px;text-align:left;justify-content:start;padding:14px;height:auto;white-space:normal}
+.auto-presets small{font-size:12px;font-weight:400;color:var(--muted)}
+#schedule-form [hidden],#auto-presets [hidden]{display:none!important}
+#schedule-command-field,#restart-copy{grid-column:1/-1}
+#schedule-list .dashboard-list-row{align-items:center;gap:8px;flex-wrap:wrap}
+#schedule-list .dashboard-row-copy{min-width:180px;flex:1}
+#login-world-status:empty{display:none}

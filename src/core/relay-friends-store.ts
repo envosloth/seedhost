@@ -25,6 +25,7 @@ export interface RelayConfig {
   sharedAddress?: RelaySharedAddress;
   /** Permanent revocation tombstone; only this former owner may read disband status. */
   disbandedBy?: string;
+  disbandNotice?: { owner: string; recipients: string[] };
   /** Certificate-bound durable self-leave receipts; never confer group authority. */
   leftMembers?: string[];
   advertise?: { host: string; port: number };
@@ -102,6 +103,7 @@ export async function readRelayConfig(root: string, defaultName: string): Promis
         (value.memberInvites !== undefined && typeof value.memberInvites !== 'boolean') ||
         (value.membersCanResetWorld !== undefined && typeof value.membersCanResetWorld !== 'boolean') ||
         (value.owner !== undefined && (!fingerprintOK(value.owner) || !value.trusted.some(m => m.fingerprint === value.owner))) ||
+        (value.disbandNotice !== undefined && (!value.disbandedBy || !friendName(value.disbandNotice.owner, 100) || !Array.isArray(value.disbandNotice.recipients) || value.disbandNotice.recipients.some(id => !fingerprintOK(id) || id === value.disbandedBy))) ||
         (value.disbandedBy !== undefined && (!fingerprintOK(value.disbandedBy) || value.trusted.length !== 0 || value.owner !== undefined)) ||
         (value.leftMembers !== undefined && (!Array.isArray(value.leftMembers) || value.leftMembers.some(id => !fingerprintOK(id) || value.trusted.some(m => m.fingerprint === id)) || new Set(value.leftMembers).size !== value.leftMembers.length)) ||
         (value.serverMetadata !== undefined && !validateServerMetadata(value.serverMetadata, value.owner ?? value.disbandedBy)) ||

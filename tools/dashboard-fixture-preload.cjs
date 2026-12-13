@@ -68,6 +68,10 @@ contextBridge.exposeInMainWorld('seedhost', { pathForFile: file => fixture.dropP
   if (method === 'listHostingGroups') return clone(fixture.groups ?? []);
   if (method === 'checkHostingGroups') return fixture.checkedGroups !== undefined ? clone(fixture.checkedGroups) : undefined;
   if (method === 'accountFriendPresence') return clone(fixture.presence ?? { supported: false, online: [] });
+  // TEST-ONLY notification seams: `notify` answers like a window in view with the sound on; settings round-trip.
+  if (method === 'notify') return clone(fixture.notifyReply ?? { level: 'important', duplicate: false, shown: false, sound: true });
+  if (method === 'notifySettings') return clone(fixture.notifySettings ?? { windows: true, sound: true });
+  if (method === 'saveNotifySettings') { fixture.notifySettings = clone(payload); return clone(payload); }
   if (method === 'friendAlerts') { fixture.alerts = [...(fixture.alerts ?? []), clone(payload)]; return { count: payload?.count ?? 0, notified: false }; }
   if (method === 'accountSend') { fixture.hostInvites = [...(fixture.hostInvites ?? []), payload.username]; return { sent: true, username: payload.username, group: payload.fingerprint }; }
   if (method === 'accountStartGroup') { fixture.state.relay = fixture.state.relay ?? { name: 'Fixture group', fingerprint: 'c'.repeat(64), parkOnStop: true }; return { created: true }; }
@@ -136,6 +140,19 @@ contextBridge.exposeInMainWorld('seedhost', { pathForFile: file => fixture.dropP
   if (method === 'syncGroupWorld') return { updated: false, snapshotId: fixture.state.server?.snapshotId ?? null };
   if (method === 'playitAgentStatus' || method === 'playitAgentOpenApproval') return clone(fixture.playitAgent ?? { approved: false, state: 'off', detail: 'Not connected', approveUrl: null });
   if (method === 'playitAgentConnect') { fixture.playitAgent = fixture.playitAgentAfterConnect ?? { approved: false, state: 'approve', detail: 'Waiting for approval', approveUrl: 'https://playit.gg/claim/0123456789' }; return clone(fixture.playitAgent); }
+  if (method === 'updateAllMods') {
+    const updated = [], failed = [], seen = new Set();
+    for (const m of fixture.modDetails?.mods ?? []) {
+      if (!m.update || seen.has(m.projectId ?? m.name)) continue;
+      seen.add(m.projectId ?? m.name);
+      const reason = fixture.updateAllFails?.[m.name];
+      if (reason) failed.push({ title: m.title ?? m.name, reason });
+      else updated.push({ title: m.title ?? m.name, from: m.versionNumber ?? null, to: m.update.versionNumber });
+      if (!reason) m.versionNumber = m.update.versionNumber;
+      m.update = null;
+    }
+    return { updated, failed };
+  }
   if (method === 'describeInstalledMods') return clone(fixture.modDetails ?? { serverId: fixture.state.server?.id, mods: [], error: null });
   if (method === 'updateMod') { const m = fixture.modDetails?.mods?.find(x => x.kind === payload.kind && x.name === payload.name); if (m) { const to = m.update?.versionNumber; m.versionNumber = to; m.update = null; return { updated: true, from: null, to, title: m.title }; } return { updated: false, from: null, to: null, title: payload.name }; }
   if (method === 'selectServer') {

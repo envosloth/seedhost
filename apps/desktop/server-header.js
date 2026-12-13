@@ -49,6 +49,7 @@
     const state = ctx?.state, server = state?.server;
     if (!server) return { address: null, stateName: 'not-set', label: 'Not set up', display: 'No public address' };
     const entry = Array.isArray(state.servers) ? state.servers.find(s => s.id === server.id) ?? null : null;
+    if (state.addressHealth?.deleted?.some(row => row.serverId === server.id)) return { address: null, stateName: 'not-set', label: 'Not set up', display: 'Address removed' };
     const raw = entry?.publicJoinAddress;
     const record = raw && typeof raw === 'object' && raw.source === 'playit' && raw.targetServerId === entry.id && validAddr(raw.address)
       ? { address: raw.address.trim(), reachability: raw.reachability === 'verified' ? 'verified' : 'unverified', shared: raw.shared === true, hosting: raw.hosting === true, needsSetup: raw.needsSetup === true }

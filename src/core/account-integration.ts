@@ -462,6 +462,7 @@ export class AccountIntegration {
    *  withdrawal is best effort and bounded: it never fails, undoes or holds up a verified disband. */
   async disbandGroup(id:string,fingerprint:string){
     const result=await this.app.disbandGroup(id,fingerprint);
+    if(result.disbanded===false)return result;
     let timer:NodeJS.Timeout|undefined;
     await Promise.race([this.retractClosedGroups([fingerprint]),new Promise<void>(resolve=>{timer=setTimeout(resolve,this.retractWaitMs);timer.unref?.();})]);
     clearTimeout(timer);

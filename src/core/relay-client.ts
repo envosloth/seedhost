@@ -9,7 +9,7 @@ import { validHostStats, validLiveStats, encodeLiveStats, legacyHostStats, liveF
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'set-members-can-reset' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2' | 'host-console' | 'host-console-command';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-notice' | 'disband-ack' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'set-members-can-reset' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2' | 'host-console' | 'host-console-command';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** Bounded shared group console parameters (memory-safe, zero impact on Minecraft). */
@@ -96,6 +96,11 @@ async function friendRequest(identity: PeerIdentity, relay: RelayPeer, request: 
     const frame: unknown = await readFrame(socket, 262144, replyTimeoutMs);
     if (!frame || typeof frame !== 'object' || Array.isArray(frame)) throw new Error('Invalid relay reply');
     const reply = frame as Record<string, unknown>;
+    // A closed relay admits former members for disband receipts only. Its pinned, explicit
+    // refusal of other operations has the same meaning as a refusal during admission.
+    if (reply.type === 'error' && reply.message === 'Invite required; untrusted device refused') {
+      throw new PeerTransportError('PEER_AUTHORIZATION_DENIED', 'Relay refused: Invite required; untrusted device refused');
+    }
     if (reply.type === 'error') throw new Error(`Relay refused: ${String(reply.message).slice(0, 512)}`);
     return reply;
   } finally { socket.destroy(); }
@@ -200,6 +205,12 @@ export async function relaySetMembersCanResetWorld(identity: PeerIdentity, relay
   const readback = await relayFriends(identity, relay);
   if ((readback.membersCanResetWorld === true) !== enabled) throw new Error('World reset setting could not be verified');
   return enabled;
+}
+
+export async function relayDisbandNotice(identity: PeerIdentity, relay: RelayPeer, ack = false) {
+  const reply = await friendRequest(identity, relay, relayRequest(ack ? 'disband-ack' : 'disband-notice'));
+  if (reply.type !== 'disband-receipt' || reply.recipient !== identity.fingerprint) throw new Error('Unconfirmed group closure');
+  return {owner: friendName(reply.owner, 100), name: friendName(reply.name, 100)};
 }
 
 export async function relayDisbandStatus(identity: PeerIdentity, relay: RelayPeer): Promise<{disbanded: boolean}> {
@@ -693,7 +704,11 @@ export async function relayPublic(identity: PeerIdentity, relay: RelayPeer, op: 
 }
 
 /** The group's one public playit address: identical on every PC, whether or not this PC is the one hosting. */
-export interface RelaySharedAddressView { configured: boolean; address: string | null; port: number | null; hosting: boolean; holder: string | null; name: string | null }
+export interface RelaySharedAddressView { configured: boolean; address: string | null; port: number | null; hosting: boolean; holder: string | null; name: string | null;
+  /** The group's agent or tunnel was deleted on playit.gg (false from groups on older versions, which can't tell). */
+  gone: boolean;
+  /** The group owner (who can set the address up again), or null from groups on older versions. */
+  owner: string | null }
 const playitHostname = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
 /** Anyone in the group may read the address; it is never a secret, only the agent key is. */
 export async function relaySharedAddress(identity: PeerIdentity, relay: RelayPeer): Promise<RelaySharedAddressView> {
@@ -706,7 +721,8 @@ export async function relaySharedAddress(identity: PeerIdentity, relay: RelayPee
   let name: string | null = null;
   try { if (typeof reply.name === 'string') name = validateServerMetadata({ owner: '0'.repeat(64), name: reply.name }, '0'.repeat(64)).name; }
   catch { name = null; }
-  return { configured: reply.configured === true, address, port, hosting: reply.hosting === true, holder, name };
+  const owner = typeof reply.owner === 'string' && /^[a-f0-9]{64}$/.test(reply.owner) ? reply.owner : null;
+  return { configured: reply.configured === true, address, port, hosting: reply.hosting === true, holder, name, gone: reply.configured === true && reply.gone === true, owner };
 }
 /** Appointed owner only: publish the group's dedicated agent and the one tunnel every member will use. */
 export async function relaySetSharedAddress(identity: PeerIdentity, relay: RelayPeer, record: { agentId: string; tunnelId: string; tunnelName: string; address: string; port: number }, key: string): Promise<void> {

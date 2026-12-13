@@ -81,6 +81,8 @@ async function openApp(t, { state = appState(), storage = null, fail = [] } = {}
       const f = window.fixture;
       if (method === 'getState') { f.reads++; if (failing(method)) throw new Error('TEST getState failure'); return structuredClone(f.state); }
       if (failing(method)) throw new Error('TEST ' + method + ' failure');
+      // The foreground notification hub authorizes one local sound when the window is visible.
+      if (method === 'notify') return { level: 'important', duplicate: false, shown: false, sound: true };
       if (method === 'startServer') { f.state.server.state = 'starting'; f.state.servers[0].state = 'starting'; return undefined; }
       if (method === 'stopServer') { f.state.server.state = 'stopping'; f.state.servers[0].state = 'stopping'; return undefined; }
       if (method === 'createSnapshot') return { id: 's2' };

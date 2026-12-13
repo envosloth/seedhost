@@ -49,6 +49,10 @@ export interface SharedAddressStatus {
   verifiedAt?: number | null;
   /** The group's agent or tunnel was deleted on playit.gg: the owner sets the address up again (one press). */
   needsSetup?: boolean;
+  /** With needsSetup: playit confirmed the deletion (not merely an address that is off or still being set up). */
+  deleted?: boolean;
+  /** With deleted: whether this PC's user owns the group (and so can set it up again); absent when unknown. */
+  youOwn?: boolean;
 }
 
 /**
@@ -71,7 +75,8 @@ export function sharedJoinRecord(serverId: string, view: SharedAddressStatus, no
   const verified = view.hosting && typeof view.verifiedAt === 'number' && view.verifiedAt > 0 && now - view.verifiedAt <= SHARED_VERIFIED_MS;
   return { address: view.address, reachability: verified ? 'verified' as const : 'unverified' as const, source: 'playit' as const,
     targetServerId: serverId, numericAddress: null, nameReady: null, shared: true as const, hosting: view.hosting,
-    ...(view.needsSetup ? { needsSetup: true as const, detail: view.detail } : {}) };
+    ...(view.needsSetup ? { needsSetup: true as const, detail: view.detail } : {}),
+    ...(view.needsSetup && view.deleted ? { deleted: true as const, ...(typeof view.youOwn === 'boolean' ? { youOwn: view.youOwn } : {}) } : {}) };
 }
 export interface SharedAddressDeps {
   vault: IdentityVault;
@@ -128,6 +133,8 @@ export function groupAddressDir(root: string, fingerprint: string): string {
 
 /** The group's address stopped working because its playit agent or tunnel was deleted on playit.gg. */
 export const GROUP_ADDRESS_DELETED = 'The group’s address stopped working: its playit agent or tunnel was deleted on playit.gg. The group owner can set it up again.';
+/** The same, as a member sees it: only the owner can set the group's address up again. */
+export const GROUP_ADDRESS_DELETED_MEMBER = 'The group address was deleted on playit.gg. The owner needs to set it up again.';
 
 /** Whether starting the group's address failed because playit no longer has the group's agent or its tunnel. */
 export function groupAddressGoneAtPlayit(error: unknown): boolean {

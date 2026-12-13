@@ -172,3 +172,12 @@ test('application creation adopts verified prepared bytes into normal ownership 
   assert.deepEqual((await readSnapshot(server.storeDir, server.snapshotId)).files.map(x => x.path).sort(), ['eula.txt', 'server.jar', 'server.properties']);
   assert.equal((await readdir(f.root)).some(x => x.startsWith('server-setup-')), false, 'own source cleaned after durable adoption');
 });
+
+test('new server gets a literal seed and world preset before the first snapshot', async t => {
+  const f = await fixture(t);
+  await assert.rejects(f.app.createServer({...f.input,seed:'a\nserver-port=123'}), /seed/i);
+  await f.app.createServer({...f.input,seed:'-9223372036854775807',worldType:'amplified'});
+  const settings=await readFile(path.join((await f.app.getState()).server.serverDir,'server.properties'),'utf8');
+  assert.match(settings,/^level-seed=-9223372036854775807$/m);
+  assert.match(settings,/^level-type=minecraft\\?:amplified$/m);
+});

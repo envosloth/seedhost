@@ -398,6 +398,8 @@ export class RelayNode {
       }
       const custody = await this.custody();
       if (custody && (custody.state !== 'transferred' || custody.owner !== source || custody.pendingTarget)) throw new Error('Hand the world back to the group owner and finish every handoff before disbanding');
+      config.disbandNotice = {owner: config.trusted.find(m => m.fingerprint === source)?.name ?? 'The owner',
+        recipients: config.trusted.map(m => m.fingerprint).filter(id => id !== source)};
       config.disbandedBy = source;
       config.trusted = [];
       config.redeemed = {};
@@ -719,7 +721,7 @@ export class RelayNode {
     this.listener = await listenPeer(this.identity, [],
       (socket, source) => { void this.handle(socket, source); }, { host, port, authorizeCertificate: async (source) => {
         await this.reload();
-        if (this.config.disbandedBy) return this.config.disbandedBy === source ? 'trusted' : false;
+        if (this.config.disbandedBy) return this.config.disbandedBy === source || this.config.disbandNotice?.recipients.includes(source) ? 'trusted' : false;
         if (this.config.trusted.some((entry) => entry.fingerprint === source) || this.config.leftMembers?.includes(source)) return 'trusted';
         // Retained unexpired receipts allow a bounded bootstrap socket to return an
         // explicit used-token refusal. This never grants membership: handle() still
@@ -952,6 +954,19 @@ export class RelayNode {
     } catch { return 'unreadable'; }
   }
 
+  /**
+   * The group's address was deleted on playit.gg (its agent or tunnel), as confirmed by the address check on this PC
+   * (the PC that holds the group's key). Members read it with the address, so every PC says it needs setting up
+   * again; the owner saving a new address clears it. Kept in memory only: the check confirms it again after a restart.
+   */
+  private sharedAddressGoneTunnel: string | null = null;
+  markSharedAddressGone(gone: boolean): void {
+    this.sharedAddressGoneTunnel = gone ? this.config.sharedAddress?.tunnelId ?? null : null;
+  }
+  get sharedAddressGone(): boolean {
+    return Boolean(this.sharedAddressGoneTunnel && this.sharedAddressGoneTunnel === this.config.sharedAddress?.tunnelId);
+  }
+
   /** Local only (the app on this PC, never a network request): turn the setting on/off for `device`, the app on this PC. */
   async setAlwaysOn(device: string, mode: AlwaysOnMode | null, options: { migrated?: boolean } = {}): Promise<void> {
     if (mode !== null && !alwaysOnModeOK(mode)) throw new Error('Unknown always-on mode');
@@ -1130,7 +1145,7 @@ export class RelayNode {
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'set-members-can-reset', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', 'host-console', 'host-console-command', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-notice', 'disband-ack', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'set-members-can-reset', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', 'host-console', 'host-console-command', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
           Object.keys(request).length !== (request.op === 'host-start' && request.tunnels === true ? 8 : ['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' || request.op === 'keep-online-approve' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'set-members-can-reset' || request.op === 'shared-address-set' || request.op === 'keep-online-request' || request.op === 'home-move-status' || request.op === 'home-move-done' || request.op === 'host-console' || request.op === 'host-console-command' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
@@ -1147,6 +1162,16 @@ export class RelayNode {
       // Every authenticated request from a trusted device proves it is still alive. Recorded before any
       // operation-specific work so a long park also counts as contact.
       if (this.config.trusted.some((member) => member.fingerprint === source)) await this.touchDevice(source);
+      if (request.op === 'disband-notice' || request.op === 'disband-ack') {
+        const notice = this.config.disbandNotice;
+        if (!this.config.disbandedBy || !notice?.recipients.includes(source)) throw new Error('No confirmed disband for this device');
+        if (request.op === 'disband-ack') await this.mutate(async config => {
+          if (config.disbandNotice) config.disbandNotice.recipients = config.disbandNotice.recipients.filter(id => id !== source);
+        });
+        await writeFrame(socket, { type: 'disband-receipt', owner: notice.owner, name: this.name, recipient: source });
+        return;
+      }
+      if (this.config.disbandedBy && this.config.disbandedBy !== source) throw new Error('Invite required; untrusted device refused');
       if (request.op === 'disband-status') {
         if (this.config.disbandedBy !== source && this.config.owner !== source) throw new Error('Only the group owner can inspect disband status');
         await writeFrame(socket, { type: 'relay-disband-status', disbanded: this.config.disbandedBy === source, owner: source });
@@ -1361,6 +1386,7 @@ export class RelayNode {
             if (config.owner !== source) throw new Error('Only the group owner can set the group’s public address');
             config.sharedAddress = { ...record, owner: source, keyEncrypted };
           });
+          this.sharedAddressGoneTunnel = null;
           await writeFrame(socket, { type: 'relay-shared-address-saved' });
           return;
         }
@@ -1370,7 +1396,9 @@ export class RelayNode {
         const hosting = Boolean(shared && this.currentHostSession(custody));
         if (request.op === 'shared-address') {
           // The group's canonical server name travels with it, so every member's page shows the owner's current name.
-          await writeFrame(socket, { type: 'relay-shared-address', configured: Boolean(shared), address: shared?.address ?? null, port: shared?.port ?? null, hosting, name: this.config.serverMetadata?.name ?? null });
+          // `gone`: its agent or tunnel was deleted on playit.gg; `owner`: who can set it up again (older apps ignore both).
+          await writeFrame(socket, { type: 'relay-shared-address', configured: Boolean(shared), address: shared?.address ?? null, port: shared?.port ?? null, hosting, name: this.config.serverMetadata?.name ?? null,
+            ...(shared && this.sharedAddressGone ? { gone: true } : {}), ...(this.config.owner ? { owner: this.config.owner } : {}) });
           return;
         }
         // The agent key itself: only the exact PC holding the hosting lease may ask for it, and only over the pinned

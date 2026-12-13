@@ -43,7 +43,7 @@ test('slow actions display an animated loading status until verified completion'
 });
 
 test('account actions show progress inside the setup modal and clear it after a rejected request', async () => {
-  await reset(); const f=await fixture();f.state.onboarding.step='friends';
+  await reset(); const f=await fixture();f.state.onboarding.step='friends'; f.state.relay={fingerprint:'c'.repeat(64),name:'Pals',parkOnStop:true};
   await set({state:f.state,accountStatus:{configured:true,signedIn:true,online:true,username:'alex',detail:'Signed in'},holdFriendOp:'accountFriendSend',failFriendOp:'accountFriendSend'});
   await page.evaluate(()=>window.dispatchEvent(new Event('seedhost-account-changed')));await click('#nav-setup');
   await page.locator('#setup-friend-username').fill('taylor');
@@ -161,7 +161,7 @@ test('Multi-host keeps the always-on choice optional, outside the wizard, and ca
 });
 
 test('signed-in guide sends and accepts friends inline while preserving progress and navigation', async () => {
-  await reset(); const f=await fixture(); f.state.onboarding.step='friends';
+  await reset(); const f=await fixture(); f.state.onboarding.step='friends'; f.state.relay={fingerprint:'c'.repeat(64),name:'Pals',parkOnStop:true};
   await set({state:f.state,accountStatus:{configured:true,signedIn:true,online:true,username:'alex',detail:'Signed in'},accountFriendRequests:[{id:'request-sam',from:'sam'}]});
   await page.evaluate(()=>window.dispatchEvent(new Event('seedhost-account-changed')));await click('#nav-setup');
   await page.waitForFunction(()=>!document.querySelector('#setup-friends').hidden);
@@ -255,7 +255,7 @@ test('failed local uncertain ownership requires recovery, never self-takeover or
   }
 });
 
-test('the guide links to the Friends page without moving the account card or group controls', async () => {
+test('an unconfigured directory opens Friends without moving the group controls', async () => {
   await reset(); const f = await fixture(); f.state.onboarding.step = 'friends'; await set({state:f.state});
   await click('#server-list [data-action="open"][data-id="alpha"]'); await click('#sharing-tab'); await click('#peers-tab');
   await click('#nav-setup');
@@ -265,7 +265,7 @@ test('the guide links to the Friends page without moving the account card or gro
   assert.equal(await page.locator('#peers-panel #account-card').count(), 0);
   await click('#setup-open-friends');
   await page.waitForFunction(() => !document.querySelector('#setup-dialog').open);
-  assert.equal(await page.locator('#friends-panel').isVisible(), true, 'Open Friends lands on the Friends page');
+  assert.equal(await page.locator('#friends-panel').isVisible(), true, 'Without a configured directory the guide opens Friends');
   assert.equal(await page.locator('#friends-panel #account-card').count(), 1);
   assert.equal(await page.locator('#account-card').count(), 1);
   await click('#home-tab'); await click('#friends-tab');

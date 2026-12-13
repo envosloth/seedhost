@@ -154,6 +154,19 @@ export function readPropertyValues(text: string, keys: readonly string[]): Recor
 }
 
 /** Update only `level-seed` in server.properties, keeping every other setting and comment intact. */
+export function worldPreset(version:string, type?:string) {
+  if (type === undefined) return undefined;
+  const legacy = /^1\.(\d+)/.exec(version);
+  const minor = legacy ? Number(legacy[1]) : 99;
+  const choices:Record<string,[number,string]> = {normal:[0,'default'],flat:[1,'flat'],large_biomes:[3,'largeBiomes'],amplified:[7,'amplified']};
+  if (!Object.hasOwn(choices,type) || minor < choices[type]![0]) throw new Error('Choose a world type supported by this version.');
+  return minor < 19 ? choices[type]![1] : 'minecraft:'+type;
+}
+export function applyGenerator(text:string,seed?:string,preset?:string) {
+  const result = seed?.trim() ? patchLevelSeed(text,seed.trim()) : text;
+  return preset ? writePropertyPatch(result,{'level-type':preset}) : result;
+}
+
 export function patchLevelSeed(text: string, seed: string): string {
   if (typeof seed !== 'string' || seed.length > 128 || /[\x00-\x1f\x7f]/.test(seed) || /[\ud800-\udfff]/u.test(seed)) {
     throw new Error('Enter a seed of up to 128 characters with no control characters.');
