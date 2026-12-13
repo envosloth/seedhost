@@ -9,6 +9,7 @@
   --c-photo-edge: rgb(255 255 255 / .12);
   --c-landscape-ink: #F3FFFA;
   --c-landscape-shade: rgb(7 21 24 / .88);
+  --landscape-blur: 1.6px;
   --c-close: #BD253B;
   --c-on-close: #FFFFFF;
   --e-key: inset 0 1px 0 rgb(255 255 255 / .18), 0 1px 2px rgb(0 0 0 / .15);
@@ -174,12 +175,12 @@
 @media (prefers-reduced-motion: reduce) {
   :root { --d-instant: 0ms; --d-fast: 0ms; --d-base: 0ms; --d-slow: 0ms; }
   *, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
-  .page, .subtab-panel-enter, .splash-track span, .splash-orbit, .skeleton, .status-dot::after, .loading-spinner, .button.is-busy::after { animation: none !important; }
+  .page, .subtab-panel-enter, .skeleton, .status-dot::after, .loading-spinner, .button.is-busy::after { animation: none !important; }
 }
 :root[data-motion="reduced"], :root[data-motion="none"] { --d-instant: 0ms; --d-fast: 0ms; --d-base: 0ms; --d-slow: 0ms; }
 :root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after,
 :root[data-motion="none"] *, :root[data-motion="none"] *::before, :root[data-motion="none"] *::after { animation-duration: 0s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
-:root:is([data-motion="reduced"], [data-motion="none"]) :is(.page, .splash-track span, .splash-orbit, .skeleton, .loading-spinner),
+:root:is([data-motion="reduced"], [data-motion="none"]) :is(.page, .skeleton, .loading-spinner),
 :root:is([data-motion="reduced"], [data-motion="none"]) .status-dot::after, :root:is([data-motion="reduced"], [data-motion="none"]) .button.is-busy::after { animation: none !important; }
 
 /* ---------- Windows high contrast ---------- */
