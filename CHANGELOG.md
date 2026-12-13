@@ -1,20 +1,28 @@
 # Changelog
 
-## Unreleased
+## 0.9.6-beta
 
-- When you're signed out, Profile opens a centred window with Username and Password. Choose Log in or Sign up. Switching keeps your username and clears your password.
-- The new pixel-art icon grows from a seed on a block at startup and when you open the setup guide. With reduced motion on, the finished sprout appears immediately.
-- Setup now shows your step number and illustrated starting choices instead of the green stripe. There’s more space below Create my world, and changing game types keeps the form in place.
-- Difficulty and other dropdowns now match your theme. The Hardcore checkmark pops into place without a mouse-click outline. Keyboard focus stays visible.
-- Setup shows mods and plugins in a grid first. Switch to a list beside Search without losing your picks. The repeated loader, version and sort line is gone.
-- Home gently zooms the scenery when you point at a world or focus its name. The buttons stay put. Turn on reduced motion in Settings or on your PC to skip the animation.
-- Removed the extra outline around the borderless window on Windows. Hovering over the Setup guide’s X no longer shows a tooltip.
-- The middle window button now switches between fullscreen and a resizable borderless window. Minimize and Close stay beside it. F11 and Escape still work.
-- Home now uses twelve original, text-free landscapes, from cherry orchards to glacial inlets. They load from your PC with a soft blur behind the controls. Your own world photos stay sharp.
-- Screen readers now announce your worlds as a list, with separate controls to open a world, copy its address or delete it.
-- Both themes have clearer controls and more readable text. The sidebar now shows the actual app version and keeps the collapse button within reach during updates.
-- The first setup screen fits all four choices in a smaller window. Your worlds, tools and settings are still in the same places.
-- At high zoom, Home switches to the compact sidebar so you can still read world names and addresses.
+Unsigned portable builds for Windows and Linux x64. Refreshes the desktop app across Home world cards, the Setup guide, mod browsing, Profile sign-in, and borderless window controls while carrying forward everything from `0.9.5-beta`. Keep an independent backup before resetting a world or disbanding a group.
+
+### Home & desktop look
+
+- Home now uses twelve original, text-free landscapes, from cherry orchards to glacial inlets. They load from your PC with a soft blur behind the controls, while your own world photos stay sharp.
+- Home gently zooms the scenery when you point at a world or focus its name while keeping buttons still. Turn on reduced motion in Settings or on your PC to skip the animation.
+- The new pixel-art sprout icon grows from a seed on a block at startup and when you open the setup guide. With reduced motion on, the finished sprout appears immediately.
+- Both light and dark themes have clearer controls and more readable text. The sidebar shows the actual app version and keeps the collapse button within reach during updates, switching to the compact sidebar at high zoom so world names and addresses stay readable.
+- Screen readers announce your worlds as a list, with separate controls to open a world, copy its address or delete it.
+
+### Setup guide, mod browsing & sign-in
+
+- The first setup screen fits all four choices in a smaller window. Setup now shows your step number and illustrated starting choices instead of the green stripe, adds more space below **Create my world**, and keeps the form in place when changing game types.
+- Setup shows mods and plugins in a grid first; switch to a list beside Search without losing your picks or scroll position. The repeated loader, version and sort line is gone.
+- Difficulty and other dropdowns follow your theme. The Hardcore checkmark pops into place without a mouse-click outline while keeping keyboard focus visible.
+- When you're signed out, Profile opens a centred window with Username and Password. Choose **Log in** or **Sign up**; switching keeps your username and clears your password.
+
+### Window controls
+
+- The middle window button switches between fullscreen and a resizable borderless window, with Minimize and Close beside it (`F11` and `Esc` still work).
+- Removed the extra outline around the borderless window on Windows, and hovering over the Setup guide’s **X** no longer shows a tooltip.
 
 ## 0.9.5-beta
 

@@ -14,7 +14,7 @@
 The desktop app is presented as **Seed Hosting**; the repository, package, executables, relay CLI, IPC channel, and profile directory use the `seedhost` name.
 
 > [!NOTE]
-> **Beta status (`0.9.5-beta`):** SeedHost ships unsigned portable builds for Windows and Linux x64 and is under active development. Always keep independent backups of important worlds. See [Safety boundaries & current limits](#safety-boundaries--current-limits) for what is and is not verified.
+> **Beta status (`0.9.6-beta`):** SeedHost ships unsigned portable builds for Windows and Linux x64 and is under active development. Always keep independent backups of important worlds. See [Safety boundaries & current limits](#safety-boundaries--current-limits) for what is and is not verified.
 
 ---
 
