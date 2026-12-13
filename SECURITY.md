@@ -17,7 +17,7 @@ SeedHost is currently in active beta development. Security fixes are applied to 
 
 Instead, report vulnerabilities privately through GitHub Security Advisories:
 
-- **[Report a vulnerability privately](https://github.com/envosloth/seedhost/security/advisories/new)**
+- **[Report a vulnerability privately](https://github.com/seedhost/seedhost/security/advisories/new)**
 
 Please include:
 

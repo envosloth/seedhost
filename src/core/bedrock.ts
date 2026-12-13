@@ -72,7 +72,7 @@ export class GeyserDownloads {
 
   private async get(route: string, limit: number): Promise<Buffer> {
     let response: Response;
-    try { response = await fetch(this.origin + route, { redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs), headers: { 'user-agent': 'envosloth/seedhost (github.com/envosloth/seedhost)' } }); }
+    try { response = await fetch(this.origin + route, { redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs), headers: { 'user-agent': 'seedhost/seedhost (github.com/seedhost/seedhost)' } }); }
     catch (error) { throw new Error(`GeyserMC’s download site can’t be reached (${(error as Error).message}). Check your internet connection.`, { cause: error }); }
     if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error(`GeyserMC’s download site answered HTTP ${response.status}.`); }
     const chunks: Buffer[] = []; let size = 0;

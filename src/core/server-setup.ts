@@ -128,7 +128,7 @@ export class ServerSetupClient {
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
       const signal = operation ? AbortSignal.any([controller.signal, operation]) : controller.signal;
-      const response = await fetch(url, { redirect: 'manual', signal, headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/envosloth/seedhost)' } });
+      const response = await fetch(url, { redirect: 'manual', signal, headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/seedhost/seedhost)' } });
       if (!response.ok) { await response.body?.cancel(); throw new Error('Official metadata request failed (redirects are refused)'); }
       const length = response.headers.get('content-length');
       if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxBytes)) { await response.body?.cancel(); throw new Error('Official response is too large'); }

@@ -19,9 +19,9 @@ Please take a moment to read our [Code of Conduct](CODE_OF_CONDUCT.md) and the g
 
 ## Ways to Contribute
 
-- **Report bugs:** Use the [Bug Report template](https://github.com/envosloth/seedhost/issues/new?template=bug_report.yml). Never paste passwords, session tokens, private keys, or bearer invite codes into public issues.
-- **Suggest features or UX improvements:** Use the [Feature Request template](https://github.com/envosloth/seedhost/issues/new?template=feature_request.yml) or open a thread in [GitHub Discussions](https://github.com/envosloth/seedhost/discussions).
-- **Tackle an issue:** Look for [`good first issue`](https://github.com/envosloth/seedhost/labels/good%20first%20issue) and [`help wanted`](https://github.com/envosloth/seedhost/labels/help%20wanted) labels.
+- **Report bugs:** Use the [Bug Report template](https://github.com/seedhost/seedhost/issues/new?template=bug_report.yml). Never paste passwords, session tokens, private keys, or bearer invite codes into public issues.
+- **Suggest features or UX improvements:** Use the [Feature Request template](https://github.com/seedhost/seedhost/issues/new?template=feature_request.yml) or open a thread in [GitHub Discussions](https://github.com/seedhost/seedhost/discussions).
+- **Tackle an issue:** Look for [`good first issue`](https://github.com/seedhost/seedhost/labels/good%20first%20issue) and [`help wanted`](https://github.com/seedhost/seedhost/labels/help%20wanted) labels.
 - **Improve docs & tests:** Clarifying setup steps, improving architecture docs, or adding regression tests for edge cases are some of the highest-impact contributions you can make.
 - **Report security vulnerabilities privately:** See [SECURITY.md](SECURITY.md) — **do not** open a public issue for security bugs.
 

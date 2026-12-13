@@ -193,7 +193,7 @@ async function downloadVerifiedMrpackFile(entry: MrpackFileEntry, destination: s
     }
     try {
       const response = await fetch(url.href, {
-        headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/envosloth/seedhost)' },
+        headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/seedhost/seedhost)' },
         redirect: 'follow',
         signal: AbortSignal.timeout(45_000),
       });

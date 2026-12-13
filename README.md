@@ -5,11 +5,11 @@
 **Website: [seedhost.org](https://seedhost.org)** · [Download](https://seedhost.org/download)
 
 [![Website](https://img.shields.io/badge/website-seedhost.org-4de094.svg)](https://seedhost.org)
-[![CI](https://github.com/envosloth/seedhost/actions/workflows/ci.yml/badge.svg)](https://github.com/envosloth/seedhost/actions/workflows/ci.yml)
-[![Latest Release](https://img.shields.io/github/v/release/envosloth/seedhost?include_prereleases&label=release)](https://github.com/envosloth/seedhost/releases)
+[![CI](https://github.com/seedhost/seedhost/actions/workflows/ci.yml/badge.svg)](https://github.com/seedhost/seedhost/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/seedhost/seedhost?include_prereleases&label=release)](https://github.com/seedhost/seedhost/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.5-339933.svg)](package.json)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20x64-informational.svg)](https://github.com/envosloth/seedhost/releases)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20x64-informational.svg)](https://github.com/seedhost/seedhost/releases)
 
 The desktop app is presented as **Seed Hosting**; the repository, package, executables, relay CLI, IPC channel, and profile directory use the `seedhost` name.
 
@@ -37,13 +37,13 @@ Running a private Minecraft server with friends usually forces a trade-off: pay 
 | **Hosting Groups & Keep Online** | Invite friends by username (via an account directory) or single-use invite codes to share a world. Flip **Keep this group online** on a spare PC in either **Address + hand-offs** mode (stores the world and keeps one group address active) or **Address + server** mode (also runs the server whenever nobody else is hosting), with crash-safe group migration. |
 | **Public Addresses & Bedrock Cross-Play** | Optional one-click **playit.gg** tunnel management (official agent, SHA-256 checked, OS-encrypted credentials) with Minecraft status ping verification. Optional **Let Bedrock players join** toggle installs checksum-verified **Geyser + Floodgate** on Paper, Purpur, Fabric, or NeoForge with isolated per-world UDP ports. |
 | **Mods, Optimization & Operations** | Built-in **Modrinth** browser with dependency resolution, SHA-512 verification, server vs. client pack split, and client pack export. One-click hardware-aware **Optimize server** (JVM flags, `server.properties`, performance mods, optional Vanilla → Fabric switch, and byte-exact **Undo**). Live Console, Performance monitor, and Players tab (online + offline OP, Ban, Whitelist). |
-| **Cross-Platform & Self-Updating** | Unsigned portable builds for **Windows x64** (`.zip`) and **Linux x64** (`.tar.gz` + desktop launcher), with SHA-256-verified in-app updates from [GitHub Releases](https://github.com/envosloth/seedhost/releases). |
+| **Cross-Platform & Self-Updating** | Unsigned portable builds for **Windows x64** (`.zip`) and **Linux x64** (`.tar.gz` + desktop launcher), with SHA-256-verified in-app updates from [GitHub Releases](https://github.com/seedhost/seedhost/releases). |
 
 ---
 
 ## Download & Install (Users)
 
-Download the latest portable release from [seedhost.org/download](https://seedhost.org/download) or the [GitHub Releases](https://github.com/envosloth/seedhost/releases) page:
+Download the latest portable release from [seedhost.org/download](https://seedhost.org/download) or the [GitHub Releases](https://github.com/seedhost/seedhost/releases) page:
 
 - **Windows x64:** Extract `SeedHost-<version>-win32-x64.zip` and run `SeedHost.exe`.
 - **Linux x64:** Extract `SeedHost-<version>-linux-x64.tar.gz` and run `./seedhost-launch.sh` (or `./install-launcher.sh` to add SeedHost to your app menu). Linux builds require a desktop Secret Service (e.g. `gnome-keyring` / `libsecret`); SeedHost refuses plaintext key storage.
@@ -63,7 +63,7 @@ Packaged builds can update themselves in-app under **Settings → App → Update
 ### Install, Build, Test & Run
 
 ```sh
-git clone https://github.com/envosloth/seedhost.git
+git clone https://github.com/seedhost/seedhost.git
 cd seedhost
 
 # Install dependencies without auto-running postinstall scripts, then install Electron
@@ -135,7 +135,7 @@ SeedHost is designed to fail closed rather than silently corrupt a world or allo
 Contributions are warmly welcomed — whether you are fixing a bug, improving documentation, adding tests, polishing UX, or helping with Linux/Windows compatibility!
 
 1. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
-2. Browse [open issues](https://github.com/envosloth/seedhost/issues) (look for [`good first issue`](https://github.com/envosloth/seedhost/labels/good%20first%20issue) or [`help wanted`](https://github.com/envosloth/seedhost/labels/help%20wanted)) or start a conversation in [Discussions](https://github.com/envosloth/seedhost/discussions).
+2. Browse [open issues](https://github.com/seedhost/seedhost/issues) (look for [`good first issue`](https://github.com/seedhost/seedhost/labels/good%20first%20issue) or [`help wanted`](https://github.com/seedhost/seedhost/labels/help%20wanted)) or start a conversation in [Discussions](https://github.com/seedhost/seedhost/discussions).
 3. Fork the repo, create a branch, write tests for your change, and open a pull request!
 
 ---

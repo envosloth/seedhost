@@ -46,7 +46,7 @@ const setupLinks: Record<string,string> = Object.freeze({
   neoforge:'https://neoforged.net/',
   forge:'https://files.minecraftforge.net/',
   modrinth:'https://modrinth.com/',
-  relay:'https://github.com/envosloth/seedhost/blob/main/docs/relay.md',
+  relay:'https://github.com/seedhost/seedhost/blob/main/docs/relay.md',
   // playit turns an agent off when the account has more agents than its plan allows: this is where to remove some.
   'playit-agents':'https://playit.gg/account/agents',
 });

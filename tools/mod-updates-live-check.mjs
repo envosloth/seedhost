@@ -10,7 +10,7 @@ import { SeedHostApplication } from '../dist/src/core/application.js';
 const scratch = process.argv.find(a => a.startsWith('--scratch='))?.slice(10);
 if (!scratch || !path.isAbsolute(scratch)) throw new Error('An explicit absolute --scratch dir is required');
 const GAME = '1.21.1';
-const UA = { 'User-Agent': 'envosloth/seedhost/dev-check (github.com/envosloth/seedhost)' };
+const UA = { 'User-Agent': 'seedhost/seedhost/dev-check (github.com/seedhost/seedhost)' };
 const api = async (p) => { const r = await fetch('https://api.modrinth.com/v2' + p, { headers: UA }); if (!r.ok) throw new Error(`${p}: HTTP ${r.status}`); return r.json(); };
 const rank = t => t === 'release' ? 0 : t === 'beta' ? 1 : 2;
 

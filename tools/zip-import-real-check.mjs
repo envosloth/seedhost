@@ -30,7 +30,7 @@ const prepared = await setup.prepare(staging, { name: 'Zip Real', loader: 'fabri
 const serverFolder = path.join(root, 'My Fabric Server');
 await rename(prepared.sourceDir, serverFolder);
 await writeFile(path.join(serverFolder, 'server.properties'), `motd=Zip import real check\nserver-port=${port}\nonline-mode=false\nlevel-type=minecraft\\:flat\nspawn-protection=0\n`);
-const versions = await (await fetch('https://api.modrinth.com/v2/project/fabric-api/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D', { headers: { 'user-agent': 'SeedHost zip-import check (github.com/envosloth/seedhost)' } })).json();
+const versions = await (await fetch('https://api.modrinth.com/v2/project/fabric-api/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%221.21.1%22%5D', { headers: { 'user-agent': 'SeedHost zip-import check (github.com/seedhost/seedhost)' } })).json();
 const file = versions[0].files.find(f => f.primary) ?? versions[0].files[0];
 await mkdir(path.join(serverFolder, 'mods'));
 await writeFile(path.join(serverFolder, 'mods', file.filename), Buffer.from(await (await fetch(file.url)).arrayBuffer()));

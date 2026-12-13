@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thanks for helping improve SeedHost!
-        - **Security vulnerability?** Do **not** open a public issue — please use [private vulnerability reporting](https://github.com/envosloth/seedhost/security/advisories/new).
+        - **Security vulnerability?** Do **not** open a public issue — please use [private vulnerability reporting](https://github.com/seedhost/seedhost/security/advisories/new).
         - **Protect your privacy:** Never paste passwords, session tokens, private keys, or single-use invite codes.
 
   - type: input

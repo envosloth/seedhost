@@ -62,7 +62,7 @@ For a NAS or a box without a desktop:
 On the always-on PC (needs Node 22.5+ with `node:sqlite`; development used Node 26):
 
 ```sh
-git clone https://github.com/envosloth/seedhost && cd seedhost
+git clone https://github.com/seedhost/seedhost && cd seedhost
 npm ci --ignore-scripts && npm run build
 node dist/src/relay/cli.js init --root ~/seedhost-relay
 # prints FINGERPRINT=<64 hex>

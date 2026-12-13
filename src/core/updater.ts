@@ -22,7 +22,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
-export const UPDATE_REPO = 'envosloth/seedhost';
+export const UPDATE_REPO = 'seedhost/seedhost';
 const RELEASES_ORIGIN = 'https://api.github.com';
 const METADATA_HOSTS = ['api.github.com'];
 const ASSET_HOSTS = ['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'];

@@ -21,7 +21,7 @@ const tag = `v${p.version}`;
 const notesPath = process.argv.find((a) => a.startsWith('--notes='))?.slice('--notes='.length);
 const notes = notesPath ? await readFile(path.resolve(notesPath), 'utf8') : `Release ${tag}`;
 const allowPublishedReplace = process.argv.includes('--allow-published-replace');
-const repo = 'envosloth/seedhost';
+const repo = 'seedhost/seedhost';
 const releaseDir = path.join(root, 'release');
 const sumsPath = path.join(releaseDir, 'SHA256SUMS.txt');
 

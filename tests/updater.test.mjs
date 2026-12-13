@@ -40,7 +40,7 @@ async function makeFixtureZip(root) {
 function releasesServer(shape) {
   const server = createServer((request, response) => {
     const base = `http://127.0.0.1:${server.address().port}`;
-    if (request.url?.startsWith('/repos/envosloth/seedhost/releases')) {
+    if (request.url?.startsWith('/repos/seedhost/seedhost/releases')) {
       const assets = [];
       if (shape.withZip !== false) assets.push({ name: shape.name, browser_download_url: `${base}/dl/${shape.name}`, size: shape.bytes.length });
       if (shape.withChecksum !== false) assets.push({ name: 'SHA256SUMS.txt', browser_download_url: `${base}/dl/SHA256SUMS.txt`, size: 120 });
@@ -108,13 +108,13 @@ test('version handling: parsing, ordering, tags and package names', () => {
 });
 
 test('release selection skips drafts, old versions, and releases without a matching package', () => {
-  const zip = (version) => ({ name: `SeedHost-${version}-win32-x64.zip`, browser_download_url: `https://github.com/envosloth/seedhost/releases/download/v${version}/SeedHost-${version}-win32-x64.zip`, size: 1000 });
+  const zip = (version) => ({ name: `SeedHost-${version}-win32-x64.zip`, browser_download_url: `https://github.com/seedhost/seedhost/releases/download/v${version}/SeedHost-${version}-win32-x64.zip`, size: 1000 });
   const releases = [
     { tag_name: 'v9.9.9', draft: true, assets: [zip('9.9.9')] },
     { tag_name: 'v0.4.0-alpha', draft: false, assets: [zip('0.4.0-alpha')] },
     { tag_name: 'v0.7.0-alpha', draft: false, assets: [] },
     { tag_name: 'not-a-version', draft: false, assets: [zip('nope')] },
-    { tag_name: 'v0.6.1-alpha', draft: false, prerelease: true, published_at: '2026-10-07T00:00:00Z', body: 'notes', assets: [zip('0.6.1-alpha'), { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/envosloth/seedhost/releases/download/v0.6.1-alpha/SHA256SUMS.txt', size: 50 }] },
+    { tag_name: 'v0.6.1-alpha', draft: false, prerelease: true, published_at: '2026-10-07T00:00:00Z', body: 'notes', assets: [zip('0.6.1-alpha'), { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/seedhost/seedhost/releases/download/v0.6.1-alpha/SHA256SUMS.txt', size: 50 }] },
     { tag_name: 'v0.6.0-alpha', draft: false, prerelease: true, assets: [zip('0.6.0-alpha')] },
   ];
   const chosen = selectUpdate(releases, '0.5.0', 'win32', 'x64');
@@ -126,10 +126,10 @@ test('release selection skips drafts, old versions, and releases without a match
   assert.equal(selectUpdate('garbage', '0.5.0', 'win32', 'x64'), null);
 
   // Linux packaged mode selects linux-x64.tar.gz assets and skips Windows-only releases.
-  const tgz = (version) => ({ name: `SeedHost-${version}-linux-x64.tar.gz`, browser_download_url: `https://github.com/envosloth/seedhost/releases/download/v${version}/SeedHost-${version}-linux-x64.tar.gz`, size: 2000 });
+  const tgz = (version) => ({ name: `SeedHost-${version}-linux-x64.tar.gz`, browser_download_url: `https://github.com/seedhost/seedhost/releases/download/v${version}/SeedHost-${version}-linux-x64.tar.gz`, size: 2000 });
   const mixed = [
     { tag_name: 'v0.9.3-beta', draft: false, assets: [zip('0.9.3-beta')] },
-    { tag_name: 'v0.9.2-beta', draft: false, body: 'linux build', assets: [zip('0.9.2-beta'), tgz('0.9.2-beta'), { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/envosloth/seedhost/releases/download/v0.9.2-beta/SHA256SUMS.txt', size: 120 }] },
+    { tag_name: 'v0.9.2-beta', draft: false, body: 'linux build', assets: [zip('0.9.2-beta'), tgz('0.9.2-beta'), { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/seedhost/seedhost/releases/download/v0.9.2-beta/SHA256SUMS.txt', size: 120 }] },
   ];
   const linuxPkg = selectUpdate(mixed, '0.9.1-beta', 'linux', 'x64');
   assert.equal(linuxPkg?.version, '0.9.2-beta');
@@ -393,19 +393,19 @@ test('Linux source-checkout pipeline verifies annotated tag commit SHA, blocks d
 
   let reportedCommitSha = expectedCommitSha;
   const server = createServer((req, res) => {
-    if (req.url === '/repos/envosloth/seedhost/releases') {
+    if (req.url === '/repos/seedhost/seedhost/releases') {
       const body = Buffer.from(JSON.stringify([
         { tag_name: 'v0.9.2-beta', draft: false, prerelease: true, published_at: '2026-12-11T00:00:00Z', body: 'Linux source update.', assets: [] },
       ]));
       res.writeHead(200, { 'content-type': 'application/json', 'content-length': body.length });
       return res.end(body);
     }
-    if (req.url === '/repos/envosloth/seedhost/git/ref/tags/v0.9.2-beta') {
+    if (req.url === '/repos/seedhost/seedhost/git/ref/tags/v0.9.2-beta') {
       const body = Buffer.from(JSON.stringify({ object: { type: 'tag', sha: annotatedTagSha } }));
       res.writeHead(200, { 'content-type': 'application/json', 'content-length': body.length });
       return res.end(body);
     }
-    if (req.url === `/repos/envosloth/seedhost/git/tags/${annotatedTagSha}`) {
+    if (req.url === `/repos/seedhost/seedhost/git/tags/${annotatedTagSha}`) {
       const body = Buffer.from(JSON.stringify({ object: { type: 'commit', sha: reportedCommitSha } }));
       res.writeHead(200, { 'content-type': 'application/json', 'content-length': body.length });
       return res.end(body);

@@ -8,11 +8,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/envosloth/seedhost.git"
+    "url": "https://github.com/seedhost/seedhost.git"
   },
-  "homepage": "https://github.com/envosloth/seedhost#readme",
+  "homepage": "https://github.com/seedhost/seedhost#readme",
   "bugs": {
-    "url": "https://github.com/envosloth/seedhost/issues"
+    "url": "https://github.com/seedhost/seedhost/issues"
   },
   "keywords": [
     "minecraft",

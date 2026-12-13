@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thanks for sharing an idea for SeedHost!
-        For open-ended questions or brainstorming, consider starting a thread in [GitHub Discussions](https://github.com/envosloth/seedhost/discussions).
+        For open-ended questions or brainstorming, consider starting a thread in [GitHub Discussions](https://github.com/seedhost/seedhost/discussions).
 
   - type: dropdown
     id: area
