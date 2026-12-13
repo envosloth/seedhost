@@ -21,3 +21,11 @@ test('icon.ico holds PNG images at the sizes Windows uses', async () => {
   }
   assert.deepEqual(sizes, [16, 24, 32, 48, 64, 256]);
 });
+test('the app and splash share the two facets of the planted block with the Windows mark', async () => {
+  const html = await readFile(new URL('../apps/desktop/index.html', import.meta.url), 'utf8');
+  const generator = await readFile(new URL('../tools/generate-icon.mjs', import.meta.url), 'utf8');
+  for (const face of ['M12 35L30 43L30 56L12 47Z', 'M34 43L52 35L52 47L34 56Z']) {
+    assert.equal(html.split(face).length - 1, 2, 'brand and splash both carry the block');
+    assert.ok(generator.includes(face));
+  }
+});

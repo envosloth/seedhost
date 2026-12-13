@@ -455,8 +455,12 @@ test('running server can be stopped from Home without opening its workspace or s
   await click('#server-list [data-action="open"][data-id="alpha"]');
   await click('#home-tab');
   assert.equal(await page.locator('#home-panel').isVisible(), true);
-  assert.equal(await page.locator('#server-list [data-action="open"][data-id="bravo"]').isDisabled(), true, 'cannot switch while process runs');
-  assert.equal(await page.locator('#server-list [data-action="open"][data-id="alpha"]').isEnabled(), true, 'can reopen the active world');
+  const other = page.locator('#server-list [data-id="bravo"] .server-row-name');
+  assert.equal(await other.isDisabled(), true, 'cannot switch while process runs');
+  await other.press('Enter');
+  await page.locator('#server-list [data-id="bravo"] .server-card-top').click();
+  assert.equal(await page.locator('#home-panel').isVisible(), true, 'neither keyboard nor card clicks can switch');
+  assert.equal(await page.locator('#server-list [data-id="alpha"] .server-row-name').isEnabled(), true, 'can reopen the active world');
   assert.match(await page.locator('#home-selection-hint').textContent(), /Stop.*Mossy Hollow.*before.*switch/i);
   assert.equal(await page.locator('#home-stop-first').isEnabled(), true);
   await click('#home-stop-first');

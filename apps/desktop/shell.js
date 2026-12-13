@@ -12,7 +12,11 @@
   const avatar = $('profile-avatar');
   watch($('profile-name'), () => {
     const name = ($('profile-name')?.textContent || '').replace(/^@/, '').trim();
-    if (avatar) { avatar.textContent = name ? name.slice(0, 1).toUpperCase() : '·'; avatar.classList.toggle('is-signed-in', Boolean(name)); }
+    if (avatar) {
+      if (name) avatar.textContent = name.slice(0, 1).toUpperCase();
+      else if (!avatar.querySelector('svg')) avatar.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-1a7 5 0 0 1 14 0v1"/><circle cx="12" cy="7.5" r="4"/></svg>';
+      avatar.classList.toggle('is-signed-in', Boolean(name));
+    }
     $('profile-open')?.classList.toggle('is-signed-in', Boolean(name));
   });
 

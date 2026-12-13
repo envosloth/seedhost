@@ -6,9 +6,13 @@ test('UX library whole card opens via click Enter Space without Open button; nes
  const page=await renderer(t,appState(server()));
  const row=page.locator('.server-row');
  assert.equal(await row.locator('button[data-action="open"]').count(),0);
- assert.equal(await row.getAttribute('role'),'button');
+ const name=row.getByRole('button',{name:/^Open /});
+ assert.equal(await name.textContent(),await row.locator('.server-row-name').textContent());
+ await row.locator('.server-card-top').click();
+ await page.locator('#operate-panel').waitFor();
+ await page.locator('#home-tab').click();
  for(const key of ['Enter','Space']){
-   await row.focus();await row.press(key);await page.waitForFunction(()=>!document.querySelector('#operate-panel').hidden);
+   await name.focus();await name.press(key);await page.waitForFunction(()=>!document.querySelector('#operate-panel').hidden);
    await page.locator('#home-tab').click();
  }
  await row.locator('button[data-action="delete"]').click();await settled(page);

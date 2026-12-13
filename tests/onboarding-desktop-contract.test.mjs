@@ -22,4 +22,5 @@ test('frameless window chrome is wired through the same validated bridge', async
     assert.match(main, new RegExp(`case '${method}'`), `${method} needs a native main handler`);
   }
   assert.match(main, /frame:false/, 'custom title bar replaces the native frame');
+  assert.match(main, /thickFrame:\s*false/, 'Windows must not paint its extra border around the app');
 });

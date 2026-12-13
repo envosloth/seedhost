@@ -2367,7 +2367,7 @@
       $(group + '-tab').addEventListener('keydown', event => tabKeydown(group, event));
     }
     $('server-list').addEventListener('click', async event => {
-      if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,.delete-confirm')) return;
+      if (!(event.target instanceof Element) || event.target.closest('button:not(.server-row-name),a,input,select,textarea,.delete-confirm')) return;
       const b = event.target.closest('.server-row'); if (!b || b.getAttribute('aria-disabled') === 'true' || !hooks) return;
       if (!state.servers.some(s => s.id === b.dataset.serverId && s.active)) {
         if (!await hooks.runAction('selectServer', { id: b.dataset.serverId })) return;
@@ -2513,7 +2513,9 @@
     const cardSigs = servers.map(entry => JSON.stringify([entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.playerPort ?? null, entry.configured, Boolean(entry.group), entry.group?.fingerprint ?? null, Boolean(entry.autoStart), pendingDelete === entry.id, entry.icon ?? null, entry.ownership?.state ?? null, entry.ownership?.owner ?? null, entry.publicReservedAddress ?? null, deletePlayitLine(entry), joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
     const signature = JSON.stringify(cardSigs);
     const syncRowInteractive = (row, entry) => {
-      row.setAttribute('aria-disabled', String(busy || (active && !entry?.active)));
+      const disabled = String(busy || (active && !entry?.active));
+      row.setAttribute('aria-disabled', disabled);
+      row.querySelector('.server-row-name').setAttribute('aria-disabled', disabled);
       row.title = active && !entry?.active ? `Stop ${state.server.name} before switching` : `Open ${entry?.name}`;
       const remove = row.querySelector('button[data-action="delete"]'); if (remove) remove.disabled = busy || active;
       const go = row.querySelector('.delete-confirm-go'); if (go) go.disabled = busy || active;
@@ -2535,9 +2537,12 @@
         keep.add(prev);
         return prev;
       }
-      const hadFocus = Boolean(prev && document.activeElement === prev);
+      const hadFocus = prev && (document.activeElement === prev || document.activeElement === prev.querySelector('.server-row-name'));
       const prevImg = prev?.querySelector('img.server-photo-img');
       const row = el('li', entry.active ? 'server-row is-current' : 'server-row'); row.dataset.serverId = entry.id; row.dataset.action = 'open'; row.dataset.id = entry.id; row.dataset.cardSignature = cardSig;
+      // The same landscape follows a world through renames, reordering and live updates.
+      const scene = Array.from(entry.id).reduce((sum, ch, i) => sum + (i + 1) * ch.charCodeAt(0), 0);
+      row.dataset.scene = ['alpine', 'mesa', 'grove', 'lagoon'][scene % 4];
       const top = el('div', 'server-card-top');
       const art = el('span', 'server-card-art'); art.setAttribute('aria-hidden', 'true');
       if (entry.icon && prevImg && prevImg.getAttribute('src') === entry.icon) { art.classList.add('has-photo'); art.append(prevImg); }
@@ -2546,7 +2551,10 @@
       const hosting = hostingFor(entry);
       top.append(art, hostingIndicator(hosting));
       if (hosting.kind === 'elsewhere') row.classList.add('is-hosted-elsewhere');
-      const copy = el('div', 'server-card-copy'); copy.append(el('strong', 'server-row-name', entry.name || 'Untitled server'));
+      const copy = el('div', 'server-card-copy');
+      const open = button(entry.name || 'Untitled server', 'server-row-name');
+      open.setAttribute('aria-label', `Open ${open.textContent}`);
+      copy.append(open);
       // While a friend hosts a group world the indicator already names them; the local ledger's owner (often the
       // always-on PC) is not who is hosting, so the meta line leaves it out instead of contradicting the indicator.
       const meta = [hosting.kind === 'elsewhere' ? null : whereStored(entry.ownerName), Number.isInteger(entry.playerPort) ? `Port ${entry.playerPort}` : null,
@@ -2558,12 +2566,12 @@
       const bedrockRow = entry.active && state?.server?.id === entry.id ? seedBedrock?.addressRow(state.server) ?? null : null;
       if (bedrockRow) copy.append(bedrockRow);
       const a = el('div', 'server-row-actions');
-      row.setAttribute('role', 'button'); row.tabIndex = 0; row.setAttribute('aria-label', `Open ${entry.name || 'Untitled server'}`);
-      row.setAttribute('aria-disabled', String(busy || (active && !entry.active)));
-      row.title = active && !entry.active ? `Stop ${state.server.name} before switching` : `Open ${entry.name}`;
+      // The list item remains a pointer target, but Open, Copy and Delete are sibling actions.
+      row.tabIndex = -1;
       const remove = button('Delete…', 'button button-small button-danger'); remove.dataset.action = 'delete'; remove.dataset.id = entry.id; remove.disabled = busy || active;
       remove.setAttribute('aria-expanded', String(pendingDelete === entry.id)); remove.setAttribute('aria-controls', 'delete-confirm-' + entry.id);
       a.append(remove); row.append(top, copy, a, deleteConfirm(entry, busy || active));
+      syncRowInteractive(row, entry);
       if (hadFocus) row.__restoreFocus = true;
       keep.add(row);
       return row;
@@ -2571,7 +2579,7 @@
     for (const node of [...listEl.children]) if (!keep.has(node)) node.remove();
     rows.forEach((node, index) => {
       if (listEl.children[index] !== node) listEl.insertBefore(node, listEl.children[index] ?? null);
-      if (node.__restoreFocus) { delete node.__restoreFocus; node.focus({ preventScroll: true }); }
+      if (node.__restoreFocus) { delete node.__restoreFocus; node.querySelector('.server-row-name').focus({ preventScroll: true }); }
     });
   }
   // Delete is confirmed in the card itself: what goes, what stays, Cancel first. The main process still asks the

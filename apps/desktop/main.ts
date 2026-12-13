@@ -195,7 +195,13 @@ function saveWindowTheme(dir: string, theme: 'dark' | 'light' | 'system'): void 
   if (window && !window.isDestroyed()) window.setBackgroundColor(resolveWindowBackground(theme));
 }
 // Borderless = the frameless window; fullscreen = the window owning the whole display, taskbar hidden.
-function windowState(){return {fullScreen:window.isFullScreen(),maximized:window.isMaximized()};}
+// Electron 44 on Windows emits the native fullscreen events but isFullScreen() stays
+// false without WS_THICKFRAME. Track confirmed transitions, not button presses.
+let windowsFullscreen = false;
+function windowState(){
+  const fullScreen = process.platform === 'win32' ? windowsFullscreen : window.isFullScreen();
+  return {fullScreen, maximized:window.isMaximized()};
+}
 async function confirm(message:string,detail:string,action='Continue'):Promise<boolean>{return (await dialog.showMessageBox(window,{type:'question',message,detail,buttons:['Cancel',action],defaultId:0,cancelId:0,noLink:true})).response===1;}
 async function confirmForceStop(serverId:string,attemptId:string):Promise<boolean>{
   if(!await confirm('Force stop the stuck Minecraft server?',
@@ -233,7 +239,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     if(image.isEmpty())throw new Error('App icon could not be loaded');
     // Start hidden with the saved theme's canvas colour and show on ready-to-show so no white/wrong-theme frame flashes.
     savedWindowTheme = readWindowTheme(root);
-    window=new BrowserWindow({width:1280,height:820,minWidth:960,minHeight:660,title:'Seed Hosting',icon:image,frame:false,fullscreen:false,resizable:true,fullscreenable:true,backgroundColor:resolveWindowBackground(savedWindowTheme),show:false,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+    // On Windows the native thick frame paints an extra line outside the renderer.
+    window=new BrowserWindow({width:1280,height:820,minWidth:960,minHeight:660,title:'Seed Hosting',icon:image,frame:false,thickFrame:false,fullscreen:false,resizable:true,fullscreenable:true,backgroundColor:resolveWindowBackground(savedWindowTheme),show:false,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
     nativeTheme.on('updated', () => {
       if (savedWindowTheme === 'system' && window && !window.isDestroyed()) window.setBackgroundColor(resolveWindowBackground('system'));
     });
@@ -282,8 +289,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     });
     window.on('maximize',pushWindowState);
     window.on('unmaximize',pushWindowState);
-    window.on('enter-full-screen',pushWindowState);
-    window.on('leave-full-screen',pushWindowState);
+    window.on('enter-full-screen',()=>{windowsFullscreen=true;pushWindowState();});
+    window.on('leave-full-screen',()=>{windowsFullscreen=false;pushWindowState();});
     window.once('ready-to-show',()=>{
       if(restartedAfterUpdate){
         // Lift the restarted app above other windows even when relaunched by the hidden update helper.
@@ -1267,8 +1274,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         }
         // Wayland tiling compositors may ignore native minimize requests; the tray keeps a hidden window recoverable.
         case 'windowMinimize':if(process.platform==='linux' && process.env.WAYLAND_DISPLAY)window.hide();else window.minimize();return windowState();
-        case 'windowToggleMaximize':if(window.isFullScreen())window.setFullScreen(false);else if(window.isMaximized())window.unmaximize();else window.maximize();return windowState();
-        case 'windowToggleFullscreen':window.setFullScreen(!window.isFullScreen());return windowState();
+        case 'windowToggleMaximize':if(windowState().fullScreen)window.setFullScreen(false);else if(window.isMaximized())window.unmaximize();else window.maximize();return windowState();
+        case 'windowToggleFullscreen':window.setFullScreen(!windowState().fullScreen);return windowState();
         case 'windowClose':window.close();return;
         case 'quitApp':void quit();return;
         // Recovery consent is scoped to the captured world and this selection epoch. The check runs here,

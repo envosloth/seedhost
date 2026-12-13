@@ -1826,7 +1826,10 @@
       profileDirty = false;
       for (const id of ['java-executable', 'java-args', 'start-timeout', 'stop-timeout']) $(id).removeAttribute('aria-invalid');
     }
-    $('app-version').textContent = state ? `v${state.version} · alpha` : 'App unavailable';
+    $('app-version').textContent = state ? `v${state.version}` : 'App unavailable';
+    const channel = /-(alpha|beta|test|rc)(?:\.|$)/i.exec(state?.version ?? '')?.[1]?.toUpperCase() ?? '';
+    if ($('app-channel').textContent !== channel) $('app-channel').textContent = channel;
+    $('app-channel').hidden = !channel;
     $('server-name').textContent = server?.name || 'No server yet';
     $('server-heading').textContent = serverKindLine(server);
     $('server-empty').hidden = Boolean(server);
@@ -4075,7 +4078,7 @@
   applyAppearance();
   syncWindowTheme();
 
-  // Window chrome. Resizable borderless window with minimize, maximize/restore, and fullscreen (F11).
+  // The middle button and F11 share fullscreen. Also restore an OS-maximized window.
   const hasBridge = () => typeof window.seedhost?.call === 'function';
   let fullScreen = false;
   function renderWindowState(windowState) {
@@ -4087,9 +4090,9 @@
       if (typeof windowState.maximized === 'boolean') {
         const expanded = fullScreen || windowState.maximized;
         maxBtn.dataset.maximized = String(expanded);
-        const maxLabel = fullScreen ? 'Exit fullscreen' : windowState.maximized ? 'Restore window' : 'Maximize window';
+        const maxLabel = expanded ? 'Restore' : 'Maximize';
         maxBtn.setAttribute('aria-label', maxLabel);
-        maxBtn.dataset.hint = maxLabel;
+        maxBtn.dataset.hint = expanded ? 'Restore window' : 'Maximize to fullscreen (F11)';
         maxBtn.removeAttribute('title');
       }
     }
@@ -4103,12 +4106,16 @@
     }
   }
   $('window-minimize').addEventListener('click', () => windowCall('windowMinimize'));
-  $('window-maximize')?.addEventListener('click', () => windowCall('windowToggleMaximize'));
+  function toggleWindowSize() {
+    const maximizedByOS = !fullScreen && $('window-maximize')?.dataset.maximized === 'true';
+    void windowCall(maximizedByOS ? 'windowToggleMaximize' : 'windowToggleFullscreen');
+  }
+  $('window-maximize')?.addEventListener('click', toggleWindowSize);
   $('window-close').addEventListener('click', () => windowCall(appearance.close === 'quit' ? 'quitApp' : 'windowClose'));
   $('quit-app').addEventListener('click', () => windowCall('quitApp'));
   document.querySelector('.topbar')?.addEventListener('dblclick', (event) => {
     if (event.target.closest('button, input, a, select, textarea, [role="button"]')) return;
-    if (hasBridge()) void windowCall('windowToggleMaximize');
+    if (hasBridge()) toggleWindowSize();
   });
   let resizeTimer = null;
   window.addEventListener('resize', () => {

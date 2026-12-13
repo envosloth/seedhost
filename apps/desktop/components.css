@@ -158,7 +158,7 @@ dialog.sheet[open] { animation: seed-sheet-in var(--d-slow) var(--ease-out); }
 .workspace:has(#incoming-handoff:not([hidden])) #update-banner { display: none; }
 
 /* ======================================================================== app shell */
-.app-shell { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); transition: grid-template-columns var(--d-base) var(--ease-standard); }
+.app-shell { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
 .sidebar { background: var(--c-sidebar); border-right: 1px solid var(--c-border-subtle); padding: 0 var(--s-4) var(--s-4); }
 .sidebar-brand { gap: var(--s-4); height: var(--topbar-h); margin: 0 calc(-1 * var(--s-4)) var(--s-2); padding: 0 var(--s-6); }
 .brand-name { font: 600 var(--fs-body-lg)/1 var(--font-display); }
