@@ -3,6 +3,54 @@
 .mod-toolbar .mod-search-form { flex: 1 1 auto; min-width: 0; margin: 0; flex-wrap: nowrap; align-items: center; }
 .mods-workspace .mod-toolbar .mod-search-form { flex-wrap: nowrap; align-items: center; }
 .setup-mods-search.mod-toolbar { margin: 0; }
+
+/* Create a world only. The modpack browser also uses .setup-mod-list. */
+#setup-mods .mod-toolbar { gap: var(--s-4); flex-wrap: wrap; }
+#setup-mod-query { flex: 1 1 200px; }
+#setup-mod-search, #setup-mod-filters-button { min-height: 36px; }
+#setup-mod-layout {
+  display: flex; padding: var(--s-1); gap: var(--s-1); background: var(--c-inset);
+  border: 1px solid var(--c-border); border-radius: var(--r-md);
+}
+#setup-mod-layout .icon-button { width: var(--h-lg); height: 30px; border-radius: var(--r-sm); color: var(--c-text-2); }
+#setup-mod-layout .icon-button:hover { background: var(--c-surface-2); color: var(--c-text); }
+#setup-mod-layout .icon-button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-ring); color: var(--accent-text); }
+#setup-mod-layout .icon-button:focus-visible { outline-color: var(--accent-text); }
+#setup-mod-layout .icon { width: 18px; height: 18px; }
+#setup-mod-layout [aria-pressed="true"] .icon { fill: currentColor; stroke-width: 2.5; }
+@media (forced-colors: active) {
+  #setup-mod-layout .icon-button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -3px; }
+}
+
+/* Keep pagination in place while the list is empty or waiting for Modrinth. */
+#setup-mods .setup-mod-results { position: relative; margin-block: var(--s-5); }
+#setup-mod-status:not(.sr-only) {
+  position: absolute; inset: 0; display: grid; align-items: safe center; padding: var(--s-6); overflow: auto;
+  background: var(--c-surface-1); border: 1px solid var(--c-border); border-radius: var(--r-lg);
+  font: var(--t-body); color: var(--c-text-2); text-align: center; overflow-wrap: anywhere;
+}
+#setup-mod-list {
+  height: clamp(260px, 43vh, 300px); margin: 0; align-content: start; grid-template-columns: minmax(0, 1fr);
+  overflow-anchor: none; scrollbar-gutter: stable;
+}
+#setup-mod-list[data-layout="grid"] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+#setup-mod-list .setup-mod { gap: var(--s-4) var(--s-5); border-radius: var(--r-lg); background: var(--c-surface-1); }
+#setup-mod-list .setup-mod.is-choosing { grid-column: 1 / -1; border-color: var(--accent-ring); }
+#setup-mod-list .setup-mod.is-picked { border-color: var(--accent-ring); background: var(--accent-soft); }
+#setup-mod-list .setup-mod-icon {
+  position: relative; display: grid; place-items: center; font: var(--t-heading); background: var(--c-surface-3);
+  color: var(--c-text-2); outline: 1px solid var(--c-photo-edge); outline-offset: -1px;
+}
+#setup-mod-list .setup-mod-icon img { position: absolute; inset: 0; }
+#setup-mod-list .setup-mod-copy strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: var(--t-label); }
+#setup-mod-list .setup-mod-description { font: var(--t-small); color: var(--c-text-2); }
+#setup-mod-list[data-layout="grid"] .setup-mod-description {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere;
+}
+#setup-mod-list .setup-mod-place { max-width: 100%; white-space: normal; }
+#setup-mod-list [data-setup-mod]:enabled { color: var(--accent-text); }
+#setup-mod-list [data-setup-mod]:enabled:hover { border-color: var(--accent-ring); background: var(--accent-soft); }
+
 .mod-filters { flex: 0 0 auto; }
 .mod-filters-button { gap: 7px; }
 .mod-filters-button .icon { width: 15px; height: 15px; }

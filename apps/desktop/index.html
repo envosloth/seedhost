@@ -26,6 +26,8 @@
   <link rel="stylesheet" href="storage.css">
   <link rel="stylesheet" href="optimize.css">
   <link rel="stylesheet" href="greenhouse.css">
+  <link rel="stylesheet" href="guide.css">
+  <link rel="stylesheet" href="sprout.css">
   <script src="loading.js" defer></script>
   <script src="tooltips.js" defer></script>
   <script src="sounds.js" defer></script>
@@ -106,24 +108,26 @@
   </dialog>
   <dialog id="account-dialog" class="account-dialog" aria-labelledby="account-title">
     <form id="account-form">
-      <svg class="account-logo" aria-hidden="true"><use href="#logo"/></svg>
-      <p class="eyebrow">SEED HOSTING</p><h1 id="account-title">Choose your username</h1>
-      <p class="account-intro" data-hint="Find friends by name. Your worlds always stay on your own PCs.">One account for friends. Worlds stay local.</p>
-      <label for="account-username">Username</label><input id="account-username" type="text" minlength="3" maxlength="24" autocomplete="username" spellcheck="false" required aria-describedby="account-username-help">
+      <div class="account-brand"><img class="account-logo" src="icon.png" alt="">Seed Hosting
+        <button id="account-close" class="icon-button" type="button" aria-label="Close account window"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <h1 id="account-title">Create an account</h1>
+      <p id="account-unavailable" class="field-help" role="status" hidden></p>
+      <label for="account-username">Username</label><input id="account-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" spellcheck="false" required autofocus aria-describedby="account-username-help">
       <p id="account-username-help" class="field-help">3–24 letters, numbers, or underscores.</p>
-      <label for="account-password" data-hint="4–128 characters, no control characters. A longer unique password is safer.">Password</label><input id="account-password" type="password" minlength="4" maxlength="128" pattern="[^\p{Cc}]*" autocomplete="new-password" required aria-describedby="account-password-help">
+      <label for="account-password">Password</label><input id="account-password" type="password" minlength="4" maxlength="128" pattern="[^\p{Cc}]*" autocomplete="new-password" required aria-describedby="account-password-help">
       <p id="account-password-help" class="field-help">4–128 characters. Short passwords are weak.</p>
       <p id="account-error" class="field-error" role="alert" hidden></p>
-      <button id="account-submit" type="submit" class="button button-primary button-large">Create account</button>
-      <div class="account-footer"><button id="account-mode" type="button" class="text-button">Already have an account? Sign in</button><button id="account-offline" type="button" class="text-button">Use offline for now</button></div>
+      <button id="account-submit" type="submit" class="button button-primary button-large">Sign up</button>
+      <div class="account-footer">
+        <div><span id="account-question">Already have an account?</span> <button id="account-mode" type="button" class="text-button">Log in</button></div>
+        <button id="account-offline" type="button" class="text-button">Use offline for now</button>
+      </div>
     </form>
   </dialog>
-  <!-- Icon sprite and shared logo paint. Sized to zero (not display:none) so gradients stay referenceable. -->
+  <!-- Shared icon sprite. -->
   <svg class="sprite" aria-hidden="true" focusable="false">
     <defs>
-      <linearGradient id="brand-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1C3031"/><stop offset="1" stop-color="#08151A"/></linearGradient>
-      <linearGradient id="logo-stem-paint"><stop stop-color="#43DB9B"/></linearGradient>
-      <symbol id="logo" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#brand-tile)"/><rect x="2.5" y="2.5" width="59" height="59" rx="15.5" fill="none" stroke="#fff" stroke-opacity=".12"/><path class="logo-stem" pathLength="100" d="M32 36L32 25" fill="none" stroke-width="4" stroke-linecap="round" stroke="url(#logo-stem-paint)"/><path class="logo-leaf logo-leaf-left" d="M29 32C18 32 11 26 10 15C21 15 29 20 29 32Z" fill="#43DB9B"/><path class="logo-leaf logo-leaf-right" d="M33 28C33 16 41 9 54 9C54 20 47 28 33 28Z" fill="#A1FABE"/><g class="logo-seed"><path d="M12 35L30 43L30 56L12 47Z" fill="#259F7E"/><path d="M34 43L52 35L52 47L34 56Z" fill="#43DB9B"/></g></symbol>
       <symbol id="i-server" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5v9H3z M14 4h5a2 2 0 0 1 2 2v2h-7z M3 17h7v3H5a2 2 0 0 1-2-2z M14 12h7v6a2 2 0 0 1-2 2h-5z" fill="currentColor" fill-opacity=".14" fill-rule="evenodd"/></symbol>
       <symbol id="i-console" viewBox="0 0 24 24"><path d="M6 4h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V7q0-3 3-3Z M7 9l3 3-3 3m6 0h4" fill="currentColor" fill-opacity=".14" fill-rule="evenodd"/></symbol>
       <symbol id="i-friends" viewBox="0 0 24 24"><path d="M4 8a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0M2 20v-1a5.5 4.5 0 0 1 11 0v1M15 5a3.5 3.5 0 1 1 0 7m1 3q5 0 5 5" fill="currentColor" fill-opacity=".14" fill-rule="evenodd"/></symbol>
@@ -161,13 +165,11 @@
 
   <div id="splash" class="splash" role="status" aria-live="polite" aria-label="Seed Hosting is starting">
     <div class="splash-stage">
-      <div class="splash-disc" aria-hidden="true">
-        <svg class="splash-orbit" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46"/></svg>
-        <svg class="logo splash-logo" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="16" fill="url(#brand-tile)"/><rect x="2.5" y="2.5" width="59" height="59" rx="15.5" fill="none" stroke="#fff" stroke-opacity=".12"/><path class="logo-stem" pathLength="100" d="M32 36L32 25" fill="none" stroke-width="4" stroke-linecap="round" stroke="url(#logo-stem-paint)"/><path class="logo-leaf logo-leaf-left" d="M29 32C18 32 11 26 10 15C21 15 29 20 29 32Z" fill="#43DB9B"/><path class="logo-leaf logo-leaf-right" d="M33 28C33 16 41 9 54 9C54 20 47 28 33 28Z" fill="#A1FABE"/><g class="logo-seed"><path d="M12 35L30 43L30 56L12 47Z" fill="#259F7E"/><path d="M34 43L52 35L52 47L34 56Z" fill="#43DB9B"/></g></svg>
+      <div class="splash-art" aria-hidden="true">
+        <span class="sprout"><img class="logo splash-logo" src="sprout.png" alt=""></span>
       </div>
       <p class="splash-word">Seed <span>Hosting</span></p>
       <p class="splash-tag">Minecraft servers you and your friends share</p>
-      <div class="splash-track" aria-hidden="true"><span></span></div>
       <p id="splash-status" class="splash-status">Starting secure local services…</p>
     </div>
   </div>
@@ -175,7 +177,7 @@
   <a class="skip-link" href="#workspace">Skip to page content</a>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Application navigation">
-      <div class="sidebar-brand"><svg class="logo brand-logo" aria-hidden="true"><use href="#logo"/></svg><span class="brand-name">Seed Hosting</span><span id="app-channel" class="chip" hidden></span></div>
+      <div class="sidebar-brand"><img class="logo brand-logo" src="icon.png" alt=""><span class="brand-name">Seed Hosting</span><span id="app-channel" class="chip" hidden></span></div>
       <button id="command-open" type="button" class="command-open" aria-haspopup="dialog" aria-controls="command-palette" data-hint="Search worlds, pages and actions (Ctrl+K)"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="command-open-label">Search or jump…</span><kbd class="kbd-hint">Ctrl K</kbd></button>
       <p class="nav-heading sr-only" id="nav-heading">Navigate</p>
       <div class="nav-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="nav-heading" aria-owns="settings-tab">
@@ -695,8 +697,8 @@
 
   <dialog id="setup-dialog" class="setup-dialog" aria-labelledby="setup-title">
     <aside class="setup-rail">
-      <div class="setup-brand"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg><span>Seed Hosting</span></div>
-      <p class="setup-rail-title">Get playing in a few steps</p>
+      <div class="setup-brand"><img class="logo" src="icon.png" alt=""><span>Seed Hosting</span></div>
+      <p class="setup-rail-title">Setup guide</p>
       <nav class="setup-steps" aria-label="Setup stages">
         <button type="button" data-setup-step="server"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Your server</span><small>Create, import or join</small></span></button>
         <button type="button" data-setup-step="address"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Public address</span><small>One sign-in · anyone can join</small></span></button>
@@ -705,22 +707,31 @@
 
         <button type="button" data-setup-step="ready"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Done</span><small>Start and play</small></span></button>
       </nav>
-      <div class="setup-art" aria-hidden="true"><svg class="phyllo" viewBox="-100 -100 200 200" data-seeds="150"></svg><svg class="logo setup-art-logo"><use href="#logo"/></svg></div>
-      <p class="setup-rail-note">Progress saves as you go. Close any time and pick up where you left off.</p>
+      <div class="setup-art" aria-hidden="true">
+        <svg viewBox="0 0 200 124" fill="currentColor" shape-rendering="crispEdges">
+          <path opacity=".07" d="M100 47 178 84 100 121 22 84Z"/>
+          <path opacity=".22" fill="none" stroke="currentColor" d="M52 67 16 84 55 103M67 109l33 15 50-23M166 94l20-10-38-18M100 53l64 31-64 31-64-31Z"/>
+          <path opacity=".16" d="M100 60 151 84 100 108 49 84Z"/>
+          <path opacity=".48" d="M36 77h3v4h2v-7h3v10h-5v-3h-3zM151 86h3v-6h3v6h2v-3h3v3h-3v3h-8zM55 94h6v2h-6zM127 107h4v2h-4zM168 72h4v2h-4z"/>
+          <path opacity=".38" d="M24 51h3v3h-3zM63 12h3v3h-3zM174 38h3v3h-3zM154 54h2v2h-2zM49 60h2v2h-2z"/>
+        </svg>
+        <span class="sprout"><img class="logo setup-art-logo" src="sprout.png" alt=""></span>
+      </div>
+
     </aside>
 
     <div class="setup-main">
-      <header class="setup-header"><div><p class="eyebrow">Setup guide</p><h2 id="setup-title">Welcome to Seed Hosting</h2></div><button id="setup-save-close" type="button" class="icon-button" aria-label="Close setup guide"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+      <header class="setup-header"><div><p class="eyebrow" id="setup-position">Setup guide</p><h2 id="setup-title">Welcome to Seed Hosting</h2></div><button id="setup-save-close" type="button" class="icon-button" aria-label="Close setup guide"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
       <p id="setup-error" class="notice notice-error" role="alert" hidden></p><button id="setup-close-unsaved" type="button" class="text-button" hidden>Close without saving progress</button>
       <div class="setup-body">
         <section id="setup-server" data-setup-panel="server">
           <p id="setup-intro" class="setup-lead">Play Minecraft Java with friends. Host on this PC or join their world.</p>
           <p id="setup-existing" class="setup-done-note" hidden></p>
           <div id="setup-choices" class="setup-choices" role="group" aria-label="How do you want to start?">
-            <button id="setup-choose-create" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-sparkle"/></svg></span><span class="choice-tag">Recommended</span><strong>Create a new world</strong><span>Start with Vanilla or choose Fabric, Paper, Purpur, NeoForge or Forge.</span><span class="choice-go" aria-hidden="true">Start fresh →</span></button>
-            <button id="setup-choose-modpack" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-puzzle"/></svg></span><strong>Install a modpack</strong><span>Browse Modrinth modpacks or pick a local .mrpack file. Loader and mods install automatically.</span><span class="choice-go" aria-hidden="true">Browse modpacks →</span></button>
-            <button id="setup-import" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-folder"/></svg></span><strong>Use a server I already have</strong><span>A server folder or .zip. The original isn’t changed.</span><span class="choice-go" aria-hidden="true">Import →</span></button>
-            <button id="setup-choose-join" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-friends"/></svg></span><strong>Join a friend’s world</strong><span>Your friend adds you by username — accept their invitation here.</span><span class="choice-go" aria-hidden="true">Join with a username →</span></button>
+            <button id="setup-choose-create" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-sparkle"/></svg></span><span class="choice-tag">Recommended</span><strong>Create a new world</strong><span>Start with Vanilla, or add mods and plugins.</span></button>
+            <button id="setup-choose-modpack" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-puzzle"/></svg></span><strong>Install a modpack</strong><span>Browse Modrinth or open a local .mrpack file.</span></button>
+            <button id="setup-import" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-folder"/></svg></span><strong>Use a server I already have</strong><span>Import a folder or .zip without changing the original.</span></button>
+            <button id="setup-choose-join" type="button" class="choice-card"><span class="choice-icon" aria-hidden="true"><svg class="icon"><use href="#i-friends"/></svg></span><strong>Join a friend’s world</strong><span>Give your friend your username, then accept their invitation.</span></button>
           </div>
           <ul class="setup-perks" aria-label="What Seed Hosting does for you">
             <li><svg class="icon" aria-hidden="true"><use href="#i-backup"/></svg><span><strong>Automatic backups</strong>Saved every time you stop the server.</span></li>
@@ -729,7 +740,7 @@
           </ul>
           <form id="setup-create-form" class="setup-create-form" novalidate hidden>
             <div class="world-preview">
-              <div class="world-preview-art" aria-hidden="true"><svg class="phyllo" viewBox="-100 -100 200 200" data-seeds="90"></svg><svg class="logo"><use href="#logo"/></svg></div>
+              <div class="world-preview-art" aria-hidden="true"><img class="logo" src="icon.png" alt=""></div>
               <div class="world-preview-copy"><p class="eyebrow">YOUR NEW WORLD</p><p id="world-preview-name" class="world-preview-name">My Minecraft server</p><p id="world-preview-meta" class="world-preview-meta">Vanilla</p></div>
               <p id="world-preview-ready" class="world-preview-ready" role="status" aria-live="polite"></p>
             </div>
@@ -765,10 +776,24 @@
             <p class="field-help">Starts with 2 GB of memory. You can adjust it on the Memory step next.</p>
             <fieldset id="setup-mods" class="form-section setup-mods" hidden>
               <legend class="form-section-head"><span class="section-num" aria-hidden="true">5</span><span><span class="section-title"><span id="setup-mods-title">Mods</span> <span class="optional-tag">optional</span></span><span id="setup-mods-help" class="field-help">Pick any mods from Modrinth. Only ones that work with your version are shown; required extras (like Fabric API) are added for you.</span></span></legend>
-              <div class="setup-mods-search mod-toolbar"><input id="setup-mod-query" type="search" maxlength="200" placeholder="Search mods — e.g. Sodium, Lithium, Waystones" autocomplete="off" spellcheck="false" aria-label="Search mods"><button id="setup-mod-search" type="button" class="button">Search</button><div id="setup-mod-filters" class="mod-filters"></div></div>
+              <div class="setup-mods-search mod-toolbar">
+                <input id="setup-mod-query" type="search" maxlength="200" placeholder="Search mods — e.g. Sodium, Lithium, Waystones" autocomplete="off" spellcheck="false" aria-label="Search mods">
+                <div id="setup-mod-layout" role="group" aria-label="Results layout">
+                  <button type="button" class="icon-button" data-layout="grid" aria-label="Grid view" title="Grid view" aria-controls="setup-mod-list" aria-pressed="true">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                  </button>
+                  <button type="button" class="icon-button" data-layout="list" aria-label="List view" title="List view" aria-controls="setup-mod-list" aria-pressed="false">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1"/></svg>
+                  </button>
+                </div>
+                <button id="setup-mod-search" type="button" class="button">Search</button>
+                <div id="setup-mod-filters" class="mod-filters"></div>
+              </div>
               <select id="setup-mod-sort" class="select-bridge" tabindex="-1" aria-hidden="true" aria-describedby="setup-mod-status"><option value="downloads">Downloads</option><option value="popularity">Popularity (followers)</option><option value="title-asc">A–Z (this page only)</option><option value="title-desc">Z–A (this page only)</option><option value="relevance">Relevance</option><option value="newest">Newest</option><option value="updated">Recently updated</option></select>
-              <ul id="setup-mod-list" class="setup-mod-list" aria-label="Mods"></ul>
-              <p id="setup-mod-status" class="field-help" role="status"></p>
+              <div class="setup-mod-results">
+                <ul id="setup-mod-list" class="setup-mod-list" data-layout="grid" aria-label="Mods"></ul>
+                <p id="setup-mod-status" class="field-help" role="status"></p>
+              </div>
               <div class="mod-pagination"><button id="setup-mod-previous" type="button" class="button button-small" disabled>Previous</button><span id="setup-mod-page" class="field-help">No results loaded</span><button id="setup-mod-next" type="button" class="button button-small" disabled>Next</button></div>
               <p id="setup-mod-picked" class="setup-mod-picked" hidden></p>
             </fieldset>

@@ -1,38 +1,90 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 let browser;
-const artifacts=await mkdtemp(path.join(process.env.TMPDIR,'seedhost-brand-'));
-before(async()=>{browser=await chromium.launch({headless:false});});
+const artifacts=await mkdtemp(path.join(process.env.TMPDIR || tmpdir(),'seedhost-brand-'));
+before(async()=>{browser=await chromium.launch({channel:'chromium',args:['--profile-root='+artifacts]});});
 after(async()=>{await browser?.close();console.log('BRAND_ARTIFACTS='+artifacts);});
-async function splash(t, reduced=false){
- const page=await browser.newPage({viewport:{width:1000,height:700},reducedMotion:reduced?'reduce':'no-preference'});t.after(()=>page.close());
+async function splash(t, {theme='dark', motion='full', system=false}={}){
+ const page=await browser.newPage({viewport:{width:1000,height:700},reducedMotion:system?'reduce':'no-preference'});t.after(()=>page.close());
  const errors=[];page.on('pageerror',e=>errors.push(e.message));t.after(()=>assert.deepEqual(errors,[]));
- await page.addInitScript(()=>{window.seedhost={call:async m=>m==='accountStatus'?{configured:false,signedIn:false}:new Promise(()=>{})};});
- await page.goto('file://'+fileURLToPath(new URL('../apps/desktop/index.html',import.meta.url)));
+ await page.addInitScript(appearance=>{
+   localStorage.setItem('seedhost.appearance',JSON.stringify(appearance));
+   window.seedhost={call:async m=>m==='accountStatus'?{configured:false,signedIn:false}:new Promise(()=>{})};
+   document.addEventListener('DOMContentLoaded',()=>{
+     document.querySelector('#splash').getAnimations({subtree:true}).forEach(a=>a.pause());
+   });
+ }, {theme, motion});
+ await page.goto(new URL('../apps/desktop/index.html',import.meta.url).href);
  return page;
 }
-async function frame(page,ms){return page.evaluate(ms=>{
- document.getAnimations().forEach(a=>{a.pause();a.currentTime=ms;});
- const style=s=>getComputedStyle(document.querySelector('.splash-logo '+s));
- return {seed:Number(style('.logo-seed').opacity),left:Number(style('.logo-leaf-left').opacity),right:Number(style('.logo-leaf-right').opacity),stem:style('.logo-stem').stroke,dash:parseFloat(style('.logo-stem').strokeDashoffset),animations:document.getAnimations().map(a=>a.animationName)};
-},ms);}
-test('the new sprout mark builds smoothly, paints its stem under CSP, and matches app icon geometry',async t=>{
- const page=await splash(t);const start=await frame(page,0);assert.equal(start.seed,0);assert.equal(start.left,0);
- assert.ok(start.animations.includes('seed-land'));assert.ok(start.animations.includes('unfurl'));
- await frame(page,450);await page.screenshot({path:path.join(artifacts,'seed-450ms.png')});
- await frame(page,1000);await page.screenshot({path:path.join(artifacts,'stem-1000ms.png')});
- const final=await frame(page,2400);assert.equal(final.seed,1);assert.equal(final.left,1);assert.equal(final.right,1);assert.equal(final.dash,0);assert.match(final.stem,/logo-stem-paint/);
- await page.screenshot({path:path.join(artifacts,'sprout-2400ms.png')});
- const svg=await page.locator('.splash-logo').innerHTML(),rasterizer=await readFile(new URL('../tools/generate-icon.mjs',import.meta.url),'utf8');
- for(const leaf of ['M29 32C18 32 11 26 10 15C21 15 29 20 29 32Z','M33 28C33 16 41 9 54 9C54 20 47 28 33 28Z']){assert.ok(svg.includes(leaf));assert.ok(rasterizer.includes(leaf));}
+
+// Measure the actual image crop, not the animation's name or just its end time.
+async function frame(page, selector, ms) {
+  return page.locator(selector).evaluate((art, time) => {
+    const animations = art.getAnimations({subtree: true});
+    for (const a of animations) { a.pause(); a.currentTime = time; }
+    const image = art.querySelector('img'), crop = image.parentElement;
+    const bounds = crop.getBoundingClientRect();
+    return {
+      index: (bounds.x - image.getBoundingClientRect().x) / bounds.width,
+      size: crop.clientWidth, height: crop.clientHeight,
+      rendering: getComputedStyle(image).imageRendering,
+      iterations: animations.map(a => a.effect.getTiming().iterations),
+      duration: Math.max(0, ...animations.map(a => a.effect.getComputedTiming().endTime)),
+    };
+  }, ms);
+}
+
+for (const theme of ['dark', 'light']) test(`${theme}: the splash grows once before the 450ms exit, with readable status throughout`, async t => {
+  const page = await splash(t, {theme});
+  const start = await frame(page, '#splash', 0);
+  assert.equal(start.index, 0);
+  assert.equal(start.rendering, 'pixelated');
+  assert.equal(start.size, start.height);
+  assert.equal(start.size % 32, 0);
+  assert.ok(start.iterations.length && start.iterations.every(n => n === 1));
+  assert.ok(start.duration <= 450);
+  assert.equal(await page.locator('.splash-orbit, .splash-track').count(), 0);
+  assert.equal(await page.locator('#splash-status').evaluate(el => getComputedStyle(el).opacity), '1');
+  assert.equal(await page.locator('.splash-word').textContent(), 'Seed Hosting');
+  for (let n = 0; n < 12; n++) {
+    const pose = await frame(page, '#splash', (n + .5) * start.duration / 12);
+    // Chromium interpolates percentage transforms in fractional CSS pixels.
+    assert.ok(Math.abs(pose.index - n) * pose.size < .001, `expected frame ${n}, got ${pose.index}`);
+    await page.locator('.splash-stage').screenshot({path: path.join(artifacts, `${theme}-pose-${n}.png`)});
+  }
+  assert.equal((await frame(page, '#splash', 450)).index, 11);
+  await page.screenshot({path: path.join(artifacts, `${theme}-splash.png`)});
+  assert.equal((await frame(page, '#splash', 2400)).index, 11);
 });
-test('reduced motion displays the complete mark without a looping animation',async t=>{
- const page=await splash(t,true);await page.waitForTimeout(100);const final=await frame(page,2400);
- assert.equal(final.seed,1);assert.equal(final.left,1);assert.equal(final.right,1);assert.equal(final.dash,0);
- assert.ok(await page.evaluate(()=>document.getAnimations().every(a=>a.effect.getTiming().duration===0)));
- await page.screenshot({path:path.join(artifacts,'reduced-motion.png')});
+
+test('the setup rail starts from the block on each open, grows once, then rests', async t => {
+  const page = await splash(t);
+  assert.equal(await page.locator('.setup-art .phyllo').count(), 0);
+  for (const [width, height] of [[1000, 700], [1440, 900]]) {
+    await page.setViewportSize({width, height});
+    await page.locator('#setup-dialog').evaluate(dialog => { dialog.showModal(); dialog.getAnimations().forEach(a => a.finish()); });
+    const start = await frame(page, '.setup-art', 0);
+    assert.equal(start.index, 0);
+    assert.ok(start.duration > 450 && start.duration <= 1600);
+    assert.ok(start.iterations.every(n => n === 1));
+    assert.equal(start.size % 32, 0);
+    assert.equal(start.rendering, 'pixelated');
+    assert.equal((await frame(page, '.setup-art', 2000)).index, 11);
+    await page.locator('#setup-dialog').evaluate(dialog => dialog.close());
+  }
+});
+
+for (const system of [true, false]) test(`${system ? 'system' : 'app'} reduced motion starts with both marks fully grown`, async t => {
+  const page = await splash(t, system ? {system} : {motion: 'reduced'});
+  await page.locator('#setup-dialog').evaluate(dialog => dialog.showModal());
+  for (const selector of ['#splash', '.setup-art']) {
+    const state = await frame(page, selector, 0);
+    assert.equal(state.index, 11);
+    assert.equal(state.duration, 0);
+  }
 });

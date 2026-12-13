@@ -454,11 +454,7 @@
     for(const id of ['hosting-start-group','hosting-add-username','hosting-add-submit','hosting-requests-refresh']) $(id).disabled=!interactive;
     for(const b of $('hosting-friend-list').querySelectorAll('button'))b.disabled=!interactive||!hasGroup;
     for(const b of $('hosting-request-list').querySelectorAll('button'))b.disabled=!interactive;
-    $('account-title').textContent=mode==='register'?'Choose your username':'Welcome back';
-    $('account-submit').textContent=working?'Please wait…':mode==='register'?'Create account':'Sign in';
-    $('account-password').autocomplete=mode==='register'?'new-password':'current-password';
-    $('account-mode').textContent=mode==='register'?'Already have an account? Sign in':'New here? Create an account';
-    for(const id of ['account-username','account-password','account-submit','account-mode','account-offline'])$(id).disabled=working;
+    if($('account-dialog').open)renderAccountForm();
     const setupStatus=$('setup-friends-status');
     if(setupStatus) setupStatus.textContent=signedIn?`Signed in as @${status.username}. Add friends and accept requests here; friendships do not grant hosting or world-file access.`:'Open the Friends page to sign in, add friends by username and answer requests.';
     $('setup-friend-add-form').hidden=!signedIn||!friendSeamAvailable;
@@ -980,7 +976,7 @@
         renderFriendLists();
       }else updateAgain=true;
       render();
-      if(status.configured&&!status.signedIn&&!prompted&&!document.body.classList.contains('is-splashing')){prompted=true;$('account-dialog').showModal();}
+      if(status.configured&&!status.signedIn&&!prompted&&!document.body.classList.contains('is-splashing'))openAccount('register',true);
     }catch(e){pollHealthy=false;if(current())$('account-status').textContent=message(e);}
     finally{checking=false;pollDelay=pollHealthy?POLL_BASE:Math.min(pollDelay*2,POLL_MAX);render();if(updateAgain&&!working){updateAgain=false;void update();}}
   }
@@ -1003,6 +999,7 @@
   });
   $('profile-open').addEventListener('click',()=>{
     if(working)return;clearProfilePasswords();$('account-profile-feedback').textContent='';
+    if(!status?.signedIn){openAccount('login');return;}
     $('profile-username').value=status?.username||'';renderProfile();$('profile-dialog').showModal();
     $('profile-dialog').scrollTop=0;markProfileSection();
   });
@@ -1025,17 +1022,51 @@
   $('profile-close').addEventListener('click',()=>{if(!working)$('profile-dialog').close();});
   $('profile-dialog').addEventListener('cancel',event=>{if(working)event.preventDefault();});
   $('profile-dialog').addEventListener('close',clearProfilePasswords);
+  function renderAccountForm(){
+    const unavailable=!status?.configured;
+    $('account-unavailable').hidden=!unavailable;
+    if(unavailable)$('account-unavailable').textContent=status?'No account directory is configured. Local hosting still works.':'Checking account availability…';
+    $('account-submit').textContent=working?'Please wait…':mode==='register'?'Sign up':'Log in';
+    for(const id of ['account-username','account-password','account-submit','account-mode'])$(id).disabled=working||unavailable;
+    $('account-close').disabled=$('account-offline').disabled=working;
+  }
+  function setAccountMode(next){
+    mode=next;
+    $('account-form').dataset.mode=mode;
+    const register=mode==='register';
+    $('account-password').value='';
+    $('account-password').autocomplete=register?'new-password':'current-password';
+    $('account-username-help').hidden=$('account-password-help').hidden=!register;
+    $('account-error').hidden=true;
+    $('account-title').textContent=register?'Create an account':'Welcome back';
+    $('account-question').textContent=register?'Already have an account?':'New to Seed Hosting?';
+    $('account-mode').textContent=register?'Log in':'Sign up';
+    renderAccountForm();
+  }
+  function openAccount(next,firstRun=false){
+    if(working||$('account-dialog').open)return;
+    prompted=true;
+    $('account-offline').hidden=!firstRun;
+    setAccountMode(next);
+    $('account-dialog').showModal();
+  }
   $('profile-signin').addEventListener('click',()=>{
-    if(working||!status?.configured)return;mode='login';$('profile-dialog').close();
-    $('account-error').hidden=true;render();$('account-dialog').showModal();
+    if(working||!status?.configured)return;
+    $('profile-dialog').close();openAccount('login');
   });
-  $('account-open').addEventListener('click',()=>{if(!working){$('account-error').hidden=true;$('account-dialog').showModal();}});
-  $('hosting-open-account').addEventListener('click',()=>{if(!working&&status?.configured){$('account-error').hidden=true;$('account-dialog').showModal();}});
-  $('account-offline').addEventListener('click',()=>{$('account-password').value='';$('account-dialog').close();prompted=true;});
-  $('account-dialog').addEventListener('cancel',event=>{if(working)event.preventDefault();else{$('account-password').value='';prompted=true;}});
-  $('account-mode').addEventListener('click',()=>{mode=mode==='register'?'login':'register';$('account-error').hidden=true;render();});
+  for(const id of ['account-open','hosting-open-account'])$(id).addEventListener('click',()=>openAccount('login'));
+  for(const id of ['account-close','account-offline'])$(id).addEventListener('click',()=>{
+    if(working)return;
+    $('account-password').value='';$('account-dialog').close();
+  });
+  $('account-dialog').addEventListener('cancel',event=>{if(working)event.preventDefault();else $('account-password').value='';});
+  $('account-mode').addEventListener('click',()=>{
+    if(working)return;
+    setAccountMode(mode==='register'?'login':'register');
+    $($('account-username').value?'account-password':'account-username').focus();
+  });
   $('account-form').addEventListener('submit',async event=>{
-    event.preventDefault();if(working||!$('account-form').reportValidity())return;
+    event.preventDefault();if(working||!status?.configured||!$('account-form').reportValidity())return;
     working=true;$('account-error').hidden=true;render();
     const finishLoading=window.seedLoading?.begin(mode==='register'?'Creating your account…':'Signing in…');
     const credentials={username:$('account-username').value,password:$('account-password').value};
