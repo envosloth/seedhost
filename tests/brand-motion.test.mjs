@@ -28,7 +28,7 @@ test('the new sprout mark builds smoothly, paints its stem under CSP, and matche
  const final=await frame(page,2400);assert.equal(final.seed,1);assert.equal(final.left,1);assert.equal(final.right,1);assert.equal(final.dash,0);assert.match(final.stem,/logo-stem-paint/);
  await page.screenshot({path:path.join(artifacts,'sprout-2400ms.png')});
  const svg=await page.locator('.splash-logo').innerHTML(),rasterizer=await readFile(new URL('../tools/generate-icon.mjs',import.meta.url),'utf8');
- for(const leaf of ['M30.6 35.5C23.4 35.8 16.6 30.4 16.2 21.6C24.4 21.2 30.8 26.8 30.6 35.5Z','M33.4 30.5C33.2 21.4 40.2 14.4 49.5 14.6C49.6 23.8 42.6 30.6 33.4 30.5Z']){assert.ok(svg.includes(leaf));assert.ok(rasterizer.includes(leaf));}
+ for(const leaf of ['M29 32C18 32 11 26 10 15C21 15 29 20 29 32Z','M33 28C33 16 41 9 54 9C54 20 47 28 33 28Z']){assert.ok(svg.includes(leaf));assert.ok(rasterizer.includes(leaf));}
 });
 test('reduced motion displays the complete mark without a looping animation',async t=>{
  const page=await splash(t,true);await page.waitForTimeout(100);const final=await frame(page,2400);

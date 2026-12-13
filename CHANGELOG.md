@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Removed the extra outline around the borderless window on Windows. Hovering over the Setup guide’s X no longer shows a tooltip.
+- The middle window button now switches between fullscreen and a resizable borderless window. Minimize and Close stay beside it. F11 and Escape still work.
+- Home gives each world a landscape so you can recognise it even before you add a photo. Your photo stays on the card.
+- Screen readers now announce your worlds as a list, with separate controls to open a world, copy its address or delete it.
+- Seed Hosting has a new sprout icon, clearer controls, and more readable text in both themes. The sidebar now shows the actual app version and keeps the collapse button within reach during updates.
+- The first setup screen fits all four choices in a smaller window. Your worlds, tools and settings are still in the same places.
+- At high zoom, Home switches to the compact sidebar so you can still read world names and addresses.
+
 ## 0.9.4-beta
 
 Unsigned portable Windows and Linux x64 beta. Adds a real-time shared live console for hosting groups (with authenticated member commands), faster parallel playit.gg public address startup, an info-only Keep this group online view for non-owner members with stable outage hysteresis, collaborative group rename/photo edits, Reset world with seed choice and automatic pinned backup, debounced server properties autosave, one-step Import, standout Optimize CTA, and flicker-free Group refreshes. Keep independent world backups.

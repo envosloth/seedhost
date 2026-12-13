@@ -18,6 +18,20 @@ const launch = async () => {
 };
 const state = page => page.evaluate(() => window.seedhost.call('getWindowState'));
 
+test('Setup X has an accessible name but no hover hint and closes the guide', async () => {
+  const { app, page } = await launch();
+  try {
+    await page.waitForSelector('#splash', { state: 'hidden' });
+    const close = page.getByRole('button', { name: 'Close setup guide', exact: true });
+    await close.hover({ timeout: 5000 });
+    await page.waitForTimeout(550);
+    assert.equal(await page.locator('#seed-tooltip').isVisible(), false, 'no tooltip over the Setup X');
+    assert.equal(await close.getAttribute('title'), null);
+    await close.click();
+    await page.waitForSelector('#setup-dialog', { state: 'hidden', timeout: 4000 });
+  } finally { await app.close(); }
+});
+
 test('fresh launch opens a resizable borderless window; Maximize, F11, Escape and window button work', { timeout: 60000 }, async () => {
   const { app, page, root } = await launch();
   try {
@@ -26,6 +40,8 @@ test('fresh launch opens a resizable borderless window; Maximize, F11, Escape an
     assert.equal(initial.fullScreen, false, 'fresh BrowserWindow must start in resizable borderless mode');
     assert.equal(initial.maximized, false, 'fresh BrowserWindow must not force maximized');
     assert.equal(app.windows().length, 1);
+    const resizable = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isResizable());
+    assert.equal(resizable, true, 'the borderless window must remain resizable');
     await page.waitForFunction(() => document.querySelector('#splash').hidden);
     if (await page.locator('#setup-dialog').evaluate(d => d.open)) {
       await page.bringToFront(); await page.locator('#setup-later').click();
@@ -37,11 +53,16 @@ test('fresh launch opens a resizable borderless window; Maximize, F11, Escape an
     await page.screenshot({ path: path.join(root, 'evidence/borderless.png') });
     console.log('REAL Electron screenshot: ' + path.join(root, 'evidence/borderless.png'));
     await page.bringToFront(); await page.locator('#window-maximize').click();
-    await page.waitForFunction(() => document.querySelector('#window-maximize').dataset.maximized === 'true');
-    assert.equal((await state(page)).maximized, true);
-    await page.bringToFront(); await page.locator('#window-maximize').click();
-    await page.waitForFunction(() => document.querySelector('#window-maximize').dataset.maximized === 'false');
-    assert.equal((await state(page)).maximized, false);
+    const toggle = page.locator('#window-maximize');
+    await page.waitForFunction(() => document.querySelector('#window-maximize').dataset.mode === 'fullscreen', null, { timeout: 4000 });
+    assert.equal((await state(page)).fullScreen, true);
+    assert.equal(await toggle.getAttribute('aria-label'), 'Restore');
+    assert.equal(await toggle.locator('svg:visible').count(), 1);
+    await page.bringToFront(); await toggle.click();
+    await page.waitForFunction(() => document.querySelector('#window-maximize').dataset.mode === 'borderless');
+    assert.deepEqual(await state(page), { fullScreen: false, maximized: false });
+    assert.equal(await toggle.getAttribute('aria-label'), 'Maximize');
+    assert.equal(await toggle.locator('svg:visible').count(), 1);
     await page.bringToFront(); await page.keyboard.press('F11');
     await page.waitForFunction(() => document.querySelector('#window-maximize')?.dataset.mode === 'fullscreen');
     assert.equal((await state(page)).fullScreen, true);

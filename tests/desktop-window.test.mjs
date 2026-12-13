@@ -20,7 +20,14 @@ async function launch(name) {
   console.log('VISIBLE isolated Electron window QA: ' + root);
   return { app, page, root };
 }
-const win = (app) => app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; return { fullScreen: w.isFullScreen(), minimized: w.isMinimized(), visible: w.isVisible(), count: BrowserWindow.getAllWindows().length }; });
+const win = (app) => app.evaluate(({ BrowserWindow, screen }) => {
+  const w = BrowserWindow.getAllWindows()[0];
+  // Verify coverage independently of the renderer and Electron's frameless Windows flag.
+  const bounds = w.getBounds();
+  const display = screen.getDisplayMatching(bounds).bounds;
+  const coversDisplay = ['x', 'y', 'width', 'height'].every(key => bounds[key] === display[key]);
+  return { fullScreen: process.platform === 'win32' ? coversDisplay : w.isFullScreen(), minimized: w.isMinimized(), visible: w.isVisible(), count: BrowserWindow.getAllWindows().length };
+});
 
 // Visible controls / headings that overlap each other, clip their own text, or leave the viewport.
 // With rootSelector, only controls inside that element are audited (e.g. an open modal over the page).

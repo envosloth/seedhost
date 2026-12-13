@@ -70,7 +70,16 @@
     if (remember) { try { localStorage.setItem(SIDEBAR_KEY, on ? 'collapsed' : 'expanded'); } catch {} }
     requestAnimationFrame(placeIndicator);
   }
-  try { setCollapsed(localStorage.getItem(SIDEBAR_KEY) === 'collapsed', false); } catch {}
+  // High zoom can leave less room than the native window minimum. Use the existing rail
+  // without overwriting the user's desktop preference on a resize.
+  const narrow = window.matchMedia('(max-width: 700px)');
+  function fitSidebar() {
+    let collapsed = false;
+    try { collapsed = localStorage.getItem(SIDEBAR_KEY) === 'collapsed'; } catch {}
+    setCollapsed(narrow.matches || collapsed, false);
+  }
+  fitSidebar();
+  narrow.addEventListener('change', fitSidebar);
   $('sidebar-collapse')?.addEventListener('click', () => setCollapsed(!document.body.classList.contains('sidebar-collapsed')));
 
   // ---------------------------------------------------------------- tab indicator (slides under the active world tab)
