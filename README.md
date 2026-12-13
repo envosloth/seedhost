@@ -2,6 +2,9 @@
 
 > **Local-first Minecraft server manager & shared group hosting — run servers on your own PC, take turns hosting with friends, and keep worlds safe with verified snapshots and fail-closed ownership.**
 
+**Website: [seedhost.org](https://seedhost.org)** · [Download](https://seedhost.org/download)
+
+[![Website](https://img.shields.io/badge/website-seedhost.org-4de094.svg)](https://seedhost.org)
 [![CI](https://github.com/envosloth/seedhost/actions/workflows/ci.yml/badge.svg)](https://github.com/envosloth/seedhost/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/envosloth/seedhost?include_prereleases&label=release)](https://github.com/envosloth/seedhost/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -40,7 +43,7 @@ Running a private Minecraft server with friends usually forces a trade-off: pay 
 
 ## Download & Install (Users)
 
-Download the latest portable release from the [GitHub Releases](https://github.com/envosloth/seedhost/releases) page:
+Download the latest portable release from [seedhost.org/download](https://seedhost.org/download) or the [GitHub Releases](https://github.com/envosloth/seedhost/releases) page:
 
 - **Windows x64:** Extract `SeedHost-<version>-win32-x64.zip` and run `SeedHost.exe`.
 - **Linux x64:** Extract `SeedHost-<version>-linux-x64.tar.gz` and run `./seedhost-launch.sh` (or `./install-launcher.sh` to add SeedHost to your app menu). Linux builds require a desktop Secret Service (e.g. `gnome-keyring` / `libsecret`); SeedHost refuses plaintext key storage.
