@@ -130,7 +130,8 @@ test('a member offline at disband time removes its copy when its app next opens'
   assert.equal((await owner.disbandGroup(ownerServer.id, pin)).disbanded, true);
   const again = await reopenMember({ groupDisbandCheckMs: 200 });
   const deadline = Date.now() + 20000;
-  while ((await again.getState()).servers.some(entry => entry.id === memberServer.id) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 200));
+  // The app forgets the copy first and deletes its files after, so wait for both (deleting is slow on Windows).
+  while (((await again.getState()).servers.some(entry => entry.id === memberServer.id) || existsSync(memberServer.serverDir)) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 200));
   const state = await again.getState();
   assert.equal(state.servers.some(entry => entry.id === memberServer.id), false, 'removed at the next start');
   assert.equal(existsSync(memberServer.serverDir), false);

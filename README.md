@@ -2,7 +2,7 @@
 
 > **Local-first Minecraft server manager & shared group hosting — run servers on your own PC, take turns hosting with friends, and keep worlds safe with verified snapshots and fail-closed ownership.**
 
-**Website: [seedhost.org](https://seedhost.org)** · [Download](https://seedhost.org/download)
+**Website: [seedhost.org](https://seedhost.org)** · [Download](https://seedhost.org/download) · [Join a Group](https://seedhost.org/join) · [Free Server Calculators](https://seedhost.org/tools/) · [Guides](https://seedhost.org/guides/)
 
 [![Website](https://img.shields.io/badge/website-seedhost.org-4de094.svg)](https://seedhost.org)
 [![CI](https://github.com/seedhost/seedhost/actions/workflows/ci.yml/badge.svg)](https://github.com/seedhost/seedhost/actions/workflows/ci.yml)
@@ -45,8 +45,13 @@ Running a private Minecraft server with friends usually forces a trade-off: pay 
 
 Download the latest portable release from [seedhost.org/download](https://seedhost.org/download) or the [GitHub Releases](https://github.com/seedhost/seedhost/releases) page:
 
-- **Windows x64:** Extract `SeedHost-<version>-win32-x64.zip` and run `SeedHost.exe`.
+- **Windows x64:** Extract `SeedHost-<version>-win32-x64.zip` and run `SeedHost.exe` — or install via [Scoop](https://github.com/seedhost/scoop-bucket):
+  ```powershell
+  scoop bucket add seedhost https://github.com/seedhost/scoop-bucket
+  scoop install seedhost
+  ```
 - **Linux x64:** Extract `SeedHost-<version>-linux-x64.tar.gz` and run `./seedhost-launch.sh` (or `./install-launcher.sh` to add SeedHost to your app menu). Linux builds require a desktop Secret Service (e.g. `gnome-keyring` / `libsecret`); SeedHost refuses plaintext key storage.
+- **Package manifests (`winget`, Scoop, AUR) & code-signing policy:** See [`packaging/README.md`](packaging/README.md) and [`docs/code-signing.md`](docs/code-signing.md).
 
 Packaged builds can update themselves in-app under **Settings → App → Updates** after verifying `SHA256SUMS.txt`.
 

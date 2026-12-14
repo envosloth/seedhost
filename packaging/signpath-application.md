@@ -10,9 +10,9 @@ Microsoft SmartScreen flags unsigned Windows `.exe` files ("Windows protected yo
 - [x] Public download page clearly describing functionality (`https://seedhost.org/download`)
 - [x] Public Code Signing Policy page committed (`https://github.com/seedhost/seedhost/blob/main/docs/code-signing.md`)
 - [x] GitHub Actions CI green on `ubuntu-latest` and `windows-latest`
+- [x] Dedicated GitHub Actions release workflow (`.github/workflows/release.yml`) added and verified green on both `windows-latest` and `ubuntu-latest` (run `#49211083143`)
 - [ ] **Owner action:** Verify 2FA/MFA is enabled on both `@envosloth` and `@1738cordless` GitHub accounts
-- [ ] **Owner action:** Add a dedicated GitHub Actions release workflow (`.github/workflows/release.yml`) that builds the Windows artifact on CI so SignPath signs CI-produced binaries (template below)
-- [ ] **Owner action:** Submit the SignPath Foundation application at https://about.signpath.io/product/open-source (or https://signpath.org/projects/)
+- [ ] **Owner action:** Submit the SignPath Foundation application at https://about.signpath.io/product/open-source (or https://signpath.org/projects/) with your contact email
 
 ## Ready-to-Paste Application Answers
 

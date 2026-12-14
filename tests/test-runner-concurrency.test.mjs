@@ -12,6 +12,7 @@ test('canonical runner bounds simultaneous test workers without skipping files',
   for(const dir of ['tools','dist/tests','tests'])await mkdir(path.join(root,dir),{recursive:true});
   await writeFile(path.join(root,'package.json'),JSON.stringify({type:'module'}));
   await writeFile(path.join(root,'tools/run-tests.mjs'),await readFile(new URL('../tools/run-tests.mjs',import.meta.url),'utf8'));
+  await writeFile(path.join(root,'tools/test-runner-args.mjs'),await readFile(new URL('../tools/test-runner-args.mjs',import.meta.url),'utf8'));
   for(let i=0;i<4;i++){
     const timing=path.join(root,'timing-'+i+'.json');
     const fixture=i===3?path.join(root,'tests/fixture-3.test.mjs'):path.join(root,'dist/tests/fixture-'+i+'.test.js');

@@ -1047,6 +1047,9 @@ export class RelayNode {
     const id = randomUUID();
     const run = this.queue.then(async () => {
       const custody = await withRelayLock(this.root, async () => {
+        // A request read before close() can reach this point only after the relay reopened (its socket was destroyed
+        // by close()). Starting the move then would mark the group as moving for a copy that can never be sent.
+        if (this.closed || socket.destroyed) throw new Error('The connection closed before the move began; nothing changed');
         await this.reload();
         // A retry by the same PC replaces its own unconfirmed attempt.
         if (this.config.moving?.to === source) delete this.config.moving;

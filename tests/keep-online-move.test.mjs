@@ -108,6 +108,51 @@ test('a move that never commits changes nothing: the group stays on the old PC, 
   await f.friend.stopServer(); await f.relay.settled();
 });
 
+test('a move request still in flight when the old PC closes never starts a move after it reopens', async (t) => {
+  // Regression (Windows CI): the request was read before close(), but its handler reached the move only after the
+  // relay had reopened. The orphaned handler marked the group as moving, so members were refused for a moment.
+  const f = await fixture(t);
+  await relayKeepOnlineRequest(f.mini.identity, f.peer, 'address');
+  await relayKeepOnlineApprove(f.owner.identity, f.peer, f.mini.identity.fingerprint, true);
+  let reached, release, handled;
+  const atTouch = new Promise(resolve => { reached = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const touch = f.relay.touchDevice.bind(f.relay);
+  let armed = true;
+  f.relay.touchDevice = async (source) => {
+    if (armed && source === f.mini.identity.fingerprint) { armed = false; reached(); await gate; }
+    return touch(source);
+  };
+  const handle = f.relay.handle.bind(f.relay);
+  f.relay.handle = (socket, source) => { const run = handle(socket, source); if (source === f.mini.identity.fingerprint && !handled) handled = run; return run; };
+  // If the orphaned handler does reach the copy, hold it there while a member asks for the group's status.
+  let copying, letCopy;
+  const atCopy = new Promise(resolve => { copying = resolve; });
+  const copyGate = new Promise(resolve => { letCopy = resolve; });
+  const ledger = f.relay.ledger.bind(f.relay);
+  f.relay.ledger = () => {
+    const opened = ledger(), copyTo = opened.copyTo.bind(opened);
+    opened.copyTo = async (...args) => { copying(); await copyGate; return copyTo(...args); };
+    return opened;
+  };
+  const moving = receiveGroupHome(f.mini.identity, f.peer, path.join(f.root, 'mini-home'), vault).then(() => null, error => error);
+  await atTouch;
+  await f.relay.close();
+  assert.ok(await moving instanceof Error, 'the closed relay sent no group');
+  await f.relay.open(); await f.relay.listen({ port: f.peer.port });
+  release();
+  const finished = Promise.resolve(handled).then(() => 'done');
+  if (await Promise.race([finished, atCopy.then(() => 'copying')]) === 'copying') {
+    const view = await relayAlwaysOnStatus(f.friend.identity, f.peer).catch(error => error);
+    letCopy();
+    await finished;
+    assert.fail(`a closed connection started a move after the relay reopened (${view instanceof Error ? view.message : 'moving=' + view.moving})`);
+  }
+  letCopy();
+  assert.equal((await relayAlwaysOnStatus(f.friend.identity, f.peer)).moving, false);
+  assert.equal(f.relay.movedAway, false);
+});
+
 test('the move waits while someone hosts', async (t) => {
   const f = await fixture(t);
   await relayKeepOnlineRequest(f.mini.identity, f.peer, 'server');

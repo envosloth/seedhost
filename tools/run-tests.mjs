@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { testRunnerArgs } from './test-runner-args.mjs';
 
 const coreOnly = process.argv.includes('--core');
 const GUI_TEST_PATTERN = /\bplaywright\b|from\s+['"]electron['"]|require\(\s*['"]electron['"]\s*\)|dashboard-fixture|ui-renderer-fixture|desktop-test-setup|tools\/desktop-[a-z-]+-check\.mjs/;
@@ -38,7 +39,7 @@ if (!env.TMPDIR) {
 // Bound worker count rather than relaxing product deadlines or skipping expensive suites.
 const child = spawn(
   process.execPath,
-  ['--test', '--test-concurrency=2', ...files, ...extraFiles],
+  [...testRunnerArgs(), ...files, ...extraFiles],
   { stdio: 'inherit', env },
 );
 child.on('error', (e) => {
