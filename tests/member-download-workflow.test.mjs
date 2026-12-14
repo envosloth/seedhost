@@ -74,6 +74,8 @@ async function fixture(t) {
   const source = path.join(root, 'source');
   await mkdir(source); await writeFile(path.join(source, 'world.bin'), 'initial');
   await writeFile(path.join(source, 'eula.txt'), 'eula=true\n');
+  // Never the default 25565: other suites run in parallel and host synthetic servers on it.
+  await writeFile(path.join(source, 'server.properties'), 'server-port=0\n');
   await owner.importExisting(source, true);
   await owner.saveRelay({ fingerprint: relay.identity.fingerprint, parkOnStop: false });
   await member.joinHostingGroup({ code: (await owner.createInvite()).code, name: 'Member' });

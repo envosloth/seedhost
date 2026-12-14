@@ -22,6 +22,9 @@ export interface SnapshotOptions {
 const STAT_CACHE_SETTLE_MS = 2000;
 const IO_CONCURRENCY = 8;
 const WALK_CONCURRENCY = 16;
+/** Bounded wait for a delete-pending child (Windows) to finish disappearing before denial is treated as real. */
+const PENDING_DELETE_RETRIES = 5;
+const PENDING_DELETE_WAIT_MS = 20;
 /** Small logs (<1 MiB) stay snapshotted; runaway multi-MB/GB logs and rotated .gz archives are excluded. */
 export const MAX_SNAPSHOT_LOG_BYTES = 1024 * 1024;
 
@@ -134,11 +137,21 @@ async function assertSafeRoots(roots: string[]): Promise<void> {
   // between our enumeration and our inspection of it. Only an enumerated child that is gone
   // (plain ENOENT, before its stat or its own enumeration) is skipped: the walk root itself,
   // any junction/reparse point present at check time, and every other error still fail closed.
-  async function inspect(filename: string, recursive: boolean, missingAllowed: boolean, enumeratedChild = false): Promise<void> {
+  // On Windows a child being deleted is briefly "delete pending" and reports access denied (EPERM/EACCES) instead
+  // of ENOENT. As in the reference PowerShell walk below, an enumerated child that is denied is checked again from
+  // the start after a short bounded wait; only a later ENOENT skips it, and denial that persists still fails closed.
+  async function inspect(filename: string, recursive: boolean, missingAllowed: boolean, enumeratedChild = false, retry = 0): Promise<void> {
+    const deniedWhilePending = (error: unknown) => enumeratedChild && retry < PENDING_DELETE_RETRIES &&
+      ['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '');
+    const again = async () => {
+      await new Promise((resolve) => setTimeout(resolve, PENDING_DELETE_WAIT_MS));
+      return inspect(filename, recursive, missingAllowed, enumeratedChild, retry + 1);
+    };
     let stat;
     try { stat = await lstat(filename); }
     catch (error) {
       if ((missingAllowed || enumeratedChild) && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (deniedWhilePending(error)) return again();
       throw error;
     }
     if (stat.isSymbolicLink()) throw new Error(`Symlink/reparse point forbidden: ${filename}`);
@@ -148,6 +161,7 @@ async function assertSafeRoots(roots: string[]): Promise<void> {
       try { names = await readdir(filename); }
       catch (error) {
         if (enumeratedChild && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        if (deniedWhilePending(error)) return again();
         throw error;
       }
       await mapLimit(names, WALK_CONCURRENCY, (name) => inspect(path.join(filename, name), true, false, true));
