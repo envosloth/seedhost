@@ -2,6 +2,7 @@ import { packager } from '@electron/packager';
 import { access, chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { flipFuses, SEEDHOST_FUSES } from './electron-fuses.mjs';
 
 const root = process.cwd();
 const p = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
@@ -38,6 +39,8 @@ assert.equal(directories.length, 1);
 const directory = directories[0];
 const executable = path.join(directory, 'SeedHost');
 await access(executable);
+const fuses = await flipFuses(executable, SEEDHOST_FUSES);
+console.log('ELECTRON_FUSES=' + JSON.stringify(fuses));
 
 // Wrapper script so Linux desktops (including Hyprland / Omarchy) always find the OS Secret Service.
 const launchScript = `#!/usr/bin/env bash

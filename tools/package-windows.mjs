@@ -2,6 +2,7 @@ import {packager} from '@electron/packager';
 import {access,mkdir,mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import {flipFuses,SEEDHOST_FUSES} from './electron-fuses.mjs';
 const root=process.cwd();
 const p=JSON.parse(await readFile(path.join(root,'package.json'),'utf8'));
 await access(path.join(root,p.main));
@@ -18,6 +19,9 @@ const directories=await packager({dir:root,name:'SeedHost',platform:'win32',arch
 assert.equal(directories.length,1);
 const directory=directories[0],executable=path.join(directory,'SeedHost.exe');
 await access(executable);
+// Code signing (SignPath, later) must run after this, since flipping fuses changes the exe.
+const fuses=await flipFuses(executable,SEEDHOST_FUSES);
+console.log('ELECTRON_FUSES='+JSON.stringify(fuses));
 const bundled=path.join(directory,'resources','app');
 for(const f of [p.main,'apps/desktop/index.html','apps/desktop/renderer.js','apps/desktop/icon.png','node_modules/selfsigned/index.js'])await access(path.join(bundled,f));
 for(const f of ['.test-data','identity.json','state.json','node_modules/playwright','node_modules/electron','docs/simple-multihost-acceptance.md','docs/member-start-resume-task.md','docs/member-start-revocation-checkpoint.md','docs/member-start-continuation-report.md','docs/member-start-workflow-audit.md'])await assert.rejects(access(path.join(bundled,f)),{code:'ENOENT'});
