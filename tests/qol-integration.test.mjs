@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { validateCall } from '../dist/src/core/ipc-policy.js';
 import { createIdentity } from '../dist/src/core/peer-transport.js';
@@ -35,6 +36,21 @@ async function mainHarness(backend, confirm) {
   return (method, payload) => handler({ sender: { id: 1 }, senderFrame: mainFrame }, method, payload);
 }
 
+/** Distinct ports that are free right now on every interface (the server's own preflight binds 0.0.0.0). */
+async function freePorts(count) {
+  const servers = [];
+  try {
+    for (let i = 0; i < count; i++) {
+      const server = createServer();
+      await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '0.0.0.0', resolve); });
+      servers.push(server);
+    }
+    return servers.map(server => server.address().port);
+  } finally {
+    await Promise.all(servers.map(server => new Promise(resolve => server.close(() => resolve()))));
+  }
+}
+
 async function createAppFixture(t) {
   await mkdir(scratch, { recursive: true });
   const root = await mkdtemp(path.join(scratch, 'seedhost-qol-int-'));
@@ -43,12 +59,13 @@ async function createAppFixture(t) {
   await mkdir(path.join(sourceA, 'logs'), { recursive: true });
   await mkdir(path.join(sourceB, 'logs'), { recursive: true });
   await writeFile(path.join(sourceA, 'eula.txt'), 'eula=true\n');
-  // Random high ports: other suites run in parallel and use the default 25565.
-  const portA = 30000 + Math.floor(Math.random() * 20000);
+  // Ports the OS hands out as free: other suites run in parallel and use the default 25565, and a random pick can
+  // land in a range Windows reserves (listen then fails with EACCES).
+  const [portA, portB] = await freePorts(2);
   await writeFile(path.join(sourceA, 'server.properties'), `motd=World A\nserver-port=${portA}\n`);
   await writeFile(path.join(sourceA, 'world.txt'), 'initial-world-data');
   await writeFile(path.join(sourceB, 'eula.txt'), 'eula=true\n');
-  await writeFile(path.join(sourceB, 'server.properties'), `motd=World B\nserver-port=${portA + 1}\n`);
+  await writeFile(path.join(sourceB, 'server.properties'), `motd=World B\nserver-port=${portB}\n`);
   const identity = await createIdentity();
   const profileDir = path.join(root, 'profile');
   const app = new SeedHostApplication(profileDir, identity);
