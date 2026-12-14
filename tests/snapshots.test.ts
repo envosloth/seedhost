@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { watch, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
@@ -338,6 +338,30 @@ test('creates deterministic content-addressed manifests with raw-content objects
   }
   assert.deepEqual(JSON.parse(await readFile(path.join(store, 'snapshots', `${first.id}.json`), 'utf8')), first);
   assert.equal((await readdir(path.join(store, 'snapshots'))).length, 1);
+});
+
+// Windows reports a staging directory that a finished transfer is deleting as access denied (delete pending) for a
+// moment, not as missing. Permission bits stand in for that state here (root ignores them; Windows has its own test).
+const canDenyAccess = process.platform !== 'win32' && process.getuid?.() !== 0;
+test('retries a briefly denied staging directory until it is gone, and still fails closed on lasting denial', { skip: !canDenyAccess }, async (t) => {
+  const { source, store } = await fixture(t);
+  const snapshot = await api.createSnapshot(source, store);
+  const pending = path.join(store, '.transfer-pending');
+  await mkdir(path.join(pending, 'objects'), { recursive: true });
+  await chmod(pending, 0o000);
+  const finishing = (async () => {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    await chmod(pending, 0o700);
+    await rm(pending, { recursive: true, force: true });
+  })();
+  try { assert.deepEqual(await api.readSnapshot(store, snapshot.id), snapshot); }
+  finally { await finishing; }
+  // Denial that never clears is not treated as disappearance.
+  const stuck = path.join(store, '.transfer-stuck');
+  await mkdir(stuck);
+  await chmod(stuck, 0o000);
+  try { await assert.rejects(api.readSnapshot(store, snapshot.id), /EACCES|EPERM/); }
+  finally { await chmod(stuck, 0o700); }
 });
 
 test('skips only transient entries that vanish during recursive safety validation', { timeout: 60000 }, async (t) => {
