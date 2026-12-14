@@ -1,0 +1,92 @@
+name: Release
+
+# Builds the Windows and Linux packages on GitHub-hosted runners from the tagged commit, so every
+# published binary comes from public CI (a SignPath Foundation requirement).
+# Push a tag like v0.9.7-beta to publish a prerelease. Run it by hand to get the files as
+# workflow artifacts without publishing anything.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a GitHub release for the chosen ref (must be a tag)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: win32-x64, script: tools/package-windows.mjs }
+          - { os: ubuntu-latest, target: linux-x64, script: tools/package-linux.mjs }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Package
+        run: node ${{ matrix.script }}
+        env:
+          TMPDIR: ${{ runner.temp }}
+      - name: Archive (Windows zip)
+        if: matrix.target == 'win32-x64'
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $dir = Get-ChildItem release -Directory -Filter 'alpha-*' | Where-Object { $_.Name -notlike 'alpha-linux-*' } | Sort-Object LastWriteTime | Select-Object -Last 1
+          New-Item -ItemType Directory -Force dist-release | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -a -c -f "dist-release/SeedHost-$version-win32-x64.zip" -C $dir.FullName SeedHost-win32-x64
+          if ($LASTEXITCODE -ne 0) { throw 'zip failed' }
+      - name: Archive (Linux tar.gz)
+        if: matrix.target == 'linux-x64'
+        run: |
+          version=$(node -p "require('./package.json').version")
+          dir=$(ls -d release/alpha-linux-* | sort | tail -n 1)
+          mkdir -p dist-release
+          tar -czf "dist-release/SeedHost-${version}-linux-x64.tar.gz" -C "$dir" SeedHost-linux-x64
+      # Windows code signing goes here once SignPath Foundation approves the project
+      # (signpath/github-action-submit-signing-request), before the zip is created.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SeedHost-${{ matrix.target }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish prerelease
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Checksums
+        working-directory: assets
+        run: sha256sum SeedHost-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --prerelease --generate-notes
+          fi
