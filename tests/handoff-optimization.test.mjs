@@ -147,3 +147,39 @@ test('RelayNode.reload caches unchanged relay.json by stat while immediately obs
     syncBuiltinESMExports();
   }
 });
+
+test('a member removed by another process right after its TLS admission is refused at the request gate', { timeout: 20000 }, async (t) => {
+  const root = await mkdtemp(path.join(process.env.TMPDIR, 'handoff-opt-gate-'));
+  const [ownerId, memberId] = await Promise.all([createIdentity(), createIdentity()]);
+  const relay = new RelayNode(path.join(root, 'relay'), await createIdentity(), { log() {}, name: 'GateGroup' });
+  await relay.open();
+  await relay.trust('Owner', ownerId.fingerprint);
+  await relay.trust('Member', memberId.fingerprint);
+  await relay.setOwner(ownerId.fingerprint);
+  await relay.listen({ host: '127.0.0.1', port: 0 });
+  const peer = { ...relay.endpoint, fingerprint: relay.identity.fingerprint };
+  t.after(async () => {
+    await relay.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  assert.equal((await relayFriends(memberId, peer)).members.length, 2);
+
+  // The TLS authorizer re-reads relay.json and admits the member; another process (keep-online move, relay CLI)
+  // then removes that member before the request is served. The gate must see the removal, not a cached config.
+  const relayFile = path.join(root, 'relay', 'relay.json');
+  const reload = relay.reload.bind(relay);
+  let armed = true;
+  relay.reload = async () => {
+    const result = await reload();
+    if (armed) {
+      armed = false;
+      const disk = JSON.parse(await readFile(relayFile, 'utf8'));
+      disk.trusted = disk.trusted.filter((member) => member.fingerprint !== memberId.fingerprint);
+      await writeFile(relayFile + '.next', JSON.stringify(disk));
+      await fsPromises.rename(relayFile + '.next', relayFile);
+    }
+    return result;
+  };
+  await assert.rejects(relayFriends(memberId, peer), /untrusted|Invite required|denied/i);
+  assert.equal(armed, false);
+});

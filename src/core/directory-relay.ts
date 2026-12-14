@@ -58,7 +58,9 @@ export class RelayRendezvous {
       standbyPerHost: 2,
       standbyTotal: 256,
       standbyIdleMs: 90_000,
-      controlIdleMs: 45_000,
+      // 0.8.2-0.9.2 hosts ping every 25 s and 0.9.3+ every 15 s: keep the 0.9.x directory's 75 s so a delayed
+      // ping on a busy uplink never drops an older host's control connection.
+      controlIdleMs: 75_000,
       ...limits,
     };
   }
@@ -342,7 +344,9 @@ export class DirectoryRelayHost {
       await writeFrame(socket, { type: 'account', version: 1, op: 'relay-standby', payload: {} });
       const ready = await readFrame(socket, 4096, 10000);
       if (ready?.type === 'account-error') {
-        if (ready.message === UNSUPPORTED) this.standbySupported = false;
+        // A directory older than standby support routes the unknown op to its signed-in RPCs and answers
+        // "Sign in again" (the same reply AccountClient's keep-alive probe treats as unsupported).
+        if (ready.message === UNSUPPORTED || ready.message === 'Sign in again') this.standbySupported = false;
         else this.standbyBackoffUntil = Date.now() + 2000;
         socket.destroy();
         return;

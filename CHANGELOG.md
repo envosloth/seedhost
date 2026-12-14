@@ -3,6 +3,10 @@
 ## Unreleased
 
 - In-app updates now refuse to install when SeedHost runs from a folder that also holds other files, such as Downloads or the Desktop, because the update replaces the whole folder. The message names the files and asks you to move SeedHost into a folder of its own first.
+- Friends on other networks connect faster through the SeedHost directory. A group that friends just used keeps two ready connections there, so the next friend skips a round trip. If the host PC drops for a moment, a waiting friend connects as soon as it is back, and otherwise sees the offline message at once instead of after 15 seconds.
+- Several players joining a group address at once no longer get "Nobody is hosting right now". The hosting PC checks the address every 15 seconds instead of twice a second.
+- World copies between updated PCs send raw data instead of text, about a quarter less traffic, and the receiving PC checks and saves files in parallel.
+- The account directory serves more groups. Group connections have their own request limits, so busy groups no longer cause "Too many requests" for sign-in and friend lists. Its database uses a faster journal mode, and apps reuse connections for repeated look-ups. Older apps and directories keep working with the new ones.
 
 ## 0.9.6-beta
 
