@@ -132,8 +132,8 @@ test('needs something to point at first', async t => {
 });
 
 test('Linux playit control socket stays well below the 108-byte sun_path limit for deep keep-online directories', () => {
-  const deepA = '/home/angel/.config/SeedHost/keep-online/' + 'a'.repeat(64) + '/public-address';
-  const deepB = '/home/angel/.config/SeedHost/keep-online/' + 'b'.repeat(64) + '/public-address';
+  const deepA = '/home/alice/.config/SeedHost/keep-online/' + 'a'.repeat(64) + '/public-address';
+  const deepB = '/home/alice/.config/SeedHost/keep-online/' + 'b'.repeat(64) + '/public-address';
   const sockA = playitSocketPath(deepA, { platform: 'linux', xdgRuntimeDir: '/run/user/1000', uid: 1000 });
   const sockB = playitSocketPath(deepB, { platform: 'linux', xdgRuntimeDir: '/run/user/1000', uid: 1000 });
   assert.ok(sockA.startsWith('/run/user/1000/seedhost-playit-'), `uses XDG_RUNTIME_DIR: ${sockA}`);
@@ -152,6 +152,6 @@ test('Linux playit control socket stays well below the 108-byte sun_path limit f
   assert.ok(Buffer.byteLength(fallbackLongXdg) <= 100);
 
   // Windows continues using a short named pipe.
-  const winPipe = playitSocketPath('C:\\Users\\angel\\AppData\\Roaming\\SeedHost\\keep-online\\' + 'a'.repeat(64), { platform: 'win32' });
+  const winPipe = playitSocketPath('C:\\Users\\alice\\AppData\\Roaming\\SeedHost\\keep-online\\' + 'a'.repeat(64), { platform: 'win32' });
   assert.match(winPipe, /^\\\\\.\\pipe\\seedhost-playit-[a-f0-9]{12}$/);
 });

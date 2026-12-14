@@ -33,6 +33,6 @@ Measured in the real Electron renderer (`1440×900`, dark theme, populated fixtu
 ## 3. Screenshots & automated guard
 
 - Before/after captures (1440×900 & 1000×700, dark & light, hover & focus, reduced motion):
-  `C:\Users\angel\seedhost-wt\_redesign\less-text\before\` and `C:\Users\angel\seedhost-wt\_redesign\less-text\after\`.
+  `<worktrees>\_redesign\less-text\before\` and `<worktrees>\_redesign\less-text\after\`.
 - Word-count snapshots: `before\before-words.json` and `after\after-words.json`.
 - Regression tests: `tests/less-text-tooltips.test.mjs` verifies the 400 ms hover delay, keyboard focus, `Escape` dismissal, `aria-describedby`, viewport clamping, wide-label alignment after scroll, reduced motion, and a per-screen word budget across all 13 screens (with a strict allow-list only for dynamic status, memory advice, errors, and data-protection warnings).

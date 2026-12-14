@@ -6,7 +6,7 @@ preservation inventory from `audit.md` item by item, and what was NOT checked.
 
 ## 1. Where the pictures are
 
-| set | folder (under `C:\Users\angel\seedhost-wt\_redesign\`) | what |
+| set | folder (under `<worktrees>\_redesign\`) | what |
 |---|---|---|
 | baseline | `baseline\` | 57 states of v0.8.2 × {1000×700, 1440×900} × {dark, light} (Phase 1) |
 | final | `final\` | 127 states of the finished redesign (the 55 baseline states that still exist + every state the redesign cards added: `tools-*`, `ao-*`, `social-*`, `c6-*`, `shell-*`) × {1000×700, 1440×900} × {dark, light}; scrolling pages in `-partN` files; `index-1000x700_1440x900-<theme>.json` lists every capture and the sections on screen |

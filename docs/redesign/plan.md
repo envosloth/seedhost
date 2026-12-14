@@ -439,7 +439,7 @@ group online" section placeholder so Always-on 2/2 has its final home.
 ## 10. Acceptance checklist each card copies into its handoff
 
 1. Every inventory item it touched is reachable in its new location (list I-xx → how).
-2. `tools/redesign-baseline.mjs --out=C:\Users\angel\seedhost-wt\_redesign\<card>\after` for the states it changed,
+2. `tools/redesign-baseline.mjs --out=<worktrees>\_redesign\<card>\after` for the states it changed,
    at 1000×700 and 1440×900, dark and light, plus one reduced-motion pass; screenshots looked at.
 3. No values cut by an ellipsis where people copy them; missing values muted; no jargon from the list in P-12.
 4. Keyboard: Tab order, visible focus, Esc closes, shortcuts work.

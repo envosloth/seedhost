@@ -2,13 +2,16 @@
 // Omarchy mini PC. Everything between the machines goes through the live account directory (this PC reaches it over
 // the public internet, forced). Synthetic servers only; playit faked (no agents created).
 // Run from this PC (see docs/always-on.md, "Live proof"):
-//   AO_DIRECTORY="$(cat apps/desktop/public-account-service.json)" AO_FORCE_PUBLIC=<directory's public IP> \
+//   AO_DIRECTORY="$(cat apps/desktop/public-account-service.json)" AO_FORCE_PUBLIC=<directory's public IP> AO_MINI_SSH=<user@mini-pc> \
 //   TMPDIR=<scratch> node tools/live-keep-online/orchestrate.mjs
 // after copying this build's dist/, tools/fake-java-server.mjs, package.json and agent.mjs to the mini PC's
 // ~/.cache/hermes-ao (app/ + agent.mjs, node_modules linked from its installed Seed Hosting). Paths below are this rig's.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 const DIRECTORY = process.env.AO_DIRECTORY;
+// ssh destination of the always-on mini PC, for example user@100.x.y.z (kept out of the repo).
+const MINI_SSH = process.env.AO_MINI_SSH;
+if (!MINI_SSH) throw new Error('Set AO_MINI_SSH to the mini PC ssh destination (user@host)');
 function agent(command, args, env) {
   const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
   const waiters = new Map(); let next = 1; let ready;
@@ -26,7 +29,7 @@ const log = (label, value) => console.log(`+${((Date.now() - t0) / 1000).toFixed
 const results = [];
 const check = (what, ok, detail) => { results.push({ what, ok }); log(ok ? 'PASS ' + what : 'FAIL ' + what, detail ?? ''); };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const mini = agent('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', 'envo_sloth@100.97.176.3',
+const mini = agent('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', MINI_SSH,
   `cd ~/.cache/hermes-ao && SEEDHOST_BASE=$HOME/.cache/hermes-ao/app AO_SCRATCH=$HOME/.cache/hermes-ao/scratch AO_DIRECTORY='${DIRECTORY}' node agent.mjs mini`]);
 const win = agent(process.execPath, [new URL('./agent.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'windows'],
   { SEEDHOST_BASE: new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), AO_SCRATCH: (process.env.TMPDIR ?? '.') + '/ao-live-run', AO_FORCE_PUBLIC: process.env.AO_FORCE_PUBLIC ?? '' });

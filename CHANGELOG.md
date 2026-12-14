@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- In-app updates now refuse to install when SeedHost runs from a folder that also holds other files, such as Downloads or the Desktop, because the update replaces the whole folder. The message names the files and asks you to move SeedHost into a folder of its own first.
+
 ## 0.9.6-beta
 
 Unsigned portable builds for Windows and Linux x64. Refreshes the desktop app across Home world cards, the Setup guide, mod browsing, Profile sign-in, and borderless window controls while carrying forward everything from `0.9.5-beta`. Keep an independent backup before resetting a world or disbanding a group.
@@ -844,7 +848,7 @@ admin, safer backups and guided upgrades. Update every hosting PC in a group tog
   switching it off revokes members' open invitations. Existing groups keep their saved setting.
 - Account polling backs off (up to 5 minutes) while the directory is unreachable and stops re-reading friend lists
   offline. It resumes immediately on window focus or when the network returns.
-- The bundled account directory is now `omarchy-1.tail715de3.ts.net:10000`, reachable from the internet through
+- The bundled account directory moved to a new host, reachable from the internet through
   Tailscale Funnel. The old pre-reflash host was unreachable, so Friends could not connect. The directory accepts a
   PROXY v1 header only from configured local forwarders (`--proxy-protocol-from`), so per-IP rate limits apply to the
   real client and not to the tunnel.
