@@ -5,7 +5,7 @@ Card "Redesign 1/7". Companion files: `plan.md` (design direction, new IA, mappi
 
 ## 0. Method and what the baseline does and does not prove
 
-- **Baseline screenshots:** `C:\Users\angel\seedhost-wt\_redesign\baseline\` — 57 states × {1000×700, 1440×900} ×
+- **Baseline screenshots:** `<worktrees>\_redesign\baseline\` — 57 states × {1000×700, 1440×900} ×
   {dark, light} = 228 captures, 384 PNGs (long pages are captured in scroll parts `-part2…-part6`). File names are
   `<state>--<theme>-<W>x<H>[-partN].png`. `index-<size>-<theme>.json` lists every capture and which `<section>`,
   `<dialog>`, `<details>` and tab panel was on screen in it; `inventory.json` is the raw id inventory.

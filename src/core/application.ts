@@ -638,7 +638,7 @@ export class SeedHostApplication {
       newServerOnboarding: await readOnboarding(this.root, false, null),
       gateway: { ...gateway, ...this.gatewayState, ...(gateway.error ? {state: 'error', detail: gateway.error} : {}) },
       lanAddresses: privateLanAddresses(),
-      // A friendly default name for this PC in pairings ("DESKTOP-VMCMIP5", "Angels-Laptop").
+      // A friendly default name for this PC in pairings ("DESKTOP-AB12CD3", "Alexs-Laptop").
       /** The owner's group-address setup for the selected world while it runs: the step it is on, else null. */
       groupAddressSetup: this.groupAddressSetupView(active),
       deviceName: (hostname().replace(/\.local$/i, '').replace(/[^\w .'-]/g, '').trim() || 'This PC').slice(0, 60),

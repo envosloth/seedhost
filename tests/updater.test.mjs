@@ -215,7 +215,7 @@ test('the apply script waits for the app, swaps the install folder and relaunche
   const install = path.join(root, 'fake-install');
   await mkdir(install, { recursive: true });
   await writeFile(path.join(install, 'SeedHost.exe'), 'old-exe-bytes');
-  await writeFile(path.join(install, 'stale-only-file.txt'), 'should be removed by the mirror');
+  await writeFile(path.join(install, 'stale-old-build.pak'), 'left by an older build; removed by the mirror');
   // The "app" the script must wait for: a real process that exits on its own shortly.
   const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 2400)'], { stdio: 'ignore' });
   t.after(() => sleeper.kill());
@@ -230,7 +230,7 @@ test('the apply script waits for the app, swaps the install folder and relaunche
   await waitFor(async () => (await readFile(path.join(install, 'relaunched.marker'), 'utf8')).includes('launched'), { timeout: 25000 });
   assert.equal(await readFile(path.join(install, 'SeedHost.exe'), 'utf8'), 'new-exe-bytes');
   assert.equal(await readFile(path.join(install, 'LICENSE'), 'utf8'), 'MIT fixture license');
-  await assert.rejects(readFile(path.join(install, 'stale-only-file.txt')), /ENOENT/, 'mirror removes files that are no longer part of the app');
+  await assert.rejects(readFile(path.join(install, 'stale-old-build.pak')), /ENOENT/, 'mirror removes files that are no longer part of the app');
   const stagedDirectory = updater.status().staged?.directory;
   assert.ok(stagedDirectory);
   await waitFor(async () => { try { await readdir(stagedDirectory); return false; } catch { return true; } }, { timeout: 25000 });
