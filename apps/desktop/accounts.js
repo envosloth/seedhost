@@ -1162,6 +1162,28 @@
   bindFriendAdd('friend-add-form','friend-add-username','friend-add-submit','account-friends-feedback');
   bindFriendAdd('setup-friend-add-form','setup-friend-username','setup-friend-send','setup-friend-feedback');
   bindFriendAdd('hosting-add-form','hosting-add-username','hosting-add-submit','hosting-friend-feedback');
+  async function copyInstallLink(buttonId,feedbackId,worldScoped){
+    const btn=$(buttonId),feedback=$(feedbackId);
+    if(!btn||btn.disabled)return;
+    const name=worldScoped&&validText(serverName)?serverName.trim():'';
+    const url=name?`https://seedhost.org/join?world=${encodeURIComponent(name)}`:'https://seedhost.org/join';
+    const handle=status?.signedIn&&validUsername(status?.username)?`@${status.username}`:'';
+    const text=name
+      ?(handle?`Take turns hosting "${name}" with me in SeedHost (free & open-source): ${url} — install the app and add ${handle}.`:`Take turns hosting "${name}" in SeedHost (free & open-source): ${url}`)
+      :(handle?`Download SeedHost (free & open-source) so we can share Minecraft server hosting, then add ${handle}: ${url}`:`Download SeedHost (free & open-source) to take turns hosting a Minecraft server together: ${url}`);
+    const label=btn.dataset.label||btn.textContent;
+    btn.dataset.label=label;
+    try{
+      await navigator.clipboard.writeText(text);
+      btn.textContent='Copied ✓';
+      if(feedback){delete feedback.dataset.tone;feedback.textContent='Copied install link — paste it to a friend so they can download the app.';}
+      setTimeout(()=>{if(btn.isConnected)btn.textContent=label;},2000);
+    }catch{
+      if(feedback){feedback.dataset.tone='error';feedback.textContent=`Could not access clipboard. Share ${url} directly.`;}
+    }
+  }
+  $('friends-share-link')?.addEventListener('click',()=>void copyInstallLink('friends-share-link','account-friends-feedback',false));
+  $('hosting-share-link')?.addEventListener('click',()=>void copyInstallLink('hosting-share-link','hosting-friend-feedback',true));
   $('friend-requests-refresh').addEventListener('click',()=>void refreshLists());
   $('hosting-requests-refresh').addEventListener('click',()=>{void refreshLists();void checkGroups(true);});
   $('hosting-start-group').addEventListener('click',()=>{if($('hosting-start-group').disabled)return;void withOp('hosting-friend-feedback',async current=>{

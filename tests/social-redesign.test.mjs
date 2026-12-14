@@ -270,3 +270,26 @@ test('a member\u2019s Leave help, confirmation and failure say nothing about rel
   await page.waitForFunction(() => /couldn\u2019t confirm|could not/i.test(document.querySelector('#disband-feedback').textContent));
   assert.doesNotMatch(await page.locator('#disband-feedback').textContent(), /relay|SeedHost\b|publish/i);
 });
+
+test('Share/Copy install link copies a ready-to-paste /join invite message', async () => {
+  await reset();
+  await signIn('pugsy');
+  await click('#friends-tab');
+  await page.locator('#friends-share-link').waitFor({ state: 'visible' });
+  await click('#friends-share-link');
+  await page.waitForFunction(() => document.querySelector('#account-friends-feedback').textContent.includes('Copied install link'));
+  const friendsCopy = await page.evaluate(() => window.dashboardFixture.clipboardText());
+  assert.match(friendsCopy, /https:\/\/seedhost\.org\/join\b/);
+  assert.match(friendsCopy, /@pugsy/);
+
+  await withGroup();
+  await click('#home-tab');
+  await openGroupPage();
+  await page.locator('#hosting-share-link').waitFor({ state: 'visible' });
+  await click('#hosting-share-link');
+  await page.waitForFunction(() => document.querySelector('#hosting-friend-feedback').textContent.includes('Copied install link'));
+  const groupCopy = await page.evaluate(() => window.dashboardFixture.clipboardText());
+  assert.match(groupCopy, /https:\/\/seedhost\.org\/join\?world=Mossy%20Hollow/);
+  assert.match(groupCopy, /@pugsy/);
+  assert.deepEqual(errors, []);
+});

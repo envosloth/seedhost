@@ -98,6 +98,7 @@ test('client mods are kept apart from the server and exported as a zip for playe
   assert.deepEqual([...zip.keys()].sort(), ['README.txt', 'mods/iris-shaders.jar', 'mods/xaeros-minimap.jar']);
   assert.deepEqual(zip.get('mods/iris-shaders.jar'), await readFile(shaders), 'byte-exact');
   assert.match(zip.get('README.txt')!.toString(), /\.minecraft[\\/]mods/);
+  assert.match(zip.get('README.txt')!.toString(), /https:\/\/seedhost\.org\/join/);
   assert.deepEqual((await readdir(path.dirname(destination))), ['My Server client mods.zip'], 'no temporary left behind');
   await assert.rejects(app.exportClientPack(path.join(dir, 'pack.zip')), /outside the server folder/i);
   await assert.rejects(app.exportClientPack(path.join(root, 'pack.txt')), /\.zip/i);

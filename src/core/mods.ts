@@ -192,10 +192,13 @@ const README = `Client mods for this server
      macOS:   ~/Library/Application Support/minecraft/mods
      Linux:   ~/.minecraft/mods
    (Launchers such as Prism or CurseForge use the instance's own mods folder instead.)
-3. Start the game and join the server.
+3. Start the game and join the server using the address your host shared.
+
+Want to take turns hosting this world too?
+Get SeedHost (free & open-source): https://seedhost.org/join
 
 Only install mods from people you trust: mods run code on your computer.
-Exported by SeedHost.
+Exported by SeedHost (https://seedhost.org).
 `;
 
 /** Zip the client pack (plus install instructions) for players. The destination must be outside the server folder. */
