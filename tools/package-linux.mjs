@@ -3,6 +3,7 @@ import { access, chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/prom
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { flipFuses, SEEDHOST_FUSES } from './electron-fuses.mjs';
+import { PACKAGE_IGNORE, PACKAGE_MUST_NOT_CONTAIN } from './package-ignore.mjs';
 
 const root = process.cwd();
 const p = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
@@ -20,20 +21,7 @@ const directories = await packager({
   prune: true,
   overwrite: false,
   tmpdir: process.env.TMPDIR || out,
-  ignore: [
-    /^\/\.git(?:\/|$)/,
-    /^\/\.github(?:\/|$)/,
-    /^\/\.test-data(?:\/|$)/,
-    /^\/packaging(?:\/|$)/,
-    /^\/release(?:\/|$)/,
-    /^\/tests(?:\/|$)/,
-    /^\/src(?:\/|$)/,
-    /^\/tools(?:\/|$)/,
-    /^\/dist\/(?:tests|tools)(?:\/|$)/,
-    /^\/AGENTS\.md$/,
-    /^\/docs\/simple-multihost-acceptance\.md$/,
-    /^\/docs\/member-start-(?:resume-task|revocation-checkpoint|continuation-report|workflow-audit)\.md$/,
-  ],
+  ignore: PACKAGE_IGNORE,
 });
 assert.equal(directories.length, 1);
 const directory = directories[0];
@@ -63,7 +51,7 @@ const bundled = path.join(directory, 'resources', 'app');
 for (const f of [p.main, 'apps/desktop/index.html', 'apps/desktop/renderer.js', 'apps/desktop/icon.png', 'apps/desktop/icon-256.png', 'node_modules/selfsigned/index.js']) {
   await access(path.join(bundled, f));
 }
-for (const f of ['.test-data', 'identity.json', 'state.json', 'node_modules/playwright', 'node_modules/electron', 'docs/simple-multihost-acceptance.md', 'docs/member-start-resume-task.md', 'docs/member-start-revocation-checkpoint.md', 'docs/member-start-continuation-report.md', 'docs/member-start-workflow-audit.md']) {
+for (const f of PACKAGE_MUST_NOT_CONTAIN) {
   await assert.rejects(access(path.join(bundled, f)), { code: 'ENOENT' });
 }
 
