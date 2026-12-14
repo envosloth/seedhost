@@ -10,24 +10,39 @@ import { relayStatus } from '../dist/src/core/relay-client.js';
 
 const scratch = process.env.TMPDIR || process.env.TEMP || process.env.TMP || path.resolve('.test-data');
 
+const cleanups = new WeakMap();
+function onCleanup(t, fn) {
+  let list = cleanups.get(t);
+  if (!list) {
+    list = [];
+    cleanups.set(t, list);
+    t.after(async () => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        await list[i]().catch(() => {});
+      }
+    });
+  }
+  list.push(fn);
+}
+
 async function workspace(t, prefix) {
   const base = path.isAbsolute(scratch) ? scratch : path.resolve(scratch);
   await mkdir(base, { recursive: true });
   const root = await mkdtemp(path.join(base, prefix));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  onCleanup(t, () => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   return root;
 }
 async function relayIn(t, dir, name) {
   const relay = new RelayNode(dir, await createIdentity(), { log() {}, name });
   await relay.open(); await relay.setMemberInvites(true); // member-issued invitations are opt-in for new groups; these fixtures exercise them
   await relay.listen();
-  t.after(() => relay.close());
+  onCleanup(t, () => relay.close());
   return relay;
 }
 async function appIn(t, dir, name, identity) {
   const app = new SeedHostApplication(path.join(dir, name), identity ?? await createIdentity());
   await app.open();
-  t.after(() => app.close().catch(() => {}));
+  onCleanup(t, () => app.close());
   return app;
 }
 const peerOf = (relay) => ({ name: relay.name, fingerprint: relay.identity.fingerprint, host: relay.endpoint.host, port: relay.endpoint.port });

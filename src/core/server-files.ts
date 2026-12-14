@@ -3,6 +3,7 @@ import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { windowsServerWrite } from './windows-server-writer.js';
+import { posixServerWrite } from './posix-server-writer.js';
 import { recoverManagedServerFiles, assertServerFileTransactionsComplete } from './server-file-recovery.js';
 import { validateRelativePath } from './paths.js';
 import { SERVER_LOCATION_FOLDER, chosenFolderOf } from './server-location.js';
@@ -76,7 +77,10 @@ export async function writeManagedText(profileRoot: string, serverDir: string, r
   const nonce = randomUUID();
   const backupFile = path.join(directory, `.seedhost-backup-${nonce}.bak`);
   const stage = path.join(directory, `.seedhost-edit-${nonce}.tmp`);
-  try { await windowsServerWrite(file, text, expectedHash, backupFile, stage); }
+  try {
+    if (process.platform === 'win32') await windowsServerWrite(file, text, expectedHash, backupFile, stage);
+    else await posixServerWrite(file, text, expectedHash, backupFile, stage);
+  }
   catch (error) { throw new Error((error as Error).message + '. Recovery copy, if created: ' + backupFile + '. Refresh before retrying.'); }
   const saved = await readManagedText(profileRoot, serverDir, relative);
   if (saved.hash !== textHash(text)) throw new Error('Server file changed after saving; refresh before retrying. Previous bytes retained in ' + backupFile);

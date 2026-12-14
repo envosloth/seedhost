@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -24,11 +24,14 @@ if (!files.length) throw new Error('No test files found');
 const extraFiles = await selectFiles(new URL('../tests/', import.meta.url), '.test.mjs');
 
 // Ensure tests always have an isolated disposable scratch directory even when TMPDIR is unset (e.g. Windows/CI).
+// Canonicalize via realpath so Windows 8.3 short paths (such as C:\Users\RUNNER~1\... on GitHub Actions) match realpath() checks.
 const env = { ...process.env };
 if (!env.TMPDIR) {
   const fallbackScratch = path.join(os.tmpdir(), 'seedhost-test-scratch');
   await mkdir(fallbackScratch, { recursive: true });
-  env.TMPDIR = fallbackScratch;
+  env.TMPDIR = await realpath(fallbackScratch);
+} else if (process.platform === 'win32' && /~\d+(?:[\\/]|$)/.test(env.TMPDIR)) {
+  env.TMPDIR = await realpath(env.TMPDIR).catch(() => env.TMPDIR);
 }
 
 // Headed Electron and real TLS/process fixtures share one host; leave CPU/I/O headroom.

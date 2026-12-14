@@ -47,9 +47,16 @@ test('download location rejects junctions and app storage before downloading any
  for(const folder of ['relative',f.root,path.join(f.root,'managed'),f.dir,link])await assert.rejects(f.app.createServer(f.input,folder),/absolute|ordinary|link|storage|ENOENT/);
  assert.deepEqual(f.requests,[]);assert.deepEqual(await readdir(downloads),[]);assert.equal((await f.app.getState()).server,null);
 });
+function waitForGate(gate, pending) {
+  return Promise.race([
+    gate,
+    pending.then(() => { throw new Error('createServer completed before reaching test gate'); }),
+  ]);
+}
+
 test('download publication refuses a replaced selected ancestor after the network await',async t=>{
  const f=await fixture(t,{holdArtifact:true});const downloads=path.join(f.dir,'downloads'),outside=path.join(f.dir,'outside');await mkdir(downloads);await mkdir(outside);
- const creating=f.app.createServer(f.input,downloads);creating.catch(()=>{});await f.artifactRequest;
+ const creating=f.app.createServer(f.input,downloads);creating.catch(()=>{});await waitForGate(f.artifactRequest,creating);
  const [staging]=await readdir(downloads);assert.match(staging,/^server-setup-/);
  await rename(downloads,path.join(f.dir,'original-downloads'));await mkdir(path.join(outside,staging));await symlink(outside,downloads,process.platform==='win32'?'junction':'dir');
  f.releaseArtifact();const error=await creating.then(()=>null,e=>e);
@@ -58,7 +65,7 @@ test('download publication refuses a replaced selected ancestor after the networ
 });
 test('Fabric library publication refuses a replaced download ancestor during its artifact await',async t=>{
  const f=await fixture(t,{holdArtifact:'/net/fabricmc/fabric-loader/0.19.5/fabric-loader-0.19.5.jar'});const downloads=path.join(f.dir,'downloads'),outside=path.join(f.dir,'outside');await mkdir(downloads);await mkdir(outside);
- const creating=f.app.createServer({...f.input,loader:'fabric'},downloads);creating.catch(()=>{});await f.artifactRequest;
+ const creating=f.app.createServer({...f.input,loader:'fabric'},downloads);creating.catch(()=>{});await waitForGate(f.artifactRequest,creating);
  const [staging]=await readdir(downloads),[source]=await readdir(path.join(downloads,staging));
  await rename(downloads,path.join(f.dir,'original-downloads'));const target=path.join(outside,staging,source,'libraries');await mkdir(target,{recursive:true});await symlink(outside,downloads,process.platform==='win32'?'junction':'dir');
  f.releaseArtifact();const error=await creating.then(()=>null,e=>e);
@@ -79,7 +86,7 @@ test('post-download port selection refuses a replaced source without changing an
  const f=await fixture(t,{chooseServerPort:async()=>{admitted();await gate;return 25566;}});
  const downloads=path.join(f.dir,'downloads'),outside=path.join(f.dir,'another-world');await mkdir(downloads);await mkdir(outside);
  const original='motd=Untouched other world\nserver-port=25599\n';await writeFile(path.join(outside,'server.properties'),original);
- creating=f.app.createServer(f.input,downloads);creating.catch(()=>{});await waiting;
+ creating=f.app.createServer(f.input,downloads);creating.catch(()=>{});await waitForGate(waiting,creating);
  const [staging]=await readdir(downloads),[source]=await readdir(path.join(downloads,staging)),sourceDir=path.join(downloads,staging,source);
  await rename(sourceDir,sourceDir+'-original');await symlink(outside,sourceDir,process.platform==='win32'?'junction':'dir');
  release();const error=await creating.then(()=>null,e=>e);
@@ -92,7 +99,7 @@ test('new source port publication refuses an existing aliased properties file wi
  const f=await fixture(t,{chooseServerPort:async()=>{admitted();await gate;return 25566;}});
  const downloads=path.join(f.dir,'downloads');await mkdir(downloads);
  const outside=path.join(f.dir,'other-server.properties'),original='server-port=25599\nmotd=untouched\n';await writeFile(outside,original);
- creating=f.app.createServer(f.input,downloads);creating.catch(()=>{});await waiting;
+ creating=f.app.createServer(f.input,downloads);creating.catch(()=>{});await waitForGate(waiting,creating);
  const [staging]=await readdir(downloads),[source]=await readdir(path.join(downloads,staging));
  await link(outside,path.join(downloads,staging,source,'server.properties'));
  release();const error=await creating.then(()=>null,e=>e);
