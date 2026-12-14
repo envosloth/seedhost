@@ -17,3 +17,11 @@ test('ordinary installations automatically use the bundled public directory with
  await writeFile(path.join(profile,'account-service.json'),'{broken');
  await assert.rejects(loadAccountServiceConfig({profileRoot:profile,bundledDirectory:bundle,isolated:false}),SyntaxError,'corrupt profile config must not switch directories');
 });
+test('release builds bundle no public account directory, so no copy signs in through one home PC',async()=>{
+ const {access}=await import('node:fs/promises');
+ const shipped=new URL('../apps/desktop/public-account-service.json',import.meta.url);
+ await assert.rejects(access(shipped),{code:'ENOENT'},'apps/desktop/public-account-service.json is packaged into every build; remove it until the directory runs on a dedicated server');
+ const root=await mkdtemp(path.join(process.env.TMPDIR,'account-none-'));
+ const profile=path.join(root,'profile'),bundle=path.join(root,'bundle');await mkdir(profile);await mkdir(bundle);
+ assert.equal(await loadAccountServiceConfig({profileRoot:profile,bundledDirectory:bundle,isolated:false}),undefined,'with nothing bundled or configured, accounts are off and local hosting carries on');
+});
