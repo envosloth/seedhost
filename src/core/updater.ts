@@ -21,6 +21,7 @@ import { chmod, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'no
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { checkInstallFolder } from './install-folder-guard.js';
 
 export const UPDATE_REPO = 'seedhost/seedhost';
 const RELEASES_ORIGIN = 'https://api.github.com';
@@ -983,6 +984,15 @@ export class Updater {
     } finally { this.state.busy = null; }
   }
 
+  /** Refuse to mirror the update over a folder that holds anything besides SeedHost (see install-folder-guard.ts). */
+  private async assertDedicatedInstallFolder(targetDirectory: string, payloadRoot: string): Promise<void> {
+    const verdict = await checkInstallFolder(targetDirectory, payloadRoot, { platform: this.options.platform });
+    if (!verdict.ok) {
+      this.state.error = verdict.message;
+      throw new Error(verdict.message);
+    }
+  }
+
   private spawnDetachedBash(args: string[]): Promise<void> {
     return new Promise((resolve, reject) => {
       const child = spawn('bash', args, { detached: true, stdio: 'ignore' });
@@ -1031,6 +1041,7 @@ export class Updater {
     if (this.options.platform === 'linux') {
       const executable = this.options.executablePath ?? process.execPath;
       const targetDirectory = path.dirname(executable);
+      await this.assertDedicatedInstallFolder(targetDirectory, staged.payloadRoot);
       const scriptPath = path.join(staged.directory, 'apply-update.sh');
       const logHint = path.join(process.env.TMPDIR ?? '/tmp', `seedhost-update-apply-${waitPid}.log`);
       await writeFile(scriptPath, APPLY_LINUX_UPDATE_SCRIPT, 'utf8');
@@ -1052,6 +1063,7 @@ export class Updater {
     if (this.options.platform !== 'win32') throw new Error('Automatic install is available on Windows and Linux only');
     const executable = this.options.executablePath ?? process.execPath;
     const targetDirectory = path.dirname(executable);
+    await this.assertDedicatedInstallFolder(targetDirectory, staged.payloadRoot);
     const scriptPath = path.join(staged.directory, 'apply-update.ps1');
     const logHint = path.join(process.env.TEMP ?? staged.directory, `seedhost-update-apply-${waitPid}.log`);
     await writeFile(scriptPath, APPLY_UPDATE_SCRIPT, 'utf8');
