@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import { link, lstat, mkdir, mkdtemp, open, rm, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import type { TLSSocket } from 'node:tls';
-import { connectPeer, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
+import { connectPeer, readBinaryFrame, readFrame, writeBinaryFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { assertSafeStore, loadManifest, parseManifest, syncDirectory, type SnapshotManifest } from './snapshots.js';
 import type { TransferOffer } from './ownership.js';
 export type { TransferOffer } from './ownership.js';
@@ -13,10 +13,20 @@ export interface ReceiveOptions {
   /** Free space that must remain on the receiving volume after the transfer. Default 1 GiB. */
   reserveBytes?: number;
 }
+export type TransferProtocolVersion = 2 | 3;
+export interface SendOptions {
+  preface?: unknown;
+  /** Protocol 2 = base64 JSON chunks (0.9.x compatible); Protocol 3 = raw 256 KiB binary chunks (zero base64 overhead). */
+  protocolVersion?: TransferProtocolVersion;
+}
 type FileEntry = SnapshotManifest['files'][number];
 
 const PROTOCOL_VERSION = 2;
+const PROTOCOL_VERSION_V3 = 3;
 const CHUNK_BYTES = 65536;
+const V3_CHUNK_BYTES = 262144;
+const VERIFY_CHUNK_BYTES = 262144;
+const IO_CONCURRENCY = 8;
 const MAX_FRAME_BYTES = 1048576;
 const MAX_MANIFEST_BYTES = 64 * 1024 ** 2;
 const MAX_FILE_ENTRIES = 65536;
@@ -28,6 +38,20 @@ const DEFAULT_RESERVE_BYTES = 1024 ** 3;
  * Relay prefaces, initial admission and error replies keep the ordinary 5 s control budget. */
 const SLOW_PHASE_TIMEOUT_MS = 120000;
 const FILES_FRAME_OVERHEAD = Buffer.byteLength(JSON.stringify({ type: 'files', files: [] }));
+
+async function mapLimit<T, R>(items: readonly T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  if (!items.length) return [];
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await worker(items[index]!);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
 
 function hex(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new Error('Invalid lowercase SHA256 id/hash/fingerprint');
@@ -76,7 +100,7 @@ async function verifyFile(filename: string, expected: { hash: string; size: numb
   try {
     const hash = createHash('sha256');
     let size = 0;
-    for await (const chunk of handle.createReadStream({ highWaterMark: CHUNK_BYTES, autoClose: false })) {
+    for await (const chunk of handle.createReadStream({ highWaterMark: VERIFY_CHUNK_BYTES, autoClose: false })) {
       size += chunk.length;
       if (size > expected.size) throw new Error('Object integrity length mismatch');
       hash.update(chunk);
@@ -84,10 +108,25 @@ async function verifyFile(filename: string, expected: { hash: string; size: numb
     if (size !== expected.size || hash.digest('hex') !== expected.hash) throw new Error('Object integrity hash/length mismatch');
   } finally { await handle.close(); }
 }
-/** The staged object was hashed while it streamed in; after linking, the published target is verified once. */
-async function publishObject(temporary: string, target: string, expected: { hash: string; size: number }) {
+/**
+ * The staged object was hashed while it streamed in and flushed to disk.
+ * When `link` creates the target fresh (no EEXIST), confirming exact inode identity proves the published
+ * path points to that freshly verified immutable inode without re-reading multi-GB worlds from disk.
+ * On EEXIST (existing or concurrent collision), the published target is still fully SHA-256 verified.
+ */
+async function publishObject(temporary: string, target: string, expected: { hash: string; size: number }, stagedStat?: BigIntStats) {
+  let existed = false;
   try { await link(temporary, target); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    existed = true;
+  }
+  if (!existed && stagedStat) {
+    const actual = await lstat(target, { bigint: true });
+    if (actual.isFile() && !actual.isSymbolicLink() && actual.dev === stagedStat.dev && actual.ino === stagedStat.ino && actual.size === BigInt(expected.size)) {
+      return;
+    }
+  }
   await verifyFile(target, expected);
 }
 /** Unique objects of one revision, with the per-object and total policy limits. */
@@ -167,18 +206,18 @@ export interface SendResult { snapshot: SnapshotManifest; filesSent: number; byt
  * operation); everything after it is the ordinary transfer protocol.
  */
 export async function sendSnapshotToPeer(identity: PeerIdentity, peer: TransferPeer, storeDir: string,
-  snapshotId: string, offer?: TransferOffer, { preface }: { preface?: unknown } = {}): Promise<SendResult> {
+  snapshotId: string, offer?: TransferOffer, { preface, protocolVersion = PROTOCOL_VERSION }: SendOptions = {}): Promise<SendResult> {
   const prepared = await prepareSend(storeDir, snapshotId, offer);
   const socket = await connectPeer(identity, peer.fingerprint, peer.host, peer.port);
   try {
     if (preface !== undefined) await writeFrame(socket, preface);
-    return await sendPrepared(socket, prepared);
+    return await sendPrepared(socket, prepared, undefined, protocolVersion);
   } finally { socket.destroy(); }
 }
 
 /** Send a snapshot over an already pinned socket, in either connection direction. The caller owns the socket. */
-export async function sendSnapshot(socket: TLSSocket, storeDir: string, snapshotId: string, offer?: TransferOffer, beforeComplete?: () => Promise<void>): Promise<SendResult> {
-  return sendPrepared(socket, await prepareSend(storeDir, snapshotId, offer), beforeComplete);
+export async function sendSnapshot(socket: TLSSocket, storeDir: string, snapshotId: string, offer?: TransferOffer, beforeComplete?: () => Promise<void>, options: { protocolVersion?: TransferProtocolVersion } = {}): Promise<SendResult> {
+  return sendPrepared(socket, await prepareSend(storeDir, snapshotId, offer), beforeComplete, options.protocolVersion ?? PROTOCOL_VERSION);
 }
 
 async function prepareSend(storeDir: string, snapshotId: string, offer?: TransferOffer) {
@@ -192,9 +231,11 @@ async function prepareSend(storeDir: string, snapshotId: string, offer?: Transfe
   return { storeDir, snapshotId, snapshot, offer: validated, batches: fileBatches(snapshot.files), objects: objectsOf(snapshot.files) };
 }
 
-async function sendPrepared(socket: TLSSocket, { storeDir, snapshotId, snapshot, offer, batches, objects }: Awaited<ReturnType<typeof prepareSend>>, beforeComplete?: () => Promise<void>): Promise<SendResult> {
+async function sendPrepared(socket: TLSSocket, { storeDir, snapshotId, snapshot, offer, batches, objects }: Awaited<ReturnType<typeof prepareSend>>, beforeComplete?: () => Promise<void>, protocolVersion: TransferProtocolVersion = PROTOCOL_VERSION): Promise<SendResult> {
   {
-    await writeTransferFrame(socket, { type: 'snapshot', version: PROTOCOL_VERSION, snapshotId, parentId: snapshot.parentId,
+    const version = protocolVersion === PROTOCOL_VERSION_V3 ? PROTOCOL_VERSION_V3 : PROTOCOL_VERSION;
+    const chunkBytes = version === PROTOCOL_VERSION_V3 ? V3_CHUNK_BYTES : CHUNK_BYTES;
+    await writeTransferFrame(socket, { type: 'snapshot', version, snapshotId, parentId: snapshot.parentId,
       fileCount: snapshot.files.length, offer: offer ?? null });
     for (const files of batches) await writeTransferFrame(socket, { type: 'files', files });
     // The receiver re-verifies objects it already holds before answering, which can take a while on large stores.
@@ -216,11 +257,16 @@ async function sendPrepared(socket: TLSSocket, { storeDir, snapshotId, snapshot,
         await writeTransferFrame(socket, { type: 'object', hash, size: object.size });
         const digest = createHash('sha256');
         let size = 0;
-        for await (const chunk of handle.createReadStream({ highWaterMark: CHUNK_BYTES, autoClose: false })) {
-          size += chunk.length;
+        for await (const chunk of handle.createReadStream({ highWaterMark: chunkBytes, autoClose: false })) {
+          const buf = chunk as Buffer;
+          size += buf.length;
           if (size > object.size) throw new Error('Source object integrity length mismatch');
-          digest.update(chunk);
-          await writeTransferFrame(socket, { type: 'chunk', data: chunk.toString('base64') });
+          digest.update(buf);
+          if (version === PROTOCOL_VERSION_V3) {
+            await writeBinaryFrame(socket, buf, SLOW_PHASE_TIMEOUT_MS);
+          } else {
+            await writeTransferFrame(socket, { type: 'chunk', data: buf.toString('base64') });
+          }
         }
         if (size !== object.size || digest.digest('hex') !== hash) throw new Error('Source object integrity hash/length mismatch');
         await writeTransferFrame(socket, { type: 'object-end', hash });
@@ -244,6 +290,8 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
   onSnapshot?: (snapshot: SnapshotManifest, source: string, offer?: TransferOffer) => Promise<boolean | void>,
   options: ReceiveOptions = {}): Promise<void> {
   let staging: string | undefined;
+  const pendingFlushes = new Set<Promise<void>>();
+  let flushError: unknown;
   try {
     const reserveBytes = options.reserveBytes ?? DEFAULT_RESERVE_BYTES;
     if (!Number.isSafeInteger(reserveBytes) || reserveBytes < 0) throw new RangeError('reserveBytes must be a non-negative safe integer');
@@ -254,9 +302,10 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
     const hello = await frame(socket, 5000); // The transport gate refuses unpinned TLS before any application frame.
     fields(hello, ['type', 'version', 'snapshotId', 'parentId', 'fileCount', 'offer']);
     if (hello.type !== 'snapshot') throw new Error('Invalid snapshot transfer metadata');
-    if (hello.version !== PROTOCOL_VERSION) {
+    if (hello.version !== PROTOCOL_VERSION && hello.version !== PROTOCOL_VERSION_V3) {
       throw new Error(`Unsupported transfer protocol version ${String(hello.version).slice(0, 32)}; both peers must run the same SeedHost alpha`);
     }
+    const version = hello.version;
     hex(hello.snapshotId);
     if (hello.parentId !== null) hex(hello.parentId);
     if (typeof hello.fileCount !== 'number' || !Number.isSafeInteger(hello.fileCount) || hello.fileCount < 0) throw new Error('Invalid manifest file count');
@@ -267,23 +316,32 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
     const objects = objectsOf(snapshot.files);
     await assertSafeStore(storeDir);
     await mkdir(storeDir, { recursive: true });
-    const hashes: string[] = [];
-    let neededBytes = 0;
-    for (const object of objects.values()) {
-      try { await verifyFile(path.join(storeDir, 'objects', object.hash), object); }
+    // Parallel SHA-256 verification of pre-existing objects preserves fail-closed integrity while cutting wait times on large modpacks.
+    const uniqueObjects = [...objects.values()];
+    const missingFlags = await mapLimit(uniqueObjects, IO_CONCURRENCY, async (object) => {
+      try { await verifyFile(path.join(storeDir, 'objects', object.hash), object); return false; }
       catch (error) {
         // A corrupt published object is not silently trusted or overwritten. Quarantine is a separate local operation.
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        hashes.push(object.hash);
-        neededBytes += object.size;
+        return true;
+      }
+    });
+    const hashes: string[] = [];
+    let neededBytes = 0;
+    for (let i = 0; i < uniqueObjects.length; i++) {
+      if (missingFlags[i]) {
+        hashes.push(uniqueObjects[i]!.hash);
+        neededBytes += uniqueObjects[i]!.size;
       }
     }
     if (neededBytes > 0) await requireFreeSpace(storeDir, neededBytes, reserveBytes);
     staging = await mkdtemp(path.join(storeDir, '.transfer-'));
     await mkdir(path.join(staging, 'objects'));
     await writeTransferFrame(socket, { type: 'need', hashes });
+    const stagedStats = new Map<string, BigIntStats>();
     let filesSent = 0, bytesSent = 0;
     for (const hash of hashes) {
+      if (flushError !== undefined) throw flushError;
       const object = objects.get(hash)!;
       const start = await frame(socket);
       fields(start, ['type', 'hash', 'size']);
@@ -291,30 +349,67 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
       const handle = await open(path.join(staging, 'objects', hash), 'wx');
       let size = 0;
       const digest = createHash('sha256');
+      let handedToFlush = false;
       try {
-        for (;;) {
-          const part = await frame(socket);
-          if (part.type === 'object-end') {
-            fields(part, ['type', 'hash']);
-            if (part.hash !== hash || size !== object.size || digest.digest('hex') !== hash) throw new Error('Incoming object integrity hash/length mismatch');
-            break;
+        if (version === PROTOCOL_VERSION_V3) {
+          while (size < object.size) {
+            const chunk = await readBinaryFrame(socket, V3_CHUNK_BYTES, SLOW_PHASE_TIMEOUT_MS);
+            if (!chunk.length || chunk.length > V3_CHUNK_BYTES) throw new Error('Invalid object chunk');
+            size += chunk.length;
+            if (size > object.size) throw new Error('Incoming object integrity length exceeds manifest');
+            digest.update(chunk);
+            let offset = 0;
+            while (offset < chunk.length) {
+              const written = await handle.write(chunk, offset, chunk.length - offset);
+              if (!written.bytesWritten) throw new Error('Failed to write incoming object');
+              offset += written.bytesWritten;
+            }
           }
-          fields(part, ['type', 'data']);
-          if (part.type !== 'chunk' || typeof part.data !== 'string' || !part.data.length || part.data.length > 87384) throw new Error('Invalid object chunk');
-          const chunk = Buffer.from(part.data, 'base64');
-          if (chunk.length > CHUNK_BYTES || chunk.toString('base64') !== part.data || !chunk.length) throw new Error('Invalid canonical base64 chunk');
-          size += chunk.length;
-          if (size > object.size) throw new Error('Incoming object integrity length exceeds manifest');
-          digest.update(chunk);
-          let offset = 0;
-          while (offset < chunk.length) {
-            const written = await handle.write(chunk, offset, chunk.length - offset);
-            if (!written.bytesWritten) throw new Error('Failed to write incoming object');
-            offset += written.bytesWritten;
+          const end = await frame(socket);
+          fields(end, ['type', 'hash']);
+          if (end.type !== 'object-end' || end.hash !== hash || size !== object.size || digest.digest('hex') !== hash) {
+            throw new Error('Incoming object integrity hash/length mismatch');
+          }
+        } else {
+          for (;;) {
+            const part = await frame(socket);
+            if (part.type === 'object-end') {
+              fields(part, ['type', 'hash']);
+              if (part.hash !== hash || size !== object.size || digest.digest('hex') !== hash) throw new Error('Incoming object integrity hash/length mismatch');
+              break;
+            }
+            fields(part, ['type', 'data']);
+            if (part.type !== 'chunk' || typeof part.data !== 'string' || !part.data.length || part.data.length > 87384) throw new Error('Invalid object chunk');
+            const chunk = Buffer.from(part.data, 'base64');
+            if (chunk.length > CHUNK_BYTES || chunk.toString('base64') !== part.data || !chunk.length) throw new Error('Invalid canonical base64 chunk');
+            size += chunk.length;
+            if (size > object.size) throw new Error('Incoming object integrity length exceeds manifest');
+            digest.update(chunk);
+            let offset = 0;
+            while (offset < chunk.length) {
+              const written = await handle.write(chunk, offset, chunk.length - offset);
+              if (!written.bytesWritten) throw new Error('Failed to write incoming object');
+              offset += written.bytesWritten;
+            }
           }
         }
-        await handle.sync();
-      } finally { await handle.close(); }
+        // Flush staged files concurrently (bounded) so per-file fsyncs don't stall network reads; all finish before complete/publish.
+        while (pendingFlushes.size >= IO_CONCURRENCY) {
+          await Promise.race(pendingFlushes);
+          if (flushError !== undefined) throw flushError;
+        }
+        handedToFlush = true;
+        const flushJob = (async () => {
+          try {
+            await handle.sync();
+            stagedStats.set(hash, await handle.stat({ bigint: true }));
+          } finally { await handle.close(); }
+        })().catch((error) => { if (flushError === undefined) flushError = error; });
+        pendingFlushes.add(flushJob);
+        void flushJob.finally(() => pendingFlushes.delete(flushJob));
+      } finally {
+        if (!handedToFlush) await handle.close();
+      }
       filesSent++;
       bytesSent += size;
     }
@@ -323,16 +418,20 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
     if (complete.type !== 'complete' || complete.snapshotId !== snapshot.id || complete.filesSent !== filesSent || complete.bytesSent !== bytesSent) {
       throw new Error('Transfer completion id/counters mismatch');
     }
+    // Every staged file must be durably synced and closed before any object is linked into the published store.
+    await Promise.all([...pendingFlushes]);
+    if (flushError !== undefined) throw flushError;
     const objectsDir = path.join(storeDir, 'objects'), snapshotsDir = path.join(storeDir, 'snapshots');
     await mkdir(objectsDir, { recursive: true });
     await mkdir(snapshotsDir, { recursive: true });
-    for (const hash of hashes) await publishObject(path.join(staging, 'objects', hash), path.join(objectsDir, hash), objects.get(hash)!);
+    await mapLimit(hashes, IO_CONCURRENCY, (hash) =>
+      publishObject(path.join(staging!, 'objects', hash), path.join(objectsDir, hash), objects.get(hash)!, stagedStats.get(hash)));
     if (hashes.length) await syncDirectory(objectsDir);
     // Pre-existing objects were hashed above; confirm they are still in place before the revision becomes visible.
-    for (const object of objects.values()) {
+    await mapLimit(uniqueObjects, IO_CONCURRENCY, async (object) => {
       const stat = await lstat(path.join(objectsDir, object.hash));
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== object.size) throw new Error('Object integrity: an object disappeared or changed before publication');
-    }
+    });
     const stagedManifest = path.join(staging, `${snapshot.id}.json`);
     const manifestHandle = await open(stagedManifest, 'wx');
     try { await manifestHandle.writeFile(JSON.stringify(snapshot)); await manifestHandle.sync(); }
@@ -366,6 +465,7 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
     socket.destroy();
     throw error;
   } finally {
+    await Promise.allSettled([...pendingFlushes]);
     if (staging) await rm(staging, { recursive: true, force: true });
   }
 }

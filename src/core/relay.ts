@@ -152,6 +152,7 @@ type RelayNodeConfig = RelayConfig & { advertiseSource?: 'explicit' | 'inferred'
  */
 export class RelayNode {
   private config: RelayNodeConfig = { version: 1, trusted: [], history: [] };
+  private configStatKey?: string;
   private listener?: { host: string; port: number; close: () => Promise<void>; inject: (socket: Duplex) => void };
   /** Park and claim run one at a time, in arrival order. Status reads never wait. */
   private queue: Promise<void> = Promise.resolve();
@@ -283,7 +284,32 @@ export class RelayNode {
     } catch (error) { this.log('Abandoned transfer staging could not be reclaimed: ' + (error as Error).message); }
   }
 
-  async reload(): Promise<void> { this.config = await readRelayConfig(this.root, this.defaultName); }
+  async reload(): Promise<void> {
+    const file = path.join(this.root, 'relay.json');
+    let key: string;
+    try {
+      const info = await stat(file, { bigint: true });
+      key = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        if (this.configStatKey === 'ENOENT') return;
+        this.config = await readRelayConfig(this.root, this.defaultName);
+        this.configStatKey = 'ENOENT';
+        return;
+      }
+      throw error;
+    }
+    if (this.configStatKey === key) return;
+    this.config = await readRelayConfig(this.root, this.defaultName);
+    this.configStatKey = key;
+  }
+
+  private async cacheConfigStat(): Promise<void> {
+    try {
+      const info = await stat(path.join(this.root, 'relay.json'), { bigint: true });
+      this.configStatKey = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+    } catch { this.configStatKey = undefined; }
+  }
 
   /** Restore persisted last-contact timestamps. Unreadable history is reported, never fatal. */
   private async loadContacts(): Promise<void> {
@@ -313,10 +339,10 @@ export class RelayNode {
     if (now - (this.contactPersisted.get(fingerprint) ?? 0) < CONTACT_PERSIST_INTERVAL_MS) return;
     this.contactPersisted.set(fingerprint, now);
     const snapshot = { version: CONTACT_FILE_VERSION, devices: { ...this.contacts } };
+    // Persist asynchronously off the request path so contacts.json fsyncs never stall friend RPCs; close() awaits flush.
     this.contactWrite = this.contactWrite
       .then(() => durableJSON(path.join(this.root, 'contacts.json'), snapshot))
       .catch((error) => { this.log('Last-contact history could not be saved: ' + (error as Error).message); });
-    await this.contactWrite;
   }
 
   /** Append-only operator audit trail for consequential, hard-to-undo relay actions. Never fatal. */
@@ -332,8 +358,10 @@ export class RelayNode {
       const config: RelayNodeConfig = await readRelayConfig(this.root, this.defaultName);
       const result = await work(config);
       config.redeemed = Object.fromEntries(Object.entries(config.redeemed ?? {}).filter(([, receipt]) => receipt.expiresAt > Date.now()));
+      this.configStatKey = undefined;
       await durableJSON(path.join(this.root, 'relay.json'), config);
       this.config = config;
+      await this.cacheConfigStat();
       return result;
     });
   }
@@ -582,8 +610,10 @@ export class RelayNode {
       // Keep used-token tombstones: removing a friend must not revive a consumed token after a crash.
       await this.removeInvites((record) => record.issuer === fingerprint || record.recipient === fingerprint);
       config.redeemed = Object.fromEntries(Object.entries(config.redeemed ?? {}).filter(([, receipt]) => receipt.expiresAt > Date.now()));
+      this.configStatKey = undefined;
       await durableJSON(path.join(this.root, 'relay.json'), config);
       this.config = config;
+      await this.cacheConfigStat();
       this.log('Locally removed ' + name + ' from this group.');
     }));
     this.queue = run.catch(() => {});
@@ -1062,7 +1092,9 @@ export class RelayNode {
         if (held && (held.state !== 'owned' || held.offer)) throw new Error(`The world is with ${this.nameOf(held.offer?.target ?? held.owner) ?? 'another PC'} right now. Try again when it’s back with the group.`);
         if ([...this.hostSessions.values()].some(session => !session.socket.destroyed)) throw new Error('Someone is hosting the world. Try again when they stop.');
         this.config.moving = { to: source, id, at: Date.now() };
+        this.configStatKey = undefined;
         await durableJSON(path.join(this.root, 'relay.json'), this.config);
+        await this.cacheConfigStat();
         return held ?? null;
       });
       await this.game?.validate();
@@ -1148,7 +1180,7 @@ export class RelayNode {
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'fetch', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-notice', 'disband-ack', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'set-members-can-reset', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', 'host-console', 'host-console-command', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'claim-v3', 'fetch', 'fetch-v3', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-notice', 'disband-ack', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'set-members-can-reset', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', 'host-console', 'host-console-command', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
           Object.keys(request).length !== (request.op === 'host-start' && request.tunnels === true ? 8 : ['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' || request.op === 'keep-online-approve' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'set-members-can-reset' || request.op === 'shared-address-set' || request.op === 'keep-online-request' || request.op === 'home-move-status' || request.op === 'home-move-done' || request.op === 'host-console' || request.op === 'host-console-command' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
@@ -1161,7 +1193,6 @@ export class RelayNode {
       }
       // Bootstrap sockets stay bootstrap-only even after another connection joins the same certificate.
       if (!isVerifiedPeerSocket(socket)) throw new Error('Invite required; untrusted request refused');
-      await this.reload();
       // Every authenticated request from a trusted device proves it is still alive. Recorded before any
       // operation-specific work so a long park also counts as contact.
       if (this.config.trusted.some((member) => member.fingerprint === source)) await this.touchDevice(source);
@@ -1282,7 +1313,8 @@ export class RelayNode {
         return;
       }
       if (['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string)) {
-        const run = this.queue.then(() => withRelayLock(this.root, async () => {
+        // Serialized atomically by withRelayLock without stalling behind unrelated slow snapshot transfers.
+        await withRelayLock(this.root, async () => {
           await this.reload(); this.requireMember(source);
           const custody = await this.ledger().status();
           if (custody.state !== 'transferred' || custody.owner !== source || custody.generation !== request.generation || custody.snapshotId !== request.snapshotId || custody.lineage !== request.lineage) throw new Error('Hosting refused: exact latest checked-out lineage is not held by this device');
@@ -1301,9 +1333,7 @@ export class RelayNode {
           }
           const state = request.op === 'host-start' ? 'starting' : request.op === 'host-running' ? 'hosting' : request.op === 'host-cancel' ? 'cancelled' : 'stopped';
           await durableJSON(path.join(this.root, 'host-observation.json'), { owner: source, generation: custody.generation, snapshotId: custody.snapshotId, lineage: custody.lineage, reservation: request.reservation, state });
-        }));
-        this.queue = run.catch(() => {});
-        await run;
+        });
         if (request.op === 'host-running') {
           const previous = this.hostSessions.get(source);
           previous?.socket.destroy();
@@ -1599,18 +1629,18 @@ export class RelayNode {
         const hosting: true | null = current ? true : null;
         const holderEndpoint = current?.endpoint ? { address: current.endpoint.address, verifiedAt: current.endpoint.verifiedAt } : null;
         const worldBytes = custody ? await this.snapshotBytes(custody.snapshotId) : null;
-        await writeFrame(socket, { type: 'relay-status', custody, hosting, pendingStart, holderEndpoint, stuckHosting, worldBytes,
+        await writeFrame(socket, { type: 'relay-status', custody, hosting, pendingStart, holderEndpoint, stuckHosting, worldBytes, transferVersion: 3,
           ownerName: this.nameOf(custody?.owner ?? null), pendingName: this.nameOf(custody?.pendingTarget ?? null) });
         socket.end();
         return;
       }
-      if (request.op === 'fetch') {
-        await this.serveFetch(socket, source, who);
+      if (request.op === 'fetch' || request.op === 'fetch-v3') {
+        await this.serveFetch(socket, source, who, request.op === 'fetch-v3' ? 3 : 2);
         return;
       }
       const run = this.queue.then(async () => {
         await this.reload(); this.requireMember(source);
-        return request.op === 'park' ? this.receivePark(socket, source, who) : this.serveClaim(socket, source, who);
+        return request.op === 'park' ? this.receivePark(socket, source, who) : this.serveClaim(socket, source, who, request.op === 'claim-v3' ? 3 : 2);
       });
       this.queue = run.catch(() => {});
       await run;
@@ -1703,8 +1733,10 @@ export class RelayNode {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         }
         config.redeemed = Object.fromEntries(Object.entries(config.redeemed ?? {}).filter(([, receipt]) => receipt.expiresAt > Date.now()));
+        this.configStatKey = undefined;
         await durableJSON(path.join(this.root, 'relay.json'), config);
         this.config = config;
+        await this.cacheConfigStat();
         const keep = [...new Set([...(custodySnapshot ? [custodySnapshot] : []), ...config.history])];
         if (!keep.length) return;
         const pruned = await pruneStore(this.store, { keep });
@@ -1720,19 +1752,19 @@ export class RelayNode {
    * client pack) is current without taking the world. No offer is attached, so custody never moves; it works while
    * another PC holds or hosts the world, because that revision is exactly what the next holder would receive.
    */
-  private async serveFetch(socket: TLSSocket, source: string, who: string): Promise<void> {
+  private async serveFetch(socket: TLSSocket, source: string, who: string, protocolVersion: 2 | 3 = 2): Promise<void> {
     const snapshotId = await withRelayLock(this.root, async () => {
       await this.reload(); this.requireMember(source);
       const custody = await this.custody();
       if (!custody) throw new Error('The relay holds no server yet. Park one on it first.');
       return custody.snapshotId;
     });
-    const result = await sendSnapshot(socket, this.store, snapshotId);
+    const result = await sendSnapshot(socket, this.store, snapshotId, undefined, undefined, { protocolVersion });
     this.log(`Sent ${who} a copy of revision ${snapshotId} (${result.filesSent} new file(s)); custody unchanged.`);
   }
 
   /** The relay hands the server to a trusted host, or resends a pending claim to the host it is pending for. */
-  private async serveClaim(socket: TLSSocket, target: string, who: string): Promise<void> {
+  private async serveClaim(socket: TLSSocket, target: string, who: string, protocolVersion: 2 | 3 = 2): Promise<void> {
     const ledger = this.ledger();
     // The handoff decision commits under the cross-process lock shared with revocation: a claim can never be
     // prepared for a just-revoked member, and no removal can slip between the membership check and the preparation.
@@ -1762,7 +1794,7 @@ export class RelayNode {
     try { result = await sendSnapshot(socket, this.store, offer.snapshotId, offer, () => withRelayLock(this.root, async () => {
       await this.reload(); this.requireMember(target);
       await ledger.markCheckoutAcceptancePossible(offer.id, target);
-    })); }
+    }), { protocolVersion }); }
     catch (error) {
       const recovered = await withRelayLock(this.root, async () => ledger.cancelUncommittedCheckout(offer.id, target));
       this.log(`Claim by ${who} did not complete (${(error as Error).message}); ${recovered ? 'pre-acceptance checkout was safely fenced and returned to the relay' : 'acceptance is possible or unknown; it stays pending for the same PC to retry'}.`);

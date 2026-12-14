@@ -468,4 +468,5 @@ export class AccountIntegration {
     clearTimeout(timer);
     return result;
   }
+  close(){this.client?.close();}
 }

@@ -148,6 +148,7 @@ export async function listenPeer(
     rejectUnauthorized: false,
   }, (socket) => {
     track(socket);
+    if (typeof socket.setNoDelay === "function") socket.setNoDelay(true);
     if (unfinished.get(connectionKey(socket))) unfinished.delete(connectionKey(socket));
     if (stopping) return;
     socket.on("error", () => {});
@@ -183,6 +184,7 @@ export async function listenPeer(
   // With PROXY support a plain TCP front accepts, strips the forwarder's header, then hands the socket to TLS.
   const front = proxySources.size || maxHandshakes !== undefined ? createTcpServer((raw) => {
     track(raw); raw.on("error", () => {});
+    raw.setNoDelay(true);
     if (stopping) { raw.destroy(); return; }
     if (!gateHandshake(raw)) return;
     if (!proxySources.has(normalizeAddress(raw.remoteAddress))) { server.emit("connection", raw); return; }
@@ -286,11 +288,23 @@ export async function connectPeer(
     `Couldn’t reach the other PC directly (${(directError as Error).message}) or through the SeedHost directory (${(relayError as Error).message}).`);
   if ((preferFallback.get(expectedFingerprint) ?? 0) > Date.now()) {
     let relayError: unknown;
-    try { const relayed = await viaFallback(); if (relayed) return relayed; }
+    try {
+      const relayed = await viaFallback();
+      if (relayed) {
+        // Refresh the remembered relayed route while it keeps working so friends never hit recurring 5 s direct stalls.
+        preferFallback.set(expectedFingerprint, Date.now() + (loopback ? LOOPBACK_FALLBACK_MS : PREFER_FALLBACK_MS));
+        return relayed;
+      }
+    }
     catch (error) { if (!isPeerRouteFailure(error)) throw error; relayError = error; }
     preferFallback.delete(expectedFingerprint);
     try { return await connectPeerDirect(identity, expectedFingerprint, host, port); }
-    catch (directError) { if (relayError === undefined || !isPeerRouteFailure(directError)) throw directError; throw unreachable(directError, relayError); }
+    catch (directError) {
+      if (relayError === undefined || !isPeerRouteFailure(directError)) throw directError;
+      // Direct is still unreachable too: remember fallback briefly so retries don't stall on the dead direct route again.
+      preferFallback.set(expectedFingerprint, Date.now() + LOOPBACK_FALLBACK_MS);
+      throw unreachable(directError, relayError);
+    }
   }
   try { return await connectPeerDirect(identity, expectedFingerprint, host, port); }
   catch (directError) {
@@ -358,6 +372,7 @@ function establishPeer(identity: PeerIdentity, expectedFingerprint: string, targ
       key: identity.keyPem, cert: identity.certPem,
       minVersion: "TLSv1.2", rejectUnauthorized: false,
     });
+    if ('host' in target && typeof socket.setNoDelay === "function") socket.setNoDelay(true);
     let settled = false;
     const cleanup = () => {
       clearTimeout(timer);
@@ -432,6 +447,18 @@ export async function writeFrame(socket: TLSSocket, value: unknown, timeoutMs = 
   return writeCheckedFrame(socket, value, timeoutMs);
 }
 
+export async function writeBinaryFrame(socket: TLSSocket, payload: Buffer, timeoutMs = FRAME_TIMEOUT_MS): Promise<void> {
+  requireVerified(socket);
+  validateFrameTimeout(timeoutMs);
+  if (!Buffer.isBuffer(payload) || payload.length < 1 || payload.length > MAX_FRAME_BYTES) {
+    throw new RangeError("Binary frame must be 1 to 1048576 bytes");
+  }
+  const packet = Buffer.allocUnsafe(4 + payload.length);
+  packet.writeUInt32BE(payload.length, 0);
+  payload.copy(packet, 4);
+  return serialize(writeQueues, socket, () => writePacket(socket, packet, timeoutMs));
+}
+
 export async function writeInviteFrame(socket: TLSSocket, value: unknown): Promise<void> {
   requireInviteSocket(socket);
   if (Buffer.byteLength(JSON.stringify(value)) > 4096) throw new RangeError('Invite frame exceeds the bootstrap byte limit');
@@ -484,6 +511,15 @@ export async function readFrame(socket: TLSSocket, maxBytes = 1048576, timeoutMs
   return readCheckedFrame(socket, maxBytes, timeoutMs);
 }
 
+export async function readBinaryFrame(socket: TLSSocket, maxBytes = MAX_FRAME_BYTES, timeoutMs = FRAME_TIMEOUT_MS): Promise<Buffer> {
+  requireVerified(socket);
+  if (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_FRAME_BYTES) {
+    throw new RangeError("maxBytes must be an integer between 1 and 1048576");
+  }
+  validateFrameTimeout(timeoutMs);
+  return serialize(readQueues, socket, () => readOneBinaryFrame(socket, maxBytes, timeoutMs));
+}
+
 export async function readInviteFrame(socket: TLSSocket, maxBytes = 4096, timeoutMs = FRAME_TIMEOUT_MS): Promise<any> {
   requireInviteSocket(socket);
   if (maxBytes > 4096) throw new RangeError('Invite frame exceeds the bootstrap byte limit');
@@ -502,6 +538,59 @@ function readCheckedFrame(socket: TLSSocket, maxBytes: number, timeoutMs: number
   }
   validateFrameTimeout(timeoutMs);
   return serialize(readQueues, socket, () => readOneFrame(socket, maxBytes, timeoutMs));
+}
+
+function readOneBinaryFrame(socket: TLSSocket, maxBytes: number, timeoutMs: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let length: number | undefined;
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.removeListener("readable", pump);
+      socket.removeListener("end", disconnected);
+      socket.removeListener("close", disconnected);
+      socket.removeListener("error", fail);
+    };
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      socket.destroy();
+      reject(error);
+    };
+    const missing = () => {
+      if (socket.destroyed || socket.readableEnded) fail(new PeerTransportError('PEER_DISCONNECTED', "Peer disconnected during a frame"));
+    };
+    const pump = () => {
+      if (settled) return;
+      try {
+        if (length === undefined) {
+          const header = socket.read(4) as Buffer | null;
+          if (!header) { missing(); return; }
+          if (header.length !== 4) throw new PeerTransportError('PEER_DISCONNECTED', "Truncated frame header");
+          length = header.readUInt32BE(0);
+          if (length === 0) throw new Error("Empty frame is not valid");
+          if (length > maxBytes) throw new Error("Frame exceeds the configured byte limit");
+        }
+        const body = socket.read(length) as Buffer | null;
+        if (!body) { missing(); return; }
+        if (body.length !== length) throw new PeerTransportError('PEER_DISCONNECTED', "Truncated frame body");
+        settled = true;
+        cleanup();
+        resolve(body);
+      } catch (error) { fail(error instanceof Error ? error : new Error(String(error))); }
+    };
+    const disconnected = () => {
+      pump();
+      if (!settled) fail(new PeerTransportError('PEER_DISCONNECTED', "Peer disconnected during a frame"));
+    };
+    const timer = setTimeout(() => fail(new PeerTransportError('PEER_FRAME_TIMEOUT', "Frame read timed out")), timeoutMs);
+    socket.on("readable", pump);
+    socket.once("end", disconnected);
+    socket.once("close", disconnected);
+    socket.once("error", fail);
+    pump();
+  });
 }
 
 function readOneFrame(socket: TLSSocket, maxBytes: number, timeoutMs: number): Promise<any> {

@@ -1,10 +1,10 @@
 import { randomUUID, createHash, randomBytes, scrypt as derive, timingSafeEqual } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdir, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import type { TLSSocket } from 'node:tls';
-import { RelayRendezvous } from './directory-relay.js';
-import { connectPeer, listenPeer, peerClientAddress, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
+import { RelayRendezvous, type RendezvousLimits } from './directory-relay.js';
+import { connectPeer, isRetryablePeerError, listenPeer, peerClientAddress, readFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
 import { decodeInvite } from './invites.js';
 import { fingerprintOK, validAdvertise } from './relay-friends-store.js';
 import { validAppVersion } from './app-version.js';
@@ -29,28 +29,55 @@ const hashPassword = (s: string, salt: string) => new Promise<Buffer>((resolve,r
 const DAY = 86400000;
 /** A friend counts as online for this long after their app last checked in (a hidden app checks in every minute). */
 const PRESENCE_MS = 150000;
+const RATE_WINDOW_MS = 60000;
+const KEEPALIVE_IDLE_MS = 30000;
+const MAX_KEEPALIVE_REQUESTS = 256;
+const PRUNE_INTERVAL_MS = 30000;
+/** Ops that never mutate durable account/friendship/invitation state: safe for pooled keep-alive reuse. */
+const READ_ONLY_OPS = new Set([
+  'capabilities', 'me', 'client-version', 'lookup', 'sent', 'inbox', 'request',
+  'friend-list', 'friend-presence', 'friend-inbox', 'profile-get', 'profile-photo',
+]);
 
 /** No world files, relay authority or game traffic ever pass through this directory. */
 export class AccountService {
   private db?: DatabaseSync;
+  private statements = new Map<string, StatementSync>();
   private listener?: Awaited<ReturnType<typeof listenPeer>>;
-  private rates = new Map<string,{start:number;count:number}>();
+  private rates = new Map<string, { window: number; count: number; prev: number }>();
+  private rateSweepAt = 0;
+  private lastPruneAt = 0;
   private hashing = 0;
+  /** Test seam: simulate a 0.9.6 directory without keep-alive support. */
+  disableKeepAliveForTest = false;
   /** Splices encrypted group connections between a friend and a group's host PC that is not directly reachable. */
-  readonly rendezvous = new RelayRendezvous();
+  readonly rendezvous: RelayRendezvous;
   /** When each account last checked in (any signed-in request; open apps poll every 15-60 s). Memory only: presence
    *  is never stored, and a restarted directory simply shows everyone offline until their apps check in again. */
-  private readonly seen = new Map<string,number>();
+  private readonly seen = new Map<string, number>();
   private readonly presenceMs: number;
-  constructor(readonly root: string, readonly identity: PeerIdentity, options: {presenceMs?: number} = {}) {
+  constructor(readonly root: string, readonly identity: PeerIdentity, options: { presenceMs?: number; rendezvous?: Partial<RendezvousLimits> } = {}) {
     this.presenceMs = Number.isSafeInteger(options.presenceMs) && options.presenceMs! > 0 ? options.presenceMs! : PRESENCE_MS;
+    this.rendezvous = new RelayRendezvous(options.rendezvous);
   }
-  get endpoint() { return this.listener && {host:this.listener.host,port:this.listener.port}; }
-  async listen(options: {host?:string;port?:number;proxyProtocolFrom?:string[]} = {}): Promise<void> {
-    await mkdir(this.root,{recursive:true,mode:0o700});
-    this.db = new DatabaseSync(path.join(this.root,'accounts.sqlite'));
-    await chmod(path.join(this.root,'accounts.sqlite'),0o600);
-    this.db.exec(`PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON;
+  get endpoint() { return this.listener && { host: this.listener.host, port: this.listener.port }; }
+  private stmt(sql: string): StatementSync {
+    let cached = this.statements.get(sql);
+    if (!cached) { cached = this.db!.prepare(sql); this.statements.set(sql, cached); }
+    return cached;
+  }
+  private maybePruneExpired(now: number, force = false): void {
+    if (!force && now - this.lastPruneAt < PRUNE_INTERVAL_MS) return;
+    this.lastPruneAt = now;
+    this.stmt('DELETE FROM requests WHERE expires<=?').run(now);
+    this.stmt('DELETE FROM friend_requests WHERE expires<=?').run(now);
+  }
+  async listen(options: { host?: string; port?: number; proxyProtocolFrom?: string[]; maxConnections?: number; maxHandshakes?: number } = {}): Promise<void> {
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
+    this.db = new DatabaseSync(path.join(this.root, 'accounts.sqlite'));
+    await chmod(path.join(this.root, 'accounts.sqlite'), 0o600);
+    // WAL + NORMAL sync keeps SQLite writes from stalling the event loop while splicing live group/game traffic.
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS accounts(username TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions(digest TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES accounts(username), fingerprint TEXT NOT NULL, expires INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS sessions_user ON sessions(username);
@@ -66,45 +93,103 @@ export class AccountService {
       CREATE INDEX IF NOT EXISTS group_links_user ON group_links(username);`);
     // The Seed Hosting version each signed-in PC reports (NULL: an app that never reports, so older than 0.8.2), and the
     // sender's version on each hosting invitation. Added in place to databases from earlier directories.
-    for (const table of ['sessions','requests']) {
-      const columns=this.db.prepare(`PRAGMA table_info(${table})`).all().map(c=>c.name);
-      if(!columns.includes('version'))this.db.exec(`ALTER TABLE ${table} ADD COLUMN version TEXT`);
+    for (const table of ['sessions', 'requests']) {
+      const columns = this.db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+      if (!columns.includes('version')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN version TEXT`);
     }
+    const maxConnections = options.maxConnections ?? 2048;
+    const maxHandshakes = options.maxHandshakes ?? 64;
     try {
       // Any certificate may reach account registration; this is a separate listener with no transfer APIs.
       // Relayed group connections hold two sockets each (plus one control socket per online group host), so the total
       // cap is generous, while sockets that have not finished TLS stay tightly capped against handshake floods.
-      this.listener = await listenPeer(this.identity,[],(socket,fp)=>{void this.handle(socket,fp);},{...options,maxConnections:1024,maxHandshakes:64,authorizeCertificate:async()=> 'trusted'});
-    } catch(e) { this.db.close(); this.db=undefined; throw e; }
+      this.listener = await listenPeer(this.identity, [], (socket, fp) => { void this.handle(socket, fp); }, { ...options, maxConnections, maxHandshakes, authorizeCertificate: async () => 'trusted' });
+    } catch (e) { this.statements.clear(); this.db.close(); this.db = undefined; throw e; }
   }
-  private limit(key:string,max:number) {
-    const now=Date.now();
-    for (const [k,v] of this.rates) if(now-v.start>60000)this.rates.delete(k);
-    const old=this.rates.get(key) ?? {start:now,count:0};
-    if (this.rates.size>=10000 && !this.rates.has(key)) throw new Error('Service is busy; try again shortly');
-    if (++old.count>max) throw new Error('Too many requests; try again in a minute');
-    this.rates.set(key,old);
+  private limit(key: string, max: number) {
+    const now = Date.now();
+    const currentWindow = Math.floor(now / RATE_WINDOW_MS);
+    if (now - this.rateSweepAt >= 15000) {
+      this.rateSweepAt = now;
+      for (const [k, v] of this.rates) if (currentWindow - v.window > 1) this.rates.delete(k);
+    }
+    let entry = this.rates.get(key);
+    if (!entry) {
+      if (this.rates.size >= 20000) throw new Error('Service is busy; try again shortly');
+      entry = { window: currentWindow, count: 0, prev: 0 };
+      this.rates.set(key, entry);
+    } else if (entry.window !== currentWindow) {
+      entry.prev = currentWindow - entry.window === 1 ? entry.count : 0;
+      entry.count = 0;
+      entry.window = currentWindow;
+    }
+    const elapsed = (now % RATE_WINDOW_MS) / RATE_WINDOW_MS;
+    const effective = entry.count + entry.prev * (1 - elapsed);
+    if (effective + 1 > max) throw new Error('Too many requests; try again in a minute');
+    entry.count++;
   }
-  private async handle(socket:TLSSocket,fp:string) {
-    let handedOff=false;
+  private async handle(socket: TLSSocket, fp: string) {
+    let handedOff = false;
+    let keepAlive = false;
+    let handled = 0;
+    const client = peerClientAddress(socket);
     try {
-      const client=peerClientAddress(socket);
-      this.limit('request:'+client,120);
-      const request=await readFrame(socket,8192,5000) as Record<string,unknown>;
-      if (!request || request.type!=='account' || request.version!==1 || typeof request.op!=='string' || !request.payload || typeof request.payload!=='object' || Array.isArray(request.payload) || Object.keys(request).sort().join(',')!=='op,payload,type,version') throw new Error('Invalid account request');
-      if (RelayRendezvous.handles(request.op)) {
-        // The rendezvous owns the socket from here on (a control channel or one end of a splice).
-        await this.rendezvous.handle(socket,request.op,request.payload as Record<string,unknown>,fp,client);
-        handedOff=true;
-        return;
+      for (;;) {
+        let request: Record<string, unknown>;
+        try {
+          request = await readFrame(socket, 8192, keepAlive ? KEEPALIVE_IDLE_MS : 5000) as Record<string, unknown>;
+        } catch (readErr) {
+          // Idle timeout or clean client close between keep-alive requests is normal, not an error.
+          if (keepAlive && handled > 0 && isRetryablePeerError(readErr)) return;
+          throw readErr;
+        }
+        if (!request || request.type !== 'account' || request.version !== 1 || typeof request.op !== 'string' || !request.payload || typeof request.payload !== 'object' || Array.isArray(request.payload) || Object.keys(request).sort().join(',') !== 'op,payload,type,version') {
+          throw new Error('Invalid account request');
+        }
+        const payload = request.payload as Record<string, unknown>;
+        if (RelayRendezvous.handles(request.op)) {
+          // Rendezvous connections have their own rate budgets so busy host PCs / friends never hit the account RPC cap.
+          if (request.op === 'relay-host') this.limit('relay-host:' + fp, 60);
+          else if (request.op === 'relay-accept' || request.op === 'relay-standby') this.limit('relay-host-io:' + fp, 1200);
+          else this.limit('relay-connect:' + client, 600);
+          // The rendezvous owns the socket from here on (a control channel, standby socket, or one end of a splice).
+          await this.rendezvous.handle(socket, request.op, payload, fp, client);
+          handedOff = true;
+          return;
+        }
+        if (request.op === 'keepalive') {
+          this.limit('keepalive:' + client, 60);
+          if (Object.keys(payload).length !== 0) throw new Error('Invalid account request');
+          if (this.disableKeepAliveForTest) throw new Error('Unsupported account operation');
+          keepAlive = true;
+          socket.setKeepAlive(true, 15000);
+          socket.setNoDelay(true);
+          await writeFrame(socket, { type: 'account-result', data: { keepalive: true, idleMs: KEEPALIVE_IDLE_MS } });
+          continue;
+        }
+        this.limit('request:' + client, 120);
+        let photo: Buffer | undefined;
+        let opError: unknown;
+        let data: unknown;
+        try {
+          if (request.op === 'profile-photo-set') photo = await this.receivePhoto(socket, payload, fp);
+          data = await this.perform(request.op, payload, fp, client, photo);
+        } catch (err) {
+          opError = err;
+        }
+        handled++;
+        if (opError !== undefined) {
+          await writeFrame(socket, { type: 'account-error', message: opError instanceof Error ? opError.message.slice(0, 200) : 'Account operation failed' });
+          // Protocol/photo errors close the socket; application-level errors keep a negotiated keep-alive socket open.
+          if (!keepAlive || request.op === 'profile-photo-set' || handled >= MAX_KEEPALIVE_REQUESTS) return;
+          continue;
+        }
+        await writeFrame(socket, { type: 'account-result', data });
+        if (!keepAlive || handled >= MAX_KEEPALIVE_REQUESTS) return;
       }
-      let photo:Buffer|undefined;
-      if(request.op==='profile-photo-set')photo=await this.receivePhoto(socket,request.payload as Record<string,unknown>,fp);
-      const data=await this.perform(request.op,request.payload as Record<string,unknown>,fp,client,photo);
-      await writeFrame(socket,{type:'account-result',data});
-    } catch(e) {
-      await writeFrame(socket,{type:'account-error',message:e instanceof Error?e.message.slice(0,200):'Account operation failed'}).catch(()=>{});
-    } finally {if(!handedOff)socket.destroy();}
+    } catch (e) {
+      await writeFrame(socket, { type: 'account-error', message: e instanceof Error ? e.message.slice(0, 200) : 'Account operation failed' }).catch(() => {});
+    } finally { if (!handedOff) socket.destroy(); }
   }
   /** A photo upload is two frames: the signed-in request, then the bytes. Nothing is read until the session is proven,
    *  and the bytes must be exactly the declared size; their type and dimensions are then checked from the bytes alone. */
@@ -144,7 +229,7 @@ export class AccountService {
   }
   private session(token:unknown,fp:string):string {
     if(typeof token!=='string'||!fingerprintOK(token))throw new Error('Sign in again');
-    const row=this.db!.prepare('SELECT username FROM sessions WHERE digest=? AND fingerprint=? AND expires>?').get(digest(token),fp,Date.now());
+    const row=this.stmt('SELECT username FROM sessions WHERE digest=? AND fingerprint=? AND expires>?').get(digest(token),fp,Date.now());
     if(!row)throw new Error('Sign in again');
     this.seen.set(row.username as string,Date.now());
     return row.username as string;
@@ -360,27 +445,28 @@ export class AccountService {
       // versions[i] is the Seed Hosting version devices[i] reported, or null when that PC's app never reports one.
       return {username:recipient,devices,versions};
     }
-    db.prepare('DELETE FROM requests WHERE expires<=?').run(Date.now());
+    const now=Date.now();
+    this.maybePruneExpired(now);
     if(op==='send') {
       if(Object.keys(p).sort().join(',')!=='code,fingerprint,token,username' || !fingerprintOK(p.fingerprint) || typeof p.code!=='string' || p.code.length>1500)throw new Error('Invalid friend request');
       const recipient=accountUsername(p.username);
       if(recipient===username)throw new Error('You cannot invite yourself');
-      if(!db.prepare('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,recipient))throw new Error('Add this person as a friend before inviting them');
-      if(!db.prepare('SELECT 1 FROM sessions WHERE username=? AND fingerprint=? AND expires>?').get(recipient,p.fingerprint,Date.now()))throw new Error('Friend must sign in on that PC first');
+      if(!this.stmt('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,recipient))throw new Error('Add this person as a friend before inviting them');
+      if(!this.stmt('SELECT 1 FROM sessions WHERE username=? AND fingerprint=? AND expires>?').get(recipient,p.fingerprint,now))throw new Error('Friend must sign in on that PC first');
       const invite=decodeInvite(p.code), expires=invite.expiresAt*1000;
-      if(expires<=Date.now() || expires>Date.now()+31*DAY)throw new Error('Invalid invitation expiry');
+      if(expires<=now || expires>now+31*DAY)throw new Error('Invalid invitation expiry');
       // Scope replacement to this sender, recipient device AND hosting group.
       // Fresh IDs fence stale inbox views; exact delivery retries preserve the ID.
-      const pending=db.prepare('SELECT id,code FROM requests WHERE sender=? AND recipient=? AND fingerprint=?').all(username,recipient,p.fingerprint);
+      const pending=this.stmt('SELECT id,code FROM requests WHERE sender=? AND recipient=? AND fingerprint=? AND expires>?').all(username,recipient,p.fingerprint,now);
       const sameGroup=pending.find(row=>{try{return decodeInvite(row.code as string).relayFingerprint===invite.relayFingerprint}catch{return false}});
       if(sameGroup?.code===p.code)return {id:sameGroup.id};
-      if(!sameGroup&&(Number(db.prepare('SELECT COUNT(*) AS n FROM requests WHERE sender=?').get(username)!.n)>=30 || Number(db.prepare('SELECT COUNT(*) AS n FROM requests WHERE recipient=?').get(recipient)!.n)>=100))throw new Error('Too many pending invitations');
+      if(!sameGroup&&(Number(this.stmt('SELECT COUNT(*) AS n FROM requests WHERE sender=? AND expires>?').get(username,now)!.n)>=30 || Number(this.stmt('SELECT COUNT(*) AS n FROM requests WHERE recipient=? AND expires>?').get(recipient,now)!.n)>=100))throw new Error('Too many pending invitations');
       const id=randomUUID();
       db.exec('BEGIN IMMEDIATE');
       try {
-        if(sameGroup)db.prepare('DELETE FROM requests WHERE id=?').run(sameGroup.id as string);
-        const sender=db.prepare('SELECT version FROM sessions WHERE digest=? AND fingerprint=?').get(digest(p.token as string),fp);
-        db.prepare('INSERT INTO requests(id,sender,recipient,fingerprint,code,expires,version) VALUES(?,?,?,?,?,?,?)').run(id,username,recipient,p.fingerprint,p.code,expires,validAppVersion(sender?.version)?sender!.version as string:null);
+        if(sameGroup)this.stmt('DELETE FROM requests WHERE id=?').run(sameGroup.id as string);
+        const sender=this.stmt('SELECT version FROM sessions WHERE digest=? AND fingerprint=?').get(digest(p.token as string),fp);
+        this.stmt('INSERT INTO requests(id,sender,recipient,fingerprint,code,expires,version) VALUES(?,?,?,?,?,?,?)').run(id,username,recipient,p.fingerprint,p.code,expires,validAppVersion(sender?.version)?sender!.version as string:null);
         this.linkGroup(invite.relayFingerprint,username,recipient);
         db.exec('COMMIT');
       }catch(error){db.exec('ROLLBACK');throw error;}
@@ -392,32 +478,32 @@ export class AccountService {
       // for every recipient; nobody can withdraw another sender's invitation or one they received.
       if(Object.keys(p).sort().join(',')!=='relayFingerprint,token'||!fingerprintOK(p.relayFingerprint))throw new Error('Invalid account request');
       this.limit('retract:'+username,30);
-      const ids=db.prepare('SELECT id,code FROM requests WHERE sender=?').all(username)
+      const ids=this.stmt('SELECT id,code FROM requests WHERE sender=? AND expires>?').all(username,now)
         .filter(row=>{try{return decodeInvite(row.code as string).relayFingerprint===p.relayFingerprint}catch{return false}}).map(row=>row.id as string);
       db.exec('BEGIN IMMEDIATE');
       try {
-        for(const id of ids)db.prepare('DELETE FROM requests WHERE id=? AND sender=?').run(id,username);
+        for(const id of ids)this.stmt('DELETE FROM requests WHERE id=? AND sender=?').run(id,username);
         // A closed group links nobody any more; only its owner can close it here.
-        if(db.prepare('SELECT 1 FROM group_links WHERE relay=? AND username=? AND role=?').get(p.relayFingerprint,username,'owner'))db.prepare('DELETE FROM group_links WHERE relay=?').run(p.relayFingerprint);
+        if(this.stmt('SELECT 1 FROM group_links WHERE relay=? AND username=? AND role=?').get(p.relayFingerprint,username,'owner'))this.stmt('DELETE FROM group_links WHERE relay=?').run(p.relayFingerprint);
         db.exec('COMMIT');
       }catch(error){db.exec('ROLLBACK');throw error;}
       return {retracted:ids.length};
     }
     if(op==='sent') {
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
-      return {ids:db.prepare('SELECT id FROM requests WHERE sender=?').all(username).map(r=>r.id)};
+      return {ids:this.stmt('SELECT id FROM requests WHERE sender=? AND expires>?').all(username,now).map(r=>r.id)};
     }
     if(op==='inbox') {
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
       // Newest first: an invitation for a group the sender has since replaced must not be the one on top.
-      const requests=db.prepare('SELECT id,sender AS "from",code,expires AS expiresAt,version AS fromVersion FROM requests WHERE recipient=? AND fingerprint=? ORDER BY expires DESC,id').all(username,fp);
+      const requests=this.stmt('SELECT id,sender AS "from",code,expires AS expiresAt,version AS fromVersion FROM requests WHERE recipient=? AND fingerprint=? AND expires>? ORDER BY expires DESC,id').all(username,fp,now);
       return {requests};
     }
     if(op==='request'||op==='dismiss') {
       if(Object.keys(p).sort().join(',')!=='id,token' || typeof p.id!=='string' || !/^[a-f0-9-]{36}$/.test(p.id))throw new Error('Invalid friend request');
-      const row=db.prepare('SELECT id,sender AS "from",code,expires AS expiresAt,version AS fromVersion FROM requests WHERE id=? AND recipient=? AND fingerprint=?').get(p.id,username,fp);
+      const row=this.stmt('SELECT id,sender AS "from",code,expires AS expiresAt,version AS fromVersion FROM requests WHERE id=? AND recipient=? AND fingerprint=? AND expires>?').get(p.id,username,fp,now);
       if(!row)throw new Error('Invitation not found');
-      if(op==='dismiss'){db.prepare('DELETE FROM requests WHERE id=?').run(p.id);return {dismissed:true};}
+      if(op==='dismiss'){this.stmt('DELETE FROM requests WHERE id=?').run(p.id);return {dismissed:true};}
       return row;
     }
     throw new Error('Unsupported account operation');
@@ -425,38 +511,166 @@ export class AccountService {
   /** Group members see each other's look. The first account to invite anyone to a group owns its links; an invitation
    *  another account makes for the same group (or a forged one) delivers normally but links nobody. */
   private linkGroup(relay:string,sender:string,recipient:string) {
-    const db=this.db!;
-    const owner=db.prepare('SELECT username FROM group_links WHERE relay=? AND role=?').get(relay,'owner');
+    const owner=this.stmt('SELECT username FROM group_links WHERE relay=? AND role=?').get(relay,'owner');
     if(owner&&owner.username!==sender)return;
-    if(Number(db.prepare('SELECT COUNT(*) AS n FROM group_links WHERE relay=?').get(relay)!.n)>=100)return;
-    if(!owner)db.prepare('INSERT OR IGNORE INTO group_links VALUES(?,?,?)').run(relay,sender,'owner');
-    db.prepare('INSERT OR IGNORE INTO group_links VALUES(?,?,?)').run(relay,recipient,'member');
+    if(Number(this.stmt('SELECT COUNT(*) AS n FROM group_links WHERE relay=?').get(relay)!.n)>=100)return;
+    if(!owner)this.stmt('INSERT OR IGNORE INTO group_links VALUES(?,?,?)').run(relay,sender,'owner');
+    this.stmt('INSERT OR IGNORE INTO group_links VALUES(?,?,?)').run(relay,recipient,'member');
   }
-  async close() { this.rendezvous.close(); if(this.listener){await this.listener.close();this.listener=undefined;}this.db?.close();this.db=undefined; }
+  async close() {
+    this.rendezvous.close();
+    if(this.listener){await this.listener.close();this.listener=undefined;}
+    this.statements.clear();
+    if(this.db){
+      try{this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');}catch{/* best-effort clean checkpoint */}
+      this.db.close();
+      this.db=undefined;
+    }
+  }
 }
 
 // Only this typed error proves a complete, authenticated service error frame was received.
 export class AccountOperationError extends Error {}
 
+interface PooledAccountSocket {
+  socket: TLSSocket;
+  used: number;
+  idleTimer?: NodeJS.Timeout;
+  onClose?: () => void;
+}
+const MAX_ACCOUNT_POOL = 4;
+const CLIENT_KEEPALIVE_IDLE_MS = 25000;
+const CLIENT_KEEPALIVE_RECHECK_MS = 10 * 60_000;
+
 export class AccountClient {
-  readonly endpoint:AccountEndpoint;
-  constructor(private readonly identity:PeerIdentity,endpoint:AccountEndpoint){this.endpoint=accountEndpoint(endpoint);}
-  /** `photo` sends image bytes after the request, only once the directory has accepted the session (profile photos). */
-  async call(op:string,payload:Record<string,unknown>,photo?:Buffer):Promise<any> {
-    const socket=await connectPeer(this.identity,this.endpoint.fingerprint,this.endpoint.host,this.endpoint.port);
+  readonly endpoint: AccountEndpoint;
+  private readonly idle: PooledAccountSocket[] = [];
+  private keepAlive: { supported: boolean; at: number } | undefined;
+  private closed = false;
+  constructor(private readonly identity: PeerIdentity, endpoint: AccountEndpoint) { this.endpoint = accountEndpoint(endpoint); }
+
+  private dropEntry(entry: PooledAccountSocket): void {
+    if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = undefined; }
+    if (entry.onClose) { entry.socket.off('close', entry.onClose); entry.onClose = undefined; }
+    const idx = this.idle.indexOf(entry);
+    if (idx !== -1) this.idle.splice(idx, 1);
+  }
+
+  private park(entry: PooledAccountSocket): void {
+    if (this.closed || entry.socket.destroyed || !entry.socket.writable || entry.used >= MAX_KEEPALIVE_REQUESTS - 1 || this.idle.length >= MAX_ACCOUNT_POOL) {
+      entry.socket.destroy();
+      return;
+    }
+    entry.onClose = () => { this.dropEntry(entry); };
+    entry.socket.once('close', entry.onClose);
+    entry.idleTimer = setTimeout(() => { this.dropEntry(entry); entry.socket.destroy(); }, CLIENT_KEEPALIVE_IDLE_MS);
+    entry.idleTimer.unref?.();
+    entry.socket.unref?.();
+    this.idle.push(entry);
+  }
+
+  private checkoutIdle(): PooledAccountSocket | null {
+    while (this.idle.length) {
+      const entry = this.idle.pop()!;
+      this.dropEntry(entry);
+      if (!entry.socket.destroyed && entry.socket.writable) {
+        entry.socket.ref?.();
+        return entry;
+      }
+      entry.socket.destroy();
+    }
+    return null;
+  }
+
+  private async openKeepAlive(): Promise<PooledAccountSocket | null> {
+    if (this.keepAlive && !this.keepAlive.supported && Date.now() - this.keepAlive.at < CLIENT_KEEPALIVE_RECHECK_MS) return null;
+    const socket = await connectPeer(this.identity, this.endpoint.fingerprint, this.endpoint.host, this.endpoint.port);
     try {
-      await writeFrame(socket,{type:'account',version:1,op,payload});
-      let reply=await readFrame(socket,262144,10000) as Record<string,unknown>;
-      if(photo&&reply?.type==='account-ready'&&Object.keys(reply).join(',')==='type'){
-        await writeFrame(socket,{type:'account-photo',data:photo.toString('base64')});
-        reply=await readFrame(socket,262144,10000) as Record<string,unknown>;
+      await writeFrame(socket, { type: 'account', version: 1, op: 'keepalive', payload: {} });
+      const reply = await readFrame(socket, 4096, 10000) as Record<string, unknown>;
+      if (reply?.type === 'account-result' && reply.data && (reply.data as Record<string, unknown>).keepalive === true) {
+        this.keepAlive = { supported: true, at: Date.now() };
+        return { socket, used: 0 };
       }
-      if(reply?.type==='account-error'){
-        if(Object.keys(reply).sort().join(',')!=='message,type'||typeof reply.message!=='string'||!reply.message||reply.message.length>200)throw new Error('Invalid account service reply');
-        throw new AccountOperationError(reply.message);
+      if (reply?.type === 'account-error' && (reply.message === 'Unsupported account operation' || reply.message === 'Sign in again')) {
+        this.keepAlive = { supported: false, at: Date.now() };
+        socket.destroy();
+        return null;
       }
-      if(reply?.type!=='account-result'||!reply.data||typeof reply.data!=='object'||Array.isArray(reply.data))throw new Error('Invalid account service reply');
-      return reply.data;
-    } finally {socket.destroy();}
+      socket.destroy();
+      return null;
+    } catch {
+      socket.destroy();
+      return null;
+    }
+  }
+
+  private async exchange(socket: TLSSocket, op: string, payload: Record<string, unknown>, photo?: Buffer): Promise<any> {
+    await writeFrame(socket, { type: 'account', version: 1, op, payload });
+    let reply = await readFrame(socket, 262144, 10000) as Record<string, unknown>;
+    if (photo && reply?.type === 'account-ready' && Object.keys(reply).join(',') === 'type') {
+      await writeFrame(socket, { type: 'account-photo', data: photo.toString('base64') });
+      reply = await readFrame(socket, 262144, 10000) as Record<string, unknown>;
+    }
+    if (reply?.type === 'account-error') {
+      if (Object.keys(reply).sort().join(',') !== 'message,type' || typeof reply.message !== 'string' || !reply.message || reply.message.length > 200) throw new Error('Invalid account service reply');
+      throw new AccountOperationError(reply.message);
+    }
+    if (reply?.type !== 'account-result' || !reply.data || typeof reply.data !== 'object' || Array.isArray(reply.data)) throw new Error('Invalid account service reply');
+    return reply.data;
+  }
+
+  /** `photo` sends image bytes after the request, only once the directory has accepted the session (profile photos). */
+  async call(op: string, payload: Record<string, unknown>, photo?: Buffer): Promise<any> {
+    if (!photo && READ_ONLY_OPS.has(op) && !this.closed) {
+      let entry = this.checkoutIdle();
+      let fromPool = entry !== null;
+      if (!entry) entry = await this.openKeepAlive();
+      if (entry) {
+        try {
+          const data = await this.exchange(entry.socket, op, payload);
+          entry.used++;
+          this.park(entry);
+          return data;
+        } catch (error) {
+          if (error instanceof AccountOperationError) {
+            entry.used++;
+            this.park(entry);
+            throw error;
+          }
+          entry.socket.destroy();
+          if (fromPool && isRetryablePeerError(error)) {
+            // Stale idle socket closed by the server/NAT: transparently retry the read-only op on a fresh socket.
+            const fresh = await this.openKeepAlive();
+            if (fresh) {
+              try {
+                const data = await this.exchange(fresh.socket, op, payload);
+                fresh.used++;
+                this.park(fresh);
+                return data;
+              } catch (retryErr) {
+                if (retryErr instanceof AccountOperationError) { fresh.used++; this.park(fresh); throw retryErr; }
+                fresh.socket.destroy();
+                throw retryErr;
+              }
+            }
+          } else {
+            throw error;
+          }
+        }
+      }
+    }
+    const socket = await connectPeer(this.identity, this.endpoint.fingerprint, this.endpoint.host, this.endpoint.port);
+    try {
+      return await this.exchange(socket, op, payload, photo);
+    } finally { socket.destroy(); }
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const entry of [...this.idle]) {
+      this.dropEntry(entry);
+      entry.socket.destroy();
+    }
   }
 }

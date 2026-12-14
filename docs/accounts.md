@@ -68,3 +68,16 @@ The always-on PC of the desktop app can be given a stable, externally reachable 
 ### Public directory through Tailscale Funnel
 
 The bundled directory is set in `apps/desktop/public-account-service.json`. The service listens on a tailnet address and Tailscale Funnel forwards raw TLS on a public port to it (`tailscale funnel --bg --tcp <public-port> --proxy-protocol 1 tcp://<tailnet-ip>:<service-port>`). Clients pin the directory certificate fingerprint, so neither Tailscale nor the Funnel ingress can impersonate it. Run the service with `--proxy-protocol-from <forwarder IPs>`: only connections from those local forwarder addresses may supply a PROXY v1 header, which becomes the client address for per-IP rate limits. Without it, every Funnel client would share one rate-limit bucket. Direct tailnet clients can still use the listener port.
+
+#### Headless directory performance & scaling tuning
+
+The headless directory (`dist/src/accounts/cli.js`) uses SQLite WAL mode with prepared statement caching and op-aware sliding-window rate limits (keeping ordinary account RPCs at 120/min per IP and auth at 10/min per IP while isolating `relay-host`, `relay-accept`/`relay-standby`, and `relay-connect` rendezvous traffic in separate buckets so active groups never hit the account RPC cap). Updated clients also negotiate pooled keep-alive sockets (`keepalive`) for read RPCs and lazy pre-warmed standby splice sockets (`relay-standby`) for active groups, while remaining fully compatible with `0.9.x` clients and directories.
+
+Optional CLI scaling flags (defaults shown):
+
+- `--max-connections 2048` (64–10000; unfinished TLS handshakes remain capped at 64)
+- `--rendezvous-total 800` (16–5000 concurrent splices + pending sessions)
+- `--rendezvous-per-host 64` (4–512 concurrent splices per group host)
+- `--rendezvous-per-client 48` (4–512 concurrent splices per client IP)
+
+Each relayed group connection holds two sockets, so the service needs a few thousand file descriptors at the default caps. Node raises its soft open-file limit to the hard limit at start-up, so systemd's usual hard limit (524288) is already enough; only if `ulimit -Hn` for the service is below 16384 add `LimitNOFILE=16384` to its unit. Never set it lower than the current hard limit. Restarting from this version upgrades SQLite to WAL mode in place without changing the certificate pin or requiring any database migration.

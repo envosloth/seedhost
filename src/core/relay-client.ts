@@ -9,7 +9,7 @@ import { validHostStats, validLiveStats, encodeLiveStats, legacyHostStats, liveF
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'fetch' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-notice' | 'disband-ack' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'set-members-can-reset' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2' | 'host-console' | 'host-console-command';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'claim-v3' | 'fetch' | 'fetch-v3' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-notice' | 'disband-ack' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'set-members-can-reset' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2' | 'host-console' | 'host-console-command';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** Bounded shared group console parameters (memory-safe, zero impact on Minecraft). */
@@ -89,7 +89,15 @@ export interface RelayFriends {
 }
 type RelayPeer = TransferPeer & { name?: string };
 
-async function friendRequest(identity: PeerIdentity, relay: RelayPeer, request: unknown, replyTimeoutMs?: number): Promise<Record<string, unknown>> {
+const RELAY_RETRY_DELAY_MS = 200;
+
+/** Fast transient transport drops safe to retry on read-only ops without doubling a full 5 s frame-read stall. */
+function isFastRetryableRelayError(error: unknown): boolean {
+  if (error instanceof PeerTransportError) return error.code === 'PEER_DISCONNECTED' || error.code === 'PEER_HANDSHAKE_TIMEOUT';
+  return isRetryablePeerError(error);
+}
+
+async function friendRequestOnce(identity: PeerIdentity, relay: RelayPeer, request: unknown, replyTimeoutMs?: number): Promise<Record<string, unknown>> {
   const socket = await connectPeer(identity, relay.fingerprint, relay.host, relay.port);
   try {
     await writeFrame(socket, request);
@@ -104,6 +112,18 @@ async function friendRequest(identity: PeerIdentity, relay: RelayPeer, request: 
     if (reply.type === 'error') throw new Error(`Relay refused: ${String(reply.message).slice(0, 512)}`);
     return reply;
   } finally { socket.destroy(); }
+}
+
+async function friendRequest(identity: PeerIdentity, relay: RelayPeer, request: unknown, options: number | { replyTimeoutMs?: number; retryable?: boolean } = {}): Promise<Record<string, unknown>> {
+  const replyTimeoutMs = typeof options === 'number' ? options : options.replyTimeoutMs;
+  const retryable = typeof options === 'object' && options.retryable === true;
+  try {
+    return await friendRequestOnce(identity, relay, request, replyTimeoutMs);
+  } catch (error) {
+    if (!retryable || !isFastRetryableRelayError(error)) throw error;
+    await delay(RELAY_RETRY_DELAY_MS);
+    return friendRequestOnce(identity, relay, request, replyTimeoutMs);
+  }
 }
 
 /** Redeem only against the code's pinned relay. Caller persists its local peer/config only after success.
@@ -168,7 +188,7 @@ function parseInvitation(reply: Record<string, unknown>, relay: RelayPeer): Crea
 }
 
 export async function relayFriends(identity: PeerIdentity, relay: RelayPeer): Promise<RelayFriends> {
-  const reply = await friendRequest(identity, relay, relayRequest('friends'));
+  const reply = await friendRequest(identity, relay, relayRequest('friends'), { retryable: true });
   if (reply.type !== 'relay-friends' || !Array.isArray(reply.members) || reply.members.length > 200 ||
       !['unknown', 'parked', 'pending', 'held'].includes(reply.custody as string) ||
       (reply.custody === 'held' ? typeof reply.holder !== 'string' : reply.holder !== null)) throw new Error('Invalid relay friends reply');
@@ -208,13 +228,13 @@ export async function relaySetMembersCanResetWorld(identity: PeerIdentity, relay
 }
 
 export async function relayDisbandNotice(identity: PeerIdentity, relay: RelayPeer, ack = false) {
-  const reply = await friendRequest(identity, relay, relayRequest(ack ? 'disband-ack' : 'disband-notice'));
+  const reply = await friendRequest(identity, relay, relayRequest(ack ? 'disband-ack' : 'disband-notice'), { retryable: !ack });
   if (reply.type !== 'disband-receipt' || reply.recipient !== identity.fingerprint) throw new Error('Unconfirmed group closure');
   return {owner: friendName(reply.owner, 100), name: friendName(reply.name, 100)};
 }
 
 export async function relayDisbandStatus(identity: PeerIdentity, relay: RelayPeer): Promise<{disbanded: boolean}> {
-  const reply = await friendRequest(identity, relay, relayRequest('disband-status'));
+  const reply = await friendRequest(identity, relay, relayRequest('disband-status'), { retryable: true });
   if (Object.keys(reply).sort().join(',') !== 'disbanded,owner,type' || reply.type !== 'relay-disband-status' || reply.owner !== identity.fingerprint || typeof reply.disbanded !== 'boolean') throw new Error('Group revocation could not be verified');
   return { disbanded: reply.disbanded };
 }
@@ -225,7 +245,7 @@ export async function relayDisbandGroup(identity: PeerIdentity, relay: RelayPeer
 }
 
 export async function relayLeaveStatus(identity: PeerIdentity, relay: RelayPeer): Promise<{left: boolean}> {
-  const reply = await friendRequest(identity, relay, relayRequest('leave-status'));
+  const reply = await friendRequest(identity, relay, relayRequest('leave-status'), { retryable: true });
   if (Object.keys(reply).sort().join(',') !== 'fingerprint,left,type' || reply.type !== 'relay-leave-status' || reply.fingerprint !== identity.fingerprint || typeof reply.left !== 'boolean') throw new Error('Member leave could not be verified');
   return {left: reply.left};
 }
@@ -373,7 +393,7 @@ export interface GroupRecoveryRemote {
   observation: ({ owner: string; state: 'starting' | 'hosting' | 'cancelled' | 'stopped' } & import('./recovery-journal.js').HostingRevision) | null;
 }
 export async function relayRecoveryStatus(identity: PeerIdentity, relay: RelayPeer): Promise<GroupRecoveryRemote> {
-  const reply = await friendRequest(identity, relay, relayRequest('recovery-status'));
+  const reply = await friendRequest(identity, relay, relayRequest('recovery-status'), { retryable: true });
   const c = reply.custody as GroupRecoveryRemote['custody'];
   const o = reply.observation as GroupRecoveryRemote['observation'];
   if (Object.keys(reply).sort().join(',') !== 'custody,observation,type' || reply.type !== 'relay-recovery-status' ||
@@ -543,7 +563,7 @@ export interface RelayHostStats {
 }
 /** Read the live host stats. Asking is also what tells the host somebody is viewing; it samples only then. */
 export async function relayHostStats(identity: PeerIdentity, relay: RelayPeer): Promise<RelayHostStats> {
-  const reply = await friendRequest(identity, relay, relayRequest('host-stats'));
+  const reply = await friendRequest(identity, relay, relayRequest('host-stats'), { retryable: true });
   if (reply.type !== 'relay-host-stats' || Object.keys(reply).sort().join(',') !== 'endpoint,holder,holderName,hosting,hostingForMs,stats,statsAgeMs,type') throw new Error('Invalid host stats reply');
   const hosting = reply.hosting === true ? true : null;
   const ms = (value: unknown): number | null => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
@@ -570,7 +590,7 @@ export async function relayLiveStats(identity: PeerIdentity, relay: RelayPeer): 
   const olderAt = olderRelays.get(relay.fingerprint);
   if (olderAt === undefined || Date.now() - olderAt > OLDER_RELAY_RECHECK_MS) {
     let reply: Record<string, unknown> | null = null;
-    try { reply = await friendRequest(identity, relay, relayRequest('host-stats-2')); }
+    try { reply = await friendRequest(identity, relay, relayRequest('host-stats-2'), { retryable: true }); }
     catch (error) {
       if (!/Unsupported relay request/.test((error as Error)?.message ?? '')) throw error;
       olderRelays.set(relay.fingerprint, Date.now());
@@ -606,7 +626,7 @@ export async function relayHostConsole(identity: PeerIdentity, relay: RelayPeer,
   if (olderAt !== undefined && Date.now() - olderAt <= OLDER_RELAY_RECHECK_MS) return emptyUnsupported;
   let reply: Record<string, unknown>;
   try {
-    reply = await friendRequest(identity, relay, { ...relayRequest('host-console'), after });
+    reply = await friendRequest(identity, relay, { ...relayRequest('host-console'), after }, { retryable: true });
   } catch (error) {
     if (/Unsupported relay request/.test((error as Error)?.message ?? '')) {
       olderConsoleRelays.set(relay.fingerprint, Date.now());
@@ -676,17 +696,41 @@ export async function relayInitialPublish(identity: PeerIdentity, relay: RelayPe
   if (Object.keys(reply).sort().join(',') !== 'type' || reply.type !== 'relay-initial-published') throw new Error('Initial publication could not be verified');
 }
 
+/** Highest verified transfer protocol version advertised by each pinned relay (2 for 0.9.x, 3 for binary streaming). */
+const relayTransferVersions = new Map<string, 2 | 3>();
+export function relayTransferVersion(fingerprint: string): 2 | 3 {
+  return relayTransferVersions.get(fingerprint) ?? 2;
+}
+function rememberTransferVersion(fingerprint: string, frame: unknown): void {
+  if (!frame || typeof frame !== 'object' || Array.isArray(frame)) return;
+  const v = (frame as Record<string, unknown>).transferVersion === 3 ? 3 : 2;
+  if (relayTransferVersions.size >= 128 && !relayTransferVersions.has(fingerprint)) relayTransferVersions.clear();
+  relayTransferVersions.set(fingerprint, v);
+}
+
 /** Ask the relay what it holds. Read-only; also serves as the reachability check before any offer is prepared. */
-export async function relayStatus(identity: PeerIdentity, relay: RelayPeer): Promise<RelayStatus | null> {
-  const socket = await connectPeer(identity, relay.fingerprint, relay.host, relay.port);
-  try {
-    await writeFrame(socket, relayRequest('status'));
-    return parseStatus(await readFrame(socket));
-  } finally { socket.destroy(); }
+export async function relayStatus(identity: PeerIdentity, relay: RelayPeer, options: { retries?: number } = {}): Promise<RelayStatus | null> {
+  const attempt = async (): Promise<RelayStatus | null> => {
+    const socket = await connectPeer(identity, relay.fingerprint, relay.host, relay.port);
+    try {
+      await writeFrame(socket, relayRequest('status'));
+      const raw = await readFrame(socket);
+      const parsed = parseStatus(raw);
+      rememberTransferVersion(relay.fingerprint, raw);
+      return parsed;
+    } finally { socket.destroy(); }
+  };
+  const retries = options.retries ?? 1;
+  try { return await attempt(); }
+  catch (error) {
+    if (retries < 1 || !isFastRetryableRelayError(error)) throw error;
+    await delay(RELAY_RETRY_DELAY_MS);
+    return attempt();
+  }
 }
 
 /** Open a pinned relay connection that has already selected an operation. */
-export async function openRelayOperation(identity: PeerIdentity, relay: TransferPeer, op: 'park' | 'claim' | 'fetch'): Promise<TLSSocket> {
+export async function openRelayOperation(identity: PeerIdentity, relay: TransferPeer, op: 'park' | 'claim' | 'claim-v3' | 'fetch' | 'fetch-v3'): Promise<TLSSocket> {
   const socket = await connectPeer(identity, relay.fingerprint, relay.host, relay.port);
   try { await writeFrame(socket, relayRequest(op)); return socket; }
   catch (error) { socket.destroy(); throw error; }
@@ -696,7 +740,7 @@ export interface RelayPublicStatus { state: string; address: string | null; deta
 const PUBLIC_STATES = new Set(['off', 'unsupported', 'downloading', 'approve', 'starting', 'creating', 'pending', 'reserved', 'reachable', 'error']);
 /** The always-on PC's public address, controlled from a member PC. Reply fields are validated, never trusted. */
 export async function relayPublic(identity: PeerIdentity, relay: RelayPeer, op: 'public-status' | 'public-enable' | 'public-disable'): Promise<RelayPublicStatus> {
-  const reply = await friendRequest(identity, relay, relayRequest(op));
+  const reply = await friendRequest(identity, relay, relayRequest(op), { retryable: op === 'public-status' });
   if (reply.type !== 'relay-public' || !PUBLIC_STATES.has(reply.state as string) || typeof reply.detail !== 'string') throw new Error('Invalid public address reply');
   const address = typeof reply.address === 'string' && /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/.test(reply.address) ? reply.address : null;
   const approveUrl = typeof reply.approveUrl === 'string' && /^https:\/\/playit\.gg\/claim\/[a-f0-9]{10}$/.test(reply.approveUrl) ? reply.approveUrl : null;
@@ -712,7 +756,7 @@ export interface RelaySharedAddressView { configured: boolean; address: string |
 const playitHostname = /^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
 /** Anyone in the group may read the address; it is never a secret, only the agent key is. */
 export async function relaySharedAddress(identity: PeerIdentity, relay: RelayPeer): Promise<RelaySharedAddressView> {
-  const reply = await friendRequest(identity, relay, relayRequest('shared-address'));
+  const reply = await friendRequest(identity, relay, relayRequest('shared-address'), { retryable: true });
   if (reply.type !== 'relay-shared-address' || typeof reply.configured !== 'boolean' || typeof reply.hosting !== 'boolean') throw new Error('Invalid group public address reply');
   const address = reply.configured === true && typeof reply.address === 'string' && playitHostname.test(reply.address) ? reply.address : null;
   const port = reply.configured === true && Number.isInteger(reply.port) && (reply.port as number) >= 1 && (reply.port as number) <= 65535 ? reply.port as number : null;
@@ -733,7 +777,7 @@ export async function relaySetSharedAddress(identity: PeerIdentity, relay: Relay
 }
 /** Lease holder only. The relay refuses this to every other member of the group. */
 export async function relaySharedAddressKey(identity: PeerIdentity, relay: RelayPeer): Promise<{ record: { version: 1; agentId: string; tunnelId: string; tunnelName: string; address: string; port: number }; key: string }> {
-  const reply = await friendRequest(identity, relay, relayRequest('shared-address-key'));
+  const reply = await friendRequest(identity, relay, relayRequest('shared-address-key'), { retryable: true });
   if (reply.type !== 'relay-shared-key' || typeof reply.key !== 'string' || !/^[a-fA-F0-9]{32,256}$/.test(reply.key)) throw new Error('Invalid group agent key reply');
   const record = reply.record as Record<string, unknown> | undefined;
   if (!record || record.version !== 1 || typeof record.agentId !== 'string' || typeof record.tunnelId !== 'string' ||

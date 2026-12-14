@@ -8,13 +8,17 @@ type RelayEndpoint = { host: string; port: number; fingerprint: string };
 export interface GameRoute { owner: string; generation: number; lineage: string }
 export const MAX_GAME_CONNECTIONS = 32;
 const MAX_STANDBY_TUNNELS = 4;
+const TARGET_STANDBY_TUNNELS = 3;
+const MAX_WAITING_PLAYERS = 8;
+const DEFAULT_WAIT_TUNNEL_MS = 3000;
+const HEALTH_CHECK_MS = 15000;
 const sameRoute = (a: GameRoute | null, b: GameRoute): boolean => !!a && a.owner === b.owner && a.generation === b.generation && a.lineage === b.lineage;
 
 async function discovery(identity: PeerIdentity, relay: RelayEndpoint): Promise<GatewayStatus & { route: GameRoute | null }> {
   const socket = await connectPeer(identity, relay.fingerprint, relay.host, relay.port);
   try {
     await writeFrame(socket, relayRequest('gateway-status'));
-    const reply = await readFrame(socket, 4096);
+    const reply = await readFrame(socket, 4096, 15000);
     if (reply?.type === 'error') throw new Error(`Relay refused: ${String(reply.message).slice(0, 512)}`);
     if (reply?.type !== 'relay-gateway-status' || typeof reply.enabled !== 'boolean' || typeof reply.ready !== 'boolean' ||
         typeof reply.detail !== 'string' || reply.detail.length > 512 ||
@@ -35,6 +39,8 @@ export async function gatewayStatus(identity: PeerIdentity, relay: RelayEndpoint
  * https://nodejs.org/docs/latest-v22.x/api/stream.html#readablepipedestination-options */
 function bridge(a: Socket, b: Socket, idleMs = 120000): void {
   const destroy = () => { a.destroy(); b.destroy(); };
+  if (typeof a.setNoDelay === 'function') a.setNoDelay(true);
+  if (typeof b.setNoDelay === 'function') b.setNoDelay(true);
   a.once('error', destroy); b.once('error', destroy);
   a.once('close', destroy); b.once('close', destroy);
   // Node emits timeout without closing; explicitly tear down both sockets.
@@ -43,13 +49,16 @@ function bridge(a: Socket, b: Socket, idleMs = 120000): void {
   a.pipe(b); b.pipe(a);
 }
 interface Tunnel { socket: TLSSocket; route: GameRoute; active: boolean; lease: NodeJS.Timeout; rejectEarlyData: () => void }
-export interface GameGatewayOptions { host?: string; port?: number; leaseMs?: number; idleMs?: number }
+interface WaitingPlayer { route: GameRoute; resolve: (tunnel: Tunnel | null) => void; timer: NodeJS.Timeout }
+export interface GameGatewayOptions { host?: string; port?: number; leaseMs?: number; idleMs?: number; waitTunnelMs?: number }
 
 /** Raw player listener; route authority comes only from the relay's durable ledger. */
 export class RelayGameGateway {
   private server?: Server;
   private readonly tunnels = new Set<Tunnel>();
   private readonly players = new Set<Socket>();
+  private readonly waiters = new Set<WaitingPlayer>();
+  private lastTunnel: { route: GameRoute; at: number } | null = null;
   private stopping = false;
   private closing?: Promise<void>;
   private timer?: NodeJS.Timeout;
@@ -57,17 +66,19 @@ export class RelayGameGateway {
   endpoint?: { host: string; port: number };
   private leaseMs = 15000;
   private idleMs = 120000;
+  private waitTunnelMs = DEFAULT_WAIT_TUNNEL_MS;
   /** What players are told when nobody hosts (keep-this-group-online); absent: such players are just disconnected. */
   idleAnswer?: () => { motd: string; kick: string } | null;
   constructor(private readonly route: () => Promise<GameRoute | null>) {}
 
-  async listen({ host = '127.0.0.1', port = 0, leaseMs = 15000, idleMs = 120000 }: GameGatewayOptions = {}): Promise<void> {
+  async listen({ host = '127.0.0.1', port = 0, leaseMs = 15000, idleMs = 120000, waitTunnelMs = DEFAULT_WAIT_TUNNEL_MS }: GameGatewayOptions = {}): Promise<void> {
     if (this.server) throw new Error('Player gateway is already listening');
     if (!Number.isInteger(leaseMs) || leaseMs < 100 || leaseMs > 15000) throw new Error('Gateway lease must be 100–15000 ms');
     if (!Number.isInteger(idleMs) || idleMs < 100 || idleMs > 120000) throw new Error('Gateway idle timeout must be 100–120000 ms');
-    this.leaseMs = leaseMs; this.idleMs = idleMs;
+    if (!Number.isInteger(waitTunnelMs) || waitTunnelMs < 0 || waitTunnelMs > 10000) throw new Error('Gateway wait timeout must be 0–10000 ms');
+    this.leaseMs = leaseMs; this.idleMs = idleMs; this.waitTunnelMs = waitTunnelMs;
     const server = createServer(player => {
-      player.pause(); player.on('error', () => {});
+      player.pause(); player.setNoDelay(true); player.on('error', () => {});
       if (this.stopping || this.players.size >= MAX_GAME_CONNECTIONS) { player.destroy(); return; }
       this.players.add(player); player.once('close', () => this.players.delete(player));
       void this.forward(player).catch(() => player.destroy());
@@ -81,7 +92,9 @@ export class RelayGameGateway {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Player listener has no address');
     this.endpoint = { host: address.address, port: address.port };
-    this.timer = setInterval(() => { void this.validate(); }, 250);
+    // Only poll authority while active/standby tunnels or waiting players exist (zero disk churn when idle).
+    this.timer = setInterval(() => { if (this.tunnels.size > 0 || this.waiters.size > 0) void this.validate(); }, 250);
+    this.timer.unref?.();
   }
 
   /** Serial, fail-closed reread also notices membership changes by another CLI process. */
@@ -90,7 +103,17 @@ export class RelayGameGateway {
       this.validating = (async () => {
         let route: GameRoute | null = null;
         try { route = await this.route(); } catch { /* uncertain authority revokes all routes */ }
+        if (this.stopping || !route || (this.lastTunnel && !sameRoute(route, this.lastTunnel.route))) {
+          this.lastTunnel = null;
+        }
         for (const t of this.tunnels) if (this.stopping || !sameRoute(route, t.route)) t.socket.destroy();
+        for (const w of [...this.waiters]) {
+          if (this.stopping || !sameRoute(route, w.route)) {
+            this.waiters.delete(w);
+            clearTimeout(w.timer);
+            w.resolve(null);
+          }
+        }
       })().finally(() => { this.validating = undefined; });
     }
     return this.validating;
@@ -106,29 +129,77 @@ export class RelayGameGateway {
     if (!isVerifiedPeerSocket(socket) || !this.server || this.stopping) throw new Error('Player gateway is unavailable');
     const route = await this.route();
     if (!route || route.owner !== source || route.generation !== generation || route.lineage !== lineage) throw new Error('Gateway denied: no confirmed custody for this generation and lineage');
-    if (this.stopping || this.tunnels.size >= MAX_GAME_CONNECTIONS || [...this.tunnels].filter(t => !t.active && !t.socket.destroyed).length >= MAX_STANDBY_TUNNELS) throw new Error('Gateway tunnel limit reached');
+    if (this.stopping || this.tunnels.size >= MAX_GAME_CONNECTIONS) throw new Error('Gateway tunnel limit reached');
+    const waiter = [...this.waiters].find(w => sameRoute(route, w.route));
+    if (!waiter && [...this.tunnels].filter(t => !t.active && !t.socket.destroyed).length >= MAX_STANDBY_TUNNELS) throw new Error('Gateway tunnel limit reached');
     const tunnel: Tunnel = { socket, route, active: false, lease: setTimeout(() => socket.destroy(), this.leaseMs), rejectEarlyData: () => {} };
     const rejectEarlyData = () => { if (!tunnel.active && socket.readableLength > 0) socket.destroy(); };
     tunnel.rejectEarlyData = rejectEarlyData;
     socket.on('readable', rejectEarlyData);
     this.tunnels.add(tunnel); socket.once('close', () => { clearTimeout(tunnel.lease); this.tunnels.delete(tunnel); });
+    this.lastTunnel = { route, at: Date.now() };
     await writeFrame(socket, { type: 'relay-tunnel-ready' });
     rejectEarlyData();
+    if (socket.destroyed || this.stopping) return;
+    // Hand straight to a player waiting during a burst/replenishment gap so they aren't falsely kicked.
+    const matched = [...this.waiters].find(w => sameRoute(route, w.route));
+    if (matched) {
+      this.waiters.delete(matched);
+      clearTimeout(matched.timer);
+      tunnel.active = true;
+      socket.off('readable', rejectEarlyData);
+      clearTimeout(tunnel.lease);
+      matched.resolve(tunnel);
+    }
+  }
+
+  private waitForTunnel(route: GameRoute, player: Socket): Promise<Tunnel | null> {
+    return new Promise<Tunnel | null>((resolve) => {
+      let settled = false;
+      const done = (tunnel: Tunnel | null) => {
+        if (settled) { if (tunnel) tunnel.socket.destroy(); return; }
+        settled = true;
+        this.waiters.delete(waiter);
+        clearTimeout(waiter.timer);
+        player.off('close', onPlayerClose);
+        resolve(tunnel);
+      };
+      const onPlayerClose = () => done(null);
+      const waiter: WaitingPlayer = {
+        route,
+        resolve: done,
+        timer: setTimeout(() => done(null), this.waitTunnelMs),
+      };
+      waiter.timer.unref?.();
+      this.waiters.add(waiter);
+      player.once('close', onPlayerClose);
+    });
   }
 
   private async forward(player: Socket): Promise<void> {
     const route = await this.route();
     if (this.stopping || player.destroyed) { player.destroy(); return; }
-    const tunnel = route ? [...this.tunnels].find(t => !t.active && !t.socket.destroyed && sameRoute(route, t.route)) : undefined;
+    let tunnel = route ? [...this.tunnels].find(t => !t.active && !t.socket.destroyed && sameRoute(route, t.route)) : undefined;
+    if (tunnel) {
+      tunnel.active = true;
+      tunnel.socket.off('readable', tunnel.rejectEarlyData);
+      clearTimeout(tunnel.lease);
+    } else if (route && this.waitTunnelMs > 0 && this.waiters.size < MAX_WAITING_PLAYERS) {
+      // Only wait when the checked-out host has active or recently registered tunnels (e.g. player join burst or rotation).
+      const hostRecentlyActive = [...this.tunnels].some(t => !t.socket.destroyed && sameRoute(route, t.route)) ||
+        (this.lastTunnel !== null && sameRoute(route, this.lastTunnel.route) && Date.now() - this.lastTunnel.at <= Math.max(this.leaseMs + 5000, 20000));
+      if (hostRecentlyActive) {
+        const awaited = await this.waitForTunnel(route, player);
+        if (awaited) tunnel = awaited;
+      }
+    }
+    if (this.stopping || player.destroyed) { tunnel?.socket.destroy(); player.destroy(); return; }
     if (!tunnel) {
       const idle = this.idleAnswer?.();
       if (idle) await answerNobodyHosting(player, idle); else player.destroy();
       return;
     }
-    tunnel.active = true;
-    tunnel.socket.off('readable', tunnel.rejectEarlyData);
-    clearTimeout(tunnel.lease);
-    player.once('close', () => tunnel.socket.destroy());
+    player.once('close', () => tunnel!.socket.destroy());
     tunnel.socket.once('close', () => player.destroy());
     try {
       await writeFrame(tunnel.socket, { type: 'relay-tunnel-start' });
@@ -142,6 +213,7 @@ export class RelayGameGateway {
     if (!this.closing) {
       this.stopping = true;
       clearInterval(this.timer);
+      for (const w of [...this.waiters]) { this.waiters.delete(w); clearTimeout(w.timer); w.resolve(null); }
       for (const t of this.tunnels) t.socket.destroy();
       for (const p of this.players) p.destroy();
       this.closing = new Promise<void>((resolve, reject) => this.server ? this.server.close(e => e ? reject(e) : resolve()) : resolve());
@@ -202,6 +274,10 @@ export async function startHostGameGateway(identity: PeerIdentity, relay: RelayE
   options: { expectedRoute?: { generation: number; lineage: string }; onStatus?: (status: { state: 'connecting' | 'ready' | 'error' | 'off'; detail: string }) => void } = {}): Promise<{ close: () => Promise<void> }> {
   if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) throw new Error('Local Minecraft port must be 1–65535');
   let stopped = false, idle = 0;
+  let activeRoute: GameRoute | null = null;
+  let lastDiscoveryAt = 0;
+  let backoffMs = 250;
+  let replenishTimer: NodeJS.Timeout | undefined;
   const sockets = new Set<Socket>();
   const work = new Set<Promise<void>>();
   const report = (state: 'connecting' | 'ready' | 'error' | 'off', detail: string) => {
@@ -209,9 +285,25 @@ export async function startHostGameGateway(identity: PeerIdentity, relay: RelayE
   };
   const track = (socket: Socket) => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); if (stopped) socket.destroy(); };
   const launch = (promise: Promise<void>) => { work.add(promise); void promise.finally(() => work.delete(promise)); };
+  const scheduleReplenish = (delayMs: number, forceDiscovery = false) => {
+    if (stopped) return;
+    if (delayMs <= 0 && !forceDiscovery) {
+      if (replenishTimer) { clearTimeout(replenishTimer); replenishTimer = undefined; }
+      launch(tick(false));
+      return;
+    }
+    if (replenishTimer) return;
+    replenishTimer = setTimeout(() => {
+      replenishTimer = undefined;
+      if (!stopped) launch(tick(forceDiscovery));
+    }, delayMs);
+    replenishTimer.unref?.();
+  };
   async function tunnel(route: GameRoute): Promise<void> {
     idle++;
     let standby = true;
+    let becameReady = false;
+    let errored = false;
     const leaveStandby = () => { if (standby) { standby = false; idle--; } };
     let socket: TLSSocket | undefined;
     let local: Socket | undefined;
@@ -219,14 +311,18 @@ export async function startHostGameGateway(identity: PeerIdentity, relay: RelayE
       socket = await connectPeer(identity, relay.fingerprint, relay.host, relay.port); track(socket);
       if (stopped) return;
       await writeFrame(socket, { ...relayRequest('game-tunnel'), generation: route.generation, lineage: route.lineage });
-      if ((await readFrame(socket, 4096)).type !== 'relay-tunnel-ready') throw new Error('Relay refused host tunnel');
+      if ((await readFrame(socket, 4096, 15000)).type !== 'relay-tunnel-ready') throw new Error('Relay refused host tunnel');
+      becameReady = true;
+      backoffMs = 250;
       report('ready', 'Pinned host tunnel is ready');
       const start = await readFrame(socket, 4096, 20000);
       if (start.type !== 'relay-tunnel-start' || stopped) throw new Error('Invalid tunnel activation');
       leaveStandby();
+      // Replenish immediately so bursts of players never starve the standby pool.
+      scheduleReplenish(0);
       // No requested remote target is accepted. Only the configured Minecraft port on literal loopback.
       // https://nodejs.org/docs/latest-v22.x/api/net.html#netcreateconnectionoptions-connectlistener
-      local = connect({ host: '127.0.0.1', port: localPort }); track(local); local.on('error', () => {});
+      local = connect({ host: '127.0.0.1', port: localPort }); track(local); local.setNoDelay(true); local.on('error', () => {});
       const destination = local;
       socket.once('close', () => destination.destroy());
       await new Promise<void>((resolve, reject) => {
@@ -240,30 +336,73 @@ export async function startHostGameGateway(identity: PeerIdentity, relay: RelayE
       await writeFrame(socket, { type: 'relay-tunnel-connected' });
       bridge(socket, local);
       await new Promise<void>(resolve => socket!.once('close', resolve));
-    } catch (error) { if (!stopped) report('error', (error as Error).message.slice(0, 512)); }
-    finally { leaveStandby(); socket?.destroy(); local?.destroy(); }
+    } catch (error) {
+      errored = true;
+      if (!stopped) report('error', (error as Error).message.slice(0, 512));
+    } finally {
+      const wasStandby = standby;
+      leaveStandby(); socket?.destroy(); local?.destroy();
+      if (!stopped) {
+        if (!becameReady && errored) {
+          // Registration/connect failed: re-verify route after bounded backoff instead of hammering the relay/directory.
+          activeRoute = null;
+          const wait = backoffMs;
+          backoffMs = Math.min(backoffMs * 2, 5000);
+          scheduleReplenish(wait, true);
+        } else if (idle < TARGET_STANDBY_TUNNELS) {
+          // Standby lease expired or active player finished: replenish promptly without polling gateway-status.
+          scheduleReplenish(wasStandby ? 30 : 0, false);
+        }
+      }
+    }
   }
   let ticking = false;
-  async function tick(): Promise<void> {
+  async function tick(forceDiscovery = false): Promise<void> {
     if (stopped || ticking) return;
     ticking = true;
     try {
-      const status = await discovery(identity, relay);
-      if (stopped) return;
-      if (!status.enabled || !status.route || status.route.owner !== identity.fingerprint) { report('off', status.detail); return; }
-      if (options.expectedRoute && (status.route.generation !== options.expectedRoute.generation || status.route.lineage !== options.expectedRoute.lineage)) {
-        for (const socket of sockets) socket.destroy();
-        report('error', 'Confirmed gateway route does not match local ownership lineage/generation'); return;
+      const needsDiscovery = forceDiscovery || !activeRoute || Date.now() - lastDiscoveryAt >= HEALTH_CHECK_MS;
+      if (needsDiscovery) {
+        const status = await discovery(identity, relay);
+        if (stopped) return;
+        if (!status.enabled || !status.route || status.route.owner !== identity.fingerprint) {
+          activeRoute = null;
+          report('off', status.detail);
+          const wait = backoffMs;
+          backoffMs = Math.min(backoffMs * 2, 5000);
+          scheduleReplenish(wait, true);
+          return;
+        }
+        if (options.expectedRoute && (status.route.generation !== options.expectedRoute.generation || status.route.lineage !== options.expectedRoute.lineage)) {
+          activeRoute = null;
+          for (const socket of sockets) socket.destroy();
+          report('error', 'Confirmed gateway route does not match local ownership lineage/generation');
+          return;
+        }
+        activeRoute = status.route;
+        lastDiscoveryAt = Date.now();
+        backoffMs = 250;
       }
-      while (idle < 2 && work.size < MAX_GAME_CONNECTIONS && !stopped) launch(tunnel(status.route));
-    } catch (error) { if (!stopped) report('error', (error as Error).message.slice(0, 512)); }
-    finally { ticking = false; }
+      const route = activeRoute;
+      if (!route) return;
+      while (idle < TARGET_STANDBY_TUNNELS && work.size < MAX_GAME_CONNECTIONS && !stopped) launch(tunnel(route));
+    } catch (error) {
+      if (!stopped) {
+        activeRoute = null;
+        report('error', (error as Error).message.slice(0, 512));
+        const wait = backoffMs;
+        backoffMs = Math.min(backoffMs * 2, 5000);
+        scheduleReplenish(wait, true);
+      }
+    } finally { ticking = false; }
   }
   report('connecting', 'Connecting pinned host tunnels');
-  const timer = setInterval(() => launch(tick()), 500);
-  launch(tick());
+  const timer = setInterval(() => launch(tick(true)), HEALTH_CHECK_MS);
+  timer.unref?.();
+  launch(tick(true));
   return { close: async () => {
     stopped = true; clearInterval(timer);
+    if (replenishTimer) { clearTimeout(replenishTimer); replenishTimer = undefined; }
     for (const socket of sockets) socket.destroy();
     await Promise.all([...work]);
     report('off', 'Host gateway is closed');

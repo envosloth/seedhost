@@ -22,7 +22,7 @@ import { addMods, addModBatch, exportClientPack, isModKind, isModName, listMods,
 import { ModrinthClient, assertModTarget, isGameVersion, isModLoader, isPluginLoader, isProjectKey, type ModLoader, type ModSearchFilters, type ModSide, type ModSort } from './modrinth.js';
 import { indexedMods, modTarget, readModIndex, writeModIndex, type ModVerificationCache } from './mod-index.js';
 import { installMod, assertModInstallComplete, type InstallModInput } from './mod-install.js';
-import { openRelayOperation, relayRequest, relayStatus, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayLiveStats, relayHostConsole, relayHostConsoleCommand, HOST_CONSOLE_RING_MAX, HOST_CONSOLE_MIN_ASK_MS, HOST_CONSOLE_DEMAND_MS, validateConsoleCommand, type RelayConsoleCommandRequest, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relaySetMembersCanResetWorld, relayDisbandGroup, relayDisbandStatus, relayDisbandNotice, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, type RelayCustody, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
+import { openRelayOperation, relayRequest, relayStatus, relayTransferVersion, relayInitialPublish, relayHostState, relayWithdrawOffer, relayRecoveryStatus, openRelayHostSession, relayLiveStats, relayHostConsole, relayHostConsoleCommand, HOST_CONSOLE_RING_MAX, HOST_CONSOLE_MIN_ASK_MS, HOST_CONSOLE_DEMAND_MS, validateConsoleCommand, type RelayConsoleCommandRequest, relayInvite, relayInviteFor, relayRemoveFriend, relayRecoverCheckout, relayRecoverStuckHosting, relayFriends, relaySetServerName, relaySetMembersCanResetWorld, relayDisbandGroup, relayDisbandStatus, relayDisbandNotice, relayLeaveGroup, RelayMembershipEnded, deniedByRelay, joinRelayInvite, validHostEndpoint, type RelayStatus, type RelayCustody, relayPublic, relaySharedAddress, relaySharedAddressKey, relaySetSharedAddress, type RelayHostSession, relayReleaseIdle, RelayTooOld, type RelayIdleRelease } from './relay-client.js';
 import { decodeInvite, type Invite } from './invites.js';
 import { relayAlwaysOnStatus, relayAlwaysOnYield, type AlwaysOnView } from './keep-online.js';
 import { friendName, fingerprintOK } from './relay-friends-store.js';
@@ -380,6 +380,7 @@ export class SeedHostApplication {
   private groupTunnelState: { state: 'off' | 'connecting' | 'ready' | 'error'; detail: string } = { state: 'off', detail: 'This PC is not hosting a group world' };
   /** What each group last said about "keep this group online" (group fingerprint → view; null = unknown/older group). */
   private readonly groupKeepOnline = new Map<string, AlwaysOnView | null>();
+  private readonly groupKeepOnlineAt = new Map<string, number>();
   private gatewayTunnel?: { close: () => Promise<void> };
   private gatewayEpoch = 0;
   private gatewayState: {state: 'off' | 'connecting' | 'ready' | 'error'; detail: string} = { state: 'off', detail: 'No local host tunnel is active' };
@@ -1642,8 +1643,14 @@ export class SeedHostApplication {
     const peer = this.saved.peers.find((entry) => entry.fingerprint === group.fingerprint);
     if (!peer) return false;
     // "Keep this group online": the group's one address lives on the always-on PC and forwards to whoever hosts.
-    const keep = await relayAlwaysOnStatus(this.identity, peer).catch(() => null);
-    this.groupKeepOnline.set(group.fingerprint, keep);
+    const freshKeep = this.groupKeepOnline.has(group.fingerprint) && Date.now() - (this.groupKeepOnlineAt.get(group.fingerprint) ?? 0) < 5000;
+    const keep = freshKeep
+      ? this.groupKeepOnline.get(group.fingerprint) ?? null
+      : await relayAlwaysOnStatus(this.identity, peer).catch(() => null);
+    if (!freshKeep) {
+      this.groupKeepOnline.set(group.fingerprint, keep);
+      this.groupKeepOnlineAt.set(group.fingerprint, Date.now());
+    }
     if (keep?.alwaysOn) return this.startGroupGameTunnel(server, peer, keep.alwaysOn.deviceName);
     if (!this.options.groupAddress) return false;
     this.staleGroupAddressView(group.fingerprint);
@@ -4297,11 +4304,13 @@ export class SeedHostApplication {
           this.saved.activeServerId = bound[0].id;
           await this.persist();
           // Only the still safely-owned stopped holder may publish local edits; legacy uncertain holders remain fenced.
+          let preStatus: RelayStatus | null | undefined = initial ?? undefined;
           if (initial?.state === 'transferred' && initial.owner === this.identity.fingerprint) {
             this.setBusy('startGroup: publishing stopped changes');
             await this.park();
+            preStatus = undefined;
           }
-          await this.claimBoundServer(this.requireRelay(), token);
+          await this.claimBoundServer(this.requireRelay(), token, 'host', preStatus);
         }
       }
       endSync?.();
@@ -4422,7 +4431,16 @@ export class SeedHostApplication {
         revalidate();
         if (server.group) {
           // A 0.9+ group: say this PC opens its tunnels to an address kept online elsewhere (an older group never sees it).
-          const tunnels = await relayAlwaysOnStatus(this.identity, this.requireRelay()).then(() => true, (error) => { if (error instanceof RelayTooOld) return false; throw error; });
+          let tunnels = false;
+          try {
+            const view = await relayAlwaysOnStatus(this.identity, this.requireRelay());
+            this.groupKeepOnline.set(server.group.fingerprint, view);
+            this.groupKeepOnlineAt.set(server.group.fingerprint, Date.now());
+            tunnels = true;
+          } catch (error) {
+            if (error instanceof RelayTooOld) tunnels = false;
+            else throw error;
+          }
           revalidate();
           const authority = await ledger.status();
           if (!authority.lineage) throw new Error('Group hosting requires verified lineage');
@@ -5633,7 +5651,7 @@ export class SeedHostApplication {
     const relay = this.requireRelay();
     const status = await this.reachRelay(relay, 'This PC’s copy was not changed.');
     if (!status || status.snapshotId === server.snapshotId) return unchanged;
-    const socket = await openRelayOperation(this.identity, relay, 'fetch');
+    const socket = await openRelayOperation(this.identity, relay, relayTransferVersion(relay.fingerprint) === 3 ? 'fetch-v3' : 'fetch');
     let received: SnapshotManifest | undefined;
     try {
       await receiveSnapshot(socket, relay.fingerprint, server.storeDir, async (snapshot, _source, offer) => {
@@ -7115,8 +7133,8 @@ export class SeedHostApplication {
     return !server.installPending && known.snapshotId === server.snapshotId ? 'latest' : 'behind';
   }
 
-  private async reachRelay(relay: SavedPeer, consequence: string): Promise<RelayStatus | null> {
-    try { const status = await relayStatus(this.identity, relay); this.noteGroupCustody(relay.fingerprint, status); return status; }
+  private async reachRelay(relay: SavedPeer, consequence: string, options: { retries?: number } = {}): Promise<RelayStatus | null> {
+    try { const status = await relayStatus(this.identity, relay, options); this.noteGroupCustody(relay.fingerprint, status); return status; }
     catch (error) {
       if (/^Relay refused/.test((error as Error).message)) throw error;
       throw new Error(`The relay is unreachable (${(error as Error).message}). ${consequence}`, { cause: error });
@@ -7155,7 +7173,9 @@ export class SeedHostApplication {
         // reachable relay, so unreachable relays keep the wrapped refusal above instead of leaking
         // raw transport errors and local fences stay ahead of any network work.
         const members = await relayFriends(this.identity, peer);
-        if (members.owner === this.identity.fingerprint) await relaySetServerName(this.identity, peer, canonicalName);
+        if (members.owner === this.identity.fingerprint && members.serverMetadata?.name !== canonicalName) {
+          await relaySetServerName(this.identity, peer, canonicalName);
+        }
       }
       let snapshotId = verifiedSnapshotId;
       if (!snapshotId || snapshotId !== server.snapshotId || state.snapshotId !== snapshotId) {
@@ -7174,7 +7194,7 @@ export class SeedHostApplication {
     let result: Awaited<ReturnType<typeof sendSnapshotToPeer>>;
     try {
       result = await this.timed('group copy', () => sendSnapshotToPeer(this.identity, peer, server.storeDir, offer.snapshotId, offer,
-        relay ? { preface: relayRequest('park') } : {}));
+        relay ? { preface: relayRequest('park'), protocolVersion: relayTransferVersion(peer.fingerprint) } : {}));
     } catch (error) {
       const message = String((error as Error)?.message ?? error);
       // A relay that cannot store the world because its own volume is full needs a different next step than a
@@ -7237,9 +7257,9 @@ export class SeedHostApplication {
     await this.operation('claimFromRelay', token => this.claimBoundServer(relay, token));
   }
 
-  private async claimBoundServer(relay: SavedPeer, token: symbol, purpose: 'host' | 'edit' = 'host'): Promise<void> {
+  private async claimBoundServer(relay: SavedPeer, token: symbol, purpose: 'host' | 'edit' = 'host', precheckedStatus?: RelayStatus): Promise<void> {
       const me = this.identity.fingerprint;
-      let status = await this.reachRelay(relay, 'Nothing was changed.');
+      let status: RelayStatus | null = precheckedStatus ?? await this.reachRelay(relay, 'Nothing was changed.');
       if (!status) throw new Error('The relay holds no server yet. Park one on it from the PC that has it.');
       if (status.state === 'transferred') {
         if (status.owner === me) throw new Error('This PC already holds the server; there is nothing to claim.');
@@ -7253,7 +7273,7 @@ export class SeedHostApplication {
       const held = this.activeServer();
       this.claimReuse = held && !held.installPending && status.state === 'owned' && status.snapshotId === held.snapshotId && await this.folderHolds(held)
         ? { serverId: held.id, snapshotId: held.snapshotId } : undefined;
-      const socket = await openRelayOperation(this.identity, relay, 'claim');
+      const socket = await openRelayOperation(this.identity, relay, relayTransferVersion(relay.fingerprint) === 3 ? 'claim-v3' : 'claim');
       let activation: Promise<void> | undefined;
       let accepted = false;
       let decline: IncomingPreAcceptanceDecline | undefined;
@@ -7298,6 +7318,7 @@ export class SeedHostApplication {
     let oldRelay = false;
     let asked = 0;
     let yielded = false;
+    let pollDelayMs = 500;
     const previousBusy = this.busy;
     try {
       for (;;) {
@@ -7332,7 +7353,8 @@ export class SeedHostApplication {
           if (release?.observed === 'hosting') throw new Error(this.heldElsewhereMessage(name, release, false) + unchanged);
         }
         if (Date.now() >= deadline) throw new Error(this.heldElsewhereMessage(name, release, oldRelay) + unchanged);
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await new Promise(resolve => setTimeout(resolve, pollDelayMs));
+        pollDelayMs = Math.min(1500, pollDelayMs + 250);
         status = await this.reachRelay(relay, unchanged.trim());
       }
     } finally { if (this.busy !== null) this.setBusy(previousBusy); }
@@ -7452,7 +7474,7 @@ export class SeedHostApplication {
     if (local.state === 'uncertain' && !await this.serverProcessGone(server, await readAdmission(this.root, server.id).catch(() => null))) {
       throw new Error('A server process for this world may still be running on this PC, so it was left alone. Close it (or restart this PC); the world then goes back by itself.');
     }
-    const status = await this.reachRelay(relay, 'The world stays on this PC for now.');
+    const status = await this.reachRelay(relay, 'The world stays on this PC for now.', { retries: 0 });
     if (local.state !== 'owned') return 'hand back';
     // A world the group never published stays here until its first Start shares it; a world the group moved on with
     // (taken back while this PC was away) is adopted by the next Start here. Neither is handed over anything.
@@ -7653,7 +7675,7 @@ export class SeedHostApplication {
     }
     const targetStoreDir = container ? path.join(container, SERVER_BACKUPS_FOLDER, newStoreFolderId()) : sharedDefaultStore(this.root);
     if (container && pathTooLong(targetStoreDir, STORE_LONGEST_RELATIVE)) throw new Error(PATH_TOO_LONG + ' Nothing was changed.');
-    const socket = await openRelayOperation(this.identity, peer, 'claim');
+    const socket = await openRelayOperation(this.identity, peer, relayTransferVersion(peer.fingerprint) === 3 ? 'claim-v3' : 'claim');
     let activation: Promise<void> | undefined;
     let accepted = false;
     let decline: IncomingPreAcceptanceDecline | undefined;
