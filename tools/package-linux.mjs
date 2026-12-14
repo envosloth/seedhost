@@ -23,6 +23,7 @@ const directories = await packager({
     /^\/\.git(?:\/|$)/,
     /^\/\.github(?:\/|$)/,
     /^\/\.test-data(?:\/|$)/,
+    /^\/packaging(?:\/|$)/,
     /^\/release(?:\/|$)/,
     /^\/tests(?:\/|$)/,
     /^\/src(?:\/|$)/,

@@ -1,0 +1,40 @@
+{
+    "version": "0.9.6-beta",
+    "description": "Free, open-source desktop app for friends to take turns hosting a shared Minecraft Java server on their own PCs",
+    "homepage": "https://seedhost.org",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/seedhost/seedhost/releases/download/v0.9.6-beta/SeedHost-0.9.6-beta-win32-x64.zip",
+            "hash": "164583a0bb4c6186187d9a124ee18e3e03571bf65c1d07ee031b3bf3c773ab2b"
+        }
+    },
+    "extract_dir": "SeedHost-win32-x64",
+    "bin": [
+        [
+            "SeedHost.exe",
+            "seedhost"
+        ]
+    ],
+    "shortcuts": [
+        [
+            "SeedHost.exe",
+            "SeedHost"
+        ]
+    ],
+    "checkver": {
+        "url": "https://api.github.com/repos/seedhost/seedhost/releases",
+        "jsonpath": "$[0].tag_name",
+        "regex": "v([\\d.]+(?:-[\\w.]+)?)"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/seedhost/seedhost/releases/download/v$version/SeedHost-$version-win32-x64.zip",
+                "hash": {
+                    "url": "https://github.com/seedhost/seedhost/releases/download/v$version/SHA256SUMS.txt"
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,21 @@
+pkgbase = seedhost-bin
+	pkgdesc = Free, open-source desktop app for friends to take turns hosting a shared Minecraft Java server
+	pkgver = 0.9.6_beta
+	pkgrel = 1
+	url = https://seedhost.org
+	arch = x86_64
+	license = MIT
+	depends = gtk3
+	depends = nss
+	depends = alsa-lib
+	depends = libsecret
+	optdepends = java-runtime: use system Java instead of built-in Java downloads
+	optdepends = gnome-keyring: Secret Service keyring backend for storing SeedHost credentials
+	provides = seedhost
+	conflicts = seedhost
+	options = !strip
+	options = !debug
+	source = https://github.com/seedhost/seedhost/releases/download/v0.9.6-beta/SeedHost-0.9.6-beta-linux-x64.tar.gz
+	sha256sums = 65ce33841ba8bc49fd4b52907a91f8fd91b2906ed60d4e19bc22fd92d4e7c4ed
+
+pkgname = seedhost-bin
