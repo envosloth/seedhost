@@ -22,7 +22,7 @@ async function run(t, names, fileTimeoutMs) {
   const dir = await mkdtemp(path.join(process.env.TMPDIR ?? '/tmp', 'runner-bounds-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   for (const name of names) await writeFile(path.join(dir, name), FIXTURES[name]);
-  const child = spawn(process.execPath, [...testRunnerArgs({ fileTimeoutMs }), ...names.map(name => path.join(dir, name))], { cwd: dir, env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+  const child = spawn(process.execPath, [...testRunnerArgs({ fileTimeoutMs }), '--test-reporter=tap', ...names.map(name => path.join(dir, name))], { cwd: dir, env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
   let output = '';
   child.stdout.on('data', chunk => { output += chunk; });
   child.stderr.on('data', chunk => { output += chunk; });
@@ -37,7 +37,8 @@ test('a stalled test fails the run by name instead of holding it open', { timeou
   const { code, output } = await run(t, ['leaks-after-timeout.test.mjs', 'stalls-without-timeout.test.mjs', 'passes.test.mjs'], 2000);
   assert.equal(code, 1, output);
   assert.match(output, /not ok \d+ - times out and leaves a listening socket behind/);
-  assert.match(output, /not ok \d+ - \S*stalls-without-timeout\.test\.mjs/, 'a file whose test never ends is named once the file bound passes');
+  // Node 22 names the stalled file here, Node 24 the stalled test itself; either one says where the run stopped.
+  assert.match(output, /not ok \d+ - (never finishes and sets no timeout of its own|\S*stalls-without-timeout\.test\.mjs)/, 'a file whose test never ends is named once the file bound passes');
   assert.match(output, /ok \d+ - passes/);
 });
 
