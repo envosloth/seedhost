@@ -785,13 +785,11 @@ export class Updater {
 
   private async extract(archive: string, destination: string): Promise<string | null> {
     if (this.options.platform === 'win32') {
-      const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
-      const command = `Expand-Archive -LiteralPath ${quote(archive)} -DestinationPath ${quote(destination)} -Force`;
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn('powershell.exe', [...this.headless(), '-Command', command], { stdio: 'ignore', windowsHide: true });
-        child.on('error', reject);
-        child.on('exit', (code) => { if (code === 0) resolve(); else reject(new Error('The update package could not be extracted')); });
-      });
+      const tarExe = 'C:/Windows/System32/tar.exe';
+      const { stdout } = await runCommandAsync(tarExe, ['-tf', archive], { timeoutMs: 60000 });
+      assertSafeTarEntries(stdout);
+      await mkdir(destination, { recursive: true });
+      await runCommandAsync(tarExe, ['-xf', archive, '-C', destination], { timeoutMs: 180000 });
       const direct = path.join(destination, 'SeedHost.exe');
       try { await readFile(direct); return destination; } catch { /* fall through */ }
       const entries = await readdir(destination, { withFileTypes: true });

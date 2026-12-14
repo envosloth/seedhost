@@ -41,6 +41,7 @@ async function workspace(prefix:string) {
   const source = path.join(root, 'source');
   await mkdir(source);
   await writeFile(path.join(source, 'eula.txt'), 'eula=true\n');
+  await writeFile(path.join(source, 'server.properties'), 'server-port=0\n');
   await writeFile(path.join(source, 'world.bin'), 'original world');
   return {root, source};
 }
@@ -145,7 +146,7 @@ test('approval completing after transport timeout cannot overwrite a newly impor
     const failure=await pending;assert.match(String(failure),/timed out|disconnected/i);
     await idle(b);assert.equal((await b.getState()).server,null);
     const replacement=path.join(root,'replacement');await mkdir(replacement);
-    await writeFile(path.join(replacement,'eula.txt'),'eula=true\n');await writeFile(path.join(replacement,'world.bin'),'new local lineage');
+    await writeFile(path.join(replacement,'eula.txt'),'eula=true\n');await writeFile(path.join(replacement,'server.properties'),'server-port=0\n');await writeFile(path.join(replacement,'world.bin'),'new local lineage');
     await b.importExisting(replacement,true);await b.saveProfile({executable:process.execPath,args:[fixture,'--lifetime-ms=30000']});await b.startServer(true);
     const original=(await b.getState()).server!;
     const disk=await readFile(path.join(root,'b','state.json'),'utf8');

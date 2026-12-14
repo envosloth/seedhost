@@ -5,7 +5,7 @@ import path from 'node:path';
 import {createIdentity} from '../src/core/peer-transport.js';
 import {OwnershipLedger} from '../src/core/ownership.js';
 const mod:any=await import('../src/core/application.js');
-async function setup(){await mkdir('.test-data',{recursive:true});const root=await mkdtemp(path.resolve('.test-data/app-safety-'));const source=path.join(root,'source');await mkdir(source);await writeFile(path.join(source,'eula.txt'),'eula=true\n');await writeFile(path.join(source,'world.bin'),'safe');const identity=await createIdentity();const app=new mod.SeedHostApplication(path.join(root,'profile'),identity);await app.open();await app.importExisting(source,true);await app.saveProfile({executable:process.execPath,args:[path.resolve('tools/fake-java-server.mjs')]});return {root,source,identity,app};}
+async function setup(){await mkdir('.test-data',{recursive:true});const root=await mkdtemp(path.resolve('.test-data/app-safety-'));const source=path.join(root,'source');await mkdir(source);await writeFile(path.join(source,'eula.txt'),'eula=true\n');await writeFile(path.join(source,'server.properties'),'server-port=0\n');await writeFile(path.join(source,'world.bin'),'safe');const identity=await createIdentity();const app=new mod.SeedHostApplication(path.join(root,'profile'),identity);await app.open();await app.importExisting(source,true);await app.saveProfile({executable:process.execPath,args:[path.resolve('tools/fake-java-server.mjs')]});return {root,source,identity,app};}
 test('metadata revision mismatch cannot start a process or silently change ledger authority',async()=>{
   const {root,app,identity}=await setup();
   try{

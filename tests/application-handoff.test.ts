@@ -12,7 +12,7 @@ test('two application instances replicate without authority, then explicitly han
   const a=new mod.SeedHostApplication(path.join(root,'a'),ia,{confirmIncomingHandoff:async()=>true});
   const b=new mod.SeedHostApplication(path.join(root,'b'),ib,{confirmIncomingHandoff:async()=>{approvals++;return allow;}});
   try{
-    const source=path.join(root,'source');await mkdir(source);await writeFile(path.join(source,'eula.txt'),'eula=true\n');await writeFile(path.join(source,'world.bin'),'initial');
+    const source=path.join(root,'source');await mkdir(source);await writeFile(path.join(source,'eula.txt'),'eula=true\n');await writeFile(path.join(source,'server.properties'),'server-port=0\n');await writeFile(path.join(source,'world.bin'),'initial');
     await a.open();await b.open();await a.importExisting(source,true);
     await a.saveProfile({executable:process.execPath,args:[path.resolve('tools/fake-java-server.mjs')]});
     await a.startPeerListener();await b.startPeerListener();

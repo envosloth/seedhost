@@ -15,6 +15,7 @@ async function setup(prefix: string) {
   const source = path.join(root, 'source');
   await mkdir(source);
   await writeFile(path.join(source, 'eula.txt'), 'eula=true\n');
+  await writeFile(path.join(source, 'server.properties'), 'server-port=0\n');
   await writeFile(path.join(source, 'world.bin'), 'original');
   const identity = await createIdentity();
   const app = new SeedHostApplication(path.join(root, 'profile'), identity);

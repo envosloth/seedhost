@@ -10,7 +10,7 @@ test('closing is refused during recipient approval, and an explicit decline rest
   const a=new mod.SeedHostApplication(path.join(root,'a'),ia),b=new mod.SeedHostApplication(path.join(root,'b'),ib,{confirmIncomingHandoff:async()=>{notify();return decision;}});
   let pending:Promise<unknown>|undefined;
   try{
-    const source=path.join(root,'source');await mkdir(source);await writeFile(path.join(source,'eula.txt'),'eula=true\n');await a.open();await b.open();await a.importExisting(source,true);await a.saveProfile({executable:process.execPath,args:[path.resolve('tools/fake-java-server.mjs')]});
+    const source=path.join(root,'source');await mkdir(source);await writeFile(path.join(source,'eula.txt'),'eula=true\n');await writeFile(path.join(source,'server.properties'),'server-port=0\n');await a.open();await b.open();await a.importExisting(source,true);await a.saveProfile({executable:process.execPath,args:[path.resolve('tools/fake-java-server.mjs')]});
     await a.startPeerListener();await b.startPeerListener();await a.addPeer({name:'B',fingerprint:ib.fingerprint,...(await b.getState()).peerEndpoint});await b.addPeer({name:'A',fingerprint:ia.fingerprint,...(await a.getState()).peerEndpoint});
     pending=a.handoff(ib.fingerprint).catch((e:Error)=>e);await waiting;
     await assert.rejects(b.close(),/operation|progress/i);approve(false);const error=await pending;assert.match(String(error),/declined/i);

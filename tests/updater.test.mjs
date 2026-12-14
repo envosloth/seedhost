@@ -31,7 +31,7 @@ async function makeFixtureZip(root) {
   // Doubles as the relaunch marker for the apply-script test: a file that reports when it started.
   await writeFile(path.join(payload, 'SeedHost.cmd'), '@echo off\r\necho launched > "%~dp0relaunched.marker"\r\nexit /b 0\r\n');
   const zip = path.join(root, 'SeedHost-0.6.0-alpha-win32-x64.zip');
-  const result = powershell(['-Command', `Compress-Archive -LiteralPath ${psQuote(payload)} -DestinationPath ${psQuote(zip)} -Force`]);
+  const result = spawnSync('C:/Windows/System32/tar.exe', ['-a', '-c', '-f', zip, '-C', source, 'SeedHost-win32-x64'], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const bytes = await readFile(zip);
   return { zip, bytes, name: path.basename(zip), sha: createHash('sha256').update(bytes).digest('hex') };

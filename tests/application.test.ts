@@ -12,6 +12,7 @@ test('application imports only confirmed-stopped copies and keeps gateway option
     const source=path.join(root,'source');await mkdir(path.join(source,'world'),{recursive:true});
     await writeFile(path.join(source,'world','fixture.bin'),Buffer.from([0,1,254,255]));
     await writeFile(path.join(source,'eula.txt'),'eula=true\n');
+    await writeFile(path.join(source,'server.properties'),'server-port=0\n');
     const app=new mod.SeedHostApplication(path.join(root,'managed'),await createIdentity());
     await app.open();
     assert.equal((await app.getState()).settings.persistentAddress,false);
@@ -30,6 +31,7 @@ test('application actually runs and gracefully stops its owned process without a
   try{
     const source=path.join(root,'source');await mkdir(source);
     await writeFile(path.join(source,'eula.txt'),'eula=true\n');
+    await writeFile(path.join(source,'server.properties'),'server-port=0\n');
     await writeFile(path.join(source,'world-fixture.bin'),'original');
     await app.open();await app.importExisting(source,true);
     assert.equal(typeof app.saveProfile,'function');
