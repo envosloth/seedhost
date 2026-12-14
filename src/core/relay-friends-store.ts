@@ -123,7 +123,16 @@ export async function durableJSON(file: string, value: unknown): Promise<void> {
   try {
     try { await handle.writeFile(JSON.stringify(value)); await handle.sync(); }
     finally { await handle.close(); }
-    await rename(temporary, file);
+    // Windows denies replacing a file that another process (an antivirus or indexer scan, or a reader without
+    // delete-sharing) briefly holds open. Retry only that transient denial, as onboarding does; a lasting one still fails.
+    const delays = process.platform === 'win32' ? [10, 20, 40, 80, 160] : [];
+    for (let attempt = 0; ; attempt++) {
+      try { await rename(temporary, file); break; }
+      catch (error) {
+        if (attempt >= delays.length || !['EPERM', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+        await delay(delays[attempt]);
+      }
+    }
     await syncDirectory(path.dirname(file));
   }
   finally { await rm(temporary, { force: true }); }
