@@ -11,16 +11,20 @@ const KEY='c'.repeat(64), AGENT='239a25b9-9377-4d34-be26-94f11ec1813e';
 const ids=['493875ca-042a-49ea-87ce-0734209d40f8','593875ca-042a-49ea-87ce-0734209d40f8'];
 export async function fixture(t){
  const root=await mkdtemp(path.join(process.env.TMPDIR,'public-bindings-'));
- // This removal is registered first, so it runs before each test's own manager.close(); a manager still saving can
- // add a file mid-removal (ENOTEMPTY on Windows CI). Retry like server-group-isolation does; no assertion changes.
- t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:50}));
+ // node:test runs after-hooks in the order they were added, so this folder would be removed before each test's own
+ // manager.close(), while a manager may still be saving into it (ENOTEMPTY or ENOENT on Windows CI). Run the test's
+ // own cleanups first, in their usual order, then remove the folder. No assertion changes.
+ const after=t.after.bind(t),cleanups=[];t.after=fn=>{cleanups.push(fn);};
+ after(async()=>{try{for(const fn of cleanups)await fn();}finally{await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:50});}});
  const tunnels=[],creates=[];let reachable=true, fail=false;
+ // Waits for a settled state poll for up to 10 s rather than 100 rounds: Windows timers tick at about 15 ms, so 100 rounds
+ // ran out on a slow CI runner while the work was still finishing. They return as soon as the state settles.
  // createVisibleMs/pollMs keep the provider list-lag wait short here; that wait is exercised in playit-address-fixes.test.mjs.
  const deps={vault:{encrypt:v=>Buffer.from('encrypted:'+v),decrypt:v=>v.toString().slice(10)},externalAgent:true,adoptKey:async()=>KEY,createVisibleMs:30,pollMs:5,
  claim:async()=>{throw Error('unexpected claim');},probe:async()=>reachable,
  api:async(key,route,payload)=>{assert.equal(key,KEY);if(fail)throw Error('quota exhausted');if(route==='/v1/agents/rundata')return {agent_id:AGENT};if(route==='/v1/tunnels/list')return {tunnels};if(route==='/tunnels/create'){
  creates.push(payload);const n=creates.length-1;tunnels.push({id:ids[n],name:payload.name,tunnel_type:'minecraft-java',origin:{type:'agent',details:{agent_id:AGENT,config_data:{fields:[{name:'local_ip',value:payload.origin.data.local_ip},{name:'local_port',value:String(payload.origin.data.local_port)}]}}},connect_addresses:[{value:{address:`server-${n}.tun.ply.gg`}}]});return {}; }throw Error(route);}};
- const settle=async pa=>{for(let i=0;i<100;i++){const s=pa.status();if(['reachable','reserved','error'].includes(s.state))return s;await new Promise(r=>setTimeout(r,5));}return pa.status();};
+ const settle=async pa=>{for(let i=0,end=Date.now()+10000;Date.now()<end;i++){const s=pa.status();if(['reachable','reserved','error'].includes(s.state))return s;await new Promise(r=>setTimeout(r,5));}return pa.status();};
  return {root,deps,tunnels,creates,settle,setReachable:v=>reachable=v,setFail:v=>fail=v};
 }
 
@@ -36,7 +40,7 @@ test('two ordinary servers reserve independent stable tunnels through one approv
  const f=await fixture(t),a={id:'world-a',playerPort:25565,state:'running'},b={id:'world-b',playerPort:25567,state:'stopped'},servers=[a,b];
  let approvals=0;const deps={...f.deps,adoptKey:async()=>{approvals++;return KEY;}};
  let manager=new publicModule.PerServerPublicAddresses(f.root,deps);t.after(()=>manager.close());
- const settle=async(id)=>{for(let i=0;i<100;i++){const s=manager.status(servers.find(x=>x.id===id));if(['reachable','reserved','error'].includes(s.state))return s;await new Promise(r=>setTimeout(r,5));}return manager.status(servers.find(x=>x.id===id));};
+ const settle=async(id)=>{for(let i=0,end=Date.now()+10000;Date.now()<end;i++){const s=manager.status(servers.find(x=>x.id===id));if(['reachable','reserved','error'].includes(s.state))return s;await new Promise(r=>setTimeout(r,5));}return manager.status(servers.find(x=>x.id===id));};
  await Promise.all([manager.enable(a,servers),manager.enable(b,servers)]);
  const addressA=(await settle(a.id)).address,addressB=(await settle(b.id)).address;
  assert.ok(addressA);assert.ok(addressB);assert.notEqual(addressA,addressB);
@@ -69,7 +73,7 @@ test('disabling while a public probe is pending cannot resurrect its address',as
 test('restoring colliding ports stays available without starting any external reservation',async t=>{
  const f=await fixture(t),a={id:'a',playerPort:25565,state:'running'},b={id:'b',playerPort:25567,state:'offline'};
  let manager=new publicModule.PerServerPublicAddresses(f.root,f.deps);await manager.enable(a,[a,b]);
- for(let i=0;i<100&&!manager.status(a).address;i++)await new Promise(r=>setTimeout(r,5));
+ for(let i=0,end=Date.now()+10000;Date.now()<end&&!manager.status(a).address;i++)await new Promise(r=>setTimeout(r,5));
  await manager.close();manager=new publicModule.PerServerPublicAddresses(f.root,f.deps);t.after(()=>manager.close());b.playerPort=a.playerPort;
  await manager.restore([a,b]);assert.equal(manager.status(a).state,'error');assert.equal(manager.status(a).address,null);assert.equal(f.creates.length,1);
 });
@@ -90,7 +94,7 @@ test('external tunnel disabled flags never advertise reachable even when a probe
 
 test('disconnecting one shared-agent binding truthfully warns that the external tunnel remains',async t=>{
  const f=await fixture(t),a={id:'a',playerPort:25565,state:'running'},manager=new publicModule.PerServerPublicAddresses(f.root,f.deps);t.after(()=>manager.close());
- await manager.enable(a,[a]);for(let i=0;i<100&&!manager.status(a).address;i++)await new Promise(r=>setTimeout(r,5));
+ await manager.enable(a,[a]);for(let i=0,end=Date.now()+10000;Date.now()<end&&!manager.status(a).address;i++)await new Promise(r=>setTimeout(r,5));
  const status=await manager.disable(a);assert.equal(status.state,'off');assert.match(status.detail,/tunnel.*may still|external.*remains/i);assert.equal(f.tunnels.length,1);
 });
 
@@ -143,7 +147,7 @@ test('port edits during agent approval are fenced before tunnel mutation',async 
 
 test('a copied binding cannot migrate a retired server address onto another server with the same port',async t=>{
  const f=await fixture(t),a={id:'a',playerPort:25565,state:'running'},b={id:'b',playerPort:25565,state:'running'};
- let manager=new publicModule.PerServerPublicAddresses(f.root,f.deps);await manager.enable(a,[a]);for(let i=0;i<100&&!manager.status(a).address;i++)await new Promise(r=>setTimeout(r,5));await manager.close();
+ let manager=new publicModule.PerServerPublicAddresses(f.root,f.deps);await manager.enable(a,[a]);for(let i=0,end=Date.now()+10000;Date.now()<end&&!manager.status(a).address;i++)await new Promise(r=>setTimeout(r,5));await manager.close();
  const filename=id=>path.join(f.root,'public-servers',createHash('sha256').update(id).digest('hex'),'public-address','playit.json');
  await (await import('node:fs/promises')).mkdir(path.dirname(filename(b.id)),{recursive:true});await writeFile(filename(b.id),await readFile(filename(a.id)));
  manager=new publicModule.PerServerPublicAddresses(f.root,f.deps);t.after(()=>manager.close());await manager.restore([b]);await new Promise(r=>setTimeout(r,50));
@@ -152,7 +156,7 @@ test('a copied binding cannot migrate a retired server address onto another serv
 
 test('duplicate provider addresses are never advertised as distinct server bindings',async t=>{
  const f=await fixture(t),a={id:'a',playerPort:25565,state:'running'},b={id:'b',playerPort:25567,state:'running'},manager=new publicModule.PerServerPublicAddresses(f.root,f.deps);t.after(()=>manager.close());
- await manager.enable(a,[a,b]);await manager.enable(b,[a,b]);for(let i=0;i<100&&(!manager.status(a).address||!manager.status(b).address);i++)await new Promise(r=>setTimeout(r,5));
+ await manager.enable(a,[a,b]);await manager.enable(b,[a,b]);for(let i=0,end=Date.now()+10000;Date.now()<end&&(!manager.status(a).address||!manager.status(b).address);i++)await new Promise(r=>setTimeout(r,5));
  for(const tunnel of f.tunnels)tunnel.connect_addresses=[{value:{address:'duplicate.tun.ply.gg'}}];await manager.refresh(a,true);await manager.refresh(b,true);
  assert.equal(manager.status(a).address,null);assert.equal(manager.status(b).address,null);assert.equal(manager.status(a).state,'error');assert.equal(manager.status(b).state,'error');
 });
