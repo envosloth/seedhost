@@ -10,7 +10,10 @@ const {PublicAddress}=publicModule;
 const KEY='c'.repeat(64), AGENT='239a25b9-9377-4d34-be26-94f11ec1813e';
 const ids=['493875ca-042a-49ea-87ce-0734209d40f8','593875ca-042a-49ea-87ce-0734209d40f8'];
 export async function fixture(t){
- const root=await mkdtemp(path.join(process.env.TMPDIR,'public-bindings-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const root=await mkdtemp(path.join(process.env.TMPDIR,'public-bindings-'));
+ // This removal is registered first, so it runs before each test's own manager.close(); a manager still saving can
+ // add a file mid-removal (ENOTEMPTY on Windows CI). Retry like server-group-isolation does; no assertion changes.
+ t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:50}));
  const tunnels=[],creates=[];let reachable=true, fail=false;
  // createVisibleMs/pollMs keep the provider list-lag wait short here; that wait is exercised in playit-address-fixes.test.mjs.
  const deps={vault:{encrypt:v=>Buffer.from('encrypted:'+v),decrypt:v=>v.toString().slice(10)},externalAgent:true,adoptKey:async()=>KEY,createVisibleMs:30,pollMs:5,
