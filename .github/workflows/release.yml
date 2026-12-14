@@ -36,7 +36,14 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: npm run build
+      # Same checks as CI, on this exact commit, so a release can't ship code whose tests fail
+      # (0.9.7-beta was tagged on a commit with no CI run while Windows CI was red on main).
+      - name: Type-check
+        run: npm run typecheck
+      - name: Build and run headless core tests
+        run: npm run test:core
+        env:
+          TMPDIR: ${{ runner.temp }}
       - name: Package
         run: node ${{ matrix.script }}
         env:
