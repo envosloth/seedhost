@@ -124,7 +124,11 @@ dialog.notifications-popover::backdrop { background: rgba(0, 0, 0, .22); }
   background: var(--c-surface-1); color: var(--c-text-2); font: var(--t-small); font-weight: 500;
   transition: background-color var(--d-fast) var(--ease-standard), color var(--d-fast) var(--ease-standard), transform var(--d-fast) var(--ease-out);
 }
-.home-library .server-card-address .server-address-copy .icon { width: 13px; height: 13px; }
+.home-library .server-card-address .server-address-copy::before {
+  content: ''; width: 13px; height: 13px; flex: none; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='8' width='12' height='13' rx='2'/%3E%3Cpath d='M4 15V5a2 2 0 0 1 2-2h9'/%3E%3C/svg%3E") center/contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='8' width='12' height='13' rx='2'/%3E%3Cpath d='M4 15V5a2 2 0 0 1 2-2h9'/%3E%3C/svg%3E") center/contain no-repeat;
+}
 .home-library .server-card-address .server-address-copy:hover:not(:disabled) { color: var(--c-text); background: var(--c-surface-3); }
 .home-library .server-card-address .server-address-copy:active:not(:disabled) { transform: scale(.96); }
 .home-library .server-card-address .server-address-status:empty { display: none; }

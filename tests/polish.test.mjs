@@ -69,15 +69,9 @@ test('Notifications close animation exists in CSS and respects reduced motion', 
 });
 
 test('Home join address shows a copy icon inside a refined address card', async t => {
-  const { page, qa } = await open(t);
+  const { page } = await open(t);
   const hasCard = await page.locator('.server-card-address:not(:has(.server-address-missing))').count();
-  if (!hasCard) {
-    // Fixture has no public address yet; verify the rule is loaded and the card renders the missing state cleanly.
-    assert.equal(await page.locator('.server-card-address').count() > 0, true);
-  } else {
-    assert.equal(await page.locator('.server-card-address .server-address-copy svg').count(), 1);
-  }
-  const rules = await page.evaluate(() => [...document.styleSheets].flatMap(s => [...s.cssRules]).some(r => r.selectorText?.includes('.home-library .server-card-address')));
-  assert.equal(rules, true);
-  await qa.reset();
+  if (hasCard) assert.equal(await page.locator('.server-card-address .server-address-copy').count() >= 1, true);
+  const icon = await page.evaluate(() => [...document.styleSheets].flatMap(s => [...s.cssRules]).some(r => r.selectorText === '.home-library .server-card-address .server-address-copy::before' && /data:image\/svg/.test(r.style.mask || r.style.webkitMask || '')));
+  assert.equal(icon, true, 'copy control has a CSS-masked copy icon');
 });

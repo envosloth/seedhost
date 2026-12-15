@@ -2491,7 +2491,6 @@
       : record.shared ? 'The group’s address: it works whenever someone in the group hosts.' : 'Start the server so friends can join.'));
     if (record.nameReady === false && record.numericAddress) row.append(el('span', 'field-help', `Brand-new address: if the name doesn’t connect yet, use ${record.numericAddress}`));
     const copy = button('Copy', 'text-button server-address-copy'); copy.dataset.copyAddress = entry.id;
-    copy.insertAdjacentHTML('afterbegin', '<svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>');
     copy.setAttribute('aria-label', `Copy the join address for ${entry.name || 'this server'}`);
     const status = el('span', 'field-help server-address-status'); status.setAttribute('role', 'status');
     row.append(copy, status); return row;
