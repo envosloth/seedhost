@@ -98,6 +98,8 @@ async function signup(page, username) {
   await click(page, '#friends-tab');
   assert.equal((await state(page)).server, null, 'username account setup remains reachable without a server');
   await click(page, '#account-open');
+  await click(page, '#account-mode'); // Friends opens Log in; these fixtures create new accounts.
+  assert.equal(await page.locator('#account-submit').textContent(), 'Sign up');
   await fill(page, '#account-username', username);
   // Disposable loopback-only credentials, never a user account or logged secret.
   await fill(page, '#account-password', randomBytes(24).toString('hex'));
@@ -208,6 +210,8 @@ const cases = {
     const { app, page } = await launch('pending-signin', true);
     assert.equal((await state(page)).server, null, 'fresh-profile sign-in needs no server');
     await click(page, '#friends-tab'); await click(page, '#account-open');
+    await click(page, '#account-mode');
+    assert.equal(await page.locator('#account-submit').textContent(), 'Sign up');
     await wait(page, () => document.querySelector('#account-dialog').open);
     await fill(page, '#account-username', 'pending_signup');
     await fill(page, '#account-password', randomBytes(24).toString('hex'));

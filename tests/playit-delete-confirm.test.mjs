@@ -58,7 +58,7 @@ test('after a delete, the notice offers Manage agents on playit.gg only when som
   await qa.reset((f) => { f.state.appNotice = text; f.state.appNoticeAction = 'playit-agents'; });
   await qa.open();
   await page.locator('#app-notice-agents').waitFor({ state: 'visible' });
-  assert.equal(await qa.text('#app-notice'), text);
+  assert.equal(await qa.text('#app-notice-text'), text);
   assert.equal(await qa.text('#app-notice-agents'), 'Manage agents on playit.gg');
   await qa.shot('delete-notice-agents');
   await page.locator('#app-notice-agents').click();

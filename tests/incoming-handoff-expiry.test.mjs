@@ -67,7 +67,7 @@ test('an expired offer leaves a clear record instead of vanishing', async (t) =>
   await page.waitForFunction(() => /Expiring now/.test(document.querySelector('#incoming-handoff-expiry').textContent), null, { timeout: 4000 });
   await clearOffer(page);
   await page.waitForFunction(() => !document.querySelector('#app-notice').hidden);
-  assert.equal((await page.locator('#app-notice').textContent()).trim(), 'The hand-off offer expired; nothing was transferred.');
+  assert.equal((await page.locator('#app-notice-text').textContent()).trim(), 'The hand-off offer expired; nothing was transferred.');
 });
 
 test('an offer the user answered never reports an expiry', async (t) => {

@@ -38,7 +38,13 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, worker: (item:
       results[index] = await worker(items[index]!);
     }
   });
-  await Promise.all(runners);
+  try { await Promise.all(runners); }
+  catch (error) {
+    // Stop dispatching and drain in-flight copies before callers remove staging.
+    cursor = items.length;
+    await Promise.allSettled(runners);
+    throw error;
+  }
   return results;
 }
 

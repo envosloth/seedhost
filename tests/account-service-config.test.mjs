@@ -17,10 +17,16 @@ test('ordinary installations automatically use the bundled public directory with
  await writeFile(path.join(profile,'account-service.json'),'{broken');
  await assert.rejects(loadAccountServiceConfig({profileRoot:profile,bundledDirectory:bundle,isolated:false}),SyntaxError,'corrupt profile config must not switch directories');
 });
-test('release builds bundle no public account directory, so no copy signs in through one home PC',async()=>{
- const {access}=await import('node:fs/promises');
- const shipped=new URL('../apps/desktop/public-account-service.json',import.meta.url);
- await assert.rejects(access(shipped),{code:'ENOENT'},'apps/desktop/public-account-service.json is packaged into every build; remove it until the directory runs on a dedicated server');
+test('ordinary releases use the dedicated server with the existing directory certificate',async()=>{
+ const {fileURLToPath}=await import('node:url');
+ const profileRoot=await mkdtemp(path.join(process.env.TMPDIR,'account-release-'));
+ const bundledDirectory=fileURLToPath(new URL('../apps/desktop/',import.meta.url));
+ assert.deepEqual(await loadAccountServiceConfig({profileRoot,bundledDirectory,isolated:false}),{
+  host:'accounts.seedhost.org',port:443,fingerprint:'c58d54bedbdea77b0b4cdd1f9dcc84cdb06eb7e0aea21c7da3ba0bf5c25fe58f',
+ });
+ assert.equal(await loadAccountServiceConfig({profileRoot,bundledDirectory,isolated:true}),undefined);
+});
+test('without an endpoint local hosting still works offline',async()=>{
  const root=await mkdtemp(path.join(process.env.TMPDIR,'account-none-'));
  const profile=path.join(root,'profile'),bundle=path.join(root,'bundle');await mkdir(profile);await mkdir(bundle);
  assert.equal(await loadAccountServiceConfig({profileRoot:profile,bundledDirectory:bundle,isolated:false}),undefined,'with nothing bundled or configured, accounts are off and local hosting carries on');
