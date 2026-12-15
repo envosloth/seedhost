@@ -127,6 +127,68 @@ test('tooltip component: ~400 ms hover delay, keyboard focus, Esc dismiss, aria-
   await page.mouse.move(4, 4);
 });
 
+test('UI hints can be switched off immediately, persist across reload and reset with Appearance', async () => {
+  const qa = context({ app, page, root, size: [1000, 700], theme: 'light' });
+  await qa.reset();
+  await page.locator('#settings-tab').click();
+  const hints = page.locator('#settings-appearance').getByRole('switch', { name: 'UI hints' });
+  const tip = page.locator('#seed-tooltip');
+  const quit = page.locator('#quit-app');
+  assert.equal(await hints.count(), 1, 'Appearance includes a UI hints switch');
+  assert.ok(await hints.isChecked());
+  await quit.focus();
+  await tip.waitFor({ state: 'visible' });
+  // Toggle without moving focus or pointer: the preference itself must cancel the hint.
+  await hints.evaluate(input => input.click());
+  assert.equal(await tip.isVisible(), false);
+  assert.equal(await quit.getAttribute('aria-describedby'), null);
+  assert.equal(await quit.getAttribute('aria-label'), 'Quit safely');
+  await hints.check();
+  await quit.hover();
+  await hints.evaluate(input => { input.click(); input.click(); });
+  await page.waitForTimeout(520);
+  assert.equal(await tip.isVisible(), false, 're-enabling must not revive a pending hint');
+  await hints.uncheck();
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#splash').hidden);
+  await page.locator('#settings-tab').click();
+  assert.equal(await hints.isChecked(), false);
+  assert.equal(await page.locator('[data-layout="grid"][title]').count(), 0, 'static titles cannot surface native hints');
+  await page.locator('#sidebar-collapse').click();
+  assert.equal(await page.locator('#sidebar-collapse').getAttribute('title'), null, 'dynamic titles are suppressed');
+  assert.equal(await page.locator('#sidebar-collapse').getAttribute('aria-label'), 'Expand sidebar');
+  await page.locator('#sidebar-collapse').click();
+  await quit.focus();
+  assert.equal(await tip.isVisible(), false);
+  await quit.hover();
+  await page.waitForTimeout(520);
+  assert.equal(await tip.isVisible(), false);
+  await page.locator('#reset-appearance').click();
+  assert.ok(await hints.isChecked());
+  await quit.focus();
+  await tip.waitFor({ state: 'visible' });
+  await page.keyboard.press('Escape');
+  assert.equal(await tip.isVisible(), false);
+});
+
+test('opening notifications stays quiet; intentional hover renders a compact hint above the dialog', async () => {
+  await context({ app, page, root, size: [1000, 700], theme: 'dark' }).reset();
+  const tip = page.locator('#seed-tooltip');
+  await page.locator('#notifications-open').click();
+  await page.locator('#notifications-dialog').waitFor();
+  assert.equal(await tip.isVisible(), false, 'no hint on mouse-driven autofocus');
+  const close = page.locator('#notifications-close');
+  await close.hover();
+  await tip.waitFor({ state: 'visible' });
+  const box = await tip.boundingBox();
+  assert.ok(box.height <= 28 && box.y + box.height < (await close.boundingBox()).y);
+  assert.ok(await tip.evaluate(el => el.matches(':popover-open')));
+  await page.keyboard.press('Escape');
+  assert.equal(await tip.isVisible(), false);
+  assert.ok(await page.locator('#notifications-dialog').isVisible());
+  await close.click();
+});
+
 test('word budget: every main screen trims verbose explanation paragraphs to <= 10 words and uses hover hints', async () => {
   const qa = context({ app, page, root, size: [1440, 900], theme: 'dark' });
   await qa.reset(populate);

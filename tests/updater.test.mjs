@@ -155,6 +155,7 @@ test('check, download, verify and stage a fixture release through the real pipel
   const checked = await updater.check();
   assert.equal(checked.error, null);
   assert.equal(checked.latest?.version, '0.6.0-alpha', 'newer unusable release (0.7.0 without asset) is skipped');
+  assert.equal(checked.busy, null, 'a completed check must not keep the controls disabled');
   assert.equal(checked.upToDate, false);
   assert.ok(checked.checkedAt);
 
@@ -163,6 +164,7 @@ test('check, download, verify and stage a fixture release through the real pipel
   const downloaded = await updater.download();
   assert.equal(downloaded.staged?.version, '0.6.0-alpha');
   assert.equal(await readFile(path.join(downloaded.staged.payloadRoot, 'SeedHost.exe'), 'utf8'), 'new-exe-bytes');
+  assert.equal(downloaded.busy, null, 'a verified download is ready to install without another poll');
   const stagingFiles = await readdir(downloaded.staged.directory);
   assert.ok(stagingFiles.includes(fixture.name), 'the verified archive is kept for reference');
   assert.ok(!stagingFiles.some((name) => name.endsWith('.part')), 'no partial download remains');
@@ -237,6 +239,9 @@ test('the apply script waits for the app, swaps the install folder and relaunche
 });
 
 test('apply script waits for target helper processes, relaunches visibly with --updated, and retries early exits', () => {
+  const fallback = APPLY_UPDATE_SCRIPT.slice(APPLY_UPDATE_SCRIPT.lastIndexOf('Write-Log ("failed:'));
+  assert.match(fallback, /ProfileRoot/, 'failure must never relaunch an isolated update against the default profile');
+  assert.doesNotMatch(fallback, /--updated/, 'a failed apply must not announce success');
   assert.match(APPLY_UPDATE_SCRIPT, /WindowStyle = 'Normal'/);
   assert.match(APPLY_UPDATE_SCRIPT, /--updated/);
   assert.match(APPLY_UPDATE_SCRIPT, /Start-Relaunch/);

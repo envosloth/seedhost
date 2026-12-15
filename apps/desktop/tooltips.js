@@ -7,11 +7,28 @@
   const EDGE_PAD = 8;
   const GAP = 8;
   const TOOLTIP_ID = 'seed-tooltip';
+  const KEY = 'seedhost.uiHints';
+  const hints = document.getElementById('ui-hints');
+  try { hints.checked = localStorage.getItem(KEY) !== 'off'; } catch { /* Keep default. */ }
+  function applyHints() {
+    document.documentElement.toggleAttribute('data-hints-off', !hints.checked);
+    hide();
+  }
+  function saveHints() {
+    applyHints();
+    try { localStorage.setItem(KEY, hints.checked ? 'on' : 'off'); } catch { /* Session only. */ }
+  }
+  hints.addEventListener('change', saveHints);
+  document.getElementById('reset-appearance').addEventListener('click', () => {
+    hints.checked = true;
+    saveHints();
+  });
 
   const tip = document.createElement('div');
   tip.id = TOOLTIP_ID;
   tip.className = 'seed-tooltip';
   tip.setAttribute('role', 'tooltip');
+  tip.popover = 'manual'; // Top layer, without light-dismiss or taking focus from the dialog.
   tip.hidden = true;
   document.body.append(tip);
 
@@ -20,22 +37,31 @@
   let pendingTarget = null;
   let hoverTimer = null;
   let prevDescribedBy = null;
+  let pointerFocus = false;
+  let suppressFocusUntil = 0;
+  let hoverNeedsMove = false;
+  applyHints();
 
   function hintText(el) {
     if (!(el instanceof Element)) return '';
     // Upgrade legacy `title` attributes cleanly so the browser never paints a second native OS tooltip.
     if (el.hasAttribute('title')) {
       const native = (el.getAttribute('title') || '').trim();
-      if (native && !el.dataset.hint && !el.dataset.tooltip) el.dataset.hint = native;
+      if (native) el.dataset.nativeHint = native;
+      else delete el.dataset.nativeHint;
+      // Preserve the name of icon controls whose only accessible text was a title.
+      if (native && el.matches('button, a, [role="button"]') && !el.textContent.trim() && !el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby')) {
+        el.setAttribute('aria-label', native);
+      }
       el.removeAttribute('title');
     }
-    return (el.dataset.hint || el.dataset.tooltip || '').trim();
+    return (el.dataset.hint || el.dataset.tooltip || el.dataset.nativeHint || '').trim();
   }
 
   function findHintTarget(node) {
     let cur = node instanceof Element ? node : node?.parentElement || null;
     while (cur && cur !== document.documentElement) {
-      if (cur.hasAttribute('data-hint') || cur.hasAttribute('data-tooltip') || cur.hasAttribute('title')) {
+      if (cur.matches('[data-hint], [data-tooltip], [data-native-hint], [title]')) {
         if (hintText(cur)) return cur;
       }
       cur = cur.parentElement;
@@ -68,6 +94,7 @@
     }
     activeMode = null;
     tip.classList.remove('is-visible');
+    if (tip.matches(':popover-open')) tip.hidePopover();
     tip.hidden = true;
   }
 
@@ -93,7 +120,7 @@
   }
 
   function show(target, mode) {
-    if (!target || !target.isConnected) { hide(); return; }
+    if (!hints.checked || !target?.isConnected) { hide(); return; }
     const text = hintText(target);
     if (!text) { hide(); return; }
     if (activeTarget && activeTarget !== target) restoreDescribedBy(activeTarget);
@@ -108,17 +135,27 @@
     mountHostFor(target);
     if (tip.textContent !== text) tip.textContent = text;
     tip.hidden = false;
+    if (!tip.matches(':popover-open')) tip.showPopover();
     position(target);
     tip.classList.add('is-visible');
   }
 
-  // Strip competing native `title` attributes on elements that already carry `data-hint`.
-  function stripDuplicateTitles(root = document) {
-    for (const el of root.querySelectorAll('[data-hint][title]')) el.removeAttribute('title');
+  // A rerender may set a title under a stationary pointer, even with hints disabled.
+  function upgradeTitles(root) {
+    if (root.hasAttribute('title')) hintText(root);
+    for (const el of root.querySelectorAll('[title]')) hintText(el);
   }
-  stripDuplicateTitles();
+  upgradeTitles(document.body);
+  new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === 'attributes') hintText(record.target);
+      else for (const node of record.addedNodes) if (node instanceof Element) upgradeTitles(node);
+    }
+    if (activeTarget && !activeTarget.isConnected) hide();
+  }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['title'] });
 
   function scheduleHover(target) {
+    if (!hints.checked) return;
     if (target === activeTarget && activeMode === 'hover') return;
     if (target === pendingTarget) return;
     clearHoverTimer();
@@ -132,7 +169,7 @@
   }
 
   document.addEventListener('pointerover', event => {
-    if (event.pointerType === 'touch') return;
+    if (!hints.checked || event.pointerType === 'touch' || hoverNeedsMove) return;
     const target = findHintTarget(event.target);
     if (!target) {
       if (activeMode === 'hover') hide();
@@ -142,11 +179,6 @@
     scheduleHover(target);
   }, true);
 
-  document.addEventListener('pointermove', event => {
-    if (event.pointerType === 'touch' || activeTarget || pendingTarget) return;
-    const target = findHintTarget(event.target);
-    if (target) scheduleHover(target);
-  }, true);
 
   document.addEventListener('pointerout', event => {
     if (!activeTarget && !pendingTarget) return;
@@ -156,6 +188,7 @@
   }, true);
 
   document.addEventListener('focusin', event => {
+    if (!hints.checked || pointerFocus || performance.now() < suppressFocusUntil) return;
     const target = findHintTarget(event.target);
     clearHoverTimer();
     if (!target) { hide(); return; }
@@ -169,10 +202,26 @@
   }, true);
 
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && (!tip.hidden || hoverTimer !== null)) hide();
+    pointerFocus = false;
+    if (event.key === 'Escape' && (!tip.hidden || hoverTimer !== null)) {
+      if (!tip.hidden) { event.preventDefault(); event.stopPropagation(); }
+      hide();
+    }
   }, true);
 
-  document.addEventListener('pointerdown', () => { if (!tip.hidden || hoverTimer !== null) hide(); }, true);
+  // Ignore focus caused by a press, including automatic focus as its click opens a dialog.
+  document.addEventListener('pointerdown', () => { pointerFocus = true; hide(); }, true);
+  document.addEventListener('pointerup', () => { setTimeout(() => { pointerFocus = false; }, 0); }, true);
+  document.addEventListener('pointercancel', () => { pointerFocus = false; }, true);
+  document.addEventListener('pointermove', () => { hoverNeedsMove = false; }, true);
+  // A closed dialog must never leave its hint floating over the page or let the element that
+  // appears under a resting pointer pop a fresh hint until the pointer actually moves.
+  document.addEventListener('close', event => {
+    if (event.target instanceof HTMLDialogElement || event.target.contains(tip)) { hoverNeedsMove = true; suppressFocusUntil = performance.now() + 300; hide(); }
+  }, true);
+  document.addEventListener('click', event => {
+    if (event.target instanceof Element && event.target.closest('dialog[open] button[type="button"], button[aria-haspopup="dialog"]')) hide();
+  }, true);
   window.addEventListener('scroll', () => { if (!tip.hidden || hoverTimer !== null) hide(); }, true);
   window.addEventListener('resize', () => { if (!tip.hidden && activeTarget) position(activeTarget); });
   window.addEventListener('blur', hide);

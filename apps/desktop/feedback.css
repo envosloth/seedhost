@@ -1,0 +1,86 @@
+/* One surface for short, actionable feedback. Status is carried by the icon, not a full-width colour bar. */
+.workspace > :is(.notice, .keep-online-banner), .app-notices #app-notice, #toast-stack .toast {
+  --tone: var(--c-attention);
+  width: fit-content;
+  max-width: min(48rem, 100% - 2 * var(--content-pad));
+  align-items: center;
+  gap: var(--s-4) var(--s-5);
+  padding: var(--s-4) var(--s-5);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+  color: var(--c-text);
+  background: var(--c-surface-1);
+  font: var(--t-body);
+  overflow-wrap: anywhere;
+  box-shadow: var(--e-1);
+}
+.workspace > .notice, .app-notices #app-notice:not([hidden]) { display: flex; flex-wrap: wrap; justify-content: flex-start; }
+.workspace > :is(.notice, .keep-online-banner) { align-self: flex-start; }
+.workspace > .app-notices { grid-template-columns: minmax(0,1fr); }
+.app-notices #app-notice { max-width: 100%; }
+#app-notice > .icon { color: var(--tone); flex: none; }
+#app-notice-text, #error-text { min-width: 0; flex: 1 1 10ch; max-height: 20vh; overflow: auto; text-wrap: pretty; }
+#app-notice-dismiss, .toast .toast-close { width: var(--h-sm); height: var(--h-sm); color: var(--c-text-3); flex: none; }
+#app-notice-dismiss:hover, .toast .toast-close:hover { color: var(--c-text); background: var(--c-surface-3); }
+.workspace #error-banner { color: var(--c-danger-text); }
+.workspace #error-banner #dismiss-error { color: var(--c-text-2); }
+.workspace :is(.keep-online-banner-text, .notify-banner .keep-online-banner-text) { flex: 1 1 12ch; min-width: 0; }
+#toast-stack { max-width: min(420px, 100vw - var(--s-10)); }
+#toast-stack .toast { pointer-events: auto; max-width: 100%; background: var(--c-surface-2); box-shadow: var(--e-2); animation: feedback-in var(--d-base) var(--ease-out); }
+#toast-stack .toast.is-leaving { pointer-events: none; animation: feedback-out var(--d-fast) var(--ease-in) both; }
+#toast-stack .toast-text { min-width: 0; overflow-wrap: anywhere; }
+#toast-stack .toast-action { flex: none; }
+@keyframes feedback-in { from { opacity: 0; transform: translateY(5px) scale(.985); } }
+@keyframes feedback-out { to { opacity: 0; transform: translateY(4px) scale(.985); } }
+
+/* Update card: keep release notes in Settings and the action close to the version. */
+.workspace #update-banner { --tone: var(--a1); padding: var(--s-5) var(--s-6); gap: var(--s-5) var(--s-7); }
+:root[data-theme="light"] #update-banner { --tone: var(--a-light); }
+#update-banner .update-banner-main { flex: 1 1 auto; align-items: flex-start; flex-direction: column; gap: var(--s-1); }
+#update-banner .update-banner-actions { gap: var(--s-2); }
+body:not(.sidebar-collapsed) .footer-meta #sidebar-update-pill { flex: 1; max-width: none; }
+.footer-meta #sidebar-update-pill:not([hidden]) + .version { display: none; }
+@media (max-width: 560px) {
+  .workspace #update-banner { position: relative; gap: var(--s-4); padding: var(--s-5); }
+  #update-banner-dismiss { position: absolute; right: var(--s-4); top: var(--s-2); }
+  #update-banner .update-pill { padding-right: 88px; }
+}
+#update-banner .update-pill { border: 0; background: none; padding: 0; color: var(--tone); font: var(--t-small); font-weight: 600; text-transform: none; letter-spacing: normal; }
+#update-banner .update-banner-copy { width: 100%; }
+#update-banner .update-banner-copy strong { font: var(--t-heading); }
+#update-banner .update-banner-actions { flex-shrink: 1; }
+#update-banner .update-banner-copy span { color: var(--c-text-2); }
+#update-banner-details { border-color: transparent; background: none; box-shadow: none; color: var(--c-text-2); }
+#update-banner-details:hover { background: var(--c-surface-3); color: var(--c-text); }
+#settings-app .settings-card:has(#update-badge) { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--s-4); }
+#settings-app :is(#update-notes, #update-feedback, #update-version) { margin: 0; overflow-wrap: anywhere; }
+#settings-app #update-notes { padding: var(--s-5); background: var(--c-inset); border-radius: var(--r-md); line-height: 1.55; }
+#settings-app .update-controls { order: 1; display: flex; min-height: 0; padding: 0; margin-top: var(--s-3); border: none; }
+#settings-app .update-controls:has(.update-buttons > :not([hidden])) .update-buttons { display: flex; flex-wrap: wrap; gap: var(--s-4); }
+#settings-app .update-controls:not(:has(.update-buttons > :not([hidden]))) { display: none; }
+#update-transition {
+  width: min(370px, 100vw - var(--s-9)); padding: var(--s-9); margin: auto; text-align: center;
+  border-radius: var(--r-xl); border: 1px solid var(--c-border); box-shadow: var(--e-3);
+  background: var(--c-surface-1); color: var(--c-text);
+}
+#update-transition::backdrop { background: var(--c-overlay); backdrop-filter: blur(5px); }
+#update-transition img { image-rendering: pixelated; }
+#restart-title { font: var(--t-title); margin: var(--s-6) 0 var(--s-3); outline: none; }
+#restart-detail { margin: 0; font: var(--t-body-lg); color: var(--c-text-2); text-wrap: balance; }
+.restart-track { width: 48%; margin: var(--s-7) auto 0; height: var(--s-2); border-radius: var(--r-full); overflow: hidden; background: var(--c-surface-3); }
+.restart-track::after { content: ''; display: block; height: 100%; background: var(--a1); border-radius: inherit; }
+@keyframes installing { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"]) {
+    & :is(#update-transition, #notifications-dialog, #app-notices, #app-notice, #error-banner, #setup-error, #notify-banner, #address-health-banner, #keep-online-banner, #update-banner) {
+      transition: opacity var(--d-fast) var(--ease-standard), transform var(--d-base) var(--ease-out), display var(--d-base) allow-discrete, overlay var(--d-base) allow-discrete;
+      &:is([hidden],dialog:not([open]),#app-notices:not(:has(> :not([hidden])))) { opacity: 0; transform: translateY(-4px); pointer-events: none; }
+      @starting-style { opacity: 0; transform: translateY(-5px); }
+    }
+    & #update-transition[open]::backdrop { transition: opacity var(--d-base); @starting-style { opacity: 0; } }
+    & #update-transition[open] img { animation: feedback-in var(--d-slow) var(--ease-out); }
+    & .restart-track::after { animation: installing var(--d-ambient) var(--ease-standard) infinite; }
+  }
+}
+:root[data-motion="reduced"] #toast-stack .toast { animation: none; transition: none; }
+@media (prefers-reduced-motion: reduce) { #toast-stack .toast { animation: none; transition: none; } }

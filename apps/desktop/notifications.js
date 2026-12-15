@@ -158,8 +158,25 @@
   }
   $('notify-banner-view')?.addEventListener('click',()=>{if(bannerFor)open(bannerFor);});
   $('notify-banner-dismiss')?.addEventListener('click',()=>{if(!bannerFor)return;bannerFor.read=true;save();render();});
-  $('notifications-open').addEventListener('click',()=>{$('notifications-dialog').showModal();});
-  $('notifications-close').addEventListener('click',()=>{$('notifications-dialog').close();});
+  const notifDialog=$('notifications-dialog');
+  function openNotifications(){if(notifDialog.open)return;notifDialog.classList.remove('is-closing');notifDialog.showModal();}
+  function closeNotifications(){
+    if(!notifDialog.open||notifDialog.classList.contains('is-closing'))return;
+    const reduced=document.documentElement.dataset.motion==='reduced'||matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const finish=()=>{notifDialog.classList.remove('is-closing');if(notifDialog.open)notifDialog.close();};
+    if(reduced){finish();return;}
+    notifDialog.classList.add('is-closing');
+    const motions=notifDialog.getAnimations?.()||[];
+    if(motions.length)Promise.allSettled(motions.map(animation=>animation.finished)).then(finish);else finish();
+  }
+  $('notifications-open').addEventListener('click',openNotifications);
+  $('notifications-close').addEventListener('click',closeNotifications);
+  notifDialog.addEventListener('cancel',event=>{event.preventDefault();closeNotifications();});
+  notifDialog.addEventListener('pointerdown',event=>{
+    if(event.target!==notifDialog)return;
+    const bounds=notifDialog.getBoundingClientRect();
+    if(event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom)closeNotifications();
+  });
   $('notifications-mark-read').addEventListener('click',()=>{for(const n of history)n.read=true;save();render();});
   // Retain the bounded event IDs: clearing history must not rediscover the same waiting requests next poll.
   $('notifications-clear').addEventListener('click',()=>{history=[];save();render();});

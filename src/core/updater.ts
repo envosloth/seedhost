@@ -301,7 +301,10 @@ try {
   }
 } catch {
   Write-Log ("failed: " + $_.Exception.Message)
-  Start-Process -FilePath $Exe -WorkingDirectory $Target -WindowStyle Normal -ErrorAction SilentlyContinue
+  # Never report success or switch profiles on a failed apply.
+  $fallbackArgs = @('--update-failed')
+  if ($ProfileRoot) { $fallbackArgs += ('"--profile-root=' + $ProfileRoot + '"') }
+  [void](Start-Relaunch -Path $Exe -WorkDir $Target -ExtraArgs $fallbackArgs)
 }
 `;
 
@@ -851,7 +854,7 @@ export class Updater {
     return sha.toLowerCase();
   }
 
-  private async downloadSource(candidate: UpdateCandidate): Promise<UpdaterStatus> {
+  private async downloadSource(candidate: UpdateCandidate): Promise<void> {
     const sourceRoot = this.options.sourceRoot;
     if (!sourceRoot) throw new Error('Automatic source updates require a local git checkout');
     if (!SAFE_TAG_RE.test(candidate.tag)) throw new Error('The release tag format is not valid');
@@ -894,7 +897,6 @@ export class Updater {
       needsNpmInstall,
     };
     await this.pruneOtherStaged(candidate.tag);
-    return this.status();
   }
 
   private async clearStaged(): Promise<void> {
@@ -932,11 +934,10 @@ export class Updater {
         const order = compareVersions(this.state.staged.version, this.options.currentVersion);
         if (order === null || order <= 0 || !candidate || candidate.version !== this.state.staged.version) await this.clearStaged();
       }
-      return this.status();
     } catch (error) {
       this.state.error = String((error as Error).message ?? error);
-      return this.status();
     } finally { this.state.busy = null; }
+    return this.status();
   }
 
   async download(): Promise<UpdaterStatus> {
@@ -947,11 +948,12 @@ export class Updater {
     this.state.error = null;
     if (candidate.mode === 'source' || this.state.installMode === 'source') {
       try {
-        return await this.downloadSource(candidate);
+        await this.downloadSource(candidate);
       } catch (error) {
         this.state.error = String((error as Error).message ?? error);
         throw error;
       } finally { this.state.busy = null; }
+      return this.status();
     }
     if (!packageNameFor(candidate.version, this.options.platform, this.options.arch) || !candidate.asset) {
       this.state.busy = null;
@@ -975,13 +977,13 @@ export class Updater {
       if (!payloadRoot) throw new Error('The update package did not contain the app executable');
       this.state.staged = { version: candidate.version, tag: candidate.tag, directory, payloadRoot, mode: 'package' };
       await this.pruneOtherStaged(candidate.tag);
-      return this.status();
     } catch (error) {
       this.state.downloading = null;
       this.state.error = String((error as Error).message ?? error);
       await rm(temporary, { force: true }).catch(() => undefined);
       throw error;
     } finally { this.state.busy = null; }
+    return this.status();
   }
 
   /** Refuse to mirror the update over a folder that holds anything besides SeedHost (see install-folder-guard.ts). */

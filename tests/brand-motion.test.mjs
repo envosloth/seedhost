@@ -22,15 +22,51 @@ async function splash(t, {theme='dark', motion='full', system=false}={}){
  return page;
 }
 
+for (const theme of ['dark', 'light']) test(`${theme}: one labelled, outlined wordmark fits all four lockups`, async t => {
+  const page = await splash(t, {theme, motion: 'reduced'});
+  const drawing = page.locator('symbol#seed-wordmark');
+  assert.ok(await drawing.locator('path').count() > 0, 'custom lettering is drawn with paths');
+  assert.equal(await drawing.locator('text, image, foreignObject').count(), 0);
+  for (const [container, dialog] of [['.splash-stage'], ['.sidebar-brand'], ['.setup-brand', '#setup-dialog'], ['.account-brand', '#account-dialog']]) {
+    if (container === '.sidebar-brand') {
+      await page.evaluate(() => {
+        document.querySelector('#splash').hidden = true;
+        document.body.classList.remove('is-splashing');
+        const channel = document.querySelector('#app-channel');
+        channel.textContent = 'BETA'; channel.hidden = false;
+      });
+    }
+    if (dialog) await page.locator(dialog).evaluate(el => el.showModal());
+    const lockup = page.locator(container);
+    const mark = lockup.getByRole('img', {name: 'Seed Hosting', exact: true});
+    assert.equal(await mark.locator('use[href="#seed-wordmark"]').count(), 1, container);
+    const box = await mark.locator('use').boundingBox();
+    assert.ok(box.width >= 100 && box.height >= 14, `${container} lettering: ${JSON.stringify(box)}`);
+    assert.ok(await lockup.evaluate(el => el.scrollWidth <= el.clientWidth), `${container} fits`);
+    await lockup.screenshot({path: path.join(artifacts, `${theme}-${container.slice(1)}.png`)});
+    if (dialog) await page.locator(dialog).evaluate(el => el.close());
+  }
+  await page.evaluate(() => document.body.classList.add('sidebar-collapsed'));
+  // The rail preserves the accessible name in a clipped 1px box.
+  assert.ok((await page.locator('.brand-name').boundingBox()).width <= 1);
+  assert.equal(await page.locator('.brand-logo').isVisible(), true);
+});
+
 // Measure the actual image crop, not the animation's name or just its end time.
 async function frame(page, selector, ms) {
   return page.locator(selector).evaluate((art, time) => {
     const animations = art.getAnimations({subtree: true});
     for (const a of animations) { a.pause(); a.currentTime = time; }
     const image = art.querySelector('img'), crop = image.parentElement;
-    const bounds = crop.getBoundingClientRect();
+    // Sample local matrices: a rotated strip's page-space bounding box
+    // includes all twelve cells and does not describe the crop anymore.
+    const strip = new DOMMatrix(getComputedStyle(image).transform);
+    const block = new DOMMatrix(getComputedStyle(crop).transform);
+    const growth = image.getAnimations()[0]?.effect.getTiming();
     return {
-      index: (bounds.x - image.getBoundingClientRect().x) / bounds.width,
+      index: -(image.offsetLeft + strip.e) / crop.clientWidth || 0,
+      lean: block.b, heightScale: Math.hypot(block.c, block.d), settled: block.isIdentity,
+      delay: growth?.delay, growth: growth?.duration,
       size: crop.clientWidth, height: crop.clientHeight,
       rendering: getComputedStyle(image).imageRendering,
       iterations: animations.map(a => a.effect.getTiming().iterations),
@@ -38,6 +74,25 @@ async function frame(page, selector, ms) {
     };
   }, ms);
 }
+
+for (const selector of ['.splash-art', '.setup-art']) test(`${selector}: bare block rocks and squashes before the seed releases`, async t => {
+  const page = await splash(t);
+  if (selector === '.setup-art') await page.locator('#setup-dialog').evaluate(el => {
+    el.showModal(); el.getAnimations().forEach(a => a.finish());
+  });
+  const start = await frame(page, selector, 0);
+  const release = start.delay + start.growth / 12;
+  const poses = [];
+  for (let n = 0; n < 10; n++) {
+    const pose = await frame(page, selector, release * n / 10);
+    assert.equal(pose.index, 0, 'bare block throughout the windup');
+    poses.push(pose);
+  }
+  assert.ok(poses.some(p => p.lean < -.025) && poses.some(p => p.lean > .025), 'rocks in both directions');
+  assert.ok(poses.some(p => p.heightScale < .95), 'compresses before release');
+  assert.ok((await frame(page, selector, release + start.growth / 16)).heightScale > 1, 'springs back as the seed lifts');
+  assert.ok((await frame(page, selector, start.duration)).settled, 'no residual tilt or scaling');
+});
 
 for (const theme of ['dark', 'light']) test(`${theme}: the splash grows once before the 450ms exit, with readable status throughout`, async t => {
   const page = await splash(t, {theme});
@@ -52,7 +107,7 @@ for (const theme of ['dark', 'light']) test(`${theme}: the splash grows once bef
   assert.equal(await page.locator('#splash-status').evaluate(el => getComputedStyle(el).opacity), '1');
   assert.equal(await page.locator('.splash-word').textContent(), 'Seed Hosting');
   for (let n = 0; n < 12; n++) {
-    const pose = await frame(page, '#splash', (n + .5) * start.duration / 12);
+    const pose = await frame(page, '#splash', start.delay + (n + .5) * start.growth / 12);
     // Chromium interpolates percentage transforms in fractional CSS pixels.
     assert.ok(Math.abs(pose.index - n) * pose.size < .001, `expected frame ${n}, got ${pose.index}`);
     await page.locator('.splash-stage').screenshot({path: path.join(artifacts, `${theme}-pose-${n}.png`)});
@@ -85,6 +140,7 @@ for (const system of [true, false]) test(`${system ? 'system' : 'app'} reduced m
   for (const selector of ['#splash', '.setup-art']) {
     const state = await frame(page, selector, 0);
     assert.equal(state.index, 11);
+    assert.ok(state.settled);
     assert.equal(state.duration, 0);
   }
 });

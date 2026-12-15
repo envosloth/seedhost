@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Choose **Update & restart** to download, verify and reopen Seed Hosting in one step. While a server is running you can download the update without restarting. Stop the server and choose when to restart.
+- Dismiss a yellow notice without it coming back on the next refresh. Short alerts fit their message, and pop-ups have a close button separate from actions such as Undo.
+- Turn off **UI hints** in Settings → Appearance to hide hover and keyboard tips. Your choice is saved on this PC.
+- The new Seed Hosting lettering and sprout appear across the app. The block rocks gently before the leaves open on startup and in Setup. Reduced motion shows the finished sprout straight away.
+- Home has twelve redrawn landscapes with softer backgrounds. World photos and controls stay sharp. Windows builds check the sprout icon at every size in the executable.
+- Settings has a cleaner layout and four **Background** colours (Moss, Slate, Ink, Sand) independent of the accent colour. Each choice remembers itself on this PC.
+- Notifications close from the X, Escape, or by clicking outside, with a short exit animation. The close hint no longer sticks, and hints stay hidden until the pointer moves after a dialog closes.
+- The Home join-address card is restyled for quick reading: uppercase label, clearer monospace address, and a copy button with an icon.
+- Windows builds use the multi-size ICO for the window and system tray so the sprout stays visible in the taskbar and notification area.
+- Small interface transitions for tabs, switches, swatches, dialogs and settings pages. Reduced motion still disables them, and they only animate transform and opacity.
+
 ## 0.9.7-beta
 
 Unsigned portable builds for Windows and Linux x64. Speeds up multi-host connections and world copies, and makes the account directory sturdier as more groups use it, while carrying forward everything from `0.9.6-beta`. **Update every PC in the hosting group, including the always-on PC.** Keep an independent backup before resetting a world or disbanding a group.
@@ -17,7 +30,6 @@ Unsigned portable builds for Windows and Linux x64. Speeds up multi-host connect
 ### Updates and fixes
 
 - In-app updates now refuse to install when SeedHost runs from a folder that also holds other files, such as Downloads or the Desktop, because the update replaces the whole folder. The message names the files and asks you to move SeedHost into a folder of its own first.
-
 ## 0.9.6-beta
 
 Unsigned portable builds for Windows and Linux x64. Refreshes the desktop app across Home world cards, the Setup guide, mod browsing, Profile sign-in, and borderless window controls while carrying forward everything from `0.9.5-beta`. Keep an independent backup before resetting a world or disbanding a group.

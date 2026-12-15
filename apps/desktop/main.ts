@@ -146,6 +146,7 @@ let holderEndpointPublished:{serverId:string;address:string;verifiedAt:number}|n
 app.setName('Seed Hosting');
 const profileArgument=process.argv.find(a=>a.startsWith('--profile-root='));
 const restartedAfterUpdate=process.argv.includes('--updated');
+if(process.argv.includes('--update-failed'))appNotice='The update couldn’t finish. Check the app version in Settings before trying again.';
 const startMinimized=process.argv.includes('--minimized')&&!restartedAfterUpdate;
 const root=profileArgument?path.resolve(profileArgument.slice('--profile-root='.length)):path.join(app.getPath('appData'),'SeedHost');
 app.setPath('userData',root);
@@ -242,10 +243,17 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     const selectionEpochNow=()=>publicSelectionEpoch;
     const image=nativeImage.createFromPath(fileURLToPath(new URL('../../../apps/desktop/icon.png',import.meta.url)));
     if(image.isEmpty())throw new Error('App icon could not be loaded');
+    // Windows uses the multi-size ICO for the tray and the window; a single scaled PNG can leave a
+    // blank document icon in the notification area.
+    let shellIcon=image;
+    if(process.platform==='win32'){
+      const ico=nativeImage.createFromPath(fileURLToPath(new URL('../../../apps/desktop/icon.ico',import.meta.url)));
+      if(!ico.isEmpty())shellIcon=ico;
+    }
     // Start hidden with the saved theme's canvas colour and show on ready-to-show so no white/wrong-theme frame flashes.
     savedWindowTheme = readWindowTheme(root);
     // On Windows the native thick frame paints an extra line outside the renderer.
-    window=new BrowserWindow({width:1280,height:820,minWidth:960,minHeight:660,title:'Seed Hosting',icon:image,frame:false,thickFrame:false,fullscreen:false,resizable:true,fullscreenable:true,backgroundColor:resolveWindowBackground(savedWindowTheme),show:false,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+    window=new BrowserWindow({width:1280,height:820,minWidth:960,minHeight:660,title:'Seed Hosting',icon:shellIcon,frame:false,thickFrame:false,fullscreen:false,resizable:true,fullscreenable:true,backgroundColor:resolveWindowBackground(savedWindowTheme),show:false,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
     nativeTheme.on('updated', () => {
       if (savedWindowTheme === 'system' && window && !window.isDestroyed()) window.setBackgroundColor(resolveWindowBackground('system'));
     });
@@ -257,7 +265,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     const pushWindowState=()=>pushToRenderer({type:'window',state:windowState()});
     // Friend requests and hosting invitations: the count on the tray and taskbar, and a notification while the window is
     // out of sight. Clicking the notification opens Friends at the request.
-    const trayIcon=image.resize({width:32,height:32,quality:'best'});
+    const trayIcon=process.platform==='win32'&&shellIcon!==image?shellIcon:image.resize({width:32,height:32,quality:'best'});
     const trayBadgeIcon=nativeImage.createFromBitmap(paintBadge(trayIcon.toBitmap(),trayIcon.getSize().width,trayIcon.getSize().height),trayIcon.getSize());
     const overlayIcon=nativeImage.createFromBitmap(paintBadge(Buffer.alloc(16*16*4,0),16,16),{width:16,height:16});
     const shownNotifications=new Set<Notification>();

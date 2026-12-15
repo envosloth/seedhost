@@ -19,7 +19,7 @@ test('Home softens only the background scenery, including the first-run grove', 
         getComputedStyle(node, '::before').filter, getComputedStyle(node).filter,
       ]);
       const radius = Number(/^blur\(([\d.]+)px\)$/.exec(background)?.[1]);
-      assert.ok(radius > 0 && radius <= 3, `${selector} needs a gentle blur, got ${background}`);
+      assert.ok(radius > 2 && radius <= 3, `${selector} needs a softer landscape, got ${background}`);
       assert.equal(foreground, 'none');
     }
     const overlays = await page.locator('.server-card-top :is(.server-card-art, .hosting-indicator)').evaluateAll(nodes =>

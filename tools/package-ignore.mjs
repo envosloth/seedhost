@@ -5,6 +5,7 @@ export const PACKAGE_IGNORE = [
   /^\/\.test-data(?:\/|$)/,
   /^\/packaging(?:\/|$)/,
   /^\/release(?:\/|$)/,
+  /^\/SeedHost-win32-x64(?:\/|$)/i,
   /^\/tests(?:\/|$)/,
   /^\/src(?:\/|$)/,
   /^\/tools(?:\/|$)/,

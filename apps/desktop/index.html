@@ -28,6 +28,8 @@
   <link rel="stylesheet" href="greenhouse.css">
   <link rel="stylesheet" href="guide.css">
   <link rel="stylesheet" href="sprout.css">
+  <link rel="stylesheet" href="feedback.css">
+  <link rel="stylesheet" href="polish.css">
   <script src="loading.js" defer></script>
   <script src="tooltips.js" defer></script>
   <script src="sounds.js" defer></script>
@@ -108,7 +110,7 @@
   </dialog>
   <dialog id="account-dialog" class="account-dialog" aria-labelledby="account-title">
     <form id="account-form">
-      <div class="account-brand"><img class="account-logo" src="icon.png" alt="">Seed Hosting
+      <div class="account-brand"><img class="account-logo" src="icon.png" alt=""><svg class="seed-wordmark" role="img"><title>Seed Hosting</title><use href="#seed-wordmark"/></svg>
         <button id="account-close" class="icon-button" type="button" aria-label="Close account window"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
       <h1 id="account-title">Create an account</h1>
@@ -128,6 +130,22 @@
   <!-- Shared icon sprite. -->
   <svg class="sprite" aria-hidden="true" focusable="false">
     <defs>
+      <!-- Original outlines on a half-size pixel grid. Baseline 28; the i sprouts a single leaf. -->
+      <symbol id="seed-wordmark" viewBox="0 0 244 36" fill="currentColor" fill-rule="evenodd">
+        <path d="M21 3v2q0 3-3 3H9Q6 8 6 10.3q0 1.9 2.5 2.2l6.4.8Q22 14 22 20q0 8-9 8H1v-2q0-3 3-3h9q3 0 3-2.5 0-1.9-2.6-2.2l-6.2-.8Q0 16.8 0 10.6 0 3 9 3Z"/>
+        <path id="seed-e" transform="translate(25 8)" d="M6 12q.3 3.5 5 3.5h8V17q0 3-3 3h-5Q0 20 0 10 0 0 10 0q10 0 10 10 0 2-2 2ZM6 8h8q-.2-4-4-4T6 8Z"/>
+        <use href="#seed-e" x="23"/>
+        <path transform="translate(71 2)" d="M15 0h4q2 0 2 2v24h-3q-2 0-2.5-2.4Q13 26 9 26 0 26 0 16T9 6q4 0 6 2ZM6 16q0 5 4.5 5t4.5-5-4.5-5T6 16Z"/>
+        <g fill="var(--accent-text, currentColor)">
+          <path transform="translate(104 3)" d="M0 0h4q2 0 2 2v8h10V2q0-2 2-2h4v25h-4q-2 0-2-2v-8H6v8q0 2-2 2H0Z"/>
+          <path transform="translate(129 8)" d="M0 10Q0 0 10 0t10 10-10 10T0 10Zm5.6 0q0 5.3 4.4 5.3t4.4-5.3T10 4.7 5.6 10Z"/>
+          <path transform="translate(152 8)" d="M17 0v1.5q0 3-3 3H8q-2.4 0-2.4 1.7 0 1.4 2 1.6l4.5.5Q18 9 18 14q0 6-7.6 6H0v-1.5q0-3 3-3h7q2.5 0 2.5-1.6 0-1.4-2-1.6L6 11.8Q0 11 0 6 0 0 7.6 0Z"/>
+          <path transform="translate(172 3)" d="M3 5V3q0-3 3-3h3v5h5v2q0 2.5-2.5 2.5H9V17q0 3 3 3h2v3q0 2-2 2h-1q-8 0-8-8V9.5H0V6q0-1 1-1Z"/>
+          <path transform="translate(189)" d="M0 6Q0 0 6 0h2Q8 6 2 6ZM0 9h4q2 0 2 2v17H2q-2 0-2-2Z"/>
+          <path transform="translate(199 8)" d="M0 0h3q2 0 2.5 2.5Q8 0 12 0q8 0 8 9v11h-4q-2 0-2-2V9q0-4-3.8-4Q6 5 6 10v10H2q-2 0-2-2Z"/>
+          <path transform="translate(222 8)" d="M21 0v18q0 10-11 10H5q-3 0-3-3v-1.6h8q5 0 5-4.4v-1q-2 2-6 2-9 0-9-10T9 0q4 0 6.5 2.4Q16 0 18 0ZM6 10q0 5 4.5 5t4.5-5-4.5-5T6 10Z"/>
+        </g>
+      </symbol>
       <symbol id="i-server" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5v9H3z M14 4h5a2 2 0 0 1 2 2v2h-7z M3 17h7v3H5a2 2 0 0 1-2-2z M14 12h7v6a2 2 0 0 1-2 2h-5z" fill="currentColor" fill-opacity=".14" fill-rule="evenodd"/></symbol>
       <symbol id="i-console" viewBox="0 0 24 24"><path d="M6 4h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V7q0-3 3-3Z M7 9l3 3-3 3m6 0h4" fill="currentColor" fill-opacity=".14" fill-rule="evenodd"/></symbol>
       <symbol id="i-friends" viewBox="0 0 24 24"><path d="M4 8a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0M2 20v-1a5.5 4.5 0 0 1 11 0v1M15 5a3.5 3.5 0 1 1 0 7m1 3q5 0 5 5" fill="currentColor" fill-opacity=".14" fill-rule="evenodd"/></symbol>
@@ -168,7 +186,7 @@
       <div class="splash-art" aria-hidden="true">
         <span class="sprout"><img class="logo splash-logo" src="sprout.png" alt=""></span>
       </div>
-      <p class="splash-word">Seed <span>Hosting</span></p>
+      <svg class="seed-wordmark splash-word" role="img"><title>Seed Hosting</title><use href="#seed-wordmark"/></svg>
       <p class="splash-tag">Minecraft servers you and your friends share</p>
       <p id="splash-status" class="splash-status">Starting secure local services…</p>
     </div>
@@ -177,7 +195,7 @@
   <a class="skip-link" href="#workspace">Skip to page content</a>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Application navigation">
-      <div class="sidebar-brand"><img class="logo brand-logo" src="icon.png" alt=""><span class="brand-name">Seed Hosting</span><span id="app-channel" class="chip" hidden></span></div>
+      <div class="sidebar-brand"><img class="logo brand-logo" src="icon.png" alt=""><svg class="seed-wordmark brand-name" role="img"><title>Seed Hosting</title><use href="#seed-wordmark"/></svg><span id="app-channel" class="chip" hidden></span></div>
       <button id="command-open" type="button" class="command-open" aria-haspopup="dialog" aria-controls="command-palette" data-hint="Search worlds, pages and actions (Ctrl+K)"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><span class="command-open-label">Search or jump…</span><kbd class="kbd-hint">Ctrl K</kbd></button>
       <p class="nav-heading sr-only" id="nav-heading">Navigate</p>
       <div class="nav-tabs" role="tablist" aria-orientation="vertical" aria-labelledby="nav-heading" aria-owns="settings-tab">
@@ -221,7 +239,15 @@
         </div>
       </div>
       <!-- App-wide notices sit under the title bar, with the update and error banners. -->
-      <div id="app-notices" class="app-notices"><p id="app-notice" class="warning-copy" role="status" aria-live="polite" hidden></p><button id="app-notice-agents" type="button" class="button button-small" hidden>Manage agents on playit.gg</button><section id="incoming-handoff" class="well" aria-label="Incoming world handoff" hidden><h2>Incoming world hand-off</h2><p id="incoming-handoff-copy" class="field-help"></p><p id="incoming-handoff-expiry" class="field-help" role="status" aria-live="polite"></p><p class="warning-copy">Accept only a world from someone you trust. Accepting copies the world to this PC; nothing starts until you press Start server.</p><div class="page-actions"><button id="incoming-handoff-decline" type="button" class="button">Decline</button><button id="incoming-handoff-accept" type="button" class="button button-primary">Accept world files</button></div><p id="incoming-handoff-feedback" class="field-help" role="status"></p></section></div>
+      <div id="app-notices" class="app-notices">
+        <div id="app-notice" class="warning-copy" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+          <span id="app-notice-text" role="status" aria-live="polite"></span>
+          <button id="app-notice-agents" type="button" class="button button-small" hidden>Manage agents on playit.gg</button>
+          <button id="app-notice-dismiss" type="button" class="icon-button" aria-label="Dismiss notice"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+        <section id="incoming-handoff" class="well" aria-label="Incoming world handoff" hidden><h2>Incoming world hand-off</h2><p id="incoming-handoff-copy" class="field-help"></p><p id="incoming-handoff-expiry" class="field-help" role="status" aria-live="polite"></p><p class="warning-copy">Accept only a world from someone you trust. Accepting copies the world to this PC; nothing starts until you press Start server.</p><div class="page-actions"><button id="incoming-handoff-decline" type="button" class="button">Decline</button><button id="incoming-handoff-accept" type="button" class="button button-primary">Accept world files</button></div><p id="incoming-handoff-feedback" class="field-help" role="status"></p></section>
+      </div>
       <div id="keep-online-banner" class="keep-online-banner" role="region" aria-label="Keep this group online" hidden>
         <span class="keep-online-banner-dot" aria-hidden="true"></span>
         <p id="keep-online-banner-text" class="keep-online-banner-text"></p>
@@ -234,7 +260,7 @@
       <div id="disband-progress" class="keep-online-banner" role="status" hidden><p class="keep-online-banner-text" id="disband-message"></p><button class="button button-small" id="disband-act" type="button"></button></div>
       <div id="address-health-banner" class="keep-online-banner" role="status" hidden>
         <p class="keep-online-banner-text" id="address-health-text"></p>
-        <div class="keep-online-banner-actions"><button type="button" class="button button-small button-primary" id="address-health-primary"></button><button type="button" class="button button-small" id="address-health-keep">Keep</button></div>
+        <div class="keep-online-banner-actions"><button type="button" class="button button-small button-primary" id="address-health-primary"></button><button type="button" class="button button-small" id="address-health-keep">Keep</button><button type="button" class="icon-button" id="address-health-dismiss" aria-label="Dismiss address notice"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
       </div>
       <div id="notify-banner" class="keep-online-banner notify-banner" role="region" aria-label="Needs your attention" aria-live="polite" hidden>
         <span class="keep-online-banner-dot" aria-hidden="true"></span>
@@ -251,9 +277,9 @@
           <div class="update-banner-copy"><strong id="update-banner-title">A newer version of Seed Hosting is available</strong><span id="update-banner-detail"></span><div id="update-banner-progress" class="progress" role="progressbar" aria-label="Update download" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div></div>
         </div>
         <div class="update-banner-actions">
-          <button id="update-banner-action" type="button" class="button button-small button-primary">Download update</button>
+          <button id="update-banner-action" type="button" class="button button-small button-primary">Update &amp; restart</button>
           <button id="update-banner-details" type="button" class="button button-small">View details</button>
-          <button id="update-banner-dismiss" type="button" class="text-button" aria-label="Dismiss update banner">Later</button>
+          <button id="update-banner-dismiss" type="button" class="text-button" aria-label="Later — dismiss update banner">Later</button>
         </div>
       </div>
       <div id="error-banner" class="notice notice-error" role="alert" hidden>
@@ -651,6 +677,12 @@
                 <label class="swatch swatch-amber" data-hint="Ember"><input type="radio" name="accent" value="amber" aria-label="Ember"><span></span></label>
                 <label class="swatch swatch-rose" data-hint="Coral"><input type="radio" name="accent" value="rose" aria-label="Coral"><span></span></label>
               </div></fieldset>
+              <fieldset id="appearance-background" class="setting-row"><legend class="setting-label" data-hint="Changes the app’s window and panel colours. Accent stays separate.">Background</legend><div class="swatches">
+                <label class="swatch swatch-bg-moss" data-hint="Moss — deep green tinted"><input type="radio" name="background" value="moss" aria-label="Moss"><span></span></label>
+                <label class="swatch swatch-bg-slate" data-hint="Slate — cool blue grey"><input type="radio" name="background" value="slate" aria-label="Slate"><span></span></label>
+                <label class="swatch swatch-bg-ink" data-hint="Ink — neutral monochrome"><input type="radio" name="background" value="ink" aria-label="Ink"><span></span></label>
+                <label class="swatch swatch-bg-sand" data-hint="Sand — warm parchment"><input type="radio" name="background" value="sand" aria-label="Sand"><span></span></label>
+              </div></fieldset>
               <fieldset id="appearance-depth" class="setting-row"><legend class="setting-label" data-hint="Soft is calm. Tactile adds subtle bevels, glow, and a CRT console.">Surface style</legend><div class="segmented">
                 <label class="segment"><input type="radio" name="depth" value="soft"><span>Soft</span></label>
                 <label class="segment"><input type="radio" name="depth" value="tactile"><span>Tactile</span></label>
@@ -663,6 +695,7 @@
                 <label class="segment"><input type="radio" name="motion" value="full"><span>Animated</span></label>
                 <label class="segment"><input type="radio" name="motion" value="reduced"><span>Reduced</span></label>
               </div></fieldset>
+              <label class="setting-row switch-row" for="ui-hints" data-hint="Show tips when you hover or use the keyboard."><span class="setting-label">UI hints</span><input id="ui-hints" class="switch" type="checkbox" role="switch" checked></label>
             </div>
             <div class="card settings-card">
               <div class="settings-card-head"><div><h2 data-hint="Short cues for your own actions. Nothing plays on load or background refreshes.">Sound</h2></div></div>
@@ -693,7 +726,7 @@
                 <p id="update-version" class="field-help">Current version: —</p>
                 <div id="update-progress" class="progress" role="progressbar" aria-label="Update download" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
                 <p id="update-notes" class="field-help" hidden></p>
-                <div class="setting-row"><span class="setting-label" data-hint="Downloads are verified against the published SHA-256 checksum before installation.">Version check</span><div class="update-buttons"><button id="update-check" type="button" class="button button-small">Check for updates</button><button id="update-download" type="button" class="button button-small button-primary" hidden>Download update</button><button id="update-restart" type="button" class="button button-small button-primary" hidden>Restart &amp; update</button></div></div>
+                <div class="setting-row update-controls"><div class="update-buttons"><button id="update-check" type="button" class="button button-small">Check for updates</button><button id="update-download" type="button" class="button button-small button-primary" hidden>Update &amp; restart</button><button id="update-restart" type="button" class="button button-small button-primary" hidden>Restart &amp; update</button></div></div>
                 <p id="update-feedback" class="field-help" role="status" aria-live="polite">Nothing checked yet.</p>
               </div>
             </div>
@@ -718,7 +751,7 @@
 
   <dialog id="setup-dialog" class="setup-dialog" aria-labelledby="setup-title">
     <aside class="setup-rail">
-      <div class="setup-brand"><img class="logo" src="icon.png" alt=""><span>Seed Hosting</span></div>
+      <div class="setup-brand"><img class="logo" src="icon.png" alt=""><svg class="seed-wordmark" role="img"><title>Seed Hosting</title><use href="#seed-wordmark"/></svg></div>
       <p class="setup-rail-title">Setup guide</p>
       <nav class="setup-steps" aria-label="Setup stages">
         <button type="button" data-setup-step="server"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Your server</span><small>Create, import or join</small></span></button>
@@ -944,8 +977,14 @@
       <p id="hosting-route-feedback" class="field-help" role="status" aria-live="polite"></p>
     </section>
   </dialog>
+  <dialog id="update-transition" aria-labelledby="restart-title" aria-describedby="restart-detail">
+    <img src="icon.png" width="64" height="64" alt="">
+    <h2 id="restart-title" tabindex="-1" autofocus>Restarting Seed Hosting</h2>
+    <p id="restart-detail" role="status"></p>
+    <div class="restart-track" aria-hidden="true"></div>
+  </dialog>
   <dialog id="notifications-dialog" class="account-dialog notifications-popover" aria-labelledby="notifications-heading">
-    <div class="notifications-head"><h2 id="notifications-heading" data-hint="For your signed-in account on this PC. Opening this list does not mark anything read.">Notifications</h2><button id="notifications-close" type="button" class="icon-button icon-button-small" aria-label="Close notifications" data-hint="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="notifications-head"><h2 id="notifications-heading" data-hint="For your signed-in account on this PC. Opening this list does not mark anything read.">Notifications</h2><button id="notifications-close" type="button" class="icon-button notifications-close" aria-label="Close notifications" data-hint="Close notifications"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <p class="field-help">Opening does not mark items read.</p>
     <div class="notifications-actions"><button id="notifications-mark-read" type="button" class="button button-small">Mark all read</button><button id="notifications-clear" type="button" class="text-button">Clear history</button></div>
     <ul id="notifications-list" class="friend-list" aria-label="Notification history"></ul>

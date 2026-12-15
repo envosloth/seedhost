@@ -143,15 +143,16 @@ kbd, .kbd, .kbd-hint { display: inline-flex; align-items: center; justify-conten
 .card-menu-list > button:hover:not(:disabled), .card-menu-list > button:focus-visible, .menu > button:hover:not(:disabled), .menu > button:focus-visible { background: var(--accent-soft); outline: none; }
 @keyframes seed-pop { from { opacity: 0; transform: scale(.96); } }
 .seed-tooltip {
-  position: fixed; left: 0; top: 0; z-index: 9999; max-width: 280px; padding: var(--s-3) var(--s-4);
-  border-radius: var(--r-sm); border: 1px solid var(--c-border-strong); background: var(--c-surface-3);
-  box-shadow: var(--e-2); color: var(--c-text); font: var(--t-small); line-height: 1.4;
+  position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(260px, 100vw - 16px);
+  padding: var(--s-2) var(--s-4); border-radius: var(--r-sm); border: 1px solid var(--c-border);
+  background: var(--c-surface-3); box-shadow: var(--e-1); color: var(--c-text); font: var(--t-small);
+  overflow-wrap: anywhere; text-wrap: pretty; text-align: start;
   pointer-events: none; opacity: 0; transform: translateY(2px);
-  transition: opacity var(--d-fast) var(--ease-out), transform var(--d-fast) var(--ease-out);
+  transition: opacity var(--d-instant) var(--ease-out), transform var(--d-fast) var(--ease-out);
 }
 .seed-tooltip.is-visible { opacity: 1; transform: none; }
 .seed-tooltip[hidden] { display: none; }
-[data-hint]:not(button, a, input, select, textarea, summary, [role="button"], [tabindex="-1"], .server-row) {
+:root:not([data-hints-off]) [data-hint]:not(button, a, input, select, textarea, summary, [role="button"], [tabindex="-1"], .server-row, .switch-row, .swatch) {
   cursor: help;
 }
 :root[data-motion="reduced"] .seed-tooltip, :root[data-motion="none"] .seed-tooltip { transition: none !important; transform: none !important; }
