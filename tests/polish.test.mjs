@@ -45,6 +45,9 @@ test('Notifications close from the X, Escape and an outside click, and the X hin
   };
   await openIt();
   assert.equal(await page.locator('#notifications-close').getAttribute('data-hint'), 'Close notifications');
+  const sidebarWidth = await page.locator('.sidebar').evaluate(el => el.getBoundingClientRect().width);
+  const popup = await dialog.boundingBox();
+  assert.ok(popup.x >= sidebarWidth, 'notifications pop up beside the bell, not centered on the screen');
   await page.locator('#notifications-close').hover();
   await page.waitForTimeout(520);
   await page.locator('#notifications-close').click();
@@ -66,6 +69,57 @@ test('Notifications close animation exists in CSS and respects reduced motion', 
   assert.match(css, /prefers-reduced-motion/);
   const main = await readFile(new URL('../apps/desktop/main.ts', import.meta.url), 'utf8');
   assert.match(main, /icon\.ico/, 'Windows tray and window use the multi-size ICO');
+});
+
+test('Setup guide shares the UI hints switch with Settings and applies it immediately', async t => {
+  const { page } = await open(t);
+  await page.locator('#nav-setup').click();
+  const setupHints = page.locator('#setup-ui-hints');
+  await setupHints.waitFor();
+  assert.equal(await setupHints.isChecked(), true);
+  await setupHints.uncheck();
+  assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-hints-off')), true);
+  assert.equal(await page.evaluate(() => localStorage.getItem('seedhost.uiHints')), 'off');
+  await setupHints.check();
+  assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-hints-off')), false);
+  await page.locator('#setup-save-close').click();
+  await page.locator('#settings-tab').click(); await page.locator('#settings-cat-appearance').click();
+  await page.locator('#ui-hints').uncheck();
+  assert.equal(await setupHints.isChecked(), false);
+  assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-hints-off')), true);
+});
+
+test('Storage has a short cleanup action, a cache-only button and a data-location control', async t => {
+  const { page } = await open(t);
+  await page.locator('#settings-tab').click(); await page.locator('#settings-cat-storage').click();
+  assert.equal(await page.locator('#settings-free-space').innerText(), 'Review space');
+  await page.evaluate(() => window.dashboardFixture.set({
+    responses: {
+      dataLocationInfo: { value: { current: 'C:\\Users\\Demo\\AppData\\Roaming\\SeedHost', defaultPath: 'C:\\Users\\Demo\\AppData\\Roaming\\SeedHost' } },
+      scanStorage: { value: { scope: 'app', categories: [{ id: 'startup-cache', bytes: 2048, items: 1, selected: false }, { id: 'old-backups', bytes: 4096, items: 2, selected: false }] } },
+      freeUpSpace: { value: { scope: 'app', freedBytes: 2048, categories: [{ id: 'startup-cache', freedBytes: 2048 }] } },
+    },
+  }));
+  await page.locator('#settings-cat-appearance').click(); await page.locator('#settings-cat-storage').click();
+  await page.waitForFunction(() => document.querySelector('#data-location-path').textContent.includes('SeedHost'));
+  await page.locator('#settings-clear-cache').click();
+  await page.getByText('Cleared 2 KB of cache').waitFor();
+  const call = await page.evaluate(() => window.dashboardFixture.read().calls.filter(c => c.method === 'freeUpSpace').pop());
+  assert.deepEqual(call.payload, { scope: 'app', categories: ['startup-cache'] });
+});
+
+test('Minimize when I start server is saved and only explicit start actions hide the window', async t => {
+  const { page } = await open(t);
+  await page.locator('#settings-tab').click(); await page.locator('#settings-cat-app').click();
+  const toggle = page.locator('#minimize-on-start');
+  assert.equal(await toggle.isChecked(), false);
+  await toggle.check();
+  assert.equal(await page.evaluate(() => localStorage.getItem('seedhost.minimizeOnServerStart')), 'on');
+  await page.reload(); await page.waitForFunction(() => document.querySelector('#splash').hidden);
+  await page.locator('#settings-tab').click(); await page.locator('#settings-cat-app').click();
+  assert.equal(await page.locator('#minimize-on-start').isChecked(), true);
+  const source = await readFile(new URL('../apps/desktop/renderer.js', import.meta.url), 'utf8');
+  assert.match(source, /minimizeOnServerStart && \(method === 'startServer' \|\| method === 'startGroup'\)[^\n]*windowMinimize/, 'only explicit start actions hide the window');
 });
 
 test('Home join address shows a copy icon inside a refined address card', async t => {

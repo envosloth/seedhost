@@ -22,6 +22,7 @@ import type { ModLoader, ModSearchFilters, ModSide, ModSort } from '../../src/co
 import { onboardingChecks } from '../../src/core/onboarding.js';
 import { AlwaysOnHost } from '../../src/core/always-on.js';
 import { Updater } from '../../src/core/updater.js';
+import { dataLocationFile, planProfileMove, readDataLocationSync, relocateProfileData } from '../../src/core/profile-relocation.js';
 import { GroupHelpers } from './group-helpers.js';
 import { KeepOnlineService } from '../../src/core/keep-online-service.js';
 import { createFriendAlerts, paintBadge } from './friend-alerts.js';
@@ -147,8 +148,11 @@ app.setName('Seed Hosting');
 const profileArgument=process.argv.find(a=>a.startsWith('--profile-root='));
 const restartedAfterUpdate=process.argv.includes('--updated');
 if(process.argv.includes('--update-failed'))appNotice='The update couldn’t finish. Check the app version in Settings before trying again.';
+if(process.argv.includes('--location-failed'))appNotice='Seed Hosting couldn’t move its data. Nothing was changed; check the new folder and free space, then try again.';
 const startMinimized=process.argv.includes('--minimized')&&!restartedAfterUpdate;
-const root=profileArgument?path.resolve(profileArgument.slice('--profile-root='.length)):path.join(app.getPath('appData'),'SeedHost');
+const defaultRoot=path.join(app.getPath('appData'),'SeedHost');
+const movedRoot=profileArgument?null:readDataLocationSync(defaultRoot);
+const root=profileArgument?path.resolve(profileArgument.slice('--profile-root='.length)):(movedRoot??defaultRoot);
 app.setPath('userData',root);
 function acquireSingleInstanceAfterUpdate():boolean{
   if(!restartedAfterUpdate)return false;
@@ -232,6 +236,30 @@ async function quit(){
     setTimeout(()=>{app.exit?.(0);},3000).unref();
   }catch(e){show();appNotice='Could not quit safely: '+String(e).slice(0,300);}
   finally{quitting=false;}
+}
+/** Move the entire profile to another drive only while idle, verify the copy, then reopen from the new folder. */
+async function moveDataLocation():Promise<null>{
+  if(!backend)throw new Error('Seed Hosting is still starting.');
+  const current=await backend.getState();
+  if(current.busy||current.server?.processAlive||current.server?.stopRecovery||(current.servers||[]).some(entry=>['running','starting','stopping'].includes(entry.state))||Boolean((current as {incomingHandoff?: unknown}).incomingHandoff))throw new Error('Stop your server and wait for current work to finish before moving Seed Hosting’s data.');
+  const picked=await dialog.showOpenDialog(window,{title:'Choose a new folder for Seed Hosting data',buttonLabel:'Use this folder',properties:['openDirectory','createDirectory']});
+  if(picked.canceled||!picked.filePaths[0])return null;
+  const target=path.resolve(picked.filePaths[0]);
+  const plan=await planProfileMove(root,target,defaultRoot);
+  const size=plan.bytes>=1073741824?`${(plan.bytes/1073741824).toFixed(1)} GB`:`${Math.max(1,plan.bytes/1048576).toFixed(1)} MB`;
+  const ok=await confirm('Move Seed Hosting data?',`Copies ${plan.files} file${plan.files===1?'':'s'} (${size}) to:\n${target}\n\nEvery copied file is checked. Seed Hosting then removes the old copy and reopens from the new folder.`,'Move & reopen');
+  if(!ok)return null;
+  const baseArgs=process.argv.slice(1).filter(arg=>!arg.startsWith('--profile-root=')&&!['--updated','--update-failed','--location-failed','--minimized'].includes(arg));
+  incomingHandoff.close();await keepOnline?.close().catch(()=>undefined);await backend.close();await publicAddress?.close();await helpers?.closeAll();
+  try{await relocateProfileData(root,target,defaultRoot);}
+  catch(error){
+    console.error('Data move failed',error);
+    app.releaseSingleInstanceLock?.();if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();
+    quitAllowed=true;app.relaunch({args:[...baseArgs,...(profileArgument?['--profile-root='+root]:[]),'--location-failed']});app.exit(0);return null;
+  }
+  app.releaseSingleInstanceLock?.();if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();
+  quitAllowed=true;app.relaunch({args:[...baseArgs,'--profile-root='+target]});app.exit(0);
+  return null;
 }
 if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.quit();}else{
   app.on('second-instance',show);
@@ -1409,6 +1437,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'windowToggleFullscreen':window.setFullScreen(!windowState().fullScreen);return windowState();
         case 'windowClose':window.close();return;
         case 'quitApp':void quit();return;
+        case 'dataLocationInfo':return {current:root,defaultPath:defaultRoot};
+        case 'relocateDataLocation':void moveDataLocation().catch(error=>{show();appNotice='Couldn’t start moving data: '+String((error as Error)?.message??error).slice(0,260);pushToRenderer({type:'state'});});return null;
         // Recovery consent is scoped to the captured world and this selection epoch. The check runs here,
         // in the privileged path, before the core method sees any recovery request.
         case 'recoverStopped':{

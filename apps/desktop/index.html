@@ -695,7 +695,7 @@
                 <label class="segment"><input type="radio" name="motion" value="full"><span>Animated</span></label>
                 <label class="segment"><input type="radio" name="motion" value="reduced"><span>Reduced</span></label>
               </div></fieldset>
-              <label class="setting-row switch-row" for="ui-hints" data-hint="Show tips when you hover or use the keyboard."><span class="setting-label">UI hints</span><input id="ui-hints" class="switch" type="checkbox" role="switch" checked></label>
+              <label class="setting-row switch-row ui-hints-row" for="ui-hints" data-hint="Show tips when you hover or use the keyboard."><span class="setting-label">UI hints</span><input id="ui-hints" class="switch" type="checkbox" role="switch" checked></label>
             </div>
             <div class="card settings-card">
               <div class="settings-card-head"><div><h2 data-hint="Short cues for your own actions. Nothing plays on load or background refreshes.">Sound</h2></div></div>
@@ -719,6 +719,7 @@
                 </div></fieldset>
                 <label class="setting-row switch-row" for="start-at-login" data-hint="Launch Seed Hosting automatically when you sign in to Windows."><span class="setting-label">Start at login</span><input id="start-at-login" class="switch" type="checkbox" disabled></label>
                 <label class="setting-row switch-row" for="start-minimized-to-tray" data-hint="Open quietly in the system tray at login instead of showing the window."><span class="setting-label">Start minimized to tray</span><input id="start-minimized-to-tray" class="switch" type="checkbox" disabled></label>
+                <label class="setting-row switch-row" for="minimize-on-start" data-hint="Hides Seed Hosting after you press Start server. Automatic and always-on starts leave the window alone."><span class="setting-label">Minimize when I start a server</span><input id="minimize-on-start" class="switch" type="checkbox" role="switch"></label>
                 <div class="setting-row setting-row-static" data-hint="Toggle fullscreen with F11 or the title-bar button. Esc exits fullscreen."><span class="setting-label">Fullscreen</span><kbd class="kbd">F11</kbd></div>
               </div>
               <div class="card settings-card">
@@ -740,8 +741,12 @@
           </div>
           <div id="settings-storage" class="category" role="tabpanel" aria-labelledby="settings-cat-storage" hidden>
             <div id="settings-storage-card" class="card settings-card">
-              <div class="settings-card-head"><div><h2 data-hint="Old backups, leftover copies, downloads and caches from every world. You choose what goes.">Free up space</h2></div><button id="settings-free-space" type="button" class="button button-small" aria-controls="settings-free-space-panel"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Check what can be freed</button></div>
+              <div class="settings-card-head storage-head"><div><h2 data-hint="Old backups, leftover copies, downloads and caches from every world. You choose what goes.">Storage &amp; cleanup</h2></div><div class="storage-actions"><button id="settings-free-space" type="button" class="button button-small" aria-controls="settings-free-space-panel"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Review space</button><button id="settings-clear-cache" type="button" class="button button-small" data-hint="Clears old updates, mod download leftovers and Java startup caches. Worlds and backups are never touched.">Clear cache</button></div></div>
               <p id="settings-free-space-note" class="field-help" role="status" hidden></p>
+              <div class="storage-subsection data-location-row">
+                <div class="storage-subsection-copy"><h3 data-hint="Worlds, backups and settings. Moving copies and checks everything first, then reopens Seed Hosting from the new folder.">Data location</h3><p id="data-location-path" class="data-location-path" aria-live="polite">Checking…</p><p class="field-help">Stop running servers before moving.</p></div>
+                <button id="change-data-location" type="button" class="button button-small" data-hint="Copies all data to an empty folder on another drive, checks it, then reopens Seed Hosting there.">Change location…</button>
+              </div>
             </div>
           </div>
         </div>
@@ -761,6 +766,7 @@
 
         <button type="button" data-setup-step="ready"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><span class="step-name">Done</span><small>Start and play</small></span></button>
       </nav>
+      <label class="setup-ui-hints" for="setup-ui-hints" data-hint="Show small tips on hover and keyboard focus. Change this any time in Settings."><span><strong>UI hints</strong><small>Gentle tips while you learn</small></span><input id="setup-ui-hints" class="switch" type="checkbox" role="switch" checked></label>
       <div class="setup-art" aria-hidden="true">
         <svg viewBox="0 0 200 124" fill="currentColor" shape-rendering="crispEdges">
           <path opacity=".07" d="M100 47 178 84 100 121 22 84Z"/>

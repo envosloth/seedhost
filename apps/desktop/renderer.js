@@ -3376,6 +3376,8 @@
       if (state?.relay) void refreshFriends();
       // One cue per verified action, from the central table in sounds.js; the toast stays silent so it is not doubled.
       window.seedSounds?.action(method);
+      // Only an explicit Start click hides the window; automatic and always-on starts never come through here.
+      if (minimizeOnServerStart && (method === 'startServer' || method === 'startGroup')) void window.seedhost.call('windowMinimize').catch(() => undefined);
       // Start and Stop name the world and say where it ended up (a slow world may still be starting: dashboard.js
       // then announces "is running" when it gets there).
       const worldName = state?.server?.name || 'The server';
@@ -3996,10 +3998,57 @@
     focusAfterClose: scope => (scope === 'world' ? $('clean-up') : $('settings-free-space'))?.focus(),
   }) ?? null;
   window.seedOptimize?.bind({ runAction, isBusy, isStopped, groupEditBlocker, onApplied: () => { void loadSnapshots(false); } });
+  const MINIMIZE_KEY = 'seedhost.minimizeOnServerStart';
+  let minimizeOnServerStart = false;
+  try { minimizeOnServerStart = localStorage.getItem(MINIMIZE_KEY) === 'on'; } catch { /* Session only. */ }
+  const minimizeOnStartToggle = $('minimize-on-start');
+  if (minimizeOnStartToggle) {
+    minimizeOnStartToggle.checked = minimizeOnServerStart;
+    minimizeOnStartToggle.addEventListener('change', () => {
+      minimizeOnServerStart = minimizeOnStartToggle.checked;
+      try { localStorage.setItem(MINIMIZE_KEY, minimizeOnServerStart ? 'on' : 'off'); } catch { /* Applies this session. */ }
+    });
+  }
+  let dataLocationBusy = false;
+  async function refreshDataLocation() {
+    if (!$('data-location-path') || !hasBridge()) return;
+    try {
+      const info = await window.seedhost.call('dataLocationInfo');
+      if (info?.current) $('data-location-path').textContent = info.current;
+    } catch { $('data-location-path').textContent = 'Location unavailable'; }
+  }
+  $('change-data-location')?.addEventListener('click', async () => {
+    if (dataLocationBusy || !bridgeReady || isBusy()) return;
+    dataLocationBusy = true; $('change-data-location').disabled = true;
+    try {
+      const moved = await window.seedhost.call('relocateDataLocation');
+      if (!moved) $('change-data-location').disabled = false;
+    } catch (error) { showError(errorMessage(error)); $('change-data-location').disabled = false; }
+    finally { dataLocationBusy = false; }
+  });
+  // Cache-only cleanup: never includes backups, logs or world files. The core re-plans under its lock.
+  $('settings-clear-cache')?.addEventListener('click', async () => {
+    const button = $('settings-clear-cache');
+    if (!bridgeReady || isBusy() || button.disabled || !window.seedhost?.call) return;
+    const cacheCategories = ['startup-cache', 'mod-downloads', 'old-updates'];
+    button.disabled = true;
+    try {
+      const scan = await window.seedhost.call('scanStorage', { scope: 'app' });
+      const categories = (scan?.categories || []).filter(entry => cacheCategories.includes(entry.id) && entry.bytes > 0).map(entry => entry.id);
+      if (!categories.length) { window.seedToast?.('Cache is already clear', 'info'); return; }
+      const result = await window.seedhost.call('freeUpSpace', { scope: 'app', categories });
+      const freed = Number(result?.freedBytes) || 0;
+      const label = freed >= 1073741824 ? `${(freed / 1073741824).toFixed(1)} GB` : freed >= 1048576 ? `${(freed / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(freed / 1024))} KB`;
+      window.seedToast?.(freed ? `Cleared ${label} of cache` : 'Nothing cleared — files may be in use', freed ? 'success' : 'info');
+      if (freed) { window.seedSounds?.action('freeUpSpace'); await refresh(); }
+    } catch (error) { showError(errorMessage(error)); }
+    finally { button.disabled = false; }
+  });
   selectCategory = tabGroup(['appearance', 'app', 'advanced', 'storage'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
     settingsCategory = name;
     $('settings-savebar').hidden = ['appearance', 'advanced', 'storage'].includes(name) && !settingsDirty;
     if (name === 'app') void refreshUpdates();
+    else if (name === 'storage') void refreshDataLocation();
     else if (!updateInfo?.downloading && !updateInfo?.busy) stopUpdatePoll();
   });
   $('open-console').addEventListener('click', () => selectPage('console'));
@@ -4309,7 +4358,7 @@
       $('splash').classList.add('is-leaving');
       document.body.classList.remove('is-splashing');
       setTimeout(() => { $('splash').hidden = true; }, reduced ? 0 : 260);
-    }, reduced ? 0 : Math.max(0, 450 - (performance.now() - splashStarted)));
+    }, reduced ? 0 : Math.max(0, 920 - (performance.now() - splashStarted)));
   }
   setTimeout(dismissSplash, 6000);
 

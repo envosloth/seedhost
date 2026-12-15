@@ -34,7 +34,7 @@ contextBridge.exposeInMainWorld('seedhost', { pathForFile: file => fixture.dropP
   // TEST-ONLY canned replies for any method (visual QA states): { value } answers, { error } throws.
   if (fixture.responses && Object.hasOwn(fixture.responses, method)) { const r = fixture.responses[method]; if (r && typeof r.error === 'string') throw new Error(r.error); return clone(r?.value ?? null); }
   if (fixture.fail === method) throw new Error('TEST failure for ' + method);
-  if (method.includes('Window') || method.startsWith('window')) return ipcRenderer.invoke('fixture:window', method);
+  if (method.includes('Window') || method.startsWith('window')) { fixture.calls.push({ method, payload }); return ipcRenderer.invoke('fixture:window', method); }
   if (method === 'accountStatus') return clone(fixture.accountStatus ?? {configured:false,signedIn:false,online:false,username:null,detail:'No directory configured'});
   if (method === 'accountRequests') return clone(fixture.accountRequests ?? []);
   // TEST-ONLY friendship seam: simulates the accountFriend* IPC the parent merges; no real backend.

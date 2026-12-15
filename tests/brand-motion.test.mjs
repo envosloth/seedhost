@@ -94,7 +94,7 @@ for (const selector of ['.splash-art', '.setup-art']) test(`${selector}: bare bl
   assert.ok((await frame(page, selector, start.duration)).settled, 'no residual tilt or scaling');
 });
 
-for (const theme of ['dark', 'light']) test(`${theme}: the splash grows once before the 450ms exit, with readable status throughout`, async t => {
+for (const theme of ['dark', 'light']) test(`${theme}: the splash grows once before the 920ms exit, with readable status throughout`, async t => {
   const page = await splash(t, {theme});
   const start = await frame(page, '#splash', 0);
   assert.equal(start.index, 0);
@@ -102,7 +102,8 @@ for (const theme of ['dark', 'light']) test(`${theme}: the splash grows once bef
   assert.equal(start.size, start.height);
   assert.equal(start.size % 32, 0);
   assert.ok(start.iterations.length && start.iterations.every(n => n === 1));
-  assert.ok(start.duration <= 450);
+  assert.ok(start.duration <= 760);
+  assert.ok(start.duration >= 600, 'slower, readable growth');
   assert.equal(await page.locator('.splash-orbit, .splash-track').count(), 0);
   assert.equal(await page.locator('#splash-status').evaluate(el => getComputedStyle(el).opacity), '1');
   assert.equal(await page.locator('.splash-word').textContent(), 'Seed Hosting');
@@ -112,7 +113,7 @@ for (const theme of ['dark', 'light']) test(`${theme}: the splash grows once bef
     assert.ok(Math.abs(pose.index - n) * pose.size < .001, `expected frame ${n}, got ${pose.index}`);
     await page.locator('.splash-stage').screenshot({path: path.join(artifacts, `${theme}-pose-${n}.png`)});
   }
-  assert.equal((await frame(page, '#splash', 450)).index, 11);
+  assert.equal((await frame(page, '#splash', 760)).index, 11);
   await page.screenshot({path: path.join(artifacts, `${theme}-splash.png`)});
   assert.equal((await frame(page, '#splash', 2400)).index, 11);
 });

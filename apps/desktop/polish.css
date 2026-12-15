@@ -73,17 +73,17 @@
 #settings-panel .switch-row .switch { flex: none; }
 :root[data-motion="full"] .settings-form .category:not([hidden]) { animation: polish-rise var(--d-base) var(--ease-out); }
 
-/* ---------- Notifications: centered reading card, crisp close control, real close motion ---------- */
+/* ---------- Notifications: pops up beside the bell, crisp close control, real close motion ---------- */
 #notifications-dialog.notifications-popover {
-  inset: 0; margin: auto; width: min(392px, calc(100vw - 32px)); max-height: min(600px, calc(100vh - 64px));
+  inset: auto auto var(--s-6) calc(var(--sidebar-w) + var(--s-4));
+  margin: 0; width: min(380px, 100vw - 48px); max-height: min(560px, calc(100vh - 96px));
   padding: 0; border: 1px solid var(--c-border); border-radius: var(--r-xl); background: var(--c-surface-1);
-  box-shadow: var(--e-3); overflow: hidden; display: none; flex-direction: column;
+  box-shadow: var(--e-3); overflow: hidden; display: none; flex-direction: column; transform-origin: bottom left;
 }
-#notifications-dialog.notifications-popover[open] { display: flex; animation: notif-in var(--d-base) var(--ease-out); }
+#notifications-dialog.notifications-popover[open] { display: flex; animation: notif-in var(--d-base) var(--ease-out) both; }
 #notifications-dialog.notifications-popover.is-closing { animation: notif-out var(--d-fast) var(--ease-in) both; pointer-events: none; }
-dialog.notifications-popover::backdrop { background: rgba(0, 0, 0, .22); }
-#notifications-dialog[open]::backdrop { animation: polish-fade var(--d-base) var(--ease-out); }
-#notifications-dialog.is-closing::backdrop { animation: polish-fade-out var(--d-fast) var(--ease-in) both; }
+dialog.notifications-popover::backdrop { background: transparent; }
+body.sidebar-collapsed #notifications-dialog.notifications-popover { left: calc(var(--sidebar-rail-w) + var(--s-4)); }
 .notifications-head { padding: var(--s-6) var(--s-6) var(--s-2); align-items: center; }
 .notifications-head h2 { font: var(--t-title); font-weight: 600; letter-spacing: -.01em; }
 .notifications-close { width: 30px; height: 30px; border-radius: var(--r-full); border: 1px solid var(--c-border-subtle); background: var(--c-surface-2); color: var(--c-text-2); transition: background-color var(--d-fast) var(--ease-standard), color var(--d-fast) var(--ease-standard), border-color var(--d-fast) var(--ease-standard), transform var(--d-fast) var(--ease-out); }
@@ -149,7 +149,7 @@ dialog.notifications-popover::backdrop { background: rgba(0, 0, 0, .22); }
 .card { transition: border-color var(--d-fast) var(--ease-standard), background-color var(--d-fast) var(--ease-standard); }
 .page:not([hidden]) { animation: seed-page-enter var(--d-base) var(--ease-out); }
 dialog[open]:not(.notifications-popover) { animation: polish-dialog-in var(--d-base) var(--ease-out); }
-dialog[open]::backdrop { animation: polish-fade var(--d-base) var(--ease-out); }
+dialog[open]:not(.notifications-popover)::backdrop { animation: polish-fade var(--d-base) var(--ease-out); }
 .icon-button:hover:not(:disabled) { background: var(--c-surface-3); }
 .seed-tooltip {
   max-width: min(230px, 100vw - 16px); padding: 4px 8px; border-radius: var(--r-sm);
@@ -164,8 +164,8 @@ dialog[open]::backdrop { animation: polish-fade var(--d-base) var(--ease-out); }
 @keyframes polish-fade { from { opacity: 0; } }
 @keyframes polish-fade-out { to { opacity: 0; } }
 @keyframes polish-tick { 50% { transform: scale(.94); } }
-@keyframes notif-in { from { opacity: 0; transform: translateY(8px) scale(.975); } }
-@keyframes notif-out { to { opacity: 0; transform: translateY(5px) scale(.98); } }
+@keyframes notif-in { from { opacity: 0; transform: translate(-6px, 8px) scale(.975); } }
+@keyframes notif-out { to { opacity: 0; transform: translate(-6px, 5px) scale(.98); } }
 @media (prefers-reduced-motion: reduce) {
   .page:not([hidden]), dialog[open], dialog[open]::backdrop, #notifications-dialog[open], #notifications-dialog.is-closing,
   .button:active, .icon-button:active, .nav-tab:hover, .segment:has(input:checked) > span, .switch:checked { animation: none !important; transform: none !important; }
@@ -174,3 +174,25 @@ dialog[open]::backdrop { animation: polish-fade var(--d-base) var(--ease-out); }
 :root[data-motion="reduced"] .page:not([hidden]), :root[data-motion="reduced"] dialog[open],
 :root[data-motion="reduced"] #notifications-dialog[open], :root[data-motion="reduced"] #notifications-dialog.is-closing { animation: none !important; transform: none !important; }
 :root[data-motion="reduced"] #notifications-dialog.notifications-popover.is-closing { display: none; }
+
+/* ---------- Settings storage, data location and the setup guide hints toggle ---------- */
+#settings-panel .storage-head { align-items: flex-start; gap: var(--s-5); flex-wrap: wrap; }
+.storage-actions { display: flex; flex-wrap: wrap; gap: var(--s-4); }
+#settings-storage-card .storage-subsection { margin: 0 var(--s-7); padding: var(--s-5) 0 var(--s-6); border-top: 1px solid var(--c-border-subtle); }
+#settings-storage-card .storage-subsection h3 { margin: 0 0 var(--s-2); color: var(--c-text); font: var(--t-heading); font-size: var(--fs-body-lg); }
+.data-location-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-4) var(--s-7); }
+.storage-subsection-copy { flex: 1 1 260px; min-width: 0; }
+.storage-subsection-copy .field-help { margin: var(--s-2) 0 0; }
+.data-location-path { margin: 0 0 var(--s-2); padding: var(--s-3) var(--s-5); border: 1px solid var(--c-border-subtle); border-radius: var(--r-md); background: var(--c-inset); color: var(--c-text-2); font: var(--t-mono); overflow-wrap: anywhere; }
+#settings-panel .ui-hints-row { border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important; padding-top: var(--s-4); padding-bottom: var(--s-5); }
+#settings-panel .settings-card > .switch-row { border: 0; border-top: 1px solid var(--c-border-subtle); border-radius: 0; background: transparent; box-shadow: none; padding: var(--s-5) 0; margin: 0 var(--s-7); }
+#settings-panel .settings-card > .switch-row.ui-hints-row { border-top: 0; }
+#settings-panel .ui-hints-row .setting-label { color: var(--c-text-2); }
+#ui-hints, #setup-ui-hints { border: 0; box-shadow: inset 0 0 0 1px var(--c-border); }
+#ui-hints:focus-visible, #setup-ui-hints:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
+.setup-ui-hints { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); margin: var(--s-5) var(--s-3) 0; padding: var(--s-4) var(--s-5); border: 1px solid var(--c-border-subtle); border-radius: var(--r-lg); background: var(--c-surface-1); cursor: pointer; }
+.setup-ui-hints strong { display: block; color: var(--c-text); font: var(--t-label); }
+.setup-ui-hints small { display: block; margin-top: 2px; color: var(--c-text-3); font: var(--t-small); }
+.setup-ui-hints .switch { width: 40px; height: 22px; flex: none; }
+.setup-ui-hints .switch::after { width: 15px; height: 15px; top: 2px; left: 3px; }
+.setup-ui-hints .switch:checked::after { transform: translateX(18px); }
