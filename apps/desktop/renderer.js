@@ -2505,7 +2505,7 @@
     if ($('save-mod-target').disabled) return;
     const loader = $('mod-loader').value;
     const gameVersion = $('mod-game-version').value;
-    if (!['fabric', 'quilt', 'forge', 'neoforge'].includes(loader)) return invalid('mod-loader', 'Choose Fabric, Quilt, Forge, or NeoForge.');
+    if (!['fabric', 'quilt', 'forge', 'neoforge', 'paper', 'purpur'].includes(loader)) return invalid('mod-loader', 'Choose Fabric, Quilt, Forge, NeoForge, Paper, or Purpur.');
     if (!/^\d+(?:\.\d+){1,2}(?:-[0-9A-Za-z.]+)?$/.test(gameVersion) || gameVersion.length > 32) return invalid('mod-game-version', 'Enter the exact Minecraft version, for example 1.21.1, without spaces.');
     return runAction('saveModTarget', { loader, gameVersion }, () => {
       if (state.server?.modTarget?.loader !== loader || state.server?.modTarget?.gameVersion !== gameVersion) throw new Error('Saved compatibility could not be confirmed.');
