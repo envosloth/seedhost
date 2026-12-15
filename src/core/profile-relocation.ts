@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -47,6 +47,61 @@ async function nearestExistingParent(target: string): Promise<string> {
   let dir = path.dirname(target);
   while (!existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
   return dir;
+}
+
+/** True when `value` is `root` itself or a path inside it (case-insensitive on Windows). */
+function insideRoot(value: string, root: string): boolean {
+  if (!path.isAbsolute(value)) return false;
+  const fold = (text: string) => process.platform === 'win32' ? text.toLowerCase() : text;
+  const candidate = fold(path.resolve(value)), base = fold(root);
+  return candidate === base || candidate.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
+}
+
+function rebaseValue(value: unknown, from: string, to: string): { value: unknown; changed: boolean } {
+  if (typeof value === 'string') {
+    if (!insideRoot(value, from)) return { value, changed: false };
+    return { value: path.join(to, path.relative(from, path.resolve(value))), changed: true };
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map(item => { const result = rebaseValue(item, from, to); changed ||= result.changed; return result.value; });
+    return { value: next, changed };
+  }
+  if (value && typeof value === 'object') {
+    let changed = false;
+    const next: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) { const result = rebaseValue(item, from, to); changed ||= result.changed; next[key] = result.value; }
+    return { value: next, changed };
+  }
+  return { value, changed: false };
+}
+
+/**
+ * Saved state records server folders, backup stores, ownership ledgers and bundled Java as absolute paths. After the
+ * copy, every such path that pointed inside the old data folder is rewritten to the same place in the new one, so
+ * no server is left pointing at a folder that is about to be deleted. Paths elsewhere (a world kept on another
+ * drive) are left exactly as they were. Only the profile's own top-level JSON files are touched, never world data.
+ */
+export async function rebaseProfilePaths(targetRoot: string, sourceRoot: string, skip: string | null = null): Promise<string[]> {
+  const target = path.resolve(targetRoot), source = path.resolve(sourceRoot);
+  const rewritten: string[] = [];
+  for (const entry of await readdir(target, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.json')) continue;
+    const file = path.join(target, entry.name);
+    if (skip && path.resolve(file) === skip) continue;
+    let parsed: unknown;
+    try { parsed = JSON.parse(await readFile(file, 'utf8')); } catch { continue; }
+    const result = rebaseValue(parsed, source, target);
+    if (!result.changed) continue;
+    // Same write discipline as the app's own state saves: keep the file's permissions, flush, then rename over it.
+    const mode = (await stat(file)).mode & 0o777;
+    const temporary = file + '.tmp-' + randomUUID();
+    const handle = await open(temporary, 'wx', mode);
+    try { await handle.writeFile(JSON.stringify(result.value)); await handle.sync(); } finally { await handle.close(); }
+    try { await rename(temporary, file); } finally { await rm(temporary, { force: true }); }
+    rewritten.push(entry.name);
+  }
+  return rewritten;
 }
 
 export interface RelocationPlan { source: string; target: string; files: number; bytes: number }
@@ -103,6 +158,8 @@ export async function relocateProfileData(sourceRoot: string, targetPath: string
     if (before.length !== after.length || before.some((entry, index) => { const copied = after[index]!; return entry.path !== copied.path || entry.bytes !== copied.bytes; })) {
       throw new Error('The copied files did not match the originals.');
     }
+    // Point every saved server at its folder in the new copy before the old copy can be removed.
+    await rebaseProfilePaths(target, source, target === fallback ? pointer : null);
     if (target === fallback) {
       await rm(pointer, { force: true });
     } else {

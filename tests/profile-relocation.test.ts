@@ -61,3 +61,33 @@ test('a broken pointer is ignored instead of hiding the data', async () => {
   await writeFile(dataLocationFile(fallback), JSON.stringify({ version: 1, root: path.join(base, 'missing') }));
   assert.equal(readDataLocationSync(fallback), null);
 });
+
+test('moving rewrites saved server folders inside the old data folder so every server still opens', async () => {
+  const base = await scratch(), fallback = path.join(base, 'default'), target = path.join(base, 'drive-d', 'SeedHostData');
+  const outside = path.join(base, 'games', 'MyWorld');
+  await sample(fallback);
+  const inside = (...parts: string[]) => path.join(fallback, ...parts);
+  const state = {
+    version: 2, activeServerId: 'a'.repeat(32), peers: [], pendingGroups: [],
+    servers: [
+      { id: 'a'.repeat(32), name: 'Survival', serverDir: inside('managed', 'servers', 'one'), storeDir: inside('managed', 'store'),
+        ledgerFile: inside('ownership-1.sqlite'), profile: { executable: inside('runtimes', 'java21', 'bin', 'java'), args: ['-jar', inside('managed', 'servers', 'one', 'server.jar'), 'nogui'] } },
+      { id: 'b'.repeat(32), name: 'Elsewhere', serverDir: outside, storeDir: inside('managed', 'store'), ledgerFile: inside('ownership-2.sqlite'),
+        profile: { executable: 'java', args: [] } },
+    ],
+    note: path.join(base, 'default-sibling', 'x'),
+  };
+  await writeFile(path.join(fallback, 'state.json'), JSON.stringify(state));
+  await relocateProfileData(fallback, target, fallback);
+  const moved = JSON.parse(await readFile(path.join(target, 'state.json'), 'utf8'));
+  const at = (...parts: string[]) => path.join(target, ...parts);
+  assert.equal(moved.servers[0].serverDir, at('managed', 'servers', 'one'));
+  assert.equal(moved.servers[0].storeDir, at('managed', 'store'));
+  assert.equal(moved.servers[0].ledgerFile, at('ownership-1.sqlite'));
+  assert.equal(moved.servers[0].profile.executable, at('runtimes', 'java21', 'bin', 'java'));
+  assert.deepEqual(moved.servers[0].profile.args, ['-jar', at('managed', 'servers', 'one', 'server.jar'), 'nogui']);
+  // A world the user keeps somewhere else, and a folder that only shares a name prefix, stay exactly as they were.
+  assert.equal(moved.servers[1].serverDir, outside);
+  assert.equal(moved.servers[1].ledgerFile, at('ownership-2.sqlite'));
+  assert.equal(moved.note, path.join(base, 'default-sibling', 'x'));
+});
