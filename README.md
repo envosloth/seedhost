@@ -1,150 +1,134 @@
-# SeedHost
+![Seed Hosting 1.0](docs/images/seed-hosting-1.0-banner.png)
 
-> **Local-first Minecraft server manager & shared group hosting — run servers on your own PC, take turns hosting with friends, and keep worlds safe with verified snapshots and fail-closed ownership.**
+# Seed Hosting
 
-**Website: [seedhost.org](https://seedhost.org)** · [Download](https://seedhost.org/download) · [Join a Group](https://seedhost.org/join) · [Free Server Calculators](https://seedhost.org/tools/) · [Guides](https://seedhost.org/guides/)
+**Run a Minecraft server on your PC. Share it with friends — same world, same address, no subscriptions.**
 
-[![Website](https://img.shields.io/badge/website-seedhost.org-4de094.svg)](https://seedhost.org)
-[![CI](https://github.com/seedhost/seedhost/actions/workflows/ci.yml/badge.svg)](https://github.com/seedhost/seedhost/actions/workflows/ci.yml)
-[![Latest Release](https://img.shields.io/github/v/release/seedhost/seedhost?include_prereleases&label=release)](https://github.com/seedhost/seedhost/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D22.5-339933.svg)](package.json)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20x64-informational.svg)](https://github.com/seedhost/seedhost/releases)
+Seed Hosting is a local-first Minecraft server manager for Windows and Linux. Worlds live on your own PCs with verified snapshots, and when you stop hosting, a friend can take over right where you left off. Free and open source under the MIT license.
 
-The desktop app is presented as **Seed Hosting**; the repository, package, executables, relay CLI, IPC channel, and profile directory use the `seedhost` name.
+[Website](https://seedhost.org) · [Download](https://seedhost.org/download) · [Guides](https://seedhost.org/guides/) · [Tools](https://seedhost.org/tools/) · [Join a group](https://seedhost.org/join)
 
-> [!NOTE]
-> **Beta status (`0.9.7-beta`):** SeedHost ships unsigned portable builds for Windows and Linux x64 and is under active development. Always keep independent backups of important worlds. See [Safety boundaries & current limits](#safety-boundaries--current-limits) for what is and is not verified.
+[![Latest release](https://img.shields.io/github/v/release/seedhost/seedhost?label=release&color=67e8ac&style=flat-square)](https://github.com/seedhost/seedhost/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/seedhost/seedhost/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/seedhost/seedhost/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-67e8ac?style=flat-square)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20x64-2f6f5a?style=flat-square)](https://github.com/seedhost/seedhost/releases)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.5-2f6f5a?style=flat-square)](package.json)
 
----
-
-## Why SeedHost?
-
-Running a private Minecraft server with friends usually forces a trade-off: pay monthly for a 24/7 host, or tie the world to one person's computer. SeedHost gives your friend group a local-first alternative:
-
-- **No mandatory cloud storage or subscription** — worlds live on your own PCs.
-- **No accidental split-brain worlds** — a SQLite ownership ledger and content-addressed SHA-256 snapshots ensure only one PC holds hosting authority at a time.
-- **Zero router or firewall fiddling** — optional [playit.gg](https://playit.gg) integration provides a stable public join address, and optional **Keep this group online** lets any spare or mini PC store the world and route players even when everyone else is offline.
+> **Current release: 1.0.0** — unsigned portable builds for Windows x64 and Linux x64. Keep independent backups of worlds you care about.
+>
+> The app is called **Seed Hosting**. The repository, package, CLI, IPC channel and profile directory use the `seedhost` name.
 
 ---
 
-## Key Features
+## Highlights
 
-| Area | What SeedHost provides |
-| --- | --- |
-| **Server Setup & Multi-World Library** | Create checked official **Vanilla** or **Fabric** servers with automatic SHA-1-verified Mojang Java runtime downloads, or import existing stopped server folders, `.zip` archives, and `.mrpack` modpacks without modifying the original files. Manage multiple independent worlds on one PC. |
-| **Verified Snapshots & Explicit Handoff** | Content-addressed SHA-256 world backups with incremental reuse, confirmed restore into a separate managed folder, per-backup pinning/deletion, and guided **Free up space** storage cleanup. Replicate snapshots or hand off hosting explicitly over mutual certificate-pinned TLS. |
-| **Hosting Groups & Keep Online** | Invite friends by username (via an account directory) or single-use invite codes to share a world. Flip **Keep this group online** on a spare PC in either **Address + hand-offs** mode (stores the world and keeps one group address active) or **Address + server** mode (also runs the server whenever nobody else is hosting), with crash-safe group migration. |
-| **Public Addresses & Bedrock Cross-Play** | Optional one-click **playit.gg** tunnel management (official agent, SHA-256 checked, OS-encrypted credentials) with Minecraft status ping verification. Optional **Let Bedrock players join** toggle installs checksum-verified **Geyser + Floodgate** on Paper, Purpur, Fabric, or NeoForge with isolated per-world UDP ports. |
-| **Mods, Optimization & Operations** | Built-in **Modrinth** browser with dependency resolution, SHA-512 verification, server vs. client pack split, and client pack export. One-click hardware-aware **Optimize server** (JVM flags, `server.properties`, performance mods, optional Vanilla → Fabric switch, and byte-exact **Undo**). Live Console, Performance monitor, and Players tab (online + offline OP, Ban, Whitelist). |
-| **Cross-Platform & Self-Updating** | Unsigned portable builds for **Windows x64** (`.zip`) and **Linux x64** (`.tar.gz` + desktop launcher), with SHA-256-verified in-app updates from [GitHub Releases](https://github.com/seedhost/seedhost/releases). |
+### Host together
 
----
+- **Take turns hosting one world.** Create a world on your PC, invite friends to a multi-host group, and hand off hosting with verified copies and fail-closed ownership. One PC hosts at a time — never two copies at once.
+- **Keep the same address when you log off.** Put **Keep this group online** on an always-on device. It can store the world and forward one group address to whoever is hosting, or run the server itself when nobody else is.
+- **Friends join from plain Minecraft.** No app is needed to play. Share the group address and players connect with their usual game version and client mods.
 
-## Download & Install (Users)
+### Run and manage
 
-Download the latest portable release from [seedhost.org/download](https://seedhost.org/download) or the [GitHub Releases](https://github.com/seedhost/seedhost/releases) page:
+- **Setup without guesswork.** Create checked Vanilla or Fabric servers with automatic SHA-1-verified Mojang Java downloads, or import stopped server folders, `.zip` archives and `.mrpack` modpacks. Original folders are never modified.
+- **Snapshots that restore safely.** Automatic content-addressed SHA-256 snapshots when a world stops, with pinning, restore into a separate managed folder, and byte-exact rollback.
+- **Mods and optimization.** Browse Modrinth with dependency resolution and SHA-512 checks, split server and client mods, export a client pack, and run hardware-aware **Optimize server** with a one-click Undo.
+- **Public address and Bedrock players.** Optional playit.gg tunnels work without port forwarding. An optional **Let Bedrock players join** toggle installs checksum-verified Geyser and Floodgate with isolated per-world ports.
 
-- **Windows x64:** Extract `SeedHost-<version>-win32-x64.zip` and run `SeedHost.exe` — or install via [Scoop](https://github.com/seedhost/scoop-bucket):
-  ```powershell
-  scoop bucket add seedhost https://github.com/seedhost/scoop-bucket
-  scoop install seedhost
-  ```
-- **Linux x64:** Extract `SeedHost-<version>-linux-x64.tar.gz` and run `./seedhost-launch.sh` (or `./install-launcher.sh` to add SeedHost to your app menu). Linux builds require a desktop Secret Service (e.g. `gnome-keyring` / `libsecret`); SeedHost refuses plaintext key storage.
-- **Package manifests (`winget`, Scoop, AUR) & code-signing policy:** See [`packaging/README.md`](packaging/README.md) and [`docs/code-signing.md`](docs/code-signing.md).
+### A desktop app worth opening
 
-Packaged builds can update themselves in-app under **Settings → App → Updates** after verifying `SHA256SUMS.txt`.
+- **Seed Hosting 1.0** brings twelve original pixel-art landscapes, the sprout icon and wordmark, a rebuilt Setup guide, light/dark/system themes, six accent colours and four backgrounds.
+- **Storage on your terms.** A quick **Review space** action, Cache-only **Clear cache**, and **Change location…** to move worlds, backups and settings to another drive with every file verified before switching over.
+- **Updates without fuss.** **Update & restart** downloads, verifies and reopens the app for you. While a world is running, it switches to **Download only**. Optional **Minimize when I start a server** and synced **UI hints** live in Settings.
 
----
+## Download
 
-## Quick Start (Run from Source)
+Grab the latest portable build from **[seedhost.org/download](https://seedhost.org/download)** or **[GitHub Releases](https://github.com/seedhost/seedhost/releases/latest)**.
 
-### Prerequisites
+| Platform | Package | Get started |
+| --- | --- | --- |
+| **Windows x64** | `SeedHost-<version>-win32-x64.zip` | Extract and run `SeedHost.exe` |
+| **Linux x64** | `SeedHost-<version>-linux-x64.tar.gz` | Extract and run `./seedhost-launch.sh` (or `./install-launcher.sh` for an app-menu entry) |
+| **macOS** | Coming soon | [Follow releases](https://github.com/seedhost/seedhost/releases) |
 
-- **Node.js 22.5+** with built-in `node:sqlite` (Node 24 or 26 recommended; Electron embeds Node 24).
-- **Java is not required up front** — when creating a world, SeedHost reuses a compatible Java installation or automatically downloads Mojang's official SHA-1-verified runtime into its profile folder.
-- **Linux:** A running OS Secret Service (`gnome-libsecret`), since private identity storage refuses to fall back to plaintext.
+**Windows with Scoop**
 
-### Install, Build, Test & Run
+```powershell
+scoop bucket add seedhost https://github.com/seedhost/scoop-bucket
+scoop install seedhost
+```
+
+**Good to know**
+
+- Builds are unsigned. If Windows shows a SmartScreen warning, choose **More info → Run anyway**.
+- Linux builds need a desktop keyring such as GNOME Keyring and never fall back to plaintext key storage.
+- Packaged builds update in-app from **Settings → App → Updates** after checking `SHA256SUMS.txt`.
+- Other manifests (winget, Scoop, AUR), checksums and signing plans live in [`packaging/README.md`](packaging/README.md) and [`docs/code-signing.md`](docs/code-signing.md).
+
+## Run from source
+
+**Prerequisites:** Node.js 22.5+ with built-in `node:sqlite` (Node 24 or 26 recommended) and Git. Java is downloaded automatically when a world needs it; on Linux you also need a running Secret Service such as `gnome-libsecret`.
 
 ```sh
 git clone https://github.com/seedhost/seedhost.git
 cd seedhost
 
-# Install dependencies without auto-running postinstall scripts, then install Electron
+# Install dependencies without lifecycle scripts, then install Electron
 npm ci --ignore-scripts
 node node_modules/electron/install.js
 
-# Type-check, build, and run the headless core test suite
+# Type-check, build and run the headless core test suite
 npm run test:core
 
-# Launch the desktop app with an isolated development profile (recommended)
-npm start -- --profile-root=/path/to/scratch-profile
+# Launch the desktop app with a disposable profile
+npm start -- --profile-root=/tmp/seedhost-dev
 ```
 
-> [!TIP]
-> Always pass `--profile-root=<absolute path>` during development so you never touch a live `%APPDATA%/SeedHost` (Windows) or `~/.config/SeedHost` (Linux) profile. On Windows Git Bash, use `command node` if its wrapper reports `stdin is not a tty`.
+- Always pass `--profile-root=<absolute path>` while developing so a live profile is never touched. On Windows Git Bash, use `command node` if the `node` wrapper reports `stdin is not a tty`.
+- `npm run typecheck`, `npm test`, `npm run package:windows`, `npm run package:linux` and the desktop QA scripts are listed in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- On Linux, `npm run install:linux` adds Seed Hosting to your app menu and rebuilds automatically when sources change.
 
-**Linux source launcher:** `npm run install:linux` adds SeedHost to your app menu (and `~/Desktop` if present) and rebuilds automatically when sources change.
-
----
-
-## Project Layout
+## Project layout
 
 ```text
 seedhost/
-├── apps/desktop/     # Electron main process, narrow preload bridge, sandboxed renderer UI
+├── apps/desktop/    Electron main process, preload bridge and sandboxed renderer
 ├── src/
-│   ├── core/         # Portable TypeScript core (Electron-free): ownership, snapshots, TLS, mods, relay, playit
-│   ├── relay/        # Headless `seedhost-relay` CLI for always-on storage & group authority
-│   └── accounts/     # Optional self-hosted account directory CLI
-├── tests/            # Unit, integration, security, and Electron/Playwright UI test suites (~298 files)
-├── tools/            # Test runner, desktop QA harnesses, Windows/Linux packagers & release scripts
-└── docs/             # Architecture guide, protocol specs, feature docs, and release notes
+│   ├── core/        Electron-free TypeScript core: ownership, snapshots, TLS, mods, relay, playit
+│   ├── relay/       Headless seedhost-relay CLI for always-on devices
+│   └── accounts/    Optional self-hosted account directory CLI
+├── packaging/       winget, Scoop and AUR manifests, plus code-signing notes
+├── tests/           Core, integration, security and Electron/Playwright UI suites
+├── tools/           Test runner, packagers, desktop QA harnesses and release scripts
+└── docs/            Architecture, feature guides, design system and release notes
 ```
 
-For a detailed map of modules, IPC boundaries, and how to add a feature, read **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
-
----
+New to the codebase? Start with **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — it maps the modules, the renderer/main/core boundary and every IPC step.
 
 ## Documentation
 
-### Contributors & Architecture
-- **[Contributing Guide](CONTRIBUTING.md)** — dev setup, test commands, PR workflow, and engineering principles
-- **[UI/UX & Contributor Handoff](docs/UI-UX-HANDOFF.md)** — design system ("calm greenhouse"), standing UI/UX rules, visual QA workflow, and open UI/UX roadmap
-- **[Architecture Guide](docs/ARCHITECTURE.md)** — module map, renderer/main/core boundary, and IPC walkthrough
-- **[Security Policy](SECURITY.md)** — threat model, security boundaries, and private vulnerability reporting
-- **[Code of Conduct](CODE_OF_CONDUCT.md)** — community standards
-- **[Changelog](CHANGELOG.md)** — full version history
+| | |
+| --- | --- |
+| **Using Seed Hosting** | [Setup guide](docs/onboarding.md) · [Always-on device](docs/always-on.md) · [Hosting groups & relay](docs/relay.md) · [Public addresses](docs/playit.md) · [Bedrock cross-play](docs/bedrock.md) · [Mods](docs/mod-browser.md) · [Accounts & friends](docs/accounts.md) |
+| **Architecture & internals** | [Architecture](docs/ARCHITECTURE.md) · [Ownership durability](docs/ownership-durability.md) · [Snapshots](docs/snapshot-implementation.md) · [Transfers](docs/transfers.md) · [Pinned TLS](docs/transport-implementation.md) · [Game gateway](docs/game-gateway.md) · [Process launcher](docs/launcher-implementation.md) · [Renderer](docs/renderer.md) · [Application safety](docs/application-safety.md) |
+| **Project** | [Contributing](CONTRIBUTING.md) · [UI/UX handoff](docs/UI-UX-HANDOFF.md) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [1.0 release notes](docs/release-notes-1.0.md) |
+| **Packaging** | [Manifests, checksums & signing](packaging/README.md) · [Code-signing policy](docs/code-signing.md) |
 
-### Features & Technical Specifications
-- **User guides:** [Beginner setup & onboarding](docs/onboarding.md) · [Keeping a group online](docs/always-on.md) · [Hosting groups & relay](docs/relay.md) · [Public addresses (playit.gg)](docs/playit.md) · [Bedrock players (Geyser + Floodgate)](docs/bedrock.md) · [Mod browser](docs/mod-browser.md) · [Accounts & friends](docs/accounts.md)
-- **Core internals:** [Ownership durability (SQLite)](docs/ownership-durability.md) · [Snapshots](docs/snapshot-implementation.md) · [Transfers](docs/transfers.md) · [Mutual pinned-TLS transport](docs/transport-implementation.md) · [Game gateway](docs/game-gateway.md) · [Process launcher](docs/launcher-implementation.md) · [Desktop renderer](docs/renderer.md) · [Application safety](docs/application-safety.md)
+## Safety & limits
 
----
-
-## Safety Boundaries & Current Limits
-
-SeedHost is designed to fail closed rather than silently corrupt a world or allow double-hosting:
-
-- **Explicit ownership fencing:** Handing off a world fences the source device before transfer. An explicit decline cancels the offer; a network error or missing acknowledgment keeps the source fenced until you retry the same offer. Never copy, delete, or reinitialize `ownership.sqlite` to unblock hosting.
-- **Original folders stay untouched:** Importing a server copies a stopped server into a separate managed directory. Deleting a server from SeedHost never touches your original imported folder, other servers, or external tunnels.
-- **Sandboxed renderer & encrypted identity:** The Electron renderer has no Node access and communicates only through sender/frame-validated IPC (`src/core/ipc-policy.ts`). Private TLS identities and playit/account credentials are encrypted with Electron `safeStorage`.
-- **No silent OS changes:** SeedHost never modifies your router, firewall, or system startup entries. Direct peer listeners default to `127.0.0.1` only.
-- **Beta verification scope:** Automated checks cover core logic, SQLite durability, mutual pinned-TLS transfers, relay park/claim, Modrinth installation, and disposable real Vanilla/Fabric JVM servers. They do **not** prove arbitrary modpack compatibility, authenticated player gameplay, cross-household network reachability, or hardware power-loss durability. Keep independent backups and only run server JARs and mods you trust.
-
----
+- **Fail closed on ownership.** Handing off a world fences the source device first. A network error or missing acknowledgment keeps it fenced until you retry the same offer — never copy, delete or reinitialize `ownership.sqlite` to unblock hosting.
+- **Your originals stay untouched.** Importing copies a stopped server into a managed folder. Deleting a server never touches your imported folder, other worlds or external tunnels.
+- **Local first and locked down.** The renderer has no Node access and talks only through sender-validated IPC. Private identities and service credentials are encrypted with the OS keystore. Direct listeners default to `127.0.0.1`, and Seed Hosting never edits your router, firewall or startup entries.
+- **Verify with care.** Automated checks cover core logic, SQLite durability, pinned-TLS transfers, relay park/claim, Modrinth installs and disposable Vanilla/Fabric servers. They do not prove arbitrary modpack compatibility, authenticated gameplay, cross-household reachability or power-loss durability. Builds are unsigned; back up worlds you care about and only run server JARs and mods you trust.
 
 ## Contributing
 
-Contributions are warmly welcomed — whether you are fixing a bug, improving documentation, adding tests, polishing UX, or helping with Linux/Windows compatibility!
+Contributions are welcome — bug fixes, tests, docs, UX polish and platform fixes alike. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), then pick an [open issue](https://github.com/seedhost/seedhost/issues) (try [`good first issue`](https://github.com/seedhost/seedhost/labels/good%20first%20issue)) or start a thread in [Discussions](https://github.com/seedhost/seedhost/discussions). Fork, branch, add tests, and open a pull request.
 
-1. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
-2. Browse [open issues](https://github.com/seedhost/seedhost/issues) (look for [`good first issue`](https://github.com/seedhost/seedhost/labels/good%20first%20issue) or [`help wanted`](https://github.com/seedhost/seedhost/labels/help%20wanted)) or start a conversation in [Discussions](https://github.com/seedhost/seedhost/discussions).
-3. Fork the repo, create a branch, write tests for your change, and open a pull request!
-
----
+Report security vulnerabilities privately through [`SECURITY.md`](SECURITY.md).
 
 ## License
 
-Source code is licensed under the **[MIT License](LICENSE)**. Bundled dependencies and downloaded Minecraft/mod/agent artifacts retain their respective licenses.
+Source code is licensed under the **[MIT License](LICENSE)**. Bundled dependencies and downloaded Minecraft, mod and agent artifacts keep their own licenses.
+
+Seed Hosting is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.
