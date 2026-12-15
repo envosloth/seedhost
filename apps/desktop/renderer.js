@@ -2063,7 +2063,7 @@
     $('activity-message').classList.toggle('is-busy', Boolean(busy));
     $('activity-message').classList.toggle('is-offline', !bridgeReady);
 
-    $('settings-savebar').hidden = ['appearance', 'advanced', 'storage'].includes(settingsCategory) && !settingsDirty;
+    $('settings-savebar').hidden = ['appearance', 'advanced', 'storage', 'help'].includes(settingsCategory) && !settingsDirty;
     window.seedDashboard.update(state, blocked);
     window.seedModSafety?.render(state, typeof modsEditable === 'function' ? !modsEditable() : blocked);
     window.seedOptimize?.render(state, blocked);
@@ -4044,9 +4044,9 @@
     } catch (error) { showError(errorMessage(error)); }
     finally { button.disabled = false; }
   });
-  selectCategory = tabGroup(['appearance', 'app', 'advanced', 'storage'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
+  selectCategory = tabGroup(['appearance', 'app', 'advanced', 'storage', 'help'], (n) => `settings-cat-${n}`, (n) => `settings-${n}`, (name) => {
     settingsCategory = name;
-    $('settings-savebar').hidden = ['appearance', 'advanced', 'storage'].includes(name) && !settingsDirty;
+    $('settings-savebar').hidden = ['appearance', 'advanced', 'storage', 'help'].includes(name) && !settingsDirty;
     if (name === 'app') void refreshUpdates();
     else if (name === 'storage') void refreshDataLocation();
     else if (!updateInfo?.downloading && !updateInfo?.busy) stopUpdatePoll();

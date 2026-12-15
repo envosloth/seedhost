@@ -14,6 +14,7 @@ import { SeedHostApplication, groupJavaLaunchArgs } from '../../src/core/applica
 import { readServerPort } from '../../src/core/network-info.js';
 import { loadIdentity } from '../../src/core/identity-store.js';
 import { validateCall } from '../../src/core/ipc-policy.js';
+import { buildIssueReportUrl, type IssueReportInput } from '../../src/core/issue-report.js';
 import { decodeInvite, previewInvite } from '../../src/core/invites.js';
 import { applicationMenuTemplate } from './menu.js';
 import { ServerSetupClient, discoverJava, probeJava, type CreateServerInput, type ServerLoader } from '../../src/core/server-setup.js';
@@ -1164,6 +1165,11 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           const url=setupLinks[p.page];
           if(!url)throw new Error('Invalid setup link');
           return shell.openExternal(url);
+        }
+        case 'openIssueReport':{
+          const url=buildIssueReportUrl(p as unknown as IssueReportInput,{version:app.getVersion(),platform:process.platform,arch:process.arch});
+          await shell.openExternal(url);
+          return {opened:true};
         }
         case 'saveOnboarding':{
           const {serverId,...progress}=p;

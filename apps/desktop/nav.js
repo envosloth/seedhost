@@ -110,7 +110,7 @@
     add('Go to', 'Home', () => goPage('home'), { keywords: 'library worlds servers dashboard', shortcut: 'Ctrl 1' });
     add('Go to', 'Friends', () => goPage('friends'), { keywords: 'people requests invitations groups', shortcut: 'Ctrl 2' });
     add('Go to', 'App settings', () => goPage('settings'), { keywords: 'preferences options', shortcut: 'Ctrl ,' });
-    for (const [cat, label, words] of [['appearance', 'Appearance', 'theme accent colour dark light density motion sound'], ['app', 'App and updates', 'window startup tray updates version'], ['advanced', 'Advanced', 'direct transfers pc to pc fingerprint trusted'], ['storage', 'Storage', 'free up space disk clean delete backups cache']]) {
+    for (const [cat, label, words] of [['appearance', 'Appearance', 'theme accent colour dark light density motion sound'], ['app', 'App and updates', 'window startup tray updates version'], ['advanced', 'Advanced', 'direct transfers pc to pc fingerprint trusted'], ['storage', 'Storage', 'free up space disk clean delete backups cache'], ['help', 'Help & feedback', 'report issue bug problem broken feedback support github']]) {
       add('App settings', label, () => { goPage('settings'); press($('settings-cat-' + cat)); }, { keywords: 'settings ' + words });
     }
     for (const world of worlds()) add('Worlds', world.name || 'Untitled server', () => openWorld(world.id), { keywords: 'world server open switch', hint: world.active ? 'Open now' : '' });
@@ -125,6 +125,7 @@
     if (!$('add-server')?.disabled) add('Actions', 'New server', () => press($('add-server')), { keywords: 'create world', shortcut: 'Ctrl N' });
     if (!$('import-server')?.disabled) add('Actions', 'Import a server', () => press($('import-server')), { keywords: 'existing world folder zip archive', shortcut: 'Ctrl Shift O' });
     add('Actions', 'Open the setup guide', () => press($('nav-setup')), { keywords: 'help onboarding guide' });
+    add('Actions', 'Report an issue', () => { goPage('settings'); press($('settings-cat-help')); press($('open-issue-report')); }, { keywords: 'bug problem broken crash feedback support github help' });
     add('Actions', 'Check for updates', () => { goPage('settings'); press($('settings-cat-app')); press($('update-check')); }, { keywords: 'update version download' });
     add('Actions', 'Switch to ' + (document.documentElement.dataset.theme === 'light' ? 'dark' : 'light') + ' theme', toggleTheme, { keywords: 'theme dark light appearance' });
     add('Actions', 'Notifications', () => press($('notifications-open')), { keywords: 'bell history' });
