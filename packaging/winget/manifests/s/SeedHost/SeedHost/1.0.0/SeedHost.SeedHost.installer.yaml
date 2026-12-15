@@ -1,17 +1,17 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
 
 PackageIdentifier: SeedHost.SeedHost
-PackageVersion: 0.9.6-beta
+PackageVersion: 1.0.0
 InstallerType: zip
 NestedInstallerType: portable
 ArchiveBinariesDependOnPath: true
 NestedInstallerFiles:
 - RelativeFilePath: SeedHost-win32-x64\SeedHost.exe
   PortableCommandAlias: seedhost
-ReleaseDate: 2026-12-13
+ReleaseDate: 2026-12-15
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/seedhost/seedhost/releases/download/v0.9.6-beta/SeedHost-0.9.6-beta-win32-x64.zip
-  InstallerSha256: 164583A0BB4C6186187D9A124EE18E3E03571BF65C1D07EE031B3BF3C773AB2B
+  InstallerUrl: https://github.com/seedhost/seedhost/releases/download/v1.0.0/SeedHost-1.0.0-win32-x64.zip
+  InstallerSha256: E7BED3C04A5DBF06EE3CCC279F6D067BB6C19B66D52F6BB0E560AB80B5D2A4B7
 ManifestType: installer
 ManifestVersion: 1.9.0

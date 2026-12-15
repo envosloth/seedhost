@@ -1,4 +1,4 @@
-![Seed Hosting's redesigned Home screen with illustrated cards for Mossy Hollow and Sky Islands](https://raw.githubusercontent.com/envosloth/seedhost/95929d0e02273acf939e006d7dc733d647179c51/docs/images/seed-hosting-desktop.png)
+![Seed Hosting 1.0](images/seed-hosting-1.0-banner.png)
 
 ## A new look for your worlds
 

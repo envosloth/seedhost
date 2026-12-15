@@ -87,8 +87,6 @@ h4 { font-size: var(--fs-body); font-weight: 600; }
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .icon { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .logo { display: block; flex-shrink: 0; image-rendering: pixelated; }
-.logo-stop-1 { stop-color: var(--a1); }
-.logo-stop-2 { stop-color: var(--a2); }
 .skip-link { position: fixed; left: 16px; top: -60px; padding: 10px 14px; z-index: 100; border-radius: var(--r-md); background: var(--a1); color: var(--a-ink); font-weight: 600; }
 .skip-link:focus { top: 48px; }
 ::-webkit-scrollbar { width: 12px; height: 12px; }
