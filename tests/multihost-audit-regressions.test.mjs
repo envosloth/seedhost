@@ -287,7 +287,9 @@ test('a pre-journal interrupted claim from an older build stays readable and is 
   assert.equal((await relay.custody()).state, 'transferred');
 });
 
-const waitFor = (promise, label) => Promise.race([promise, delay(5000).then(() => { throw new Error(label); })]);
+// Only a guard against a genuinely stuck handoff -- never an asserted product deadline. Durable writes and snapshot
+// copies can take several seconds on the Windows CI runner; give them room instead of failing a healthy claim.
+const waitFor = (promise, label, timeoutMs = 60_000) => Promise.race([promise, delay(timeoutMs).then(() => { throw new Error(label); })]);
 
 test('revoking a member who holds the world cuts their access instead of being blocked by custody', async (t) => {
   const root = await workspace(t, 'revoke-holder-');

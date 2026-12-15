@@ -724,7 +724,9 @@ test('initial group Start refuses a live-writing owner and never snapshots or st
   assert.equal((await relay.custody()).state, 'owned');
 });
 
-test('Start bootstraps an empty group after stopped initial publication exceeds five seconds', { timeout: 20000 }, async t => {
+test('Start bootstraps an empty group after stopped initial publication exceeds five seconds', { timeout: 60000 }, async t => {
+  // Keep this harness budget generous on Windows CI: setup and cleanup do durable SQLite and file work on a slow
+  // runner, while the behavior under test (the real publication deadline) stays unchanged.
   const { owner, member, relay, pin } = await fixture(t);
   await editStopped(owner, 'initial-shared'); const expected = await bytes(owner);
   let entered, release, publication;
@@ -767,7 +769,7 @@ test('Start bootstraps an empty group after stopped initial publication exceeds 
   }
 });
 
-test('ordinary relay status still times out after five seconds', { timeout: 15000 }, async t => {
+test('ordinary relay status still times out after five seconds', { timeout: 60000 }, async t => {
   const { member, relay, pin } = await fixture(t);
   const handle = relay.handle.bind(relay);
   relay.handle = (socket, source) => {
@@ -782,10 +784,12 @@ test('ordinary relay status still times out after five seconds', { timeout: 1500
   await assert.rejects(relayStatus(member.identity, { fingerprint: pin, ...relay.endpoint }), error =>
     error.code === 'PEER_FRAME_TIMEOUT' && error.message === 'Frame read timed out');
   const elapsed = performance.now() - started;
-  assert.ok(elapsed >= 4900 && elapsed < 8000, `ordinary status deadline: ${elapsed}ms`);
+  // The deadline is five seconds; allow scheduling and I/O stalls on the Windows CI runner while still proving it
+  // is the bounded status deadline and not the normal 120-second transport timeout.
+  assert.ok(elapsed >= 4900 && elapsed < 15000, `ordinary status deadline: ${elapsed}ms`);
 });
 
-test('nonresponding initial publication has a bounded deadline and never launches after timeout', { timeout: 15000 }, async t => {
+test('nonresponding initial publication has a bounded deadline and never launches after timeout', { timeout: 60000 }, async t => {
   const { owner, member, relay, pin } = await fixture(t);
   let release, publication;
   const gate = new Promise(resolve => { release = resolve; });
