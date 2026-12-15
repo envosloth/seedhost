@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.8-beta
+
+Unsigned portable builds for Windows and Linux x64. Refreshes the desktop look and fixes the notification, hover-hint, background and tray-icon rough edges from 0.9.7-beta.
 
 - Choose **Update & restart** to download, verify and reopen Seed Hosting in one step. While a server is running you can download the update without restarting. Stop the server and choose when to restart.
 - Dismiss a yellow notice without it coming back on the next refresh. Short alerts fit their message, and pop-ups have a close button separate from actions such as Undo.
