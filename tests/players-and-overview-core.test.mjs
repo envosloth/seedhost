@@ -15,6 +15,24 @@ const PNG_1X1 = Buffer.from(
   'hex',
 );
 
+function chunkedBody(parts) {
+  const state = { pulls: 0, cancelled: false };
+  let index = 0;
+  return {
+    state,
+    body: {
+      getReader: () => ({
+        read: async () => {
+          state.pulls++;
+          if (index >= parts.length) return { done: true };
+          return { done: false, value: parts[index++] };
+        },
+        cancel: async () => { state.cancelled = true; },
+      }),
+    },
+  };
+}
+
 async function makeAppWithServer(t, { onlineMode = true } = {}) {
   if (!scratch) throw new Error('Disposable scratch TMPDIR required');
   const dir = await mkdtemp(path.join(scratch, 'seed-ovp-core-'));
@@ -117,7 +135,7 @@ test('PlayerHeadCache caches PNG on disk, falls back offline, and skips fetch fo
   const cache = new PlayerHeadCache(cacheDir, {
     fetchImpl: async () => {
       fetches++;
-      return { ok: true, arrayBuffer: async () => PNG_1X1.buffer.slice(PNG_1X1.byteOffset, PNG_1X1.byteOffset + PNG_1X1.byteLength) };
+      return { ok: true, body: chunkedBody([new Uint8Array(PNG_1X1)]).body };
     },
   });
   // Offline-mode server never fetches
@@ -140,6 +158,67 @@ test('PlayerHeadCache caches PNG on disk, falls back offline, and skips fetch fo
   });
   const fallback = await failCache.getHead({ name: 'Alex', onlineMode: true });
   assert.equal(fallback.dataUrl, null);
+});
+
+test('PlayerHeadCache accepts a valid PNG split across stream chunks', async () => {
+  const cacheDir = await mkdtemp(path.join(scratch, 'seed-heads-chunks-'));
+  const parts = [PNG_1X1.subarray(0, 8), PNG_1X1.subarray(8, 25), PNG_1X1.subarray(25)].map(p => new Uint8Array(p));
+  const stream = chunkedBody(parts);
+  const cache = new PlayerHeadCache(cacheDir, {
+    fetchImpl: async () => ({ ok: true, body: stream.body }),
+  });
+  const result = await cache.getHead({ name: 'Alex', onlineMode: true });
+  assert.equal(result.source, 'remote');
+  assert.equal(result.dataUrl, `data:image/png;base64,${PNG_1X1.toString('base64')}`);
+  assert.equal(stream.state.cancelled, true);
+});
+
+test('PlayerHeadCache stops reading an oversized remote body once it passes 64 KB', async () => {
+  const cacheDir = await mkdtemp(path.join(scratch, 'seed-heads-oversize-'));
+  const chunk = new Uint8Array(8 * 1024);
+  chunk.set(PNG_1X1);
+  const stream = chunkedBody([]);
+  stream.body = {
+    getReader: () => ({
+      read: async () => { stream.state.pulls++; return { done: false, value: chunk }; },
+      cancel: async () => { stream.state.cancelled = true; },
+    }),
+  };
+  let aborted = false;
+  const cache = new PlayerHeadCache(cacheDir, {
+    fetchImpl: async (_url, init) => {
+      init?.signal?.addEventListener('abort', () => { aborted = true; });
+      return { ok: true, body: stream.body };
+    },
+  });
+  const result = await cache.getHead({ name: 'Alex', onlineMode: true });
+  assert.deepEqual(result, { dataUrl: null, source: 'fallback' });
+  assert.equal(stream.state.pulls, 9, 'must stop pulling as soon as the 64 KB limit is crossed');
+  assert.equal(stream.state.cancelled, true);
+  assert.equal(aborted, true);
+});
+
+test('PlayerHeadCache rejects an oversized body and keeps returning a stale cached PNG', async () => {
+  const cacheDir = await mkdtemp(path.join(scratch, 'seed-heads-oversize-stale-'));
+  const valid = chunkedBody([new Uint8Array(PNG_1X1)]);
+  const oversizedChunk = new Uint8Array(64 * 1024 + 1);
+  oversizedChunk.set(PNG_1X1);
+  const oversized = chunkedBody([oversizedChunk]);
+  let calls = 0;
+  const cache = new PlayerHeadCache(cacheDir, {
+    ttlMs: 0,
+    fetchImpl: async () => {
+      calls++;
+      return { ok: true, body: calls === 1 ? valid.body : oversized.body };
+    },
+  });
+  const first = await cache.getHead({ name: 'Alex', onlineMode: true });
+  assert.equal(first.source, 'remote');
+  const second = await cache.getHead({ name: 'Alex', onlineMode: true });
+  assert.equal(second.source, 'cache');
+  assert.equal(second.dataUrl, first.dataUrl);
+  assert.equal(oversized.state.pulls, 1, 'one oversized chunk is enough to stop reading');
+  assert.equal(oversized.state.cancelled, true);
 });
 
 test('real scratch server process: log-driven join/leave updates live online players and accepts OP/Kick/Ban with reason', async t => {

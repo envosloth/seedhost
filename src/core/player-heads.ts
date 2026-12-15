@@ -21,13 +21,45 @@ export interface PlayerHeadRequest {
   onlineMode?: boolean;
 }
 
+interface HeadBodyReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel(reason?: unknown): Promise<void>;
+}
+
+interface HeadFetchResponse {
+  ok: boolean;
+  body?: { getReader(): HeadBodyReader } | null;
+}
+
 export interface PlayerHeadCacheOptions {
-  fetchImpl?: (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ ok: boolean; arrayBuffer(): Promise<ArrayBuffer> }>;
+  fetchImpl?: (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<HeadFetchResponse>;
   ttlMs?: number;
 }
 
 function isPng(buf: Buffer): boolean {
   return buf.length >= 24 && buf.length <= MAX_HEAD_BYTES && buf.subarray(0, 8).equals(PNG_MAGIC);
+}
+
+async function readBoundedBody(body: { getReader(): HeadBodyReader }, onLimit: () => void): Promise<Buffer | null> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > MAX_HEAD_BYTES) {
+        onLimit();
+        return null;
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
 }
 
 function cleanUuid(uuid: unknown): string | null {
@@ -107,8 +139,8 @@ export class PlayerHeadCache {
         headers: { Accept: 'image/png', 'User-Agent': 'SeedHost' },
       });
       if (!response.ok) return staleDataUrl ? { dataUrl: staleDataUrl, source: 'cache' } : { dataUrl: null, source: 'fallback' };
-      const buf = Buffer.from(await response.arrayBuffer());
-      if (!isPng(buf)) return staleDataUrl ? { dataUrl: staleDataUrl, source: 'cache' } : { dataUrl: null, source: 'fallback' };
+      const buf = response.body ? await readBoundedBody(response.body, () => controller.abort()) : null;
+      if (!buf || !isPng(buf)) return staleDataUrl ? { dataUrl: staleDataUrl, source: 'cache' } : { dataUrl: null, source: 'fallback' };
       await this.writeAtomic(filePath, buf).catch(() => undefined);
       return { dataUrl: `data:image/png;base64,${buf.toString('base64')}`, source: 'remote' };
     } catch {
