@@ -353,7 +353,9 @@ while [ "$SECONDS" -lt "$child_deadline" ]; do
 done
 sleep 0.5
 
+# $1 is --updated after a clean apply and --update-failed otherwise, so the app never reports a failed update as done.
 relaunch() {
+  local outcome="\${1:---update-failed}"
   local cmd="$EXE"
   local -a args=()
   if [ -n "$RELAUNCH_CMD" ] && [ -x "$RELAUNCH_CMD" ]; then
@@ -363,7 +365,7 @@ relaunch() {
   else
     args+=(--password-store=gnome-libsecret)
   fi
-  args+=(--updated)
+  args+=("$outcome")
   if [ -n "$PROFILE_ROOT" ]; then
     args+=("--profile-root=$PROFILE_ROOT")
   fi
@@ -398,7 +400,7 @@ apply_files() {
   [ -f "$SOURCE/SeedHost" ] || { log "staged update is missing SeedHost"; return 1; }
   fix_modes "$SOURCE"
   if command -v rsync >/dev/null 2>&1; then
-    rsync -a --delete "$SOURCE/" "$target_real/"
+    rsync -a --delete "$SOURCE/" "$target_real/" || { log "rsync failed to copy the update"; return 1; }
   else
     local parent base staging backup
     parent="$(dirname "$target_real")"
@@ -406,8 +408,8 @@ apply_files() {
     staging="$parent/.\${base}.update-new.$$"
     backup="$parent/.\${base}.update-old.$$"
     rm -rf "$staging" "$backup"
-    cp -a "$SOURCE" "$staging"
-    mv "$target_real" "$backup"
+    cp -a "$SOURCE" "$staging" || { rm -rf "$staging" 2>/dev/null || true; log "copying the update failed"; return 1; }
+    mv "$target_real" "$backup" || { rm -rf "$staging" 2>/dev/null || true; log "could not set the old app aside"; return 1; }
     if ! mv "$staging" "$target_real"; then
       mv "$backup" "$target_real" 2>/dev/null || true
       rm -rf "$staging" 2>/dev/null || true
@@ -420,14 +422,14 @@ apply_files() {
 
 if apply_files; then
   log "files updated cleanly"
-  relaunch || true
+  relaunch --updated || true
   if [ -n "$CLEANUP_DIR" ] && [ -d "$CLEANUP_DIR" ]; then
     sleep 4
     rm -rf "$CLEANUP_DIR" 2>/dev/null || true
   fi
 else
   log "failed to apply update; relaunching existing app"
-  relaunch || true
+  relaunch --update-failed || true
   exit 1
 fi
 `.replace(/\r\n/g, '\n');
@@ -486,7 +488,9 @@ while [ "$SECONDS" -lt "$child_deadline" ]; do
 done
 sleep 0.5
 
+# $1 is --updated after a clean apply and --update-failed otherwise, so the app never reports a failed update as done.
 relaunch() {
+  local outcome="\${1:---update-failed}"
   local -a cmd=()
   if [ -n "$RELAUNCH_CMD" ] && [ -x "$RELAUNCH_CMD" ]; then
     cmd=("$RELAUNCH_CMD")
@@ -495,7 +499,7 @@ relaunch() {
   else
     cmd=("$SOURCE_ROOT/node_modules/electron/dist/electron" --password-store=gnome-libsecret "$SOURCE_ROOT/dist/apps/desktop/main.js")
   fi
-  cmd+=(--updated)
+  cmd+=("$outcome")
   if [ -n "$PROFILE_ROOT" ]; then
     cmd+=("--profile-root=$PROFILE_ROOT")
   fi
@@ -541,12 +545,13 @@ apply_source() {
     log "refusing update: tag $TAG resolves to $actual_sha, expected $COMMIT_SHA"
     return 1
   fi
-  git checkout --quiet "$TAG" >>"$LOG" 2>&1
+  # Called from an if, where set -e is off: every step must fail the apply on its own.
+  git checkout --quiet "$TAG" >>"$LOG" 2>&1 || { log "git checkout of $TAG failed"; return 1; }
   if [ "$NEEDS_NPM" = "1" ]; then
     log "package-lock.json changed; running npm ci --ignore-scripts"
-    npm ci --ignore-scripts >>"$LOG" 2>&1
+    npm ci --ignore-scripts >>"$LOG" 2>&1 || { log "npm ci failed"; return 1; }
     if [ -f node_modules/electron/install.js ]; then
-      node node_modules/electron/install.js >>"$LOG" 2>&1
+      node node_modules/electron/install.js >>"$LOG" 2>&1 || { log "electron install failed"; return 1; }
     fi
   fi
   log "building TypeScript sources"
@@ -556,7 +561,7 @@ apply_source() {
 
 if apply_source; then
   log "source checkout updated to $TAG ($COMMIT_SHA)"
-  relaunch || true
+  relaunch --updated || true
   if [ -n "$CLEANUP_DIR" ] && [ -d "$CLEANUP_DIR" ]; then
     sleep 4
     rm -rf "$CLEANUP_DIR" 2>/dev/null || true
@@ -564,7 +569,7 @@ if apply_source; then
 else
   log "source update failed; restoring previous version"
   rollback
-  relaunch || true
+  relaunch --update-failed || true
   exit 1
 fi
 `.replace(/\r\n/g, '\n');
