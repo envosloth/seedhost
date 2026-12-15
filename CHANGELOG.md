@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Settings → Help → Report an issue opens a clean report form: check any issue types, add a title and description, optional steps, expected behaviour, server version and extra context, then review the prefilled GitHub issue and press Create issue. The app sends only the report fields and opens GitHub externally; nothing is posted from the app.
+- The app icon is a clean block and sprouted seed; the teal sparkle on the right side of the block is gone from the window, tray, launcher, splash strip, README lockups, banner and website assets.
+
 ## 1.0.1
 
 Stable release for Windows and Linux x64. Both portable builds are unsigned.

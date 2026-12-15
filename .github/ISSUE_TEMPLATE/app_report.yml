@@ -1,0 +1,75 @@
+name: In-app issue report
+description: Report a bug, setup problem, or idea from Seed Hosting
+title: "[Report]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Seed Hosting. The details below were filled in by the app and can be edited here.
+        **Security vulnerability?** Please use [private vulnerability reporting](https://github.com/seedhost/seedhost/security/advisories/new) instead of a public issue.
+
+  - type: input
+    id: types
+    attributes:
+      label: Issue type
+      description: Selected in Seed Hosting
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Seed Hosting version
+      description: Added from the app
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Added from the app
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the problem and any error shown in the app.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Optional — what did you click just before it happened?
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: Optional
+
+  - type: input
+    id: server
+    attributes:
+      label: Server software and Minecraft version
+      description: Optional — for example Fabric 1.21.4 or Vanilla 1.21.1
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Optional — screenshots, logs, or extra context. Remove private addresses and invite codes.
+
+  - type: checkboxes
+    id: safety-check
+    attributes:
+      label: Before you submit
+      options:
+        - label: I've removed passwords, invite codes, private keys, and other private details.
+          required: true
+        - label: I searched existing issues to check this hasn't already been reported.
+          required: false

@@ -30,6 +30,7 @@
   <link rel="stylesheet" href="sprout.css">
   <link rel="stylesheet" href="feedback.css">
   <link rel="stylesheet" href="polish.css">
+  <link rel="stylesheet" href="report-issue.css">
   <script src="loading.js" defer></script>
   <script src="tooltips.js" defer></script>
   <script src="sounds.js" defer></script>
@@ -51,6 +52,7 @@
   <script src="profiles.js" defer></script>
   <script src="accounts.js" defer></script>
   <script src="nav.js" defer></script>
+  <script src="report-issue.js" defer></script>
 </head>
 <body class="is-splashing">
   <dialog id="profile-dialog" class="sheet account-dialog profile-dialog" aria-labelledby="profile-title">
@@ -155,6 +157,7 @@
       <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor" stroke="none"/></symbol>
       <symbol id="i-backup" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 5v5h5m4-3v5l3 2"/></symbol>
       <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v11m-4-4 4 4 4-4M3 13v4q0 3 3 3h12q3 0 3-3v-4"/></symbol>
+      <symbol id="i-report" viewBox="0 0 24 24"><path d="M4.5 5h15q2 0 2 2v8.5q0 2-2 2H10l-5.5 3.5V7q0-2 2-2Z M12 8.2v4.6M12 15.2v.01" fill="currentColor" fill-opacity=".14" fill-rule="evenodd"/></symbol>
       <symbol id="i-broom" viewBox="0 0 24 24"><path d="M14.5 3.5l-4 8M6.5 12h8l1.5 8.5H5z"/><path d="M8.5 16.5v4M11 16.5v4M13.5 16.5v4"/></symbol>
       <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.2l7 3v5.2c0 4.3-2.9 7.7-7 9.4-4.1-1.7-7-5.1-7-9.4V6.2l7-3z"/><path d="M9.2 12l2 2 3.8-3.9"/></symbol>
       <symbol id="i-bell" viewBox="0 0 24 24"><path d="M5.5 10a6.5 6.5 0 0 1 13 0v2q0 2 2 4v1h-17v-1q2-2 2-4z M10 20q2 2 4 0" fill="currentColor" fill-opacity=".14" fill-rule="evenodd"/></symbol>
@@ -659,6 +662,7 @@
             <button id="settings-cat-app" type="button" role="tab" aria-selected="false" aria-controls="settings-app" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-window"/></svg>App<span id="settings-app-update-dot" class="update-dot" hidden aria-hidden="true"></span></button>
             <button id="settings-cat-advanced" type="button" role="tab" aria-selected="false" aria-controls="settings-advanced" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>Advanced</button>
             <button id="settings-cat-storage" type="button" role="tab" aria-selected="false" aria-controls="settings-storage" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-broom"/></svg>Storage</button>
+            <button id="settings-cat-help" type="button" role="tab" aria-selected="false" aria-controls="settings-help" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-report"/></svg>Help</button>
           </div>
 
           <div id="settings-appearance" class="category" role="tabpanel" aria-labelledby="settings-cat-appearance">
@@ -746,6 +750,15 @@
               <div class="storage-subsection data-location-row">
                 <div class="storage-subsection-copy"><h3 data-hint="Worlds, backups and settings. Moving copies and checks everything first, then reopens Seed Hosting from the new folder.">Data location</h3><p id="data-location-path" class="data-location-path" aria-live="polite">Checking…</p><p class="field-help">Stop running servers before moving.</p></div>
                 <button id="change-data-location" type="button" class="button button-small" data-hint="Copies all data to an empty folder on another drive, checks it, then reopens Seed Hosting there.">Change location…</button>
+              </div>
+            </div>
+          </div>
+          <div id="settings-help" class="category" role="tabpanel" aria-labelledby="settings-cat-help" hidden>
+            <div class="card settings-card issue-report-card">
+              <div class="settings-card-head"><div><h2 data-hint="Opens GitHub with your report ready to review. Nothing is sent until you press Create issue.">Report an issue</h2></div></div>
+              <div class="issue-report-card-body">
+                <p class="field-help">Bugs, setup trouble or ideas — sent to GitHub.</p>
+                <button id="open-issue-report" type="button" class="button button-primary"><svg class="icon" aria-hidden="true"><use href="#i-report"/></svg>Report an issue</button>
               </div>
             </div>
           </div>
@@ -995,6 +1008,63 @@
     <div class="notifications-actions"><button id="notifications-mark-read" type="button" class="button button-small">Mark all read</button><button id="notifications-clear" type="button" class="text-button">Clear history</button></div>
     <ul id="notifications-list" class="friend-list" aria-label="Notification history"></ul>
     <p id="notifications-feedback" class="field-help" role="status" aria-live="polite"></p>
+  </dialog>
+  <dialog id="issue-report-dialog" class="account-dialog issue-report-dialog" aria-labelledby="issue-report-title">
+    <form id="issue-report-form" novalidate aria-busy="false">
+      <div class="issue-report-head">
+        <div><p class="eyebrow">Help &amp; feedback</p><h2 id="issue-report-title">Report an issue</h2></div>
+        <button id="issue-report-close" type="button" class="icon-button" aria-label="Close report issue" data-hint="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <p class="issue-report-lead">We’ll open GitHub with your report ready to review.</p>
+      <fieldset id="issue-types" class="issue-types">
+        <legend>What kind of issue is it? <span class="issue-optional">Choose any that apply</span></legend>
+        <div class="issue-type-grid">
+              <label class="issue-type"><input id="issue-type-bug" type="checkbox" name="issue-type" value="bug"><span class="issue-type-box" aria-hidden="true"></span><span class="issue-type-name">Bug</span></label>
+              <label class="issue-type"><input id="issue-type-crash" type="checkbox" name="issue-type" value="crash"><span class="issue-type-box" aria-hidden="true"></span><span class="issue-type-name">Crash or won&#39;t start</span></label>
+              <label class="issue-type"><input id="issue-type-setup" type="checkbox" name="issue-type" value="setup"><span class="issue-type-box" aria-hidden="true"></span><span class="issue-type-name">Setup or install</span></label>
+              <label class="issue-type"><input id="issue-type-hosting" type="checkbox" name="issue-type" value="hosting"><span class="issue-type-box" aria-hidden="true"></span><span class="issue-type-name">Hosting & friends</span></label>
+              <label class="issue-type"><input id="issue-type-mods" type="checkbox" name="issue-type" value="mods"><span class="issue-type-box" aria-hidden="true"></span><span class="issue-type-name">Mods & performance</span></label>
+              <label class="issue-type"><input id="issue-type-address" type="checkbox" name="issue-type" value="address"><span class="issue-type-box" aria-hidden="true"></span><span class="issue-type-name">Public address & Bedrock</span></label>
+              <label class="issue-type"><input id="issue-type-idea" type="checkbox" name="issue-type" value="idea"><span class="issue-type-box" aria-hidden="true"></span><span class="issue-type-name">Idea or improvement</span></label>
+              <label class="issue-type"><input id="issue-type-other" type="checkbox" name="issue-type" value="other"><span class="issue-type-box" aria-hidden="true"></span><span class="issue-type-name">Something else</span></label>
+        </div>
+      </fieldset>
+      <div class="issue-field">
+        <label for="issue-report-summary">Title</label>
+        <input id="issue-report-summary" type="text" maxlength="120" autocomplete="off" placeholder="Short summary of the problem" required>
+      </div>
+      <div class="issue-field">
+        <label for="issue-report-description">What happened?</label>
+        <textarea id="issue-report-description" rows="3" maxlength="4000" placeholder="Describe what went wrong and what you were doing." required></textarea>
+        <p class="field-help">Don’t include passwords, invite codes, or private keys.</p>
+      </div>
+      <div class="issue-field-grid">
+        <div class="issue-field">
+          <label for="issue-report-steps">Steps to reproduce <span class="issue-optional">Optional</span></label>
+          <textarea id="issue-report-steps" rows="2" maxlength="2000" placeholder="What did you do just before it happened?"></textarea>
+        </div>
+        <div class="issue-field">
+          <label for="issue-report-expected">Expected behavior <span class="issue-optional">Optional</span></label>
+          <textarea id="issue-report-expected" rows="2" maxlength="1000" placeholder="What should have happened?"></textarea>
+        </div>
+      </div>
+      <div class="issue-field-grid">
+        <div class="issue-field">
+          <label for="issue-report-server">Server or Minecraft version <span class="issue-optional">Optional</span></label>
+          <input id="issue-report-server" type="text" maxlength="120" autocomplete="off" placeholder="e.g. Fabric 1.21.4">
+        </div>
+        <div class="issue-field">
+          <label for="issue-report-extra">Anything else? <span class="issue-optional">Optional</span></label>
+          <textarea id="issue-report-extra" rows="2" maxlength="2000" placeholder="Extra context, logs, or what you tried."></textarea>
+        </div>
+      </div>
+      <p class="issue-report-diag"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>App version and operating system are included.</p>
+      <p id="issue-report-feedback" class="field-help issue-report-feedback" role="status" aria-live="polite"></p>
+      <footer class="issue-report-footer">
+        <button id="issue-report-cancel" type="button" class="button">Cancel</button>
+        <button id="issue-report-submit" type="submit" class="button button-primary"><svg class="icon" aria-hidden="true"><use href="#i-out"/></svg><span data-submit-label>Open on GitHub</span></button>
+      </footer>
+    </form>
   </dialog>
   <dialog id="command-palette" class="palette" aria-label="Search and jump">
     <div class="palette-field"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="command-input" type="text" role="combobox" aria-expanded="true" aria-controls="command-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search worlds, pages and actions…" aria-label="Search worlds, pages and actions"><kbd>Esc</kbd></div>
