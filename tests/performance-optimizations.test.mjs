@@ -129,9 +129,11 @@ test('pruneBackupHistory detects object corruption in parallel verification and 
   assert.equal(pruned.snapshotsRemoved, 4);
   assert.ok(elapsedMs < 3000, `expected pruneBackupHistory < 3000ms, got ${elapsedMs.toFixed(1)}ms`);
 
-  // Verify integrity check still fails closed on a corrupted object.
+  // Verify integrity check still fails closed on a corrupted object whose older copy pruning would delete.
+  await writeFile(path.join(source, 'chunk-0.bin'), 'rev-next');
+  head = (await createSnapshot(source, store, head)).id;
   const latest = await readSnapshot(store, head);
-  const targetHash = latest.files[0].hash;
+  const targetHash = latest.files.find((file) => file.path === 'chunk-0.bin').hash;
   await writeFile(path.join(store, 'objects', targetHash), 'CORRUPTED');
   await assert.rejects(pruneBackupHistory(store, head, []), /integrity|mismatch/i);
 });

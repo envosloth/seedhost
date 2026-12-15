@@ -624,9 +624,24 @@ export async function pruneBackupHistory(storeDir: string, latest: string, keep:
   validateId(latest);
   const current = manifests.get(latest);
   if (!current) throw Object.assign(new Error(`Latest snapshot is missing: ${latest}`), { code: 'ENOENT' });
-  // Re-read immutable bytes (deduplicated by hash, in parallel), including stat-cache hits, before discarding old copies.
+  const plan = planBackupHistory(manifests, latest, keep, keepCount, pinned, released);
+  // Before discarding old copies, re-read the bytes of every file whose older version is about to go: a changed file
+  // whose damaged new copy would otherwise be the only one left. A file that is identical in a removed revision shares
+  // the very same object, so deleting that revision loses no alternative copy of it and re-reading it proves nothing.
+  // Skipping those keeps a Stop from re-reading the whole world (every unchanged region file and mod) each time.
+  const removedVersions = new Map<string, Set<string>>();
+  for (const id of plan.remove) {
+    for (const file of manifests.get(id)?.files ?? []) {
+      const hashes = removedVersions.get(file.path) ?? new Set<string>();
+      hashes.add(file.hash);
+      removedVersions.set(file.path, hashes);
+    }
+  }
   const uniqueObjects = new Map<string, number>();
-  for (const file of current.files) uniqueObjects.set(file.hash, file.size);
+  for (const file of current.files) {
+    const older = removedVersions.get(file.path);
+    if (older && [...older].some((hash) => hash !== file.hash)) uniqueObjects.set(file.hash, file.size);
+  }
   await mapLimit([...uniqueObjects.entries()], IO_CONCURRENCY, async ([hash, expectedSize]) => {
     const filename = path.join(store, 'objects', hash);
     const stat = await lstat(filename);
@@ -634,7 +649,6 @@ export async function pruneBackupHistory(storeDir: string, latest: string, keep:
     const actual = await hashFile(filename);
     if (actual.hash !== hash || actual.size !== expectedSize) throw new Error('Completed backup object integrity mismatch');
   });
-  const plan = planBackupHistory(manifests, latest, keep, keepCount, pinned, released);
   return pruneStoreVerified(store, manifests, { keep: plan.protectedIds, remove: plan.remove });
 }
 
