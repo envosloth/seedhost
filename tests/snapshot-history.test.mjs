@@ -61,3 +61,17 @@ test('retention pruning produces a finite available history instead of breaking 
  for(let i=0;i<5;i++){await writeFile(path.join(server.serverDir,'level.txt'),String(i));await app.createSnapshot();}
  await app.cleanUp();const rows=await app.listSnapshots();assert.equal(rows.length,1);assert.equal(rows[0].current,true);
 });
+test('a restore that fails partway removes the new folder it started instead of leaving it behind',async t=>{
+ const {app}=await fixture(t);const initial=(await app.getState()).server;
+ app.saved.pendingGroups.push({fingerprint:'a'.repeat(64),parkOnStop:false,adoptable:false});
+ await writeFile(path.join(initial.serverDir,'level.txt'),'second');await app.createSnapshot();
+ const current=(await app.getState()).server;
+ const {readdir}=await import('node:fs/promises');
+ const container=path.dirname(current.serverDir);
+ const before=(await readdir(container)).sort();
+ // An unfinished server-file edit in the live world makes the restore stop after the new folder was written.
+ await writeFile(path.join(current.serverDir,'.seedhost-transaction-test'),'{}');
+ await assert.rejects(app.restoreSnapshot(initial.snapshotId),/recovery transaction/);
+ assert.deepEqual((await readdir(container)).sort(),before);
+ assert.equal((await app.getState()).server.serverDir,current.serverDir);
+});

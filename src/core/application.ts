@@ -5221,17 +5221,25 @@ export class SeedHostApplication {
       await assertModInstallComplete(server.serverDir);
       if (!(await this.listSnapshots()).some((row) => row.id === snapshotId)) throw new Error('Choose a retained revision from this server’s history');
       const serverDir = this.newServerDirBeside(server);
-      await materializeSnapshot(server.storeDir, snapshotId, serverDir);
-      await assertModInstallComplete(serverDir);
-      // Restored data is a NEW revision descending from a verified safety copy, not an authority rewind.
-      await assertServerFileTransactionsComplete(server.serverDir);
-      const safety = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
-      await assertServerFileTransactionsComplete(serverDir);
-      const restored = await createSnapshot(serverDir, server.storeDir, safety.id, SNAPSHOT_OPTIONS);
-      const current = await ledger.status();
-      if (JSON.stringify(current) !== JSON.stringify(ownership)) throw new Error('Ownership changed while preparing restore; nothing activated');
-      this.assertStopped();
-      await assertModInstallComplete(server.serverDir);
+      let safety!: SnapshotManifest, restored!: SnapshotManifest;
+      try {
+        await materializeSnapshot(server.storeDir, snapshotId, serverDir);
+        await assertModInstallComplete(serverDir);
+        // Restored data is a NEW revision descending from a verified safety copy, not an authority rewind.
+        await assertServerFileTransactionsComplete(server.serverDir);
+        safety = await createSnapshot(server.serverDir, server.storeDir, server.snapshotId, SNAPSHOT_OPTIONS);
+        await assertServerFileTransactionsComplete(serverDir);
+        restored = await createSnapshot(serverDir, server.storeDir, safety.id, SNAPSHOT_OPTIONS);
+        const current = await ledger.status();
+        if (JSON.stringify(current) !== JSON.stringify(ownership)) throw new Error('Ownership changed while preparing restore; nothing activated');
+        this.assertStopped();
+        await assertModInstallComplete(server.serverDir);
+      } catch (error) {
+        // Nothing points at the new folder yet (no ledger or library change), so it is only a half-made copy of a
+        // backup that is still in the store. Remove it so a failed restore leaves no stray world folder behind.
+        await rm(serverDir, { recursive: true, force: true }).catch(() => undefined);
+        throw error;
+      }
       let authorityAttempted = false;
       try {
         authorityAttempted = true;
