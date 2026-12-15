@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.0
+
+Seed Hosting reaches 1.0: unsigned portable builds for Windows and Linux x64 with a calmer desktop, safer storage, one-step updates and the full local-first hosting stack from the 0.9.x series.
+
+### Desktop
+- Settings → App keeps the Updates card aligned with the rest of the panel, and the app now sets a stable Windows AppUserModelID beside the multi-size sprout window and tray icon.
+- Everything from 0.9.9-beta: notifications beside the bell with clean exit motion, **Minimize when I start a server**, **Clear cache**, safe **Change location…** for moving data, shared **UI hints** in Setup and Settings, and the slower sprout startup.
+
+### The full 1.0 release
+
+- **Local-first hosting** — managed worlds on your own PC with automatic snapshots, restore into a separate folder, and fail-closed ownership handoffs.
+- **Shared hosting groups** — friends join through one group address and can take turns hosting; **Keep this group online** lets a spare PC keep the world reachable.
+- **Mods and plugins** — Modrinth browsing, dependency checks, SHA-512 verification, server/client pack split and client pack export.
+- **Public addresses and Bedrock** — optional playit.gg addresses with live status checks, plus Geyser and Floodgate for Bedrock players.
+- **Shared group world fixes** — group addresses stay readable on every member's PC, with a restyled Home join-address card and a copy control.
+- **Updates** — SHA-256 verified in-app **Update & restart**, with safe handling while a world is running.
+- **Desktop refresh** — twelve original sky-and-terrain landscapes, the Seed Hosting wordmark, the pixel sprout icon, a rebuilt Setup guide and redesigned sign-in.
+- **Personalisation** — light/dark/system themes, six accent colours, four backgrounds (Moss, Slate, Ink, Sand), density, surface style, motion, UI hints and interface sounds.
+- **Storage control** — Review space, Cache-only **Clear cache**, and moving Seed Hosting data to another drive with a verified copy.
+
 ## 0.9.9-beta
 
 Unsigned portable builds for Windows and Linux x64. Fixes notification placement and exit polish, and adds server-start minimize, cache cleanup, movable data folder, setup hints and a calmer startup animation.

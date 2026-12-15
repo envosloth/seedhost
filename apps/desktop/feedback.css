@@ -52,10 +52,15 @@ body:not(.sidebar-collapsed) .footer-meta #sidebar-update-pill { flex: 1; max-wi
 #update-banner .update-banner-copy span { color: var(--c-text-2); }
 #update-banner-details { border-color: transparent; background: none; box-shadow: none; color: var(--c-text-2); }
 #update-banner-details:hover { background: var(--c-surface-3); color: var(--c-text); }
-#settings-app .settings-card:has(#update-badge) { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--s-4); }
-#settings-app :is(#update-notes, #update-feedback, #update-version) { margin: 0; overflow-wrap: anywhere; }
+#settings-app .settings-card:has(#update-badge) { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--s-3); padding-bottom: var(--s-6); }
+#settings-app #update-version,
+#settings-app #update-feedback,
+#settings-app #update-notes { margin: 0 var(--s-7); overflow-wrap: anywhere; }
+#settings-app #update-progress { margin: 0 var(--s-7); width: auto; }
 #settings-app #update-notes { padding: var(--s-5); background: var(--c-inset); border-radius: var(--r-md); line-height: 1.55; }
-#settings-app .update-controls { order: 1; display: flex; min-height: 0; padding: 0; margin-top: var(--s-3); border: none; }
+#settings-app .update-controls { order: 1; display: flex; min-height: 0; padding: 0; margin: var(--s-2) var(--s-7) 0; border: none; }
+#settings-app .update-controls .update-buttons { width: 100%; }
+#settings-app #update-feedback { margin-top: var(--s-1); }
 #settings-app .update-controls:has(.update-buttons > :not([hidden])) .update-buttons { display: flex; flex-wrap: wrap; gap: var(--s-4); }
 #settings-app .update-controls:not(:has(.update-buttons > :not([hidden]))) { display: none; }
 #update-transition {
