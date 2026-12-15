@@ -1,20 +1,32 @@
-![Seed Hosting 1.0](docs/images/seed-hosting-1.0-banner.png)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/seed-hosting-lockup-dark.png">
+    <img src="docs/images/seed-hosting-lockup-light.png" alt="Seed Hosting" width="360">
+  </picture>
+</p>
 
-# Seed Hosting
+<p align="center">
+  <strong>Run a Minecraft server on your PC. Share it with friends.</strong><br>
+  Same world, same address, no subscriptions. Free and open source.
+</p>
 
-**Run a Minecraft server on your PC. Share it with friends — same world, same address, no subscriptions.**
+<p align="center">
+  <a href="https://seedhost.org">Website</a> ·
+  <a href="https://seedhost.org/download">Download</a> ·
+  <a href="https://seedhost.org/guides/">Guides</a> ·
+  <a href="https://seedhost.org/tools/">Tools</a> ·
+  <a href="https://seedhost.org/join">Join a group</a>
+</p>
 
-Seed Hosting is a local-first Minecraft server manager for Windows and Linux. Worlds live on your own PCs with verified snapshots, and when you stop hosting, a friend can take over right where you left off. Free and open source under the MIT license.
+<p align="center">
+  <a href="https://github.com/seedhost/seedhost/releases/latest"><img src="https://img.shields.io/github/v/release/seedhost/seedhost?label=release&color=2f9e66&style=flat-square" alt="Latest release"></a>
+  <a href="https://github.com/seedhost/seedhost/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/seedhost/seedhost/ci.yml?branch=main&label=CI&style=flat-square" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f9e66?style=flat-square" alt="License: MIT"></a>
+  <a href="https://github.com/seedhost/seedhost/releases"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20x64-57606a?style=flat-square" alt="Platforms"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/node-%3E%3D22.5-57606a?style=flat-square" alt="Node.js"></a>
+</p>
 
-[Website](https://seedhost.org) · [Download](https://seedhost.org/download) · [Guides](https://seedhost.org/guides/) · [Tools](https://seedhost.org/tools/) · [Join a group](https://seedhost.org/join)
-
-[![Latest release](https://img.shields.io/github/v/release/seedhost/seedhost?label=release&color=67e8ac&style=flat-square)](https://github.com/seedhost/seedhost/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/seedhost/seedhost/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/seedhost/seedhost/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-67e8ac?style=flat-square)](LICENSE)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20x64-2f6f5a?style=flat-square)](https://github.com/seedhost/seedhost/releases)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D22.5-2f6f5a?style=flat-square)](package.json)
-
-> **Current release: 1.0.0** — unsigned portable builds for Windows x64 and Linux x64. Keep independent backups of worlds you care about.
+> **Current release: 1.0.1** — unsigned portable builds for Windows x64 and Linux x64. Keep independent backups of worlds you care about.
 >
 > The app is called **Seed Hosting**. The repository, package, CLI, IPC channel and profile directory use the `seedhost` name.
 
