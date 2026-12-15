@@ -98,21 +98,39 @@
     toast.className = `toast toast-${kind}`;
     const body = document.createElement('span'); body.className = 'toast-text'; body.textContent = text;
     toast.replaceChildren(toastIcon(kind), body);
-    const reduced = document.documentElement.dataset.motion === 'reduced' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     let timer = null;
-    const leave = () => { clearTimeout(timer); toast.classList.add('is-leaving'); setTimeout(() => toast.remove(), reduced ? 0 : 200); };
+    const leave = () => {
+      if (toast.inert) return;
+      clearTimeout(timer);
+      toast.inert = true;
+      toast.classList.add('is-leaving');
+      const reduced = document.documentElement.dataset.motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const animations = reduced ? [] : toast.getAnimations();
+      if (!animations.length) toast.remove();
+      else Promise.allSettled(animations.map(a => a.finished)).then(() => toast.remove());
+    };
     const hasAction = Boolean(action && typeof action.run === 'function' && action.label);
     const wait = hasAction ? Math.max(6000, durationMs) : Math.max(1200, durationMs);
     if (hasAction) {
       toast.classList.add('toast-has-action');
       const button = document.createElement('button'); button.type = 'button'; button.className = 'toast-action'; button.textContent = action.label;
       if (action.title) button.title = action.title;
-      button.addEventListener('click', () => { leave(); try { action.run(); } catch { /* the action reports its own errors */ } });
+      button.addEventListener('click', () => { leave(); action.run(); }, { once: true });
       toast.append(button);
-      const pause = () => clearTimeout(timer), resume = () => { clearTimeout(timer); if (!toast.matches(':hover, :focus-within')) timer = setTimeout(leave, 2500); };
-      toast.addEventListener('mouseenter', pause); toast.addEventListener('focusin', pause);
-      toast.addEventListener('mouseleave', resume); toast.addEventListener('focusout', resume);
     }
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'icon-button toast-close';
+    close.setAttribute('aria-label', 'Dismiss notification');
+    const icon = toastIcon('info'); icon.classList.remove('toast-icon');
+    icon.querySelector('use').setAttribute('href', '#i-close');
+    close.append(icon); close.addEventListener('click', leave); toast.append(close);
+    const pause = () => clearTimeout(timer);
+    const resume = () => {
+      pause();
+      if (!toast.inert && !toast.matches(':hover, :focus-within')) timer = setTimeout(leave, 2500);
+    };
+    toast.addEventListener('mouseenter', pause); toast.addEventListener('focusin', pause);
+    toast.addEventListener('mouseleave', resume); toast.addEventListener('focusout', () => queueMicrotask(resume));
     stack.append(toast);
     while (stack.children.length > 4) stack.firstElementChild?.remove();
     timer = setTimeout(leave, wait);

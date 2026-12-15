@@ -277,7 +277,7 @@ test('splash, borderless/fullscreen toggle, page tabs, appearance, minimize, clo
     assert.deepEqual(await layoutProblems(page), [], 'compact density');
     await page.reload();
     await page.waitForFunction(() => document.querySelector('#splash')?.hasAttribute('hidden'), undefined, { timeout: 10000 });
-    assert.deepEqual(await page.evaluate(() => ({ ...document.documentElement.dataset })), { theme: 'light', accent: 'violet', density: 'compact', depth: 'soft', motion: 'full' }, 'appearance survives reload');
+    assert.deepEqual(await page.evaluate(() => ({ ...document.documentElement.dataset })), { theme: 'light', accent: 'violet', density: 'compact', depth: 'soft', motion: 'full', background: 'moss' }, 'appearance survives reload');
 
     await page.locator('#window-minimize').click();
     await app.evaluate(async ({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; for (let i = 0; i < 100 && !w.isMinimized() && w.isVisible(); i++) await new Promise((r) => setTimeout(r, 20)); });

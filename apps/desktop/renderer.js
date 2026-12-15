@@ -1789,6 +1789,11 @@
     const seconds = Math.max(0, Math.ceil(ms / 1000));
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   }
+  let dismissedNotice = '';
+  $('app-notice-dismiss').addEventListener('click', () => {
+    dismissedNotice = $('app-notice-text').textContent;
+    $('app-notice').hidden = true;
+  });
   function renderAppNotices(blocked) {
     const offer = state?.incomingHandoff;
     const valid = Boolean(offer && typeof offer.id === 'string' && offer.id && typeof offer.source === 'string' && typeof offer.snapshotId === 'string');
@@ -1805,7 +1810,10 @@
     // notice with its Retry button is out of sight there, so the same sentence goes to the app-wide notice area.
     const publishNotice = publishPending && !document.body.classList.contains('in-workspace') ? publishPending.message : '';
     const notice = (typeof state?.appNotice === 'string' && state.appNotice) || handoffExpiredNotice || publishNotice;
-    $('app-notice').hidden = !notice; $('app-notice').textContent = notice;
+    // A poll is not a new warning. Reset the dismissal when the condition clears or changes.
+    if (notice !== dismissedNotice) dismissedNotice = '';
+    $('app-notice').hidden = !notice || notice === dismissedNotice;
+    if (notice && $('app-notice-text').textContent !== notice) $('app-notice-text').textContent = notice;
     // Something is left to remove on playit.gg (its API can't delete agents): one button opens playit's Agents page.
     const agentsButton = $('app-notice-agents');
     if (agentsButton) agentsButton.hidden = !(notice && notice === state?.appNotice && state?.appNoticeAction === 'playit-agents');
@@ -1833,6 +1841,13 @@
   });
   // hosting.js learned that another PC started or stopped hosting the open group server: redraw the header.
   window.addEventListener('seedhost-hosting-changed', () => { if (state) render(); });
+  let dismissedAddressNotice = '';
+  $('address-health-dismiss').addEventListener('click', event => {
+    const banner = $('address-health-banner');
+    dismissedAddressNotice = banner.dataset.noticeKey || '';
+    banner.hidden = true;
+    if (event.detail === 0) event.currentTarget.blur();
+  });
   function renderAddressHealth(blocked) {
     const banner = $('address-health-banner');
     if (!banner) return;
@@ -1850,8 +1865,11 @@
     const relevant = a => a.find(x => x.serverId === current) || a[0];
     const lost = relevant(gone);
     const item = lost || relevant(offers.filter(o => !o.kept && !o.removing));
-    banner.hidden = !item;
-    if (!item) return;
+    if (!item) { dismissedAddressNotice = ''; delete banner.dataset.noticeKey; banner.hidden = true; return; }
+    const noticeKey = `${item.serverId}|${lost ? 'deleted' : 'offer'}|${item.oldAddress || ''}|${item.groupAddress || ''}`;
+    if (banner.dataset.noticeKey !== noticeKey) banner.dataset.noticeKey = noticeKey;
+    if (dismissedAddressNotice && dismissedAddressNotice === noticeKey) { banner.hidden = true; return; }
+    banner.hidden = false;
     const id = item.serverId, group = item.kind === 'group', member = group && !item.owner;
     const text = lost ? `${item.name}: ${group ? 'the group address' : 'the address'} was deleted on playit.gg.${member ? ' Ask the group owner to replace it.' : ''}`
       : `${item.name} now uses ${item.groupAddress}. Remove ${item.oldAddress || 'its old address'}?`;
@@ -1890,7 +1908,7 @@
       }
     }
     renderAddressHealth(blocked);
-    if (updateInfo?.staged) renderUpdates();
+    if (updateInfo?.staged || updateInfo?.latest) renderUpdates();
     const active = !isStopped() || isHosting();
     const profileEditable = !blocked && Boolean(server) && !active;
     const nextServerKey = server ? `${server.serverDir}\n${server.storeDir}` : null;
@@ -3725,6 +3743,16 @@
   }
   // In-app updates: the main process owns every network and filesystem step; this only renders and polls.
   let updateInfo = null, updatePoll = null, dismissedUpdateKey = null, notifiedUpdateVersion = null, updateRestarting = false, updateDownloadRequested = false;
+  let updateRequest = 0, downloadingVersion = '', restartAfterDownload = false;
+  const restartDialog = $('update-transition');
+  restartDialog.addEventListener('cancel', event => event.preventDefault());
+  function restartBlocker() {
+    if (!bridgeReady) return 'Waiting for the background service.';
+    if (settingsDirty) return 'Save or discard your changes before restarting.';
+    if (isBusy() || state?.incomingHandoff) return 'Finish the current operation before restarting.';
+    if (anyServerRunningForUpdate()) return 'Stop your server before restarting.';
+    return '';
+  }
   function stopUpdatePoll() { if (updatePoll) { clearInterval(updatePoll); updatePoll = null; } }
   function anyServerRunningForUpdate() {
     return Boolean(state?.busy || state?.server?.processAlive || state?.server?.stopRecovery || (state?.servers || []).some((entry) => ['running', 'starting', 'stopping'].includes(entry.state)));
@@ -3732,10 +3760,14 @@
   function openUpdatesSettings() {
     selectPage('settings');
     selectCategory('app');
-    void refreshUpdates();
+    void refreshUpdates().then(() => {
+      const card = $('update-badge').closest('.settings-card');
+      if (card?.checkVisibility()) card.scrollIntoView({block: 'center'});
+    });
   }
   function renderUpdates() {
-    const busy = updateInfo?.busy ?? null;
+    const busy = downloadingVersion ? 'downloading' : updateInfo?.busy ?? null;
+    const blocker = restartBlocker();
     const downloading = updateInfo?.downloading ?? null;
     const isDownloading = Boolean(downloading || busy === 'downloading');
     const staged = updateInfo?.staged ?? null;
@@ -3764,8 +3796,10 @@
     $('update-check').disabled = Boolean(busy || updateRestarting);
     $('update-download').hidden = !latest || Boolean(isDownloading || staged || updateRestarting);
     $('update-download').disabled = Boolean(busy || staged || updateRestarting);
+    $('update-download').dataset.restart = String(!blocker && updateInfo?.canInstall !== false);
+    $('update-download').textContent = $('update-download').dataset.restart === 'true' ? 'Update & restart' : 'Download only';
     $('update-restart').hidden = !staged && !updateRestarting;
-    $('update-restart').disabled = Boolean(busy || updateRestarting);
+    $('update-restart').disabled = Boolean(busy || updateRestarting || blocker || updateInfo?.canInstall === false);
     $('update-restart').textContent = updateRestarting ? 'Restarting…' : 'Restart & update';
     // Download progress: the same bar in the Updates card and the banner (width only, so it moves with reduced motion too).
     const percent = downloading && downloading.total > 0 ? Math.max(0, Math.min(100, Math.round(downloading.received / downloading.total * 100))) : null;
@@ -3778,6 +3812,7 @@
     if (updateRestarting) feedback.textContent = `Restarting Seed Hosting to install ${targetVersion || 'the update'}… The app will close, apply the update, and reopen automatically.`;
     else if (downloading && downloading.total > 0) feedback.textContent = `Downloading and verifying ${latest ? latest.version : 'the update'}… ${Math.floor(downloading.received / 1048576)} of ${Math.max(1, Math.floor(downloading.total / 1048576))} MB. The file is checked against its published SHA-256 before anything is installed.`;
     else if (isDownloading) feedback.textContent = `Fetching and verifying ${latest ? latest.version : 'the update'} from GitHub…`;
+    else if (staged && blocker) feedback.textContent = blocker;
     else if (staged) feedback.textContent = staged.mode === 'source'
       ? `${staged.version} is verified and ready. “Restart & update” closes the app, updates this installation, rebuilds, and opens it again.`
       : `${staged.version} is downloaded and verified. “Restart & update” closes the app, replaces its files and opens it again.`;
@@ -3807,7 +3842,7 @@
       sidebarPill.textContent = updateRestarting ? `Restarting for v${targetVersion}…`
         : staged ? `Restart to update · v${staged.version}`
         : isDownloading ? (latest?.mode === 'source' ? `Preparing v${targetVersion}…` : `Downloading v${targetVersion}…`)
-        : latest ? `Update available · v${latest.version}` : '';
+        : latest ? `Update · v${latest.version}` : '';
     }
 
     // Prominent top-of-workspace banner (reappears automatically when ready to install).
@@ -3817,7 +3852,7 @@
         : staged ? `ready:${staged.version}`
         : isDownloading ? `downloading:${targetVersion}`
         : latest ? `available:${latest.version}` : null;
-      const showBanner = Boolean(stateKey) && (updateRestarting || isDownloading || dismissedUpdateKey !== stateKey);
+      const showBanner = Boolean(stateKey) && (updateRestarting || dismissedUpdateKey !== stateKey);
       banner.hidden = !showBanner;
       if (showBanner) {
         const mode = updateRestarting ? 'ready' : staged ? 'ready' : isDownloading ? 'downloading' : 'available';
@@ -3828,6 +3863,9 @@
         const action = $('update-banner-action');
         const detailsBtn = $('update-banner-details');
         const dismissBtn = $('update-banner-dismiss');
+        const defer = isDownloading && restartAfterDownload;
+        dismissBtn.textContent = defer ? 'Restart later' : 'Later';
+        dismissBtn.setAttribute('aria-label', defer ? 'Restart later' : 'Later — dismiss update banner');
         if (updateRestarting) {
           pill.textContent = 'Restarting';
           title.textContent = `Restarting Seed Hosting to install v${targetVersion}…`;
@@ -3835,15 +3873,10 @@
           action.hidden = false; action.disabled = true; action.textContent = 'Restarting…';
           detailsBtn.hidden = true; dismissBtn.hidden = true;
         } else if (staged) {
-          const running = anyServerRunningForUpdate();
           pill.textContent = 'Ready to install';
-          title.textContent = `Seed Hosting v${staged.version} is ready to install`;
-          detail.textContent = running
-            ? 'Stop your running server first, then click Restart & update.'
-            : staged.mode === 'source'
-              ? 'Verified against GitHub’s release tag. Closes Seed Hosting, updates and rebuilds, and reopens automatically.'
-              : 'Verified with SHA-256. Closes Seed Hosting, applies the update, and reopens automatically.';
-          action.hidden = false; action.disabled = Boolean(busy); action.textContent = 'Restart & update';
+          title.textContent = `Version ${staged.version} is ready`;
+          detail.textContent = blocker || (updateInfo.canInstall === false ? 'Install from the packaged app.' : 'Verified. Seed Hosting will reopen automatically.');
+          action.hidden = false; action.disabled = $('update-restart').disabled; action.textContent = 'Restart & update';
           detailsBtn.hidden = false; dismissBtn.hidden = false;
         } else if (isDownloading) {
           pill.textContent = latest?.mode === 'source' ? 'Preparing' : 'Downloading';
@@ -3853,14 +3886,13 @@
           detail.textContent = downloading && downloading.total > 0
             ? `${Math.floor(downloading.received / 1048576)} of ${Math.max(1, Math.floor(downloading.total / 1048576))} MB · verifying SHA-256 before install.`
             : 'Fetching and verifying the release tag against GitHub…';
-          action.hidden = false; action.disabled = true; action.textContent = latest?.mode === 'source' ? 'Preparing…' : 'Downloading…';
-          detailsBtn.hidden = false; dismissBtn.hidden = true;
+          action.hidden = true; action.disabled = true;
+          detailsBtn.hidden = false; dismissBtn.hidden = false;
         } else if (latest) {
-          const snippet = latest.notes ? String(latest.notes).replace(/\s+/g, ' ').trim().slice(0, 140) : '';
           pill.textContent = 'Update available';
-          title.textContent = `Seed Hosting v${latest.version} is available`;
-          detail.textContent = snippet || `You’re running v${updateInfo.current}. Download and verify in one click.`;
-          action.hidden = false; action.disabled = Boolean(busy); action.textContent = 'Download update';
+          title.textContent = `Seed Hosting v${latest.version}`;
+          detail.textContent = blocker || (updateInfo.canInstall === false ? 'Download and verify the package.' : 'The app will reopen after the update.');
+          action.hidden = false; action.disabled = Boolean(busy); action.textContent = $('update-download').textContent;
           detailsBtn.hidden = false; dismissBtn.hidden = false;
         }
       }
@@ -3876,23 +3908,56 @@
     else stopUpdatePoll();
   }
   async function refreshUpdates() {
-    try { updateInfo = await window.seedhost.call('updateStatus'); } catch { updateInfo = null; }
+    const request = ++updateRequest;
+    try {
+      const status = await window.seedhost.call('updateStatus');
+      if (request !== updateRequest || updateRestarting) return;
+      updateInfo = status;
+    } catch {
+      if (request !== updateRequest || updateRestarting) return;
+      if (!downloadingVersion) updateInfo = null;
+    }
     renderUpdates();
   }
   async function downloadAvailableUpdate() {
-    if (!updateInfo?.latest || updateInfo.busy || updateInfo.staged || updateRestarting) return;
-    if (!updatePoll) updatePoll = setInterval(() => void refreshUpdates(), 1300);
+    if (!updateInfo?.latest || updateInfo.busy || updateInfo.staged || updateRestarting || downloadingVersion) return;
+    const version = updateInfo.latest.version;
+    restartAfterDownload = $('update-download').dataset.restart === 'true' && !restartBlocker();
+    downloadingVersion = version;
     updateDownloadRequested = true;
-    try { updateInfo = await trackedCall('updateDownload'); } catch (error) { updateDownloadRequested = false; showError(errorMessage(error)); await refreshUpdates(); return; }
-    renderUpdates();
-  }
-  async function installStagedUpdate() {
-    if (!updateInfo?.staged || updateInfo.busy || updateRestarting) return;
-    updateRestarting = true;
     renderUpdates();
     try {
-      await trackedCall('updateInstall');
+      updateInfo = await window.seedhost.call('updateDownload');
     } catch (error) {
+      restartAfterDownload = false;
+      updateDownloadRequested = false;
+      showError(errorMessage(error));
+      await refreshUpdates();
+      return;
+    } finally {
+      ++updateRequest;
+      downloadingVersion = '';
+      renderUpdates();
+    }
+    // Only the click that started this exact download authorizes a restart. A
+    // poll, another release or a later stop of a running world never does.
+    const restart = restartAfterDownload;
+    restartAfterDownload = false;
+    if (restart && updateInfo?.staged?.version === version && !updateInfo.error && !document.querySelector('dialog[open]')) {
+      await installStagedUpdate();
+    }
+  }
+  async function installStagedUpdate() {
+    if (!updateInfo?.staged || updateInfo.busy || updateRestarting || downloadingVersion || updateInfo.canInstall === false || restartBlocker()) return;
+    updateRestarting = true;
+    stopUpdatePoll();
+    $('restart-detail').textContent = `Installing v${updateInfo.staged.version}. The app will reopen automatically.`;
+    restartDialog.showModal();
+    renderUpdates();
+    try {
+      await window.seedhost.call('updateInstall');
+    } catch (error) {
+      restartDialog.close();
       updateRestarting = false;
       showError(errorMessage(error));
       renderUpdates();
@@ -3911,8 +3976,9 @@
   });
   $('update-banner-details')?.addEventListener('click', () => { openUpdatesSettings(); });
   $('update-banner-dismiss')?.addEventListener('click', () => {
+    restartAfterDownload = false;
     const ver = updateInfo?.staged?.version || updateInfo?.latest?.version;
-    if (ver) dismissedUpdateKey = `${updateInfo?.staged ? 'ready' : 'available'}:${ver}`;
+    if (ver) dismissedUpdateKey = `${updateInfo?.staged ? 'ready' : downloadingVersion || updateInfo.busy === 'downloading' ? 'downloading' : 'available'}:${ver}`;
     renderUpdates();
   });
   $('sidebar-update-pill')?.addEventListener('click', () => {
@@ -4124,10 +4190,10 @@
   // Appearance is a renderer-only preference remembered on this PC. Storage can be unavailable; defaults then apply.
   const APPEARANCE_KEY = 'seedhost.appearance';
   const appearanceChoices = {
-    theme: ['dark', 'light', 'system'], accent: ['sprout', 'teal', 'ocean', 'violet', 'amber', 'rose'], depth: ['soft', 'tactile'],
+    theme: ['dark', 'light', 'system'], accent: ['sprout', 'teal', 'ocean', 'violet', 'amber', 'rose'], background: ['moss', 'slate', 'ink', 'sand'], depth: ['soft', 'tactile'],
     density: ['comfortable', 'compact'], motion: ['full', 'reduced'], close: ['tray', 'quit'],
   };
-  const appearanceDefaults = { theme: 'dark', accent: 'sprout', depth: 'soft', density: 'comfortable', motion: 'full', close: 'tray' };
+  const appearanceDefaults = { theme: 'dark', accent: 'sprout', background: 'moss', depth: 'soft', density: 'comfortable', motion: 'full', close: 'tray' };
   const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
   const appearance = { ...appearanceDefaults };
   try {
@@ -4138,6 +4204,7 @@
     const root = document.documentElement;
     root.dataset.theme = appearance.theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : appearance.theme;
     root.dataset.accent = appearance.accent;
+    root.dataset.background = appearance.background;
     root.dataset.depth = appearance.depth;
     root.dataset.density = appearance.density;
     root.dataset.motion = appearance.motion;
