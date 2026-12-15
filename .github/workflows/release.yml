@@ -2,7 +2,7 @@ name: Release
 
 # Builds the Windows and Linux packages on GitHub-hosted runners from the tagged commit, so every
 # published binary comes from public CI (a SignPath Foundation requirement).
-# Push a tag like v0.9.7-beta to publish a prerelease. Run it by hand to get the files as
+# Push a tag like v1.0.1 to publish a release (a tag like v1.1.0-beta publishes a pre-release). Run it by hand to get the files as
 # workflow artifacts without publishing anything.
 
 on:
@@ -73,7 +73,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish prerelease
+    name: Publish release
     needs: package
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-latest
@@ -95,5 +95,8 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" assets/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --prerelease --generate-notes
+            # Only tags with a suffix (v1.1.0-beta) are pre-releases; v1.0.0 and later plain tags are full releases.
+            flags=(--generate-notes)
+            case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+            gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --title "$TAG" "${flags[@]}"
           fi

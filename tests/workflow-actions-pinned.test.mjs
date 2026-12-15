@@ -25,3 +25,11 @@ test('every third-party action in GitHub workflows is pinned to a full commit SH
     assert.ok(usesCount > 0, `expected action references in ${file}`);
   }
 });
+
+test('the release workflow marks only -beta style tags as pre-releases, so v1.0.0 and later publish as full releases', async () => {
+  const yml = await readFile(path.join(workflowsDir, 'release.yml'), 'utf8');
+  const create = yml.split('\n').find(line => line.includes('gh release create')) ?? '';
+  assert.ok(create, 'the workflow creates the release');
+  assert.doesNotMatch(create, /--prerelease/, 'a plain --prerelease marks every tag, v1.0.0 included, as a pre-release');
+  assert.match(yml, /case "\$TAG" in\s*\*-\*\)\s*flags\+=\(--prerelease\)/);
+});
