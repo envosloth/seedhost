@@ -13,8 +13,8 @@ const palette = {
   g: 0xffcd70ff, h: 0xbe7341ff,
 };
 
-// Each half of the block climbs one step every two pixels. The seams, glints
-// and veins are placed by hand so they stay legible on a dark taskbar.
+// Each half of the block climbs one step every two pixels. The seams and
+// veins are placed by hand so they stay legible on a dark taskbar.
 function sprout(frame = 11) {
   const grid = Array.from({ length: 32 }, () => Array(32).fill('.'));
   function stamp(x, y, rows) {
@@ -39,7 +39,6 @@ function sprout(frame = 11) {
     }
   }
   stamp(5, 19, ['bb....bb', 'bb.aa.bb', '...aa...', '.....cc.', '.....cc.']);
-  stamp(20, 20, ['....bb', '.ff.bb', 'fwwf..', '.ff...']);
   stamp(7, 14, ['ll...ttsssssss..ll', '...ttsssssssstt...', '......tttttt......']);
   const crown = [
     '..................yyyyyyy',
@@ -89,7 +88,7 @@ function sprout(frame = 11) {
 const tray = [
   '..........######', '........##yyyyy#', '######.#ylllllm#', '#yllly##llmmmt#.',
   '#mllml#lmmttt#..', '.#tmmlytttt###..', '..##ttyl###mm##.', '.#lmmjyljmmmml#.',
-  '.#tyymmmmmmlss#.', '.#tttyymmlsssj#.', '.#aatttyssjccc#.', '.#baacttjccffc#.',
+  '.#tyymmmmmmlss#.', '.#tttyymmlsssj#.', '.#aatttyssjccc#.', '.#baacttjccccc#.',
   '..##bbaaaccd##..', '....##bbcd##....', '......####......', '................',
 ];
 const mark = sprout();
