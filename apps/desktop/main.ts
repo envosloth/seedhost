@@ -242,13 +242,10 @@ async function moveDataLocation():Promise<null>{
   if(!backend)throw new Error('Seed Hosting is still starting.');
   const current=await backend.getState();
   if(current.busy||current.server?.processAlive||current.server?.stopRecovery||(current.servers||[]).some(entry=>['running','starting','stopping'].includes(entry.state))||Boolean((current as {incomingHandoff?: unknown}).incomingHandoff))throw new Error('Stop your server and wait for current work to finish before moving Seed Hosting’s data.');
-  const picked=await dialog.showOpenDialog(window,{title:'Choose a new folder for Seed Hosting data',buttonLabel:'Use this folder',properties:['openDirectory','createDirectory']});
+  const picked=await dialog.showOpenDialog(window,{title:'Move Seed Hosting data to an empty folder',buttonLabel:'Move here',properties:['openDirectory','createDirectory']});
   if(picked.canceled||!picked.filePaths[0])return null;
   const target=path.resolve(picked.filePaths[0]);
-  const plan=await planProfileMove(root,target,defaultRoot);
-  const size=plan.bytes>=1073741824?`${(plan.bytes/1073741824).toFixed(1)} GB`:`${Math.max(1,plan.bytes/1048576).toFixed(1)} MB`;
-  const ok=await confirm('Move Seed Hosting data?',`Copies ${plan.files} file${plan.files===1?'':'s'} (${size}) to:\n${target}\n\nEvery copied file is checked. Seed Hosting then removes the old copy and reopens from the new folder.`,'Move & reopen');
-  if(!ok)return null;
+  await planProfileMove(root,target,defaultRoot);
   const baseArgs=process.argv.slice(1).filter(arg=>!arg.startsWith('--profile-root=')&&!['--updated','--update-failed','--location-failed','--minimized'].includes(arg));
   incomingHandoff.close();await keepOnline?.close().catch(()=>undefined);await backend.close();await publicAddress?.close();await helpers?.closeAll();
   try{await relocateProfileData(root,target,defaultRoot);}

@@ -3377,7 +3377,7 @@
       // One cue per verified action, from the central table in sounds.js; the toast stays silent so it is not doubled.
       window.seedSounds?.action(method);
       // Only an explicit Start click hides the window; automatic and always-on starts never come through here.
-      if (minimizeOnServerStart && (method === 'startServer' || method === 'startGroup')) void window.seedhost.call('windowMinimize').catch(() => undefined);
+      if (typeof minimizeOnServerStart !== 'undefined' && minimizeOnServerStart && (method === 'startServer' || method === 'startGroup')) void window.seedhost?.call?.('windowMinimize')?.catch?.(() => undefined);
       // Start and Stop name the world and say where it ended up (a slow world may still be starting: dashboard.js
       // then announces "is running" when it gets there).
       const worldName = state?.server?.name || 'The server';
