@@ -84,7 +84,10 @@ export async function mirrorSnapshotToFolder(options: {
 
   // Prune only our own timestamped zip archives beyond retentionCount.
   const prefix = `${slug}-`;
-  const pattern = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-[a-f0-9]{8}\.zip$`);
+  // String.raw keeps the backslashes: in a plain template literal `\d` collapses to `d`, so nothing ever matched
+  // and old zips were never deleted.
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(String.raw`^${escaped}\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-[a-f0-9]{8}\.zip$`);
   const existing: Array<{ name: string; mtimeMs: number }> = [];
   for (const name of await readdir(targetDir)) {
     if (!pattern.test(name)) continue;
