@@ -46,12 +46,13 @@ test('behind a trusted PROXY forwarder, per-IP limits use the real client addres
   await service.listen({ host: '127.0.0.1', proxyProtocolFrom: ['127.0.0.1'] });
   t.service = service;
   const port = service.endpoint.port, device = await createIdentity();
-  const attempt = (ip) => rawRequest(port, device, `PROXY TCP4 ${ip} 127.0.0.1 40000 ${port}\r\n`, 'login', { username: 'nobody', password: 'wrong-password' });
+  const attempt = (ip, username = 'nobody') => rawRequest(port, device, `PROXY TCP4 ${ip} 127.0.0.1 40000 ${port}\r\n`, 'login', { username, password: 'wrong-password' });
 
   // Ten auth attempts per minute per client IP: an attacker at one address cannot lock out everyone else.
   for (let i = 0; i < 10; i++) assert.match((await attempt('203.0.113.7')).message, /incorrect/);
   assert.match((await attempt('203.0.113.7')).message, /Too many requests/);
-  assert.match((await attempt('198.51.100.9')).message, /incorrect/, 'a different real client is not throttled');
+  assert.match((await attempt('198.51.100.9', 'someone_else')).message, /incorrect/, 'a different real client is not throttled');
+  assert.match((await attempt('198.51.100.10')).message, /Too many requests/, 'the targeted account is throttled across source IPs');
 
   // Direct TLS from the trusted local forwarder without a header still works (local health checks).
   const client = new AccountClient(device, { ...service.endpoint, fingerprint: directory.fingerprint });

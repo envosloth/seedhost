@@ -347,7 +347,7 @@ test('Profile verifies account update readback, clears password inputs, and repo
   await page.locator('#profile-username').fill('updated_user');
   await page.locator('#profile-current-password').fill('test-only-current');
   await page.locator('#profile-new-password').fill('test-only-new');
-  await page.locator('#profile-confirm-password').fill('mismatch');
+  await page.locator('#profile-confirm-password').fill('test-only-mismatch');
   await click('#profile-save');
   assert.match(await page.locator('#account-profile-feedback').textContent(), /match/i);
   assert.equal((await fixture()).calls.some(c => c.method === 'accountUpdateProfile'), false);

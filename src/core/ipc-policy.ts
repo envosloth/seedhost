@@ -5,7 +5,7 @@ import { isValidEndpointHost } from './endpoints.js';
 import { validTimeout, isServerId, MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS } from './saved-state.js';
 import { isModKind, isModName } from './mods.js';
 import { isGameVersion, isModLoader, isProjectKey, validateModCategory, validateModEnvironment, validateModSort } from './modrinth.js';
-import { accountPassword, accountUsername } from './accounts.js';
+import { accountPassword, accountSignInPassword, accountUsername } from './accounts.js';
 import { MAX_PROFILE_BATCH, MAX_PROFILE_PHOTO_BYTES, profileBio, profileColor } from './account-profile.js';
 import { validateOnboarding } from './onboarding.js';
 import { NOTIFY_DESTINATIONS, NOTIFY_KINDS } from './notify-kinds.js';
@@ -75,12 +75,15 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
     case 'groupConsoleCommand':
       if(Object.keys(p).sort().join(',')!=='command,id'||!isServerId(p.id)||!boundedString(p.command,1024)||/[\r\n]/.test(p.command)||!p.command.trim())throw new Error('Invalid console command');
       return {id:p.id,command:p.command};
-    case 'accountRegister':case 'accountLogin':
+    case 'accountRegister':
       if(Object.keys(p).sort().join(',')!=='password,username')throw new Error('Invalid account request');
       return {username:accountUsername(p.username),password:accountPassword(p.password)};
+    case 'accountLogin':
+      if(Object.keys(p).sort().join(',')!=='password,username')throw new Error('Invalid account request');
+      return {username:accountUsername(p.username),password:accountSignInPassword(p.password)};
     case 'accountUpdateProfile':
       if(Object.keys(p).sort().join(',')!==('newPassword' in p?'currentPassword,newPassword,username':'currentPassword,username'))throw new Error('Invalid account profile request');
-      return {username:accountUsername(p.username),currentPassword:accountPassword(p.currentPassword),...('newPassword' in p?{newPassword:accountPassword(p.newPassword)}:{})};
+      return {username:accountUsername(p.username),currentPassword:accountSignInPassword(p.currentPassword),...('newPassword' in p?{newPassword:accountPassword(p.newPassword)}:{})};
     case 'accountProfiles':
       if(!['usernames','fresh,usernames'].includes(Object.keys(p).sort().join(','))||!Array.isArray(p.usernames)||!p.usernames.length||p.usernames.length>MAX_PROFILE_BATCH||('fresh' in p&&typeof p.fresh!=='boolean'))throw new Error('Invalid profile request');
       return {usernames:p.usernames.map(name=>accountUsername(name)),fresh:p.fresh===true};

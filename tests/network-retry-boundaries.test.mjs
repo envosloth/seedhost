@@ -122,8 +122,8 @@ async function directoryRequest(t) {
   const vault = { encrypt: value => Buffer.from(value), decrypt: value => value.toString('utf8') };
   const alice = new AccountIntegration(path.join(root, 'alice'), ai, vault, issuer, endpoint);
   const bob = new AccountIntegration(path.join(root, 'bob'), bi, vault, {}, endpoint);
-  await alice.authenticate('register', { username: 'alice', password: 'abcd' });
-  await bob.authenticate('register', { username: 'bob', password: 'efgh' });
+  await alice.authenticate('register', { username: 'alice', password: 'fixture-alice-password' });
+  await bob.authenticate('register', { username: 'bob', password: 'fixture-bob-password' });
   await bob.socialAccept((await alice.socialSend('bob')).id); // hosting invitations are friends-only
   await alice.send('bob', { fingerprint: ri.fingerprint, serverId: null });
   const [request] = await bob.requests();

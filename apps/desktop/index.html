@@ -100,9 +100,9 @@
         <label for="profile-username" data-hint="3–24 letters, numbers or underscores. Affects the shared directory only; your worlds stay local.">Username</label><input id="profile-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" spellcheck="false" required>
         <p class="field-help">3–24 letters, numbers, or underscores.</p>
         <label for="profile-current-password">Current password</label><input id="profile-current-password" type="password" minlength="4" maxlength="128" autocomplete="current-password" required>
-        <label for="profile-new-password" data-hint="Leave blank to keep your current password. Changing it signs out your other devices.">New password (optional)</label><input id="profile-new-password" type="password" minlength="4" maxlength="128" autocomplete="new-password" aria-describedby="profile-password-help">
-        <p id="profile-password-help" class="field-help">Leave blank to keep current password.</p>
-        <label for="profile-confirm-password">Confirm new password</label><input id="profile-confirm-password" type="password" minlength="4" maxlength="128" autocomplete="new-password">
+        <label for="profile-new-password" data-hint="Leave blank to keep your current password. Changing it signs out your other devices.">New password (optional)</label><input id="profile-new-password" type="password" minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="profile-password-help">
+        <p id="profile-password-help" class="field-help">Leave blank to keep current password. New passwords are 12–128 characters.</p>
+        <label for="profile-confirm-password">Confirm new password</label><input id="profile-confirm-password" type="password" minlength="12" maxlength="128" autocomplete="new-password">
         <button id="profile-save" type="submit" class="button button-primary">Save account changes</button>
       </form>
       <p id="account-profile-feedback" class="field-help" role="status" aria-live="polite"></p>
@@ -118,7 +118,7 @@
       <label for="account-username">Username</label><input id="account-username" type="text" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" spellcheck="false" required autofocus aria-describedby="account-username-help">
       <p id="account-username-help" class="field-help">3–24 letters, numbers, or underscores.</p>
       <label for="account-password">Password</label><input id="account-password" type="password" minlength="4" maxlength="128" pattern="[^\p{Cc}]*" autocomplete="new-password" required aria-describedby="account-password-help">
-      <p id="account-password-help" class="field-help">4–128 characters. Short passwords are weak.</p>
+      <p id="account-password-help" class="field-help">New passwords: 12–128 characters, no control characters. Short passwords are weak.</p>
       <p id="account-error" class="field-error" role="alert" hidden></p>
       <button id="account-submit" type="submit" class="button button-primary button-large">Sign up</button>
       <div class="account-footer">

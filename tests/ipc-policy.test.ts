@@ -12,7 +12,7 @@ test('inline handoff and OS folder actions accept only exact bounded payloads fr
   for(const method of ['respondIncomingHandoff','openServerFolder'])assert.throws(()=>mod.validateCall(method,method==='openServerFolder'?{id:serverId}:{id,accepted:true},renderer,renderer,{...trusted,isMainFrame:false}),/sender/);
 });
 test('account profile updates are bounded, exact-key and trusted-main-frame only',()=>{
-  const input={username:'new_user',currentPassword:'test-current',newPassword:'test-new'};
+  const input={username:'new_user',currentPassword:'test-current',newPassword:'test-new-password'};
   assert.deepEqual(mod.validateCall('accountUpdateProfile',input,renderer,renderer,trusted),input);
   assert.deepEqual(mod.validateCall('accountUpdateProfile',{username:'new_user',currentPassword:'test-current'},renderer,renderer,trusted),{username:'new_user',currentPassword:'test-current'});
   for(const bad of [{...input,token:'injected'},{...input,device:'a'.repeat(64)},{username:'new_user'},{...input,currentPassword:''},{...input,newPassword:'abc'},{...input,newPassword:'x'.repeat(129)},{...input,username:'not-valid!'}])assert.throws(()=>mod.validateCall('accountUpdateProfile',bad,renderer,renderer,trusted));

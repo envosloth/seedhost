@@ -1113,6 +1113,7 @@
     $('account-form').dataset.mode=mode;
     const register=mode==='register';
     $('account-password').value='';
+    $('account-password').minLength=register?12:4;
     $('account-password').autocomplete=register?'new-password':'current-password';
     $('account-username-help').hidden=$('account-password-help').hidden=!register;
     $('account-error').hidden=true;

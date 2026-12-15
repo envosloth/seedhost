@@ -179,17 +179,18 @@ test('wrong current password, stolen-device token, taken name and invalid policy
   await assert.rejects(alice.call('update-profile',{...base,currentPassword:'wrong-password'}),/Current password is incorrect/);
   await assert.rejects(second.call('update-profile',base),/Sign in again/);
   await assert.rejects(alice.call('update-profile',{...base,username:'bob',newPassword:replacement}),/taken/);
-  for(const newPassword of ['', '123', 'a'.repeat(129), 'abcd\n'])await assert.rejects(alice.call('update-profile',{...base,newPassword}),/4–128/);
+  for(const newPassword of ['', '123', 'abcd', 'a'.repeat(129), 'abcd\n'])await assert.rejects(alice.call('update-profile',{...base,newPassword}),/12–128/);
   await assert.rejects(alice.call('update-profile',{...base,username:'bad name'}),/Username/);
   await assert.rejects(alice.call('update-profile',{...base,fingerprint:f.identities[2].fingerprint}),/Invalid account request/);
   assert.deepEqual(snapshot(f.db),before);
 });
 
-test('four-character password is accepted for password-only changes',async t=>{
+test('password-only changes enforce the twelve-character minimum for new passwords',async t=>{
   const f=await fixture(t),[alice,second]=f.clients;
   const a=await alice.call('register',{username:'alice',password});
-  assert.deepEqual(await alice.call('update-profile',{token:a.token,username:'alice',currentPassword:password,newPassword:'1234'}),{username:'alice'});
-  assert.equal((await second.call('login',{username:'alice',password:'1234'})).username,'alice');
+  await assert.rejects(alice.call('update-profile',{token:a.token,username:'alice',currentPassword:password,newPassword:'1234'}),/12–128/);
+  assert.deepEqual(await alice.call('update-profile',{token:a.token,username:'alice',currentPassword:password,newPassword:'fixture-new-password'}),{username:'alice'});
+  assert.equal((await second.call('login',{username:'alice',password:'fixture-new-password'})).username,'alice');
 });
 
 test('transaction rolls back all renamed rows and credentials when pending-request migration fails',async t=>{

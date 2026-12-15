@@ -21,6 +21,11 @@ export function accountUsername(value: unknown): string {
   return value.toLowerCase();
 }
 export function accountPassword(value: unknown): string {
+  if (typeof value !== 'string' || value.length < 12 || value.length > 128 || /\p{Cc}/u.test(value)) throw new Error('Use a password of 12–128 characters with no control characters');
+  return value;
+}
+/** Sign-in and current-password checks still accept accounts created under the earlier 4-character policy. */
+export function accountSignInPassword(value: unknown): string {
   if (typeof value !== 'string' || value.length < 4 || value.length > 128 || /\p{Cc}/u.test(value)) throw new Error('Use a password of 4–128 characters with no control characters');
   return value;
 }
@@ -245,7 +250,10 @@ export class AccountService {
     if(op==='register'||op==='login') {
       if(Object.keys(p).sort().join(',')!=='password,username')throw new Error('Invalid account request');
       this.limit('auth:'+ip,10);
-      const username=accountUsername(p.username), secret=accountPassword(p.password);
+      const username=accountUsername(p.username);
+      // Account-scoped attempt budget: unlike the per-IP cap, this binds even when guesses come from many source addresses.
+      if(op==='login')this.limit('auth-account:'+username,10);
+      const secret=op==='login'?accountSignInPassword(p.password):accountPassword(p.password);
       if(this.hashing>=2)throw new Error('Service is busy; try again shortly');
       if(op==='register' && db.prepare('SELECT 1 FROM accounts WHERE username=?').get(username))throw new Error('That username is taken');
       if(op==='register' && Number(db.prepare('SELECT COUNT(*) AS n FROM accounts').get()!.n)>=100000)throw new Error('Service is full');
@@ -347,7 +355,8 @@ export class AccountService {
       const keys=Object.keys(p).sort().join(',');
       if(keys!=='currentPassword,token,username'&&keys!=='currentPassword,newPassword,token,username')throw new Error('Invalid account request');
       this.limit('auth:'+ip,10);
-      const nextUsername=accountUsername(p.username), secret=accountPassword(p.currentPassword);
+      this.limit('auth-profile:'+username,10);
+      const nextUsername=accountUsername(p.username), secret=accountSignInPassword(p.currentPassword);
       const newSecret=keys.includes('newPassword')?accountPassword(p.newPassword):undefined;
       if(this.hashing>=2)throw new Error('Service is busy; try again shortly');
       const row=db.prepare('SELECT salt,hash FROM accounts WHERE username=?').get(username)!;

@@ -205,8 +205,8 @@ test('accepting a username invitation retries one transient peer handshake timeo
   const endpoint = { ...directory.endpoint, fingerprint: di.fingerprint };
   const alice = new AccountIntegration(path.join(root, 'alice'), ai, vault(), a, endpoint);
   const bob = new AccountIntegration(path.join(root, 'bob'), bi, vault(), b, endpoint);
-  await alice.authenticate('register', { username: 'alice', password: 'abcd' });
-  await bob.authenticate('register', { username: 'bob', password: 'efgh' });
+  await alice.authenticate('register', { username: 'alice', password: 'fixture-alice-password' });
+  await bob.authenticate('register', { username: 'bob', password: 'fixture-bob-password' });
   await bob.socialAccept((await alice.socialSend('bob')).id); // hosting invitations are friends-only
   await alice.send('bob', { fingerprint: relay.identity.fingerprint, serverId: null });
   const [request] = await bob.requests();
@@ -334,8 +334,8 @@ test('accept verifies the exact inbox after a committed dismissal response is lo
   const endpoint = { ...directory.endpoint, fingerprint: di.fingerprint };
   const alice = new AccountIntegration(path.join(root, 'alice'), ai, vault(), a, endpoint);
   const bob = new AccountIntegration(path.join(root, 'bob'), bi, vault(), b, endpoint);
-  await alice.authenticate('register', { username: 'alice', password: 'abcd' });
-  await bob.authenticate('register', { username: 'bob', password: 'efgh' });
+  await alice.authenticate('register', { username: 'alice', password: 'fixture-alice-password' });
+  await bob.authenticate('register', { username: 'bob', password: 'fixture-bob-password' });
   await bob.socialAccept((await alice.socialSend('bob')).id); // hosting invitations are friends-only
   await alice.send('bob', { fingerprint: relay.identity.fingerprint, serverId: null }); const [request] = await bob.requests();
   assert.deepEqual(await bob.accept(request.id), { joined: true, group: relay.name, fingerprint: relay.identity.fingerprint, serverId: null, requestId: request.id });
@@ -372,8 +372,8 @@ test('accept reconciles a committed directory dismissal after a truncated pinned
   const endpoint = { ...directory.endpoint, fingerprint: di.fingerprint };
   const alice = new AccountIntegration(path.join(root, 'alice'), ai, vault(), a, endpoint);
   const bob = new AccountIntegration(path.join(root, 'bob'), bi, vault(), b, endpoint);
-  await alice.authenticate('register', { username: 'alice', password: 'abcd' });
-  await bob.authenticate('register', { username: 'bob', password: 'efgh' });
+  await alice.authenticate('register', { username: 'alice', password: 'fixture-alice-password' });
+  await bob.authenticate('register', { username: 'bob', password: 'fixture-bob-password' });
   await bob.socialAccept((await alice.socialSend('bob')).id); // hosting invitations are friends-only
   await alice.send('bob', { fingerprint: relay.identity.fingerprint, serverId: null }); const [request] = await bob.requests();
   assert.deepEqual(await bob.accept(request.id), { joined: true, group: relay.name, fingerprint: relay.identity.fingerprint, serverId: null, requestId: request.id });

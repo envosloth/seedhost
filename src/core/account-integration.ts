@@ -1,7 +1,7 @@
 import { readFile, mkdir, open, rename, rm } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
-import { AccountClient, AccountOperationError, accountUsername, accountPassword, type AccountEndpoint } from './accounts.js';
+import { AccountClient, AccountOperationError, accountUsername, accountPassword, accountSignInPassword, type AccountEndpoint } from './accounts.js';
 import { decodeInvite, inviteRoutes, USERNAME_INVITE_HOURS } from './invites.js';
 import { isPrivateEndpointHost } from './endpoints.js';
 import { fingerprintOK } from './relay-friends-store.js';
@@ -99,7 +99,7 @@ export class AccountIntegration {
   async updateProfile(input:{username:string;currentPassword:string;newPassword?:string}) {
     return this.exclusive(async()=>{
       if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['username','currentPassword','newPassword'].includes(k)))throw new Error('Invalid account profile');
-      const username=accountUsername(input.username),currentPassword=accountPassword(input.currentPassword);
+      const username=accountUsername(input.username),currentPassword=accountSignInPassword(input.currentPassword);
       const newPassword=input.newPassword===undefined?undefined:accountPassword(input.newPassword);
       const s=await this.load();if(!s||!this.client)throw new Error('Sign in first');
       const payload={token:s.token,username,currentPassword,...(newPassword===undefined?{}:{newPassword})};
