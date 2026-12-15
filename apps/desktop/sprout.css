@@ -7,7 +7,7 @@
 }
 .account-brand .seed-wordmark { width: 152px; }
 
-/* The renderer can dismiss the splash at 450ms. Keep the type readable from
+/* The renderer can dismiss the splash at 920ms. Keep the type readable from
    first paint, finish growth inside that window, and fade without scaling. */
 .splash {
   position: fixed;
@@ -33,8 +33,8 @@
 }
 .splash-art {
   --sprout-size: 128px;
-  --rock: var(--d-base);
-  --grow: calc(4 * var(--d-instant));
+  --rock: 280ms;
+  --grow: 560ms;
   --wait: 0s;
   width: 248px;
   height: 144px;

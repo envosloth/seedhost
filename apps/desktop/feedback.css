@@ -72,7 +72,7 @@ body:not(.sidebar-collapsed) .footer-meta #sidebar-update-pill { flex: 1; max-wi
 @keyframes installing { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) {
-    & :is(#update-transition, #notifications-dialog, #app-notices, #app-notice, #error-banner, #setup-error, #notify-banner, #address-health-banner, #keep-online-banner, #update-banner) {
+    & :is(#update-transition, #app-notices, #app-notice, #error-banner, #setup-error, #notify-banner, #address-health-banner, #keep-online-banner, #update-banner) {
       transition: opacity var(--d-fast) var(--ease-standard), transform var(--d-base) var(--ease-out), display var(--d-base) allow-discrete, overlay var(--d-base) allow-discrete;
       &:is([hidden],dialog:not([open]),#app-notices:not(:has(> :not([hidden])))) { opacity: 0; transform: translateY(-4px); pointer-events: none; }
       @starting-style { opacity: 0; transform: translateY(-5px); }

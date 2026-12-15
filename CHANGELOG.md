@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.9-beta
+
+Unsigned portable builds for Windows and Linux x64. Fixes notification placement and exit polish, and adds server-start minimize, cache cleanup, movable data folder, setup hints and a calmer startup animation.
+
+- Notifications open beside the bell again with a cleaner card and close smoothly from the X, Escape, or an outside click — without the flash on exit.
+- **Settings → App** has **Minimize when I start a server**. It hides the window only after you press Start; automatic and always-on starts leave it alone.
+- **Settings → Storage** now has a shorter **Review space** button, a **Clear cache** button for old updates, mod download leftovers and Java caches, and a **Data location** section with **Change location…**.
+- Moving Seed Hosting data copies every file to an empty folder on another drive, verifies the copy, updates the startup pointer, removes the old copy and reopens Seed Hosting. Running servers must be stopped first, and a failed copy leaves the old data untouched.
+- The UI hints switch now appears in the Setup guide too and stays in sync with Settings. Its row and toggle outline are cleaned up.
+- The startup seed animation runs a little slower so the rock, squash and growth read clearly, while still completing in about a second.
+- Windows packages keep the multi-size sprout ICO for the window and tray.
+
 ## 0.9.8-beta
 
 Unsigned portable builds for Windows and Linux x64. Refreshes the desktop look and fixes the notification, hover-hint, background and tray-icon rough edges from 0.9.7-beta.

@@ -9,9 +9,11 @@
   const TOOLTIP_ID = 'seed-tooltip';
   const KEY = 'seedhost.uiHints';
   const hints = document.getElementById('ui-hints');
+  const setupHints = document.getElementById('setup-ui-hints');
   try { hints.checked = localStorage.getItem(KEY) !== 'off'; } catch { /* Keep default. */ }
   function applyHints() {
     document.documentElement.toggleAttribute('data-hints-off', !hints.checked);
+    if (setupHints) setupHints.checked = hints.checked;
     hide();
   }
   function saveHints() {
@@ -19,6 +21,7 @@
     try { localStorage.setItem(KEY, hints.checked ? 'on' : 'off'); } catch { /* Session only. */ }
   }
   hints.addEventListener('change', saveHints);
+  setupHints?.addEventListener('change', () => { hints.checked = setupHints.checked; saveHints(); });
   document.getElementById('reset-appearance').addEventListener('click', () => {
     hints.checked = true;
     saveHints();
