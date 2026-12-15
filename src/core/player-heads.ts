@@ -119,7 +119,7 @@ export class PlayerHeadCache {
       }
       const slice = buf.subarray(0, off);
       if (!isPng(slice)) return null;
-      const fresh = Date.now() - info.mtimeMs < this.ttlMs;
+      const fresh = this.ttlMs > 0 && Date.now() - info.mtimeMs < this.ttlMs;
       return { dataUrl: `data:image/png;base64,${slice.toString('base64')}`, fresh };
     } catch {
       return null;

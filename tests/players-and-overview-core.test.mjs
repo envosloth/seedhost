@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import { SeedHostApplication } from '../dist/src/core/application.js';
 import { createIdentity } from '../dist/src/core/peer-transport.js';
@@ -219,6 +219,25 @@ test('PlayerHeadCache rejects an oversized body and keeps returning a stale cach
   assert.equal(second.dataUrl, first.dataUrl);
   assert.equal(oversized.state.pulls, 1, 'one oversized chunk is enough to stop reading');
   assert.equal(oversized.state.cancelled, true);
+});
+
+test('PlayerHeadCache treats a cached head as stale with a zero TTL even when its mtime is ahead of the clock', async () => {
+  const cacheDir = await mkdtemp(path.join(scratch, 'seed-heads-zero-ttl-'));
+  let calls = 0;
+  const cache = new PlayerHeadCache(cacheDir, {
+    ttlMs: 0,
+    fetchImpl: async () => {
+      calls++;
+      return { ok: true, body: chunkedBody([new Uint8Array(PNG_1X1)]).body };
+    },
+  });
+  await cache.getHead({ name: 'Alex', onlineMode: true });
+  assert.equal(calls, 1);
+  const [cachedFile] = await readdir(cacheDir);
+  const future = new Date(Date.now() + 60_000);
+  await utimes(path.join(cacheDir, cachedFile), future, future);
+  await cache.getHead({ name: 'Alex', onlineMode: true });
+  assert.equal(calls, 2, 'zero TTL must never serve a cached head as fresh');
 });
 
 test('real scratch server process: log-driven join/leave updates live online players and accepts OP/Kick/Ban with reason', async t => {
