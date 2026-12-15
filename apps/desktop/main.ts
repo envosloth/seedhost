@@ -145,6 +145,8 @@ async function openPlayitApprovalWhenReady(read:()=>{state:string;approveUrl:str
 let holderEndpointPublished:{serverId:string;address:string;verifiedAt:number}|null=null;
 // Display name; the profile folder below is SeedHost (or --profile-root).
 app.setName('Seed Hosting');
+// A stable Windows AppUserModelID keeps the taskbar button, jump list and notifications attached to Seed Hosting.
+if(process.platform==='win32')app.setAppUserModelId('com.seedhost.SeedHost');
 const profileArgument=process.argv.find(a=>a.startsWith('--profile-root='));
 const restartedAfterUpdate=process.argv.includes('--updated');
 if(process.argv.includes('--update-failed'))appNotice='The update couldn’t finish. Check the app version in Settings before trying again.';
@@ -279,6 +281,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     savedWindowTheme = readWindowTheme(root);
     // On Windows the native thick frame paints an extra line outside the renderer.
     window=new BrowserWindow({width:1280,height:820,minWidth:960,minHeight:660,title:'Seed Hosting',icon:shellIcon,frame:false,thickFrame:false,fullscreen:false,resizable:true,fullscreenable:true,backgroundColor:resolveWindowBackground(savedWindowTheme),show:false,webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+    if(process.platform==='win32')window.setIcon(shellIcon);
     nativeTheme.on('updated', () => {
       if (savedWindowTheme === 'system' && window && !window.isDestroyed()) window.setBackgroundColor(resolveWindowBackground('system'));
     });
