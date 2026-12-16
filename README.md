@@ -130,7 +130,7 @@ New to the codebase? Start with **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**
 
 - **Fail closed on ownership.** Handing off a world fences the source device first. A network error or missing acknowledgment keeps it fenced until you retry the same offer — never copy, delete or reinitialize `ownership.sqlite` to unblock hosting.
 - **Your originals stay untouched.** Importing copies a stopped server into a managed folder. Deleting a server never touches your imported folder, other worlds or external tunnels.
-- **Local first and locked down.** The renderer has no Node access and talks only through sender-validated IPC. Private identities and service credentials are encrypted with the OS keystore. Direct listeners default to `127.0.0.1`, and Seed Hosting never edits your router, firewall or startup entries.
+- **Local first and locked down.** The renderer has no Node access and talks only through sender-validated IPC. Private identities and service credentials are encrypted with the OS keystore. Direct listeners default to `127.0.0.1`, and Seed Hosting never edits your router, firewall or startup services; the opt-in **Start at login** switch only adds its own OS login item.
 - **Verify with care.** Automated checks cover core logic, SQLite durability, pinned-TLS transfers, relay park/claim, Modrinth installs and disposable Vanilla/Fabric servers. They do not prove arbitrary modpack compatibility, authenticated gameplay, cross-household reachability or power-loss durability. Builds are unsigned; back up worlds you care about and only run server JARs and mods you trust.
 
 ## Contributing

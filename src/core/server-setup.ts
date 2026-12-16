@@ -692,6 +692,12 @@ export async function discoverJava(runtimeRoot?: string): Promise<JavaRuntime[]>
 /** Runs only the native-selected executable; never passes a command to a shell.
  * https://nodejs.org/api/child_process.html#child_processexecfilefile-args-options-callback
  */
+/** A legal create-style staging label for an existing world's display name (the name is only validated by prepare). */
+export function setupNameForExistingServer(name: string): string {
+  const cleaned = String(name ?? '').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '-').replace(/[ .]+$/g, '').trim().slice(0, 100).replace(/[ .]+$/g, '');
+  return cleaned && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(cleaned) ? cleaned : 'Minecraft server';
+}
+
 export async function probeJava(executable: string): Promise<JavaRuntime> {
   validateJavaExecutable(executable);
   const output = await new Promise<string>((resolve, reject) => {

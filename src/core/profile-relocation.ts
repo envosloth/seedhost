@@ -169,9 +169,19 @@ export async function relocateProfileData(sourceRoot: string, targetPath: string
       await rename(temporary, pointer);
     }
   } catch (error) {
-    // Roll back only the new copy. The old folder and its pointer were not changed.
-    await rm(target, { recursive: true, force: true }).catch(() => undefined);
-    if (existed) await mkdir(target, { recursive: true }).catch(() => undefined);
+    // Roll back only the new copy. When moving back to the default folder, the pointer lives
+    // inside target and is still the only way later launches can find the untouched old data.
+    if (target === fallback) {
+      for (const name of await readdir(target).catch(() => [] as string[])) {
+        const full = path.join(target, name);
+        if (path.resolve(full) === pointer) continue;
+        await rm(full, { recursive: true, force: true }).catch(() => undefined);
+      }
+      if (!existed) await rm(target, { recursive: true, force: true }).catch(() => undefined);
+    } else {
+      await rm(target, { recursive: true, force: true }).catch(() => undefined);
+      if (existed) await mkdir(target, { recursive: true }).catch(() => undefined);
+    }
     throw error;
   }
   // The new copy is verified and the pointer is written. Old-copy cleanup is best-effort; a leftover copy is safe.

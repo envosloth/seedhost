@@ -92,6 +92,8 @@
     if (!visible(active)) { indicator.style.opacity = '0'; return; }
     const base = tabs.getBoundingClientRect(), box = active.getBoundingClientRect();
     indicator.style.width = box.width + 'px';
+    indicator.style.top = (box.bottom - base.top - 2) + 'px';
+    indicator.style.bottom = 'auto';
     indicator.style.transform = `translateX(${box.left - base.left + tabs.scrollLeft}px)`;
     indicator.style.opacity = '1';
   }
@@ -213,6 +215,8 @@
     const copy = id ? document.querySelector(`#server-list button[data-copy-address="${CSS.escape(id)}"]`) : null;
     if (copy && !copy.disabled) { copy.click(); return true; }
     const live = $('public-copy'); if (visible(live)) return press(live);
+    const bubble = $('header-address-bubble');
+    if (bubble && visible(bubble) && bubble.dataset.address) { bubble.click(); return true; }
     toast('This world has no join address yet. Get one in Sharing → Addresses.');
     return false;
   }

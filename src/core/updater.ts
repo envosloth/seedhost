@@ -187,13 +187,16 @@ function parseRelease(raw: unknown, platform: NodeJS.Platform, arch: string, mod
     const asset = found as Record<string, unknown>;
     return { name, url: asset.browser_download_url as string, size: Number(asset.size) };
   };
-  const asset = ref(expected) ?? assets.reduce<UpdateAssetRef | null>((best, entry) => {
-    if (!entry || typeof entry !== 'object') return best;
+  const fallbackEntry = assets.find((entry) => {
+    if (!entry || typeof entry !== 'object') return false;
     const candidate = entry as Record<string, unknown>;
-    if (typeof candidate.name !== 'string' || !fallback.test(candidate.name)) return best;
-    if (typeof candidate.browser_download_url !== 'string' || !Number.isSafeInteger(candidate.size) || Number(candidate.size) <= 0) return best;
-    return { name: candidate.name, url: candidate.browser_download_url as string, size: Number(candidate.size) };
-  }, null);
+    return typeof candidate.name === 'string' && fallback.test(candidate.name)
+      && (candidate.name.includes(version) || candidate.name.includes(`-${version}-`))
+      && typeof candidate.browser_download_url === 'string' && Number.isSafeInteger(candidate.size) && Number(candidate.size) > 0;
+  }) as Record<string, unknown> | undefined;
+  const asset = ref(expected) ?? (fallbackEntry
+    ? { name: fallbackEntry.name as string, url: fallbackEntry.browser_download_url as string, size: Number(fallbackEntry.size) }
+    : null);
   if (!asset) return null;
   const checksum = ref('SHA256SUMS.txt') ?? ref(`${asset.name}.sha256`);
   return { version, tag, notes, publishedAt, asset, checksum, mode: 'package' };
@@ -766,7 +769,12 @@ export class Updater {
         if (chunk.done) break;
         received += chunk.value.byteLength;
         if (received > MAX_PACKAGE_BYTES) throw new Error('The update package is larger than expected');
-        await handle.write(chunk.value);
+        let offset = 0;
+        while (offset < chunk.value.byteLength) {
+          const { bytesWritten } = await handle.write(chunk.value, offset, chunk.value.byteLength - offset);
+          if (!bytesWritten) throw new Error('The update package could not be written to disk');
+          offset += bytesWritten;
+        }
         const now = Date.now();
         if (now - lastReport > 250) { lastReport = now; onProgress(received); }
       }

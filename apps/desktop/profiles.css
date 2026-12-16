@@ -63,7 +63,7 @@
 /* Default = the app's own accent, drawn as a ring so it never looks like one of the colours. */
 .profile-swatch[data-color=""] > span { background: transparent; box-shadow: inset 0 0 0 3px var(--a2); }
 .profile-swatch[aria-checked="true"] { border-color: var(--text); }
-.profile-swatch:focus-visible { outline: 2px solid var(--a1); outline-offset: 2px; }
+.profile-swatch:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .profile-swatch:disabled { cursor: not-allowed; opacity: .4; }
 .profile-photo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .profile-photo-row [hidden] { display: none; }
@@ -71,7 +71,7 @@
 .profile-cropper[hidden] { display: none; }
 .profile-crop-canvas { flex: none; width: 150px; height: 150px; border: 2px solid var(--line-strong); border-radius: 50%; background: var(--surface-fill); cursor: grab; touch-action: none; }
 .profile-crop-canvas:active { cursor: grabbing; }
-.profile-crop-canvas:focus-visible { outline: 2px solid var(--a1); outline-offset: 3px; }
+.profile-crop-canvas:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; }
 .profile-cropper-side { flex: 1; min-width: 0; }
 .account-dialog .profile-cropper-side label { margin-top: 0; }
 .account-dialog .profile-cropper input[type="range"] { width: 100%; height: auto; padding: 0; border: 0; background: none; box-shadow: none; accent-color: var(--a2); }

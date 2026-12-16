@@ -14,5 +14,6 @@
     if (['soft', 'tactile'].includes(saved.depth)) root.dataset.depth = saved.depth;
     if (['comfortable', 'compact'].includes(saved.density)) root.dataset.density = saved.density;
     if (['full', 'reduced'].includes(saved.motion)) root.dataset.motion = saved.motion;
+    if (['moss', 'slate', 'ink', 'sand'].includes(saved.background)) root.dataset.background = saved.background;
   } catch { /* Keep default attributes when storage is unavailable. */ }
 })();

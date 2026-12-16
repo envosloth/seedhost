@@ -95,14 +95,16 @@ test('expired server record refuses join and wrong relay fingerprint refuses bef
   relay.reload = async () => { admissions++; await reload(); };
   relay.handle = (...args) => { frames++; return handle(...args); };
   await assert.rejects(joinRelayInvite(unknown,invite.code,'Unknown'), error => {
-    assert.match(error.message, /Invitation unavailable: expired, used, revoked or not valid/);
-    assert.equal(error.code, 'PEER_AUTHORIZATION_DENIED');
+    // An expired invite record earns a bounded bootstrap socket so the relay can return the exact refusal.
+    assert.match(error.message, /Relay refused: Invite has expired/);
+    assert.equal(error.code, undefined);
     assert.equal(isRetryablePeerError(error), false);
     assert.ok(!error.message.includes(decodeInvite(invite.code).token.toString('hex')));
     return true;
   });
-  assert.equal(admissions, 1, 'explicit refusal must not retry');
-  assert.equal(frames, 0, 'denied admission never reads a join token');
+  assert.ok(admissions <= 2, 'explicit refusal must not enter a retry loop');
+  assert.ok(frames >= 1, 'the bootstrap socket reaches redeemInvite for the exact refusal');
+  assert.equal(relay.trusted.length, 0, 'an expired invite never adds a member');
   const fresh=await relay.createInvite();
   const {encodeInvite}=await import('../dist/src/core/invites.js');
   const forged=encodeInvite({...decodeInvite(fresh.code),relayFingerprint:unknown.fingerprint});

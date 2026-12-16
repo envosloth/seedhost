@@ -29,7 +29,7 @@
   transition: background-color var(--d-fast) var(--ease-standard), color var(--d-fast) var(--ease-standard); }
 .card-menu > summary .icon { width: 16px; height: 16px; }
 .card-menu > summary:hover, .card-menu[open] > summary { background: var(--c-surface-3); color: var(--c-text); }
-.card-menu > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card-menu > summary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .card-menu-list { min-width: 220px; padding: var(--s-3); }
 .card-menu-list > button.is-danger { color: var(--c-danger-text); }
 .card-menu-list > p { color: var(--c-text-3); font: var(--t-small); }
@@ -273,7 +273,7 @@ dialog.sheet.profile-dialog { width: min(520px, 100vw - 48px); }
 .profile-dialog:has(#profile-look[hidden]) .profile-nav { display: none; }
 .profile-nav .segment { min-height: var(--h-sm); border: 1px solid transparent; background: none; font: var(--t-label); font-family: inherit; }
 .profile-nav .segment[aria-current="true"] { background: var(--c-surface-3); border-color: var(--c-border); box-shadow: var(--e-1); color: var(--c-text); }
-.profile-nav .segment:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.profile-nav .segment:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .profile-dialog .profile-look { grid-template-columns: minmax(0, 1fr); gap: var(--s-7); margin: 0; }
 .profile-dialog .profile-preview { max-width: none; margin: 0; }
 .profile-dialog .profile-card { border-color: var(--c-border); background: var(--c-surface-2); }
@@ -284,7 +284,7 @@ dialog.sheet.profile-dialog { width: min(520px, 100vw - 48px); }
 .profile-dialog .profile-swatch[aria-checked="true"] { border-color: var(--c-text); }
 .profile-dialog .profile-swatch { transition: transform var(--d-fast) var(--ease-spring); }
 .profile-dialog .profile-swatch:not(:disabled):hover { transform: scale(1.08); }
-.profile-dialog .profile-swatch:focus-visible { outline-color: var(--accent); }
+.profile-dialog .profile-swatch:focus-visible { outline-color: var(--accent-text); }
 .profile-dialog .profile-card-banner, .profile-dialog .profile-card .profile-avatar-large { transition: background-color var(--d-slow) var(--ease-standard); }
 .profile-dialog .profile-account { min-height: calc(100vh - 168px); margin: var(--s-8) 0 0; padding-top: var(--s-7); border-top: 1px solid var(--c-border-subtle); }
 .profile-dialog .profile-look[hidden] + .profile-account { margin-top: 0; padding-top: 0; border-top: 0; }
@@ -318,7 +318,7 @@ body.sidebar-collapsed dialog.notifications-popover { left: calc(var(--sidebar-r
 #notifications-list > li:hover { background: var(--c-surface-2); }
 #notifications-list > li.notification-unread { border-left: 0; padding-left: calc(var(--s-6) + var(--s-5)); }
 #notifications-list > li.notification-unread::before { content: ""; position: absolute; left: var(--s-6); top: calc(var(--s-4) + 7px); width: 6px; height: 6px; border-radius: var(--r-full); background: var(--accent); }
-#notifications-list > li .text-button { display: block; padding: 0; color: var(--c-text); font: var(--t-body); font-weight: 400; text-align: left; text-decoration: none; }
+#notifications-list > li .text-button { display: block; padding: 0; color: var(--c-text); font: var(--t-body); font-weight: 400; text-align: left; text-decoration: none; white-space: normal; overflow-wrap: anywhere; }
 #notifications-list > li.notification-unread .text-button { font-weight: 600; }
 #notifications-list > li .text-button:hover { text-decoration: underline; }
 #notifications-list > li .field-help { margin: var(--s-1) 0 0; color: var(--c-text-3); font: var(--t-small); }
@@ -345,5 +345,5 @@ body.sidebar-collapsed dialog.notifications-popover { left: calc(var(--sidebar-r
 .guide-pair :is(input,select){width:100%;grid-column:1/-1;margin:0}
 #setup-group-choice,#setup-group-people{display:grid;gap:12px}
 #setup-invites,#setup-pending{display:grid;gap:6px;padding:0;max-height:205px;overflow:auto}
-#setup-invites li,#setup-pending>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 10px;border-radius:10px;background:var(--surface-2)}
+#setup-invites li,#setup-pending>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 10px;border-radius:10px;background:var(--c-surface-2)}
 #setup-friends [hidden]{display:none!important}

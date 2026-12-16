@@ -310,11 +310,8 @@ export class AlwaysOnRunner {
     return this.ticking;
   }
 
-  private async tickOnce(): Promise<RunnerTick> {
-    await this.relay.reload().catch(() => undefined);
-    if (!this.mine()) return 'off';
+  private async startBlocked(group: string): Promise<RunnerTick | null> {
     if (this.yielding) return 'busy';
-    const group = this.relay.identity.fingerprint;
     const state = await this.app.getState();
     if (state.busy) return 'busy';
     const running = state.servers.find(server => server.state === 'running' || server.state === 'starting' || server.state === 'stopping');
@@ -322,7 +319,20 @@ export class AlwaysOnRunner {
     const custody = await this.relay.custody().catch(() => null);
     if (custody && custody.state !== 'owned') return custody.owner === this.app.identity.fingerprint ? 'busy' : 'someone-else';
     if (!custody) return 'busy'; // The group stores no world yet.
+    return null;
+  }
+
+  private async tickOnce(): Promise<RunnerTick> {
+    await this.relay.reload().catch(() => undefined);
+    if (!this.mine()) return 'off';
+    const group = this.relay.identity.fingerprint;
+    const blockedBefore = await this.startBlocked(group);
+    if (blockedBefore) return blockedBefore;
     if ((this.options.settleMs ?? 5000) > 0) await new Promise(resolve => setTimeout(resolve, this.options.settleMs ?? 5000));
+    // A member pressing Start (yield) or any local work during the settle delay must win.
+    if (!this.mine()) return 'off';
+    const blockedAfter = await this.startBlocked(group);
+    if (blockedAfter) return blockedAfter;
     try {
       await this.app.startGroup(group, true);
       this.startedHere = true;

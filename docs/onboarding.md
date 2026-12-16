@@ -30,7 +30,7 @@ Friends are added by username on the **Friends** page, and requests are answered
 
 **Keep this group online** (Sharing → Group) is for a PC that stays on, such as a mini PC. It keeps the group's one address up and stores the world between hosts. **Address + hand-offs** never runs Minecraft there; **Address + server** also runs the world when nobody else hosts. Moving the job to another member's PC needs the owner's approval (the owner's own move does not). See [Keeping a hosting group online](always-on.md).
 
-Everything remains opt-in; direct local hosting requires neither friends nor a third PC. SeedHost does not modify routers, firewalls or startup services.
+Everything remains opt-in; direct local hosting requires neither friends nor a third PC. SeedHost does not modify routers, firewalls or startup services; the opt-in **Start at login** switch only adds its own login item.
 
 ## Backups
 

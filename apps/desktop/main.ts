@@ -223,43 +223,50 @@ async function confirmForceStop(serverId:string,attemptId:string):Promise<boolea
   publicAddress?.invalidateVerification(serverId);
   return true;
 }
-async function quit(){
-  if(quitting)return;quitting=true;
+async function quit():Promise<boolean>{
+  if(quitting)return false;quitting=true;
   try{
-    if(!backend){incomingHandoff.close();app.releaseSingleInstanceLock?.();if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();quitAllowed=true;app.quit();return;}
+    if(!backend){incomingHandoff.close();app.releaseSingleInstanceLock?.();if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();quitAllowed=true;app.quit();return true;}
     const state=await backend.getState();
-    if(state.busy){show();appNotice='An operation is still in progress. Wait until it completes before quitting.';return;}
+    if(state.busy){show();appNotice='An operation is still in progress. Wait until it completes before quitting.';return false;}
     if(state.server?.processAlive)show();
-    if(state.server?.stopRecovery&&!await confirmForceStop(state.server.id,state.server.stopRecovery.attemptId))return;
+    if(state.server?.stopRecovery&&!await confirmForceStop(state.server.id,state.server.stopRecovery.attemptId))return false;
     incomingHandoff.close();await keepOnline?.close().catch(()=>undefined);await backend.close();await publicAddress?.close();await helpers?.closeAll();
     // Release the single-instance lock and tray before quitting so an update relaunch can take over cleanly.
     app.releaseSingleInstanceLock?.();
     if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();
     quitAllowed=true;app.quit();
     setTimeout(()=>{app.exit?.(0);},3000).unref();
-  }catch(e){show();appNotice='Could not quit safely: '+String(e).slice(0,300);}
+    return true;
+  }catch(e){show();appNotice='Could not quit safely: '+String(e).slice(0,300);return false;}
   finally{quitting=false;}
 }
 /** Move the entire profile to another drive only while idle, verify the copy, then reopen from the new folder. */
-async function moveDataLocation():Promise<null>{
+let movingData=false;
+async function moveDataLocation():Promise<{started:true}|null>{
+  if(movingData)throw new Error('Seed Hosting is already moving its data.');
   if(!backend)throw new Error('Seed Hosting is still starting.');
-  const current=await backend.getState();
-  if(current.busy||current.server?.processAlive||current.server?.stopRecovery||(current.servers||[]).some(entry=>['running','starting','stopping'].includes(entry.state))||Boolean((current as {incomingHandoff?: unknown}).incomingHandoff))throw new Error('Stop your server and wait for current work to finish before moving Seed Hosting’s data.');
-  const picked=await dialog.showOpenDialog(window,{title:'Move Seed Hosting data to an empty folder',buttonLabel:'Move here',properties:['openDirectory','createDirectory']});
-  if(picked.canceled||!picked.filePaths[0])return null;
-  const target=path.resolve(picked.filePaths[0]);
-  await planProfileMove(root,target,defaultRoot);
-  const baseArgs=process.argv.slice(1).filter(arg=>!arg.startsWith('--profile-root=')&&!['--updated','--update-failed','--location-failed','--minimized'].includes(arg));
-  incomingHandoff.close();await keepOnline?.close().catch(()=>undefined);await backend.close();await publicAddress?.close();await helpers?.closeAll();
-  try{await relocateProfileData(root,target,defaultRoot);}
-  catch(error){
-    console.error('Data move failed',error);
+  movingData=true;
+  try {
+    const current=await backend.getState();
+    if(current.busy||current.server?.processAlive||current.server?.stopRecovery||(current.servers||[]).some(entry=>['running','starting','stopping'].includes(entry.state))||Boolean((current as {incomingHandoff?: unknown}).incomingHandoff))throw new Error('Stop your server and wait for current work to finish before moving Seed Hosting’s data.');
+    const picked=await dialog.showOpenDialog(window,{title:'Move Seed Hosting data to an empty folder',buttonLabel:'Move here',properties:['openDirectory','createDirectory']});
+    if(picked.canceled||!picked.filePaths[0]){movingData=false;return null;}
+    const target=path.resolve(picked.filePaths[0]);
+    await planProfileMove(root,target,defaultRoot);
+    const baseArgs=process.argv.slice(1).filter(arg=>!arg.startsWith('--profile-root=')&&!['--updated','--update-failed','--location-failed','--minimized'].includes(arg));
+    incomingHandoff.close();await keepOnline?.close().catch(()=>undefined);await backend.close();await publicAddress?.close();await helpers?.closeAll();
+    try{await relocateProfileData(root,target,defaultRoot);}
+    catch(error){
+      console.error('Data move failed',error);
+      movingData=false;
+      app.releaseSingleInstanceLock?.();if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();
+      quitAllowed=true;app.relaunch({args:[...baseArgs,...(profileArgument?['--profile-root='+root]:[]),'--location-failed']});app.exit(0);return null;
+    }
     app.releaseSingleInstanceLock?.();if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();
-    quitAllowed=true;app.relaunch({args:[...baseArgs,...(profileArgument?['--profile-root='+root]:[]),'--location-failed']});app.exit(0);return null;
-  }
-  app.releaseSingleInstanceLock?.();if(typeof tray!=='undefined'&&tray&&!tray.isDestroyed?.())tray.destroy();
-  quitAllowed=true;app.relaunch({args:[...baseArgs,'--profile-root='+target]});app.exit(0);
-  return null;
+    quitAllowed=true;app.relaunch({args:[...baseArgs,'--profile-root='+target]});app.exit(0);
+    return {started:true};
+  } catch(error) { movingData=false; throw error; }
 }
 if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.quit();}else{
   app.on('second-instance',show);
@@ -289,6 +296,21 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     window.webContents.on('will-navigate',event=>event.preventDefault());
     window.on('close',event=>{if(!quitAllowed){event.preventDefault();window.hide();}});
+    let rendererRecoveryAttempted = false, startupCompleted = false;
+    window.webContents.on('did-finish-load',()=>{rendererRecoveryAttempted=false;});
+    window.webContents.on('render-process-gone',(_event,details)=>{
+      if(details.reason==='clean-exit')return;
+      console.error('Seed Hosting renderer stopped',details);
+      if(!rendererRecoveryAttempted&&!window.isDestroyed()){rendererRecoveryAttempted=true;window.reload();return;}
+      try{dialog.showErrorBox('Seed Hosting window stopped','The interface stopped unexpectedly. Reopen Seed Hosting; if it keeps happening, report it from Settings → Help.');}catch{/* No display available. */}
+      quitAllowed=true;app.quit();
+    });
+    window.webContents.on('did-fail-load',(_event,code,description,_url,isMainFrame)=>{
+      if(!startupCompleted||!isMainFrame||code===-3)return;
+      console.error('Seed Hosting window failed to load',code,description);
+      try{dialog.showErrorBox('Seed Hosting could not open its window',`${description||'Unknown error'} (${code})`);}catch{/* No display available. */}
+      quitAllowed=true;app.quit();
+    });
     if(app.isPackaged)window.webContents.on('devtools-opened',()=>window.webContents.closeDevTools());
     const pushToRenderer=(payload:unknown)=>{if(window&&!window.isDestroyed()&&!window.webContents.isDestroyed())window.webContents.send('seedhost:event',payload);};
     const pushWindowState=()=>pushToRenderer({type:'window',state:windowState()});
@@ -1434,7 +1456,16 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
 
           await updater.install();
           // Give the IPC reply a brief beat to paint the restarting banner before quitting for the swap.
-          setTimeout(()=>{void quit();},150);
+          // Confirm the quit actually starts; otherwise the renderer would wait on a permanent modal.
+          const restarted = await new Promise<boolean>((resolve) => {
+            const fallback = setTimeout(() => resolve(false), 20_000);
+            setTimeout(() => {
+              void quit().then((started) => {
+                if (!started) { clearTimeout(fallback); resolve(false); }
+              }).catch(() => { clearTimeout(fallback); resolve(false); });
+            }, 150);
+          });
+          if (!restarted) throw new Error('Seed Hosting could not restart for the update. Wait for current work to finish, then press Restart & update again.');
           return updater.status();
         }
         // Wayland tiling compositors may ignore native minimize requests; the tray keeps a hidden window recoverable.
@@ -1444,7 +1475,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'windowClose':window.close();return;
         case 'quitApp':void quit();return;
         case 'dataLocationInfo':return {current:root,defaultPath:defaultRoot};
-        case 'relocateDataLocation':void moveDataLocation().catch(error=>{show();appNotice='Couldn’t start moving data: '+String((error as Error)?.message??error).slice(0,260);pushToRenderer({type:'state'});});return null;
+        case 'relocateDataLocation':return await moveDataLocation();
         // Recovery consent is scoped to the captured world and this selection epoch. The check runs here,
         // in the privileged path, before the core method sees any recovery request.
         case 'recoverStopped':{
@@ -1480,5 +1511,6 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
     tray.on('double-click',show);
     Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate(app.isPackaged,{show,quit:()=>{void quit();}})));
     await Promise.all([window.loadFile(html), bootReady]);
-  }).catch(error=>{console.error('Seed Hosting startup failed',error);quitAllowed=true;app.quit();});
+    startupCompleted = true;
+  }).catch(error=>{console.error('Seed Hosting startup failed',error);try{dialog.showErrorBox('Seed Hosting could not start',String((error as Error)?.message??error).slice(0,800));}catch{/* No display available. */}quitAllowed=true;app.quit();});
 }

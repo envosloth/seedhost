@@ -84,7 +84,7 @@
   background: var(--raised); color: var(--text); font-size: var(--fs-heading); font-weight: 600; line-height: 1; letter-spacing: 1px; cursor: pointer; list-style: none;
 }
 .card-menu > summary::-webkit-details-marker { display: none; }
-.card-menu > summary:focus-visible { outline: 2px solid var(--a1); outline-offset: 2px; }
+.card-menu > summary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .card-menu[open] > summary { background: var(--tint); }
 .card-menu-list {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: grid; gap: 2px; min-width: 220px; max-width: 320px; padding: 6px;

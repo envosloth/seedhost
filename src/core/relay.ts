@@ -712,6 +712,16 @@ export class RelayNode {
     return false;
   }
 
+  /** An invite record that is expired or revoked still earns a bounded bootstrap socket so redeemInvite can
+   *  return the exact refusal (expired / revoked) instead of an admission denial that looks like a closed group. */
+  private async hasInviteRecord(): Promise<boolean> {
+    for (const file of (await readdir(this.invites)).filter((file) => /^[a-f0-9]{64}\.json$/.test(file))) {
+      const record = await this.readInvite(file).catch(() => null);
+      if (record) return true;
+    }
+    return false;
+  }
+
   private async redeemInvite(token: unknown, name: unknown, source: string): Promise<void> {
     const memberName = friendName(name);
     if (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token)) throw new Error('Invite is not valid');
@@ -758,7 +768,7 @@ export class RelayNode {
         // restricts bootstrap sockets to join, and redeemInvite binds receipt reuse
         // to the original certificate. Expired receipts do not reopen admission.
         const hasReceipt = Object.values(this.config.redeemed ?? {}).some(receipt => receipt.expiresAt > Date.now());
-        return await this.hasPendingInvite() || hasReceipt ? 'invite' : false;
+        return await this.hasPendingInvite() || await this.hasInviteRecord() || hasReceipt ? 'invite' : false;
       } });
     try {
       await this.mutate(async (config) => {
