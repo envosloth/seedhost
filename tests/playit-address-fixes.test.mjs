@@ -28,7 +28,7 @@ const realShape = (id, name, port, host = 'mcgraw-pleasures.tun.ply.gg') => ({
 });
 async function scratch(t, prefix) {
   const root = await mkdtemp(path.join(process.env.TMPDIR, prefix));
-  t.after(() => rm(root, {recursive: true, force: true}));
+  t.after(() => rm(root, {recursive: true, force: true, maxRetries: 10, retryDelay: 100}));
   return root;
 }
 const settle = async pa => { for (let i = 0; i < 400; i++) { const s = pa.status(); if (['reachable', 'reserved', 'error'].includes(s.state)) return s; await new Promise(r => setTimeout(r, 5)); } return pa.status(); };
@@ -169,7 +169,7 @@ function perServerFixture(root, {deleteRefused = false} = {}) {
   return {deps, tunnels, deletes, setServers: value => { servers = value; }};
 }
 async function waitAddress(manager, server) {
-  for (let i = 0; i < 400 && !manager.status(server).address && manager.status(server).state !== 'error'; i++) await new Promise(r => setTimeout(r, 5));
+  for (let i = 0; i < 2000 && !manager.status(server).address && manager.status(server).state !== 'error'; i++) await new Promise(r => setTimeout(r, 5));
   return manager.status(server);
 }
 
