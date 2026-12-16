@@ -1460,8 +1460,8 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           const restarted = await new Promise<boolean>((resolve) => {
             const fallback = setTimeout(() => resolve(false), 20_000);
             setTimeout(() => {
-              void quit().then((started) => {
-                if (!started) { clearTimeout(fallback); resolve(false); }
+              Promise.resolve().then(() => quit()).then((started) => {
+                clearTimeout(fallback); resolve(Boolean(started));
               }).catch(() => { clearTimeout(fallback); resolve(false); });
             }, 150);
           });
