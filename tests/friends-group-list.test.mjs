@@ -22,7 +22,7 @@ async function fixture(t){
  const root=await mkdtemp(path.join(process.env.TMPDIR,'friends-groups-'));
  const owner=await createIdentity(),friendId=await createIdentity();
  const friend=new SeedHostApplication(path.join(root,'pugsy'),friendId);
- t.after(async()=>{await friend.close();await rm(root,{recursive:true,force:true});});
+ t.after(async()=>{await friend.close();await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});});
  await friend.open();
  return {root,owner,friend,friendId};
 }
