@@ -146,11 +146,15 @@ export async function withRelayLock<T>(root: string, work: () => Promise<T>): Pr
   for (;;) {
     try { await mkdir(lock, { mode: 0o700 }); break; }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      // Windows can report EPERM/EACCES/EBUSY while another process is releasing a directory
+      // lock (delete-pending); treat those as contention on Windows, never as permission to skip the lock.
+      const contention = code === 'EEXIST' || (process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes(code ?? ''));
+      if (!contention) throw error;
       if (Date.now() >= deadline) throw new Error('Relay configuration is locked; after a crash, stop all relay processes before removing .friends-mutation.lock');
       await delay(15);
     }
   }
   try { return await work(); }
-  finally { await rm(lock, { recursive: true, force: true }); }
+  finally { await rm(lock, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 8 : 0, retryDelay: 25 }); }
 }
