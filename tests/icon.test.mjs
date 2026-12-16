@@ -34,16 +34,14 @@ test('a seed rises and leaves open in order on a fixed block, ending pixel-for-p
 });
 
 // The Windows shortcut / taskbar icon must be a real multi-size .ico built from the same mark as icon.png.
-test('the block is a clean rounded cube with a flat base and even margins', async () => {
+test('the original heart-block silhouette is preserved pixel for pixel', async () => {
   const icon = pixels(await readFile(new URL('../apps/desktop/icon.png', import.meta.url)));
   const span = y => { const xs = []; for (let x = 0; x < 32; x++) if (icon.pixel(8 * x, 8 * y) !== 0) xs.push(x); return xs; };
-  const bottom = span(29);
-  assert.ok(bottom.length >= 20, `the base should be a broad flat edge, got ${bottom.length} pixels`);
-  assert.equal(new Set(bottom.map((x, i) => x - i)).size, 1, 'the base is one solid run');
-  assert.equal(span(30).length, 0, 'the icon leaves a bottom margin');
-  assert.equal(span(0).length, 0, 'the icon leaves a top margin');
-  assert.equal(span(1).length > 0, true, 'the sprout starts below the top margin');
-  assert.ok(span(24).length >= 26, 'the block sides stay straight and wide');
+  assert.equal(span(0).length, 7, 'only the tall right leaf reaches the top edge');
+  assert.equal(span(14).length, 28, 'the grass cap is the widest part');
+  assert.equal(span(24).length, 28, 'the block stays broad before tapering');
+  assert.deepEqual([span(31)[0], span(31).length], [15, 2], 'the block tapers to the centred point');
+  assert.deepEqual([span(14)[0], span(14).at(-1)], [2, 29], 'the cap is centred');
 });
 
 test('icon.ico holds PNG images at the sizes Windows uses', async () => {
