@@ -2567,7 +2567,7 @@
     for (const name of ['operate', 'console', 'players', 'backups', 'scheduler', 'mods', 'tunnels', 'server-settings', 'server-files']) { const tab = $(name + '-tab'); if (tab) tab.disabled = !state?.server; }
     // The signature follows the display record: every visible address/reachability change must redraw the row.
     const listEl = $('server-list');
-    const cardSigs = servers.map(entry => JSON.stringify([entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.playerPort ?? null, entry.configured, Boolean(entry.group), entry.group?.fingerprint ?? null, Boolean(entry.autoStart), pendingDelete === entry.id, entry.icon ?? null, entry.ownership?.state ?? null, entry.ownership?.owner ?? null, entry.publicReservedAddress ?? null, deletePlayitLine(entry), joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
+    const cardSigs = servers.map(entry => JSON.stringify([entry.id, entry.name, entry.active, entry.state, entry.ownerName, entry.playerPort ?? null, entry.configured, Boolean(entry.group), entry.group?.fingerprint ?? null, Boolean(entry.autoStart), entry.icon ?? null, entry.ownership?.state ?? null, entry.ownership?.owner ?? null, entry.publicReservedAddress ?? null, deletePlayitLine(entry), joinAddressRecord(entry), hostingFor(entry), entry.active ? state?.server?.bedrock?.public ?? null : null]));
     const signature = JSON.stringify(cardSigs);
     const syncRowInteractive = (row, entry) => {
       const disabled = String(busy || (active && !entry?.active));
@@ -2595,6 +2595,7 @@
         return prev;
       }
       const hadFocus = prev && (document.activeElement === prev || document.activeElement === prev.querySelector('.server-row-name'));
+      const hadDeleteFocus = prev && pendingDelete === entry.id && Boolean(document.activeElement && prev.contains(document.activeElement));
       const prevImg = prev?.querySelector('img.server-photo-img');
       const row = el('li', entry.active ? 'server-row is-current' : 'server-row'); row.dataset.serverId = entry.id; row.dataset.action = 'open'; row.dataset.id = entry.id; row.dataset.cardSignature = cardSig;
       // The same landscape follows a world through renames, reordering and live updates.
@@ -2630,6 +2631,7 @@
       a.append(remove); row.append(top, copy, a, deleteConfirm(entry, busy || active));
       syncRowInteractive(row, entry);
       if (hadFocus) row.__restoreFocus = true;
+      else if (hadDeleteFocus) row.__restoreDeleteFocus = true;
       keep.add(row);
       return row;
     });
@@ -2637,6 +2639,7 @@
     rows.forEach((node, index) => {
       if (listEl.children[index] !== node) listEl.insertBefore(node, listEl.children[index] ?? null);
       if (node.__restoreFocus) { delete node.__restoreFocus; node.querySelector('.server-row-name').focus({ preventScroll: true }); }
+      else if (node.__restoreDeleteFocus) { delete node.__restoreDeleteFocus; node.querySelector('.delete-confirm-cancel')?.focus({ preventScroll: true }); }
     });
   }
   // Delete is confirmed in the card itself: what goes, what stays, Cancel first. The main process still asks the

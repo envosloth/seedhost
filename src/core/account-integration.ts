@@ -335,7 +335,7 @@ export class AccountIntegration {
     // so a selection change while the lookup is in flight can never redirect it to a different world's group.
     const fingerprint=found.devices[0];const invite=await this.app.createInviteForGroup(group.fingerprint,fingerprint,group.serverId);
     const sent=await this.call('send',{username:found.username,fingerprint,code:invite.code});
-    if(typeof sent.id!=='string'||!/^[a-f0-9-]{36}$/.test(sent.id))throw new Error('Invalid invitation reply');
+    if(typeof sent.id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(sent.id))throw new Error('Invalid invitation reply');
     const inbox=await this.call('sent');
     if(!Array.isArray(inbox.ids)||!inbox.ids.includes(sent.id))throw new Error('Invitation delivery could not be verified');
     const name='@'+found.username;
@@ -345,7 +345,7 @@ export class AccountIntegration {
     return {username:found.username,group:group.fingerprint,friendVersion,versionWarning};
   });}
   private validateRequest(r:any){
-    if(!r||typeof r.id!=='string'||!/^[a-f0-9-]{36}$/.test(r.id)||accountUsername(r.from)!==r.from||typeof r.code!=='string'||r.code.length>1500||!Number.isSafeInteger(r.expiresAt))throw new Error('Invalid friend request reply');
+    if(!r||typeof r.id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(r.id)||accountUsername(r.from)!==r.from||typeof r.code!=='string'||r.code.length>1500||!Number.isSafeInteger(r.expiresAt))throw new Error('Invalid friend request reply');
     const invite=decodeInvite(r.code);if(invite.expiresAt*1000!==r.expiresAt)throw new Error('Invalid friend request expiry');
     // Username invitations have one fixed lifetime, so the expiry tells when each was sent; any other expiry is unknown.
     const sent=r.expiresAt-USERNAME_INVITE_HOURS*HOUR;

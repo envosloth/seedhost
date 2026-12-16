@@ -208,7 +208,7 @@ body.in-workspace .page-header .page-lead { margin-top: 4px; font-size: var(--fs
 .switch-row input[type="checkbox"]:checked { background: var(--a2); }
 .switch-row input[type="checkbox"]:checked::after { transform: translateX(16px); }
 .switch-row input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
-.switch-row input[type="checkbox"]:focus-visible { outline: 2px solid var(--a1); outline-offset: 2px; }
+.switch-row input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .group-setting-title { margin: 6px 0 8px; font-size: var(--fs-body); }
 .route-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .route-chips[hidden] { display: none; }

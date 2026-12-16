@@ -28,7 +28,7 @@ import { relayAlwaysOnStatus, relayAlwaysOnYield, type AlwaysOnView } from './ke
 import { friendName, fingerprintOK } from './relay-friends-store.js';
 import { initializeOnboardingScope, readOnboarding, saveOnboarding, validateOnboarding, onboardingChecks, type SetupConfiguration } from './onboarding.js';
 import { readServerIconDataUrl, validateServerIcon, writeServerIcon } from './server-icon.js';
-import { ServerSetupClient, probeJava, SUPPORTED_SERVER_LOADERS, type CreateServerInput, type ServerLoader } from './server-setup.js';
+import { ServerSetupClient, probeJava, setupNameForExistingServer, SUPPORTED_SERVER_LOADERS, type CreateServerInput, type ServerLoader } from './server-setup.js';
 import { validateSimpleProfileInput, validateCustomJavaArgs, withCustomJavaArgs, withoutJvmHeapArgs, type SimpleProfileInput } from './java-arguments.js';
 import { findAlwaysOnPC, normalizePairingCode, pairingInvite, type FoundAlwaysOn } from './always-on.js';
 import { readGameGateway, saveGameGatewayConfig, validateGameGateway } from './game-gateway-config.js';
@@ -2265,7 +2265,7 @@ export class SeedHostApplication {
     return Object.values(this.hostingPrefs.servers).map(prefs => prefs.backupMirrorDir).filter((dir): dir is string => typeof dir === 'string' && dir.length > 0);
   }
 
-  /** All snapshot root IDs belonging to `server` (current, ledger, pinned, manual). */
+  /** All snapshot root IDs belonging to `server` (current, ledger, pinned, manual, released). */
   private async serverSnapshotRoots(server: SavedServer): Promise<string[]> {
     const roots = [server.snapshotId];
     try {
@@ -2274,7 +2274,7 @@ export class SeedHostApplication {
       if (state?.offer?.snapshotId) roots.push(state.offer.snapshotId);
     } catch { /* readable roots still included */ }
     const prefs = this.serverHostingPrefs(server.id);
-    roots.push(...prefs.pinnedSnapshots, ...prefs.manualSnapshots);
+    roots.push(...prefs.pinnedSnapshots, ...prefs.manualSnapshots, ...prefs.releasedSnapshots);
     return [...new Set(roots)];
   }
 
@@ -3398,7 +3398,7 @@ export class SeedHostApplication {
         const staging = await mkdtemp(path.join(this.root, 'server-upgrade-'));
         try {
           const prepared = await (this.options.serverSetup ?? new ServerSetupClient()).prepare(staging, {
-            name: server.name,
+            name: setupNameForExistingServer(server.name),
             loader: targetLoader,
             gameVersion: input.targetGameVersion,
             javaExecutable: server.profile.executable,
@@ -3951,7 +3951,7 @@ export class SeedHostApplication {
           const staging = await mkdtemp(path.join(this.root, 'server-upgrade-'));
           try {
             const prepared = await (this.options.serverSetup ?? new ServerSetupClient()).prepare(staging, {
-              name: server.name, loader: 'fabric', gameVersion: plan.gameVersion!, javaExecutable: server.profile.executable,
+              name: setupNameForExistingServer(server.name), loader: 'fabric', gameVersion: plan.gameVersion!, javaExecutable: server.profile.executable,
               memoryMiB: Math.max(512, Math.min(65536, parseMaxHeapMiB(server.profile.args) ?? 2048)), eulaAccepted: true,
             }, { runtimeRoot: path.join(this.root, 'runtimes') });
             touched = true;
@@ -5878,8 +5878,12 @@ export class SeedHostApplication {
         return { updated: true, from, to: latest.versionNumber, title };
       } catch (error) {
         if (!restoredByGuard) {
-          await this.dropModsNotIn(server, index, target.loader);
-          await addModBatch(server.serverDir, kept, () => writeModIndex(server.serverDir, index), target.loader);
+          try {
+            await this.dropModsNotIn(server, index, target.loader);
+            await addModBatch(server.serverDir, kept, () => writeModIndex(server.serverDir, index), target.loader);
+          } catch (restoreError) {
+            throw new Error('The mod update failed and the previous version could not be put back. Open the Mods tab, remove the broken files and reinstall the mod.', { cause: new AggregateError([error, restoreError]) });
+          }
         }
         // Don't keep offering a version that can't be installed here.
         const refused = this.modUpdatesRefused.get(server.id) ?? new Set<string>();
@@ -5942,7 +5946,10 @@ export class SeedHostApplication {
       let value: T;
       try { value = await change(); }
       catch (error) {
-        if (options.restoreOnError) { await restoreModSet(server.serverDir, stash, target.loader).catch(() => undefined); options.onRestored?.(); }
+        if (options.restoreOnError) {
+          try { await restoreModSet(server.serverDir, stash, target.loader); options.onRestored?.(); }
+          catch (restoreError) { throw new AggregateError([error, restoreError], 'The mod change failed and the previous version could not be put back.'); }
+        }
         throw error;
       }
       const report = await runModPreflight(this.preflightDeps(server, phase !== 'remove', busyPrefix));

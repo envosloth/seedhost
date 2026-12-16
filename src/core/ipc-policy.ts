@@ -47,7 +47,7 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
       if(Object.keys(p).sort().join(',')!=='attemptId,serverId'||!isServerId(p.serverId)||typeof p.attemptId!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(p.attemptId))throw new Error('Invalid shutdown recovery action');
       return {serverId:p.serverId,attemptId:p.attemptId};
     case 'respondIncomingHandoff':
-      if(Object.keys(p).sort().join(',')!=='accepted,id'||typeof p.id!=='string'||!/^[a-f0-9-]{36}$/.test(p.id)||typeof p.accepted!=='boolean')throw new Error('Invalid handoff response');
+      if(Object.keys(p).sort().join(',')!=='accepted,id'||typeof p.id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(p.id)||typeof p.accepted!=='boolean')throw new Error('Invalid handoff response');
       return {id:p.id,accepted:p.accepted};
     // Both are irreversible custody decisions and are only ever sent after an in-app two-step confirmation.
     case 'recoverStuckHosting':
@@ -99,13 +99,13 @@ export function validateCall(method:unknown,payload:unknown,senderUrl:string,exp
       if(Object.keys(p).sort().join(',')!=='fingerprint,serverId,username'||!fingerprint(p.fingerprint)||!(p.serverId===null||isServerId(p.serverId)))throw new Error('Invalid hosting group');
       return {username:accountUsername(p.username),fingerprint:p.fingerprint,serverId:p.serverId};
     case 'accountAccept':case 'accountDecline':
-      if(Object.keys(p).join(',')!=='id'||typeof p.id!=='string'||!/^[a-f0-9-]{36}$/.test(p.id))throw new Error('Invalid friend request');
+      if(Object.keys(p).join(',')!=='id'||typeof p.id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(p.id))throw new Error('Invalid friend request');
       return {id:p.id};
     case 'accountFriendSend':case 'accountFriendRemove':
       if(Object.keys(p).join(',')!=='username')throw new Error('Invalid username');
       return {username:accountUsername(p.username)};
     case 'accountFriendAccept':case 'accountFriendDecline':
-      if(Object.keys(p).join(',')!=='id'||typeof p.id!=='string'||!/^[a-f0-9-]{36}$/.test(p.id))throw new Error('Invalid friend request');
+      if(Object.keys(p).join(',')!=='id'||typeof p.id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(p.id))throw new Error('Invalid friend request');
       return {id:p.id};
     case 'friendAlerts':{
       // Requests and invitations waiting on this PC: the count for the badge/tray, and the newest one to announce.

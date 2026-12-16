@@ -207,12 +207,21 @@ export class AlwaysOnHost {
 
   /** Restore the saved choice at app start; failures are reported in status, never thrown at startup. */
   async restore(): Promise<void> {
-    try { const saved = JSON.parse(await readFile(this.settingsFile, 'utf8')); this.enabled = saved?.enabled === true; this.groupEnabled = saved?.groupEnabled === true; this.controlPort = this.groupEnabled && Number.isInteger(saved.controlPort) && saved.controlPort > 0 && saved.controlPort <= 65535 ? saved.controlPort : undefined; } catch { this.enabled = false; this.groupEnabled = false; }
+    let saved: any;
+    try {
+      const parsed = JSON.parse(await readFile(this.settingsFile, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid always-on settings');
+      saved = parsed;
+      this.enabled = saved.enabled === true;
+      this.groupEnabled = saved.groupEnabled === true;
+      this.controlPort = this.groupEnabled && Number.isInteger(saved.controlPort) && saved.controlPort > 0 && saved.controlPort <= 65535 ? saved.controlPort : undefined;
+    } catch (error) {
+      this.enabled = false; this.groupEnabled = false; this.controlPort = undefined;
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') this.error = 'Always-on settings could not be read: ' + String((error as Error)?.message ?? error).slice(0, 240);
+      return;
+    }
     if (this.enabled || this.groupEnabled) await this.start(undefined, this.enabled).catch((error) => { this.error = (error as Error).message; });
     // A published generation is not optional/corrupt-settings fallback: refuse to invent its identity.
-    const saved = JSON.parse(await readFile(this.settingsFile, 'utf8').catch((error) => {
-      if (error.code === 'ENOENT') return '{}'; throw error;
-    }));
     if (saved.retainedRoleGeneration !== undefined) {
       if (typeof saved.retainedRoleGeneration !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(saved.retainedRoleGeneration)) throw new Error('Invalid saved role generation');
       this.retainedRoleGeneration = saved.retainedRoleGeneration;

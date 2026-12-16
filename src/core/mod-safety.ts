@@ -1,4 +1,4 @@
-import { mkdir, readdir } from 'node:fs/promises';
+import { mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { probeJava, type ServerSetupClient } from './server-setup.js';
 import { readModIndex, modTarget } from './mod-index.js';
@@ -42,7 +42,7 @@ export interface PreflightDeps {
 }
 
 const PLATFORMS: readonly ModLoader[] = ['fabric', 'quilt', 'forge', 'neoforge'];
-const javaCache = new Map<string, number | null>();
+const javaCache = new Map<string, number>();
 
 async function newestDir(dir: string, filter: (name: string) => string | null): Promise<string | null> {
   const names = await readdir(dir).catch(() => [] as string[]);
@@ -61,8 +61,18 @@ export async function preflightContext(serverDir: string, executable: string | n
   else if (platform === 'forge') loaderVersion = await newestDir(path.join(serverDir, 'libraries', 'net', 'minecraftforge', 'forge'), (name) => target.gameVersion && name.startsWith(`${target.gameVersion}-`) ? name.slice(target.gameVersion.length + 1) : null);
   let javaMajor: number | null = null;
   if (executable) {
-    if (!javaCache.has(executable)) javaCache.set(executable, (await probeJava(executable).catch(() => null))?.major ?? null);
-    javaMajor = javaCache.get(executable) ?? null;
+    try {
+      const st = await stat(executable, { bigint: true });
+      if (st.isFile()) {
+        const key = `${process.platform === 'win32' ? executable.toLowerCase() : executable}|${st.size}:${st.mtimeNs}`;
+        const cached = javaCache.get(key);
+        if (cached !== undefined) javaMajor = cached;
+        else {
+          const probed = await probeJava(executable).catch(() => null);
+          if (probed) { if (javaCache.size > 32) javaCache.clear(); javaCache.set(key, probed.major); javaMajor = probed.major; }
+        }
+      }
+    } catch { /* Unknown Java version; preflight skips Java-version findings. */ }
   }
   return { context: { platform, gameVersion: target.gameVersion, loaderVersion, javaMajor }, loader: target.loader };
 }

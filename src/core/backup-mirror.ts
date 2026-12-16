@@ -23,8 +23,9 @@ function isNested(a: string, b: string): boolean {
 }
 
 export function safeMirrorSlug(serverName: string): string {
-  const cleaned = serverName.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
-  return cleaned || 'seedhost-world';
+  const cleaned = serverName.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 48).replace(/[.-]+$/g, '');
+  if (!cleaned || cleaned === '.' || cleaned === '..') return 'seedhost-world';
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(cleaned) ? `seedhost-${cleaned}` : cleaned;
 }
 
 export async function validateMirrorDir(mirrorDir: string, forbiddenRoots: string[]): Promise<string> {
@@ -67,6 +68,10 @@ export async function mirrorSnapshotToFolder(options: {
 
   const slug = safeMirrorSlug(options.serverName);
   const targetDir = path.join(safeRoot, slug);
+  const relative = path.relative(safeRoot, targetDir);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || relative.includes(path.sep)) {
+    throw new Error('Mirror server subfolder must stay inside the chosen backup mirror folder');
+  }
   await mkdir(targetDir, { recursive: true });
   const targetStat = await lstat(targetDir);
   if (!targetStat.isDirectory() || targetStat.isSymbolicLink()) {

@@ -192,17 +192,40 @@ async function downloadVerifiedMrpackFile(entry: MrpackFileEntry, destination: s
       continue;
     }
     try {
-      const response = await fetch(url.href, {
-        headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/seedhost/seedhost)' },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(45_000),
-      });
-      if (!response.ok || !response.body) { lastError = new Error(`HTTP ${response.status} for ${entry.path}`); continue; }
-      const finalUrl = new URL(response.url);
-      if (!isTestLoopback && (finalUrl.protocol !== 'https:' || !ALLOWED_MRPACK_HOSTS.has(finalUrl.hostname))) {
+      let current = url;
+      let response: Response | null = null;
+      for (let hop = 0; hop < 5; hop++) {
+        const candidate = await fetch(current.href, {
+          headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/seedhost/seedhost)' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(45_000),
+        });
+        if (candidate.status >= 300 && candidate.status < 400) {
+          const location = candidate.headers.get('location');
+          await candidate.body?.cancel().catch(() => undefined);
+          if (!location) throw new Error(`Download redirect is missing its destination for ${entry.path}`);
+          let next: URL;
+          try { next = new URL(location, current); } catch { throw new Error(`Invalid download redirect for ${entry.path}`); }
+          const loopbackNext = Boolean(allowedTestOrigin && next.origin === allowedTestOrigin);
+          if (!loopbackNext && (next.protocol !== 'https:' || next.username || next.password || !ALLOWED_MRPACK_HOSTS.has(next.hostname))) {
+            throw new Error(`Disallowed redirect host ${next.hostname} for ${entry.path}`);
+          }
+          current = next;
+          continue;
+        }
+        if (!candidate.ok || !candidate.body) {
+          await candidate.body?.cancel().catch(() => undefined);
+          throw new Error(`HTTP ${candidate.status} for ${entry.path}`);
+        }
+        response = candidate;
+        break;
+      }
+      if (!response || !response.body) throw new Error(`Too many redirects for ${entry.path}`);
+      const finalUrl = current;
+      const finalLoopback = Boolean(allowedTestOrigin && finalUrl.origin === allowedTestOrigin);
+      if (!finalLoopback && (finalUrl.protocol !== 'https:' || finalUrl.username || finalUrl.password || !ALLOWED_MRPACK_HOSTS.has(finalUrl.hostname))) {
         await response.body.cancel();
-        lastError = new Error(`Disallowed redirect host ${finalUrl.hostname} for ${entry.path}`);
-        continue;
+        throw new Error(`Disallowed redirect host ${finalUrl.hostname} for ${entry.path}`);
       }
       await mkdir(path.dirname(destination), { recursive: true });
       const temp = `${destination}.${randomUUID()}.tmp`;

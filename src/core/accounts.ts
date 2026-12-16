@@ -509,7 +509,7 @@ export class AccountService {
       return {requests};
     }
     if(op==='request'||op==='dismiss') {
-      if(Object.keys(p).sort().join(',')!=='id,token' || typeof p.id!=='string' || !/^[a-f0-9-]{36}$/.test(p.id))throw new Error('Invalid friend request');
+      if(Object.keys(p).sort().join(',')!=='id,token' || typeof p.id!=='string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(p.id))throw new Error('Invalid friend request');
       const row=this.stmt('SELECT id,sender AS "from",code,expires AS expiresAt,version AS fromVersion FROM requests WHERE id=? AND recipient=? AND fingerprint=? AND expires>?').get(p.id,username,fp,now);
       if(!row)throw new Error('Invitation not found');
       if(op==='dismiss'){this.stmt('DELETE FROM requests WHERE id=?').run(p.id);return {dismissed:true};}

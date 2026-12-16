@@ -10,7 +10,7 @@
 /* Beats the global `label:not(...)` block style. */
 .free-space-list .free-space-field { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; margin: 0; padding: 8px 12px; font-weight: 400; cursor: pointer; }
 .free-space-list .free-space-field input { width: 16px; height: 16px; margin: 0; accent-color: var(--a1); }
-.free-space-field input:focus-visible { outline: 2px solid var(--a1); outline-offset: 2px; }
+.free-space-field input:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .free-space-label { min-width: 0; color: var(--text); font-size: var(--fs-small, 13px); }
 .free-space-size { color: var(--muted); font-size: var(--fs-small, 13px); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .free-space-row:has(input:checked) .free-space-size { color: var(--text); font-weight: 600; }

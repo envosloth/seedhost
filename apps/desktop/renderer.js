@@ -711,6 +711,12 @@
       $('setup-runtime-feedback').textContent = '';
       // Preserve a saved release even when offline; metadata never overwrites an explicit draft.
       $('setup-seed').value = ''; $('setup-type').value = 'normal';
+      $('setup-hardcore').checked = false; $('setup-difficulty').value = 'easy'; $('setup-difficulty').disabled = false; $('setup-difficulty-lock').hidden = true;
+      setupModpackRequest++; setupModpackHits = []; setupModpackLoading = false; setupModpackQuery = null; setupModpackNotice = ''; setupModpackOffset = 0; setupModpackTotal = 0; setupModpackSelected = null;
+      if ($('setup-modpack-query')) $('setup-modpack-query').value = '';
+      if ($('setup-modpack-name')) $('setup-modpack-name').value = '';
+      if ($('setup-modpack-list')) { $('setup-modpack-list').dataset.signature = ''; $('setup-modpack-list').replaceChildren(); }
+      if ($('setup-modpack-selected')) $('setup-modpack-selected').hidden = true;
       $('setup-version').replaceChildren();
       renderVersions();
       setupReturnFocus = document.activeElement;
@@ -3962,6 +3968,7 @@
       restartDialog.close();
       updateRestarting = false;
       showError(errorMessage(error));
+      void refreshUpdates();
       renderUpdates();
     }
   }
