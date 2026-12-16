@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.2
+
+Stable release for Windows and Linux x64. Both portable builds are unsigned.
 
 - Fixed a reliability pass found by a full app audit: moving data back to the default folder keeps the data-location pointer if a file is locked; corrupt `always-on.json` no longer blocks startup; backup mirror slugs cannot escape the chosen folder; moving a server keeps its released backups; upgraded or Fabric-switched worlds with punctuation in their names no longer fail validation; the always-on runner re-checks a member's Start during its settle delay; expired or revoked invitations report the real reason and stay in the inbox; update checks choose only the matching-version asset and report short writes as disk errors; modpack downloads validate every redirect hop; mod-update rollback failures are reported honestly; setup staging names are sanitised; and Java preflight cache entries follow file changes.
 - Fixed a UI and lifecycle pass: long notification titles wrap and the popover stays on screen in narrow windows; the first-run Home panel fits narrow widths; focus outlines meet contrast in light theme across controls; the world tab underline follows wrapped tabs; the report-issue button uses the external-link icon; a saved background palette applies before first paint; a fresh Setup guide clears Hardcore, difficulty and modpack drafts; delete confirmation keeps focus and Escape across refreshes; Ctrl+Shift+C copies the header join address; startup failures show an error dialog; renderer crashes recover once; data moves cannot overlap; and update restarts recover if a quit is refused. README and renderer docs now match the app.

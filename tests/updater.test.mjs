@@ -261,22 +261,22 @@ test('desktop updateInstall blocks when any server is active and triggers clean 
   const app = { isPackaged: true };
   if (process.platform === 'win32' || process.platform === 'linux') {
     await assert.rejects(
-      invoke(app, updater, { getState: async () => ({ busy: null, servers: [{ id: 's1', state: 'running', processAlive: true }] }) }, () => { quitCalls++; }),
+      invoke(app, updater, { getState: async () => ({ busy: null, servers: [{ id: 's1', state: 'running', processAlive: true }] }) }, () => { quitCalls++; return Promise.resolve(true); }),
       /Stop the server/i
     );
     assert.equal(installed, 0);
     // Unpackaged non-source install is refused, while unpackaged source-mode install is allowed.
     await assert.rejects(
-      invoke({ isPackaged: false }, updater, { getState: async () => ({ busy: null, servers: [] }) }, () => { quitCalls++; }),
+      invoke({ isPackaged: false }, updater, { getState: async () => ({ busy: null, servers: [] }) }, () => { quitCalls++; return Promise.resolve(true); }),
       /packaged app/i
     );
     let sourceInstalled = 0, sourceQuitCalls = 0;
     const sourceUpdater = { status: () => ({ staged: { ...staged, mode: 'source' } }), install: async () => { sourceInstalled++; return {}; } };
-    await invoke({ isPackaged: false }, sourceUpdater, { getState: async () => ({ busy: null, servers: [] }) }, () => { sourceQuitCalls++; });
+    await invoke({ isPackaged: false }, sourceUpdater, { getState: async () => ({ busy: null, servers: [] }) }, () => { sourceQuitCalls++; return Promise.resolve(true); });
     assert.equal(sourceInstalled, 1);
     await waitFor(async () => sourceQuitCalls === 1, { timeout: 2000, interval: 25 });
 
-    await invoke(app, updater, { getState: async () => ({ busy: null, servers: [{ id: 's1', state: 'offline', processAlive: false }] }) }, () => { quitCalls++; });
+    await invoke(app, updater, { getState: async () => ({ busy: null, servers: [{ id: 's1', state: 'offline', processAlive: false }] }) }, () => { quitCalls++; return Promise.resolve(true); });
     assert.equal(installed, 1);
     await waitFor(async () => quitCalls === 1, { timeout: 2000, interval: 25 });
   }

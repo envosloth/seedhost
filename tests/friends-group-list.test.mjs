@@ -80,7 +80,7 @@ test('two in-process apps: owner disbands an old group while keeping a live one;
  const ownerId=await createIdentity(),friendId=await createIdentity();
  const owner=new SeedHostApplication(path.join(root,'owner'),ownerId);
  const friend=new SeedHostApplication(path.join(root,'friend'),friendId);
- t.after(async()=>{await friend.close();await owner.close();await rm(root,{recursive:true,force:true});});
+ t.after(async()=>{await friend.close();await owner.close();await rm(root,{recursive:true,force:true,maxRetries:10,retryDelay:100});});
  await owner.open();await friend.open();
  const oldGroup=await groupHost(t,root,'Old Clover',ownerId),liveGroup=await groupHost(t,root,'Clover Springs',ownerId);
  await owner.joinHostingGroup({code:(await oldGroup.relay.createInvite()).code,name:'envo_sloth'});
