@@ -16,6 +16,25 @@ test('new profile setup progress survives reopening without creating a server',a
  assert.deepEqual((await reopened.getState()).onboarding,{version:1,...progress,error:null});
  assert.equal((await reopened.getState()).server,null);await reopened.close();
 });
+test('a new-world draft keeps seed, world type, difficulty and Hardcore across reopening; older drafts stay valid',async t=>{
+ const root=await mkdtemp(path.join(process.env.TMPDIR,'ph-onboarding-world-'));
+ const identity=await createIdentity();const app=new SeedHostApplication(root,identity);
+ t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true});});await app.open();
+ const base={step:'server',dismissed:false,completed:false,skipped:[]};
+ const draft={name:'Valley',loader:'vanilla',gameVersion:'1.21.1',memoryMiB:2048,seed:'9876',worldType:'flat',difficulty:'hard',hardcore:true};
+ await app.saveOnboarding({...base,draft},undefined,null);
+ const reopened=new SeedHostApplication(root,identity);await reopened.open();
+ assert.deepEqual((await reopened.getState()).newServerOnboarding.draft,draft);
+ assert.equal((await reopened.getState()).server,null,'a draft never creates a world');await reopened.close();
+ // A draft written by 1.0.2 (four keys) still loads, and each world choice is optional.
+ await app.saveOnboarding({...base,draft:{name:'Old',loader:'fabric',gameVersion:'',memoryMiB:4096}},undefined,null);
+ await app.saveOnboarding({...base,draft:{name:'Seed only',loader:'vanilla',gameVersion:'',memoryMiB:2048,seed:'-42'}},undefined,null);
+ assert.equal((await app.getState()).newServerOnboarding.draft.seed,'-42');
+ for(const bad of [{seed:''},{seed:'x'.repeat(129)},{seed:'a\tb'},{seed:7},{worldType:'caves'},{difficulty:'extreme'},{hardcore:'yes'},{level:'x'}]){
+  await assert.rejects(app.saveOnboarding({...base,draft:{name:'Bad',loader:'vanilla',gameVersion:'',memoryMiB:2048,...bad}},undefined,null),/Invalid/,JSON.stringify(bad));
+ }
+ assert.equal((await app.getState()).newServerOnboarding.draft.name,'Seed only','a rejected draft leaves the saved one untouched');
+});
 test('setup cannot claim complete without an actual configured server',async t=>{
  const root=await mkdtemp(path.join(process.env.TMPDIR,'ph-onboarding-complete-'));
  const app=new SeedHostApplication(root,await createIdentity());await app.open();

@@ -21,8 +21,36 @@ async function fixture(t) {
   await app.importExisting(source, true);
   const server = (await app.getState()).server;
   t.after(async () => { await app.close(); await rm(root, { recursive: true, force: true }); });
-  return { app, server, identity };
+  return { app, server, identity, root };
 }
+
+test('a disconnected backup drive reports a partial failure and the new local snapshot can be copied on retry', async t => {
+  const { app, server, root } = await fixture(t);
+  const mirror = path.join(root, 'external');
+  await mkdir(mirror);
+  await app.setBackupMirrorDir(server.id, mirror);
+  await rm(mirror, { recursive: true });
+  const events = [];
+  app.onEvent(event => { if (event.type === 'backup-failed') events.push(event); });
+  const [job] = await app.saveServerSchedule(server.id, { name: 'Nightly', action: 'backup', intervalMinutes: 1, enabled: true });
+  await writeFile(path.join(server.serverDir, 'progress.txt'), 'latest save');
+  await app.tickServerSchedules(job.nextRunAt + 1);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].serverId, server.id);
+  assert.match(events[0].message, /external.*local|local.*external/i);
+  assert.ok(!events[0].message.includes(root));
+  const row = (await app.getServerDashboard(server.id)).schedules.find(item => item.id === job.id);
+  assert.match(row.lastOutcome, /external.*failed|external.*incomplete/i);
+  const revision = (await app.getState()).server.snapshotId;
+  assert.notEqual(revision, server.snapshotId);
+  await mkdir(mirror);
+  const result = await app.mirrorLatestBackup(server.id);
+  const { readZip } = await import('../dist/src/core/zip.js');
+  const files = await readZip(result.archivePath);
+  assert.equal(files.find(file => file.name === 'progress.txt').data.toString(), 'latest save');
+  assert.equal((await app.getState()).server.snapshotId, revision);
+  assert.equal(events.length, 1);
+});
 
 test('a scheduled backup that fails pushes one backup-failed event for that world', async t => {
   const { app, server, identity } = await fixture(t);

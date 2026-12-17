@@ -294,6 +294,8 @@
   const RECENT_RELEASES = 10;
 
   let setupDraft = null;
+  // Set when the user edits a new-world field; automatic defaults (latest version, memory) never count as typing.
+  let setupDraftEdited = false;
   // null is a new-world draft; never substitute the selected existing server.
   let setupServerId = null;
   let setupGeneration = 0;
@@ -429,8 +431,17 @@
     });
     select.addEventListener('change', syncBridges);
   }
+  function setupWorldChoices() {
+    // Only non-default choices are written, so a default draft stays readable by older versions.
+    const seed = $('setup-seed').value.trim(), hardcore = $('setup-hardcore').checked, difficulty = $('setup-difficulty').value;
+    return {
+      ...(seed && seed.length <= 128 && !/[\x00-\x1f\x7f]/.test(seed) && !/[\ud800-\udfff]/u.test(seed) ? { seed } : {}),
+      ...($('setup-type').value !== 'normal' ? { worldType: $('setup-type').value } : {}),
+      ...(hardcore ? { hardcore: true } : difficulty !== 'easy' ? { difficulty } : {}),
+    };
+  }
   function setupPayload() {
-    return { step: setupDraft.step, dismissed: setupDraft.dismissed, completed: setupDraft.completed, ...(setupDraft.friendsConfigured ? { friendsConfigured: setupDraft.friendsConfigured } : {}), skipped: [...setupDraft.skipped], draft: { name: $('setup-name').value, loader: $('setup-loader').value, gameVersion: $('setup-version').value, memoryMiB: Number($('setup-runtime-memory').value) } };
+    return { step: setupDraft.step, dismissed: setupDraft.dismissed, completed: setupDraft.completed, ...(setupDraft.friendsConfigured ? { friendsConfigured: setupDraft.friendsConfigured } : {}), skipped: [...setupDraft.skipped], draft: { name: $('setup-name').value, loader: $('setup-loader').value, gameVersion: $('setup-version').value, memoryMiB: Number($('setup-runtime-memory').value), ...setupWorldChoices() } };
   }
   function renderVersions() {
     const selected = $('setup-version').value || setupDraft?.draft.gameVersion || '';
@@ -703,15 +714,18 @@
       const saved = setupProgress();
       setupDraft = saved && setupSteps.includes(saved.step) && saved.draft ? { step: saved.step, dismissed: saved.dismissed, completed: saved.completed, skipped: [...(saved.skipped || [])].filter(s => s !== 'gateway'), ...(saved.friendsConfigured ? { friendsConfigured: saved.friendsConfigured } : {}), draft: { ...saved.draft } } : defaultSetup();
       setupMode = setupDraft.draft.gameVersion || setupDraft.draft.name !== DEFAULT_SERVER_NAME ? 'create' : 'choose';
+      setupDraftEdited = false;
       $('setup-name').value = setupDraft.draft.name;
       $('setup-loader').value = setupDraft.draft.loader;
       fillMemory('setup-runtime-memory', profileMemoryMiB(setupServer()) ?? setupDraft.draft.memoryMiB);
       setupCustomJavaDirty = false;
       $('setup-custom-java-args').value = JSON.stringify(profileCustomJavaArgs(setupServer()), null, 2);
       $('setup-runtime-feedback').textContent = '';
-      // Preserve a saved release even when offline; metadata never overwrites an explicit draft.
-      $('setup-seed').value = ''; $('setup-type').value = 'normal';
-      $('setup-hardcore').checked = false; $('setup-difficulty').value = 'easy'; $('setup-difficulty').disabled = false; $('setup-difficulty-lock').hidden = true;
+      // Restore the world choices typed before the guide was last closed (defaults when none were saved).
+      const choices = setupDraft.draft, hardcore = choices.hardcore === true;
+      $('setup-seed').value = choices.seed ?? ''; $('setup-type').value = choices.worldType ?? 'normal';
+      $('setup-hardcore').checked = hardcore; $('setup-difficulty').value = hardcore ? 'hard' : choices.difficulty ?? 'easy';
+      $('setup-difficulty').disabled = hardcore; $('setup-difficulty-lock').hidden = !hardcore;
       setupModpackRequest++; setupModpackHits = []; setupModpackLoading = false; setupModpackQuery = null; setupModpackNotice = ''; setupModpackOffset = 0; setupModpackTotal = 0; setupModpackSelected = null;
       if ($('setup-modpack-query')) $('setup-modpack-query').value = '';
       if ($('setup-modpack-name')) $('setup-modpack-name').value = '';
@@ -822,10 +836,19 @@
   for (const button of document.querySelectorAll('[data-setup-step]')) button.addEventListener('click', () => saveSetup(button.dataset.setupStep));
   function exitSetup() {
     if (isBusy()) return;
-    // Closing an uncreated world is cancellation, not permission to persist or create it.
-    if (!setupServer()) closeSetup();
+    // Closing before Create never creates or imports anything, but it keeps what was typed for next time.
+    if (!setupServer()) void keepDraftAndClose();
     else void saveSetup(setupDraft.step, true);
   }
+  async function keepDraftAndClose() {
+    const draft = setupPayload().draft, saved = setupProgress()?.draft;
+    const valid = draft.name.trim() && draft.name.length <= 80 && !/[\x00-\x1f]/.test(draft.name) && /^[\w.+-]{0,32}$/.test(draft.gameVersion) && Number.isInteger(draft.memoryMiB) && draft.memoryMiB >= 512 && draft.memoryMiB <= 65536;
+    // A failed save leaves the guide open with its error and a "Close without saving progress" button.
+    if (setupDraftEdited && valid && JSON.stringify(draft) !== JSON.stringify(saved) && !await saveSetup(setupDraft.step)) return;
+    closeSetup();
+  }
+  const SETUP_DRAFT_FIELDS = new Set(['setup-name', 'setup-loader', 'setup-version', 'setup-runtime-memory', 'setup-seed', 'setup-type', 'setup-difficulty', 'setup-hardcore']);
+  for (const type of ['input', 'change']) $('setup-dialog').addEventListener(type, event => { if (SETUP_DRAFT_FIELDS.has(event.target?.id)) setupDraftEdited = true; });
   for (const id of ['setup-save-close', 'setup-later']) $(id).addEventListener('click', exitSetup);
   $('setup-dialog').addEventListener('cancel', event => { event.preventDefault(); exitSetup(); });
   $('setup-close-unsaved').addEventListener('click', () => closeSetup());
@@ -1052,7 +1075,7 @@
   $('setup-create-form').addEventListener('submit', async event => {
     event.preventDefault(); if ($('setup-create').disabled) return;
     const generation = setupGeneration;
-    const draft = setupPayload().draft;
+    const { seed: _seed, worldType: _worldType, difficulty: _difficulty, hardcore: _hardcore, ...draft } = setupPayload().draft;
     if (!draft.name.trim() || /[\0\r\n]/.test(draft.name)) return invalid('setup-name', 'Give your server a name.');
     if (!draft.gameVersion) return invalid('setup-version', 'Choose a Minecraft version.');
     if (!Number.isSafeInteger(draft.memoryMiB) || draft.memoryMiB < 512 || draft.memoryMiB > setupMemoryGuide().max) return invalid('setup-runtime-memory', 'Choose an amount of memory on the Memory step.');

@@ -16,18 +16,19 @@ test('the off-PC backup copy keeps only the newest zips and deletes older ones',
   await mkdir(mirror);
   await writeFile(path.join(source, 'world', 'level.dat'), 'world-bytes');
   const snapshot = await createSnapshot(source, store);
-  // Three zips left by earlier backups, oldest first, plus a file the user put there themselves.
-  const ownFolder = path.join(mirror, 'Survival');
-  await mkdir(ownFolder);
-  const old = ['2026-01-01_10-00-00', '2026-01-02_10-00-00', '2026-01-03_10-00-00'].map((stamp, index) => ({ name: `Survival-${stamp}-0000000${index}.zip`, index }));
-  for (const { name, index } of old) {
-    const file = path.join(ownFolder, name);
-    await writeFile(file, 'old zip');
+  const options = { serverId: 'a'.repeat(32), storeDir: store, snapshotId: snapshot.id, serverName: 'Survival', mirrorDir: mirror, forbiddenRoots: [source, store] };
+  // Generate three genuine archives, oldest first, then lower the retention setting.
+  const old = [];
+  for (let index = 0; index < 3; index++) {
+    const { archivePath } = await mirrorSnapshotToFolder({ ...options, retentionCount: 3 });
     const when = new Date(Date.UTC(2026, 0, 1 + index));
-    await utimes(file, when, when);
+    await utimes(archivePath, when, when);
+    old.push({ name: path.basename(archivePath), folder: path.dirname(archivePath) });
   }
+  const ownFolder = old[0]!.folder;
+  assert.equal((await readdir(ownFolder)).length, 3);
   await writeFile(path.join(ownFolder, 'notes.txt'), 'mine');
-  const result = await mirrorSnapshotToFolder({ storeDir: store, snapshotId: snapshot.id, serverName: 'Survival', mirrorDir: mirror, forbiddenRoots: [source, store], retentionCount: 2 });
+  const result = await mirrorSnapshotToFolder({ ...options, retentionCount: 2 });
   const left = (await readdir(ownFolder)).sort();
   assert.equal(result.prunedArchives, 2);
   assert.deepEqual(left, [old[2]!.name, path.basename(result.archivePath), 'notes.txt'].sort());

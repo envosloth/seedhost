@@ -48,7 +48,7 @@ test('backup mirror slugs never escape the chosen mirror folder', async (t) => {
   await mkdir(mirror, { recursive: true });
   await writeFile(path.join(source, 'world', 'level.dat'), 'world-bytes');
   const snapshot = await createSnapshot(source, store);
-  const result = await mirrorSnapshotToFolder({ storeDir: store, snapshotId: snapshot.id, serverName: '..', mirrorDir: mirror, forbiddenRoots: [source, store], retentionCount: 2 });
+  const result = await mirrorSnapshotToFolder({ serverId: 'a'.repeat(32), storeDir: store, snapshotId: snapshot.id, serverName: '..', mirrorDir: mirror, forbiddenRoots: [source, store], retentionCount: 2 });
   const rel = path.relative(mirror, result.archivePath);
   assert.ok(rel && !rel.startsWith('..') && !path.isAbsolute(rel), 'archive stays inside the mirror folder');
   assert.equal(path.dirname(path.dirname(result.archivePath)), mirror);
@@ -126,7 +126,8 @@ test('UI, accessibility and lifecycle regressions stay fixed', async () => {
   assert.match(await src('apps/desktop/theme-init.js'), /saved\.background/);
 
   const renderer = await src('apps/desktop/renderer.js');
-  assert.match(renderer, /\$\('setup-hardcore'\)\.checked = false; \$\('setup-difficulty'\)\.value = 'easy'/);
+  // A fresh guide clears Hardcore/difficulty: they come only from the saved draft (defaults when it has none).
+  assert.match(renderer, /\$\('setup-hardcore'\)\.checked = hardcore; \$\('setup-difficulty'\)\.value = hardcore \? 'hard' : choices\.difficulty \?\? 'easy'/);
   assert.match(renderer, /setupModpackRequest\+\+; setupModpackHits = \[\]/);
   const dashboard = await src('apps/desktop/dashboard.js');
   assert.doesNotMatch(dashboard, /pendingDelete === entry\.id, entry\.icon/);

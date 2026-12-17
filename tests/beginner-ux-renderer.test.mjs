@@ -102,7 +102,7 @@ test('explicitly saving a new-world draft preserves the selected world guide and
   const existing=server(),finished={...progress('ready'),dismissed:true,completed:true,skipped:['friends','gateway']};
   const page=await renderer(t,appState(existing,{onboarding:finished,newServerOnboarding:progress()}));
   await page.locator('#add-server').click();await page.locator('#setup-name').fill('A second world');
-  // Selecting a stage explicitly saves progress; X alone cancels an uncreated setup.
+  // Selecting a stage explicitly saves progress; X then closes without creating anything.
   await page.locator('[data-setup-step="server"]').click();await settled(page);
   await page.locator('#setup-save-close').click();await page.waitForFunction(()=>!document.querySelector('#setup-dialog').open);
   assert.deepEqual(await page.evaluate(()=>window.fixture.state.onboarding),finished);

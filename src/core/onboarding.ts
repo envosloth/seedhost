@@ -8,6 +8,10 @@ import { isServerId } from './saved-state.js';
 export const SETUP_STEPS = ['server', 'address', 'runtime', 'friends', 'ready'] as const;
 export const SERVER_LOADERS = ['vanilla', 'fabric', 'paper', 'purpur', 'neoforge', 'forge'] as const;
 export type SetupLoader = typeof SERVER_LOADERS[number];
+const WORLD_TYPES = ['normal', 'flat', 'amplified', 'large_biomes'] as const;
+const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'] as const;
+/** New-world choices typed before Create. Each is optional so drafts written by older versions stay valid. */
+export interface SetupWorldChoices { seed?: string; worldType?: typeof WORLD_TYPES[number]; difficulty?: typeof DIFFICULTIES[number]; hardcore?: boolean }
 export interface OnboardingProgress {
   version: 1;
   step: typeof SETUP_STEPS[number];
@@ -15,7 +19,7 @@ export interface OnboardingProgress {
   completed: boolean;
   skipped: Array<'friends' | 'address' | 'gateway'>; // Accept legacy callers; normalize gateway away on save/read.
   friendsConfigured?: 'request-pending' | 'accepted';
-  draft: { name: string; loader: SetupLoader; gameVersion: string; memoryMiB: number };
+  draft: { name: string; loader: SetupLoader; gameVersion: string; memoryMiB: number } & SetupWorldChoices;
 }
 export type OnboardingInput = Omit<OnboardingProgress, 'version'>;
 export type SetupCheck = 'complete' | 'skipped' | 'pending' | 'unavailable';
@@ -47,10 +51,16 @@ export function validateOnboarding(value: unknown): OnboardingInput {
       !(SETUP_STEPS.includes(p.step) || p.step === 'gateway') || p.friendsConfigured !== undefined && !['request-pending', 'accepted'].includes(p.friendsConfigured) || typeof p.dismissed !== 'boolean' || typeof p.completed !== 'boolean' ||
       !Array.isArray(p.skipped) || p.skipped.length > 3 || new Set(p.skipped).size !== p.skipped.length || p.skipped.some((v: unknown) => v !== 'friends' && v !== 'address' && v !== 'gateway')) throw new Error('Invalid setup progress');
   const d = p.draft;
-  if (!d || typeof d !== 'object' || Array.isArray(d) || Object.keys(d).sort().join(',') !== 'gameVersion,loader,memoryMiB,name' ||
+  const optional = ['seed', 'worldType', 'difficulty', 'hardcore'];
+  if (!d || typeof d !== 'object' || Array.isArray(d) || Object.keys(d).filter(key => !optional.includes(key)).sort().join(',') !== 'gameVersion,loader,memoryMiB,name' ||
       typeof d.name !== 'string' || !d.name.trim() || d.name.length > 80 || /[\x00-\x1f]/.test(d.name) ||
       !(SERVER_LOADERS as readonly string[]).includes(d.loader) || typeof d.gameVersion !== 'string' || !/^[\w.+-]{0,32}$/.test(d.gameVersion) ||
-      !Number.isInteger(d.memoryMiB) || d.memoryMiB < 512 || d.memoryMiB > 65536) throw new Error('Invalid non-secret setup draft');
+      !Number.isInteger(d.memoryMiB) || d.memoryMiB < 512 || d.memoryMiB > 65536 ||
+      // Same bounds createServer and the server.properties writer enforce.
+      d.seed !== undefined && (typeof d.seed !== 'string' || !d.seed || d.seed.length > 128 || /[\x00-\x1f\x7f]/.test(d.seed) || /[\ud800-\udfff]/u.test(d.seed)) ||
+      d.worldType !== undefined && !(WORLD_TYPES as readonly unknown[]).includes(d.worldType) ||
+      d.difficulty !== undefined && !(DIFFICULTIES as readonly unknown[]).includes(d.difficulty) ||
+      d.hardcore !== undefined && typeof d.hardcore !== 'boolean') throw new Error('Invalid non-secret setup draft');
   return { step: p.step === 'gateway' ? 'ready' : p.step, dismissed: p.dismissed, completed: p.completed, skipped: p.skipped.filter((v: string) => v !== 'gateway'), ...(p.friendsConfigured ? { friendsConfigured: p.friendsConfigured } : {}), draft: { ...d } };
 }
 function onboardingFile(root: string, serverId?: string | null): string {

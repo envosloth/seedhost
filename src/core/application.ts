@@ -854,11 +854,12 @@ export class SeedHostApplication {
   }
 
   /** Best-effort off-PC ZIP backup mirror after a durable snapshot commits. Never fails the local backup. */
-  private async maybeMirrorSnapshot(server: SavedServer): Promise<void> {
+  private async maybeMirrorSnapshot(server: SavedServer): Promise<string | undefined> {
     const prefs = this.serverHostingPrefs(server.id);
     if (!prefs.backupMirrorDir) return;
     try {
       const res = await mirrorSnapshotToFolder({
+        serverId: server.id,
         storeDir: server.storeDir,
         snapshotId: server.snapshotId,
         serverName: server.name,
@@ -868,7 +869,14 @@ export class SeedHostApplication {
       });
       this.log(`Mirrored backup ZIP (${(res.bytes / 1024 ** 2).toFixed(1)} MiB, ${res.fileCount} files) to ${res.archivePath}.`, server.id);
     } catch (error) {
-      this.log(`Backup saved locally, but off-PC mirror skipped: ${String((error as Error).message).slice(0, 220)}`, server.id);
+      // Errors can include paths; keep the detail in the local log, not in OS notifications.
+      const detail = String((error as Error)?.message ?? error);
+      const warning = /integrity|verification|mismatch/i.test(detail)
+        ? 'External copy failed verification. Check the local backup before retrying.'
+        : 'External copy incomplete. Local snapshot created. Check the drive and retry.';
+      this.log(`${warning} ${detail.slice(0, 220)}`, server.id);
+      this.emitEvent({ type: 'backup-failed', serverId: server.id, message: warning });
+      return warning;
     }
   }
 
@@ -2996,6 +3004,7 @@ export class SeedHostApplication {
     if (!prefs.backupMirrorDir) throw new Error('Choose a backup mirror folder first');
     return this.operation('mirrorLatestBackup', async () => {
       const res = await mirrorSnapshotToFolder({
+        serverId: server.id,
         storeDir: server.storeDir,
         snapshotId: server.snapshotId,
         serverName: server.name,
@@ -3131,9 +3140,9 @@ export class SeedHostApplication {
           server.snapshotId = snapshot.id;
           await this.persist();
           if (this.hostingPrefs.servers[server.id]) await this.retainCompletedBackup(server);
-          await this.maybeMirrorSnapshot(server);
-          running.lastOutcome = 'Completed backup: ' + snapshot.id;
-          this.log('Scheduled backup saved for ' + server.name);
+          const mirrorWarning = await this.maybeMirrorSnapshot(server);
+          running.lastOutcome = mirrorWarning ?? 'Completed backup: ' + snapshot.id;
+          this.log('Scheduled local backup saved for ' + server.name);
         } else if (job.action === 'stop') {
           if (server.id !== this.saved.activeServerId || this.process?.state !== 'running' || owner.state !== 'hosting') throw new Error('Stop schedule requires this server running on this PC');
           if (job.warnSeconds && job.warnSeconds > 0) await this.runRestartCountdown(server.id, job.warnSeconds);

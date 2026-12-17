@@ -1,7 +1,7 @@
 import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
-import { constants } from 'node:fs';
+import { constants, createReadStream } from 'node:fs';
 import { lstat, open, rename, rm, stat } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 export interface ZipEntry {
   /** Name inside the archive, using forward slashes. */
@@ -9,6 +9,8 @@ export interface ZipEntry {
   /** Exactly one of `file` (a path to read) or `data`. */
   file?: string;
   data?: Buffer;
+  /** For snapshot mirrors, verify the exact bytes being packed and read back the staged ZIP. */
+  expected?: { size: number; hash: string };
 }
 
 const MAX_ENTRY_BYTES = 1024 ** 3;
@@ -37,6 +39,7 @@ export async function writeZip(destination: string, entries: ZipEntry[]): Promis
     names.add(entry.name.toLowerCase());
     if ((entry.file === undefined) === (entry.data === undefined)) throw new Error('Each zip entry needs exactly one of file or data');
   }
+  const digest = entries.some(entry => entry.expected) ? createHash('sha256') : null;
   const temporary = `${destination}.${randomUUID()}.tmp`;
   const handle = await open(temporary, 'wx');
   let offset = 0;
@@ -46,6 +49,7 @@ export async function writeZip(destination: string, entries: ZipEntry[]): Promis
     // actually written and fail loudly, so a truncated archive is never renamed into place and reported as success.
     const write = async (buffer: Buffer) => {
       if (offset + buffer.length > MAX_ARCHIVE_BYTES) throw new Error('Client pack exceeds the 4 GiB zip limit');
+      digest?.update(buffer);
       let written = 0;
       while (written < buffer.length) {
         const { bytesWritten } = await handle.write(buffer, written, buffer.length - written);
@@ -57,15 +61,21 @@ export async function writeZip(destination: string, entries: ZipEntry[]): Promis
     for (const entry of entries) {
       let data: Buffer, modified: Date;
       if (entry.file !== undefined) {
-        const info = await stat(entry.file);
+        const info = entry.expected ? await lstat(entry.file) : await stat(entry.file);
+        if (entry.expected && (!info.isFile() || info.size !== entry.expected.size)) {
+          throw new Error(`Backup integrity check failed for ${entry.name}`);
+        }
         if (info.size > MAX_ENTRY_BYTES) throw new Error(`${entry.name} is larger than 1 GiB`);
-        const input = await open(entry.file, 'r');
+        const input = await open(entry.file, entry.expected ? constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) : 'r');
         try { data = await input.readFile(); } finally { await input.close(); }
         if (data.length !== info.size) throw new Error(`${entry.name} changed while it was being packed`);
         modified = info.mtime;
       } else {
         data = entry.data!;
         modified = new Date();
+      }
+      if (entry.expected && (data.length !== entry.expected.size || createHash('sha256').update(data).digest('hex') !== entry.expected.hash)) {
+        throw new Error(`Backup integrity check failed for ${entry.name}`);
       }
       const compressed = deflateRawSync(data, { level: 6 });
       const stored = compressed.length >= data.length;
@@ -115,14 +125,21 @@ export async function writeZip(destination: string, entries: ZipEntry[]): Promis
     end.writeUInt32LE(directoryOffset, 16);
     await write(end);
     await handle.sync();
+    await handle.close();
   } catch (error) {
     await handle.close().catch(() => {});
     await rm(temporary, { force: true });
     throw error;
   }
-  await handle.close();
-  try { await rename(temporary, destination); }
-  finally { await rm(temporary, { force: true }); }
+  try {
+    if (digest) {
+      // Compare the whole file, including headers and central directory, without buffering a world in memory.
+      const actual = createHash('sha256');
+      for await (const chunk of createReadStream(temporary)) actual.update(chunk);
+      if (!actual.digest().equals(digest.digest())) throw new Error('Backup ZIP verification failed on the destination drive');
+    }
+    await rename(temporary, destination);
+  } finally { await rm(temporary, { force: true }); }
   return { bytes: offset };
 }
 
