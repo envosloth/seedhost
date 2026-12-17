@@ -126,7 +126,8 @@ test('UI, accessibility and lifecycle regressions stay fixed', async () => {
   assert.match(await src('apps/desktop/theme-init.js'), /saved\.background/);
 
   const renderer = await src('apps/desktop/renderer.js');
-  assert.match(renderer, /\$\('setup-hardcore'\)\.checked = false; \$\('setup-difficulty'\)\.value = 'easy'/);
+  // A fresh guide clears Hardcore/difficulty: they come only from the saved draft (defaults when it has none).
+  assert.match(renderer, /\$\('setup-hardcore'\)\.checked = hardcore; \$\('setup-difficulty'\)\.value = hardcore \? 'hard' : choices\.difficulty \?\? 'easy'/);
   assert.match(renderer, /setupModpackRequest\+\+; setupModpackHits = \[\]/);
   const dashboard = await src('apps/desktop/dashboard.js');
   assert.doesNotMatch(dashboard, /pendingDelete === entry\.id, entry\.icon/);

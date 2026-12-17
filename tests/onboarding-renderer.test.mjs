@@ -8,7 +8,7 @@ test('fresh empty state has exact centered create action and resumable optional 
   assert.equal(await page.locator('#create-server-empty').textContent(), 'Create a server');
   assert.equal(await page.locator('#setup-dialog').isVisible(), true);
   await page.locator('#setup-name').fill('Saved draft');
-  // Selecting a stage explicitly saves progress; Escape on an uncreated setup only cancels the dialog.
+  // Selecting a stage explicitly saves progress; Escape afterwards has nothing new to save and never dismisses.
   await page.locator('[data-setup-step="server"]').click(); await settled(page);
   await page.locator('#setup-dialog').press('Escape');
   await page.waitForFunction(() => !document.querySelector('#setup-dialog').open);
@@ -21,6 +21,68 @@ test('fresh empty state has exact centered create action and resumable optional 
   assert.equal(await page.locator('#mod-search-form').count(), 1);
   assert.equal(await page.locator('#friend-add-form').count(), 1, 'the ordinary add-by-username form is present without a group');
   assert.equal(await page.locator('#join-friend-form').count(), 0);
+});
+
+test('closing an uncreated setup keeps the typed world choices for next time and creates nothing', async t => {
+  // Opening and closing without typing writes nothing, even after the latest version is picked automatically.
+  const untouched = await renderer(t);
+  await untouched.waitForFunction(() => document.querySelector('#setup-version').value === '1.21.1');
+  await untouched.locator('#setup-save-close').click();
+  await untouched.waitForFunction(() => !document.querySelector('#setup-dialog').open);
+  assert.equal(await untouched.evaluate(() => window.fixture.calls.some(c => c.method === 'saveOnboarding')), false);
+  for (const exit of ['X', 'Escape', 'Set up later']) {
+    const page = await renderer(t);
+    await page.waitForFunction(() => document.querySelector('#setup-dialog').open);
+    if (await page.locator('#setup-choose-create').isVisible()) await page.locator('#setup-choose-create').click();
+    await page.waitForFunction(() => document.querySelector('#setup-version').value === '1.21.1');
+    await page.locator('#setup-name').fill('Valley');
+    await page.locator('#setup-seed').fill('9876');
+    await page.locator('#setup-type').selectOption('flat');
+    await page.locator('#setup-hardcore').check();
+    if (exit === 'X') await page.locator('#setup-save-close').click();
+    else if (exit === 'Escape') await page.keyboard.press('Escape');
+    else await page.locator('#setup-later').click();
+    await page.waitForFunction(() => !document.querySelector('#setup-dialog').open);
+    await settled(page);
+    const calls = await page.evaluate(() => window.fixture.calls);
+    assert.equal(calls.some(c => ['createServer', 'importServer', 'importServerZip', 'importServerFolder'].includes(c.method)), false, exit + ' never creates a world');
+    const saved = calls.filter(c => c.method === 'saveOnboarding').at(-1)?.payload;
+    assert.equal(saved?.serverId, null, exit + ' saves only the new-world draft');
+    assert.deepEqual(saved.draft, { name: 'Valley', loader: 'vanilla', gameVersion: '1.21.1', memoryMiB: 2048, seed: '9876', worldType: 'flat', hardcore: true }, exit);
+    assert.equal(saved.dismissed, false, 'whether the guide opens by itself is unchanged');
+    // Reopening in the same window, and in a new window started from the saved state, shows the same choices.
+    const restarted = await renderer(t, { ...appState(), onboarding: await page.evaluate(() => window.fixture.state.onboarding) });
+    await page.locator('#nav-setup').click();
+    for (const view of [page, restarted]) {
+      await view.waitForFunction(() => document.querySelector('#setup-dialog').open);
+      assert.equal(await view.locator('#setup-name').inputValue(), 'Valley', exit);
+      assert.equal(await view.locator('#setup-seed').inputValue(), '9876', exit);
+      assert.equal(await view.locator('#setup-type').inputValue(), 'flat', exit);
+      assert.equal(await view.locator('#setup-hardcore').isChecked(), true, exit);
+      assert.equal(await view.locator('#setup-difficulty').inputValue(), 'hard', exit);
+      assert.equal(await view.locator('#setup-difficulty').isDisabled(), true, 'Hardcore keeps Hard locked');
+    }
+  }
+});
+
+test('unsaved Hardcore and difficulty from an earlier open never leak into the reopened guide', async t => {
+  const page = await renderer(t);
+  await page.waitForFunction(() => document.querySelector('#setup-dialog').open);
+  if (await page.locator('#setup-choose-create').isVisible()) await page.locator('#setup-choose-create').click();
+  await page.locator('#setup-hardcore').check();
+  await page.locator('#setup-seed').fill('123');
+  await page.locator('#setup-name').fill('');
+  await page.locator('#setup-save-close').click();
+  await page.waitForFunction(() => !document.querySelector('#setup-dialog').open);
+  assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.method === 'saveOnboarding')), false, 'a blank name is not saved');
+  await page.locator('#nav-setup').click();
+  await page.waitForFunction(() => document.querySelector('#setup-dialog').open);
+  assert.equal(await page.locator('#setup-hardcore').isChecked(), false);
+  assert.equal(await page.locator('#setup-difficulty').inputValue(), 'easy');
+  assert.equal(await page.locator('#setup-difficulty').isDisabled(), false);
+  assert.equal(await page.locator('#setup-difficulty-lock').isHidden(), true);
+  assert.equal(await page.locator('#setup-seed').inputValue(), '');
+  assert.equal(await page.locator('#setup-name').inputValue(), 'My server', 'the saved draft comes back, not the abandoned edit');
 });
 
 test('creation needs no Java choice or EULA checkbox: Java is automatic and Create states the EULA agreement', async t => {
