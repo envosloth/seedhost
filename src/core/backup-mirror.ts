@@ -1,6 +1,8 @@
 import { lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { loadManifest } from './snapshots.js';
+import { randomUUID } from 'node:crypto';
+import { isServerId } from './saved-state.js';
+import { readSnapshot, syncDirectory } from './snapshots.js';
 import { writeZip, type ZipEntry } from './zip.js';
 import { isValidMirrorPath, DEFAULT_BACKUP_RETENTION, MIN_BACKUP_RETENTION, MAX_BACKUP_RETENTION } from './hosting-prefs.js';
 
@@ -53,21 +55,25 @@ function timestampTag(date = new Date()): string {
 export async function mirrorSnapshotToFolder(options: {
   storeDir: string;
   snapshotId: string;
+  serverId: string;
   serverName: string;
   mirrorDir: string;
   forbiddenRoots: string[];
   retentionCount?: number;
 }): Promise<MirrorResult> {
+  if (!isServerId(options.serverId)) throw new Error('Invalid backup server ID');
   const retention = options.retentionCount ?? DEFAULT_BACKUP_RETENTION;
   if (!Number.isInteger(retention) || retention < MIN_BACKUP_RETENTION || retention > MAX_BACKUP_RETENTION) {
     throw new Error('Invalid mirror retention count');
   }
   const safeRoot = await validateMirrorDir(options.mirrorDir, options.forbiddenRoots);
-  const manifest = await loadManifest(options.storeDir, options.snapshotId);
+  const manifest = await readSnapshot(options.storeDir, options.snapshotId);
   if (!manifest.files.length) throw new Error('Snapshot contains no files to mirror');
 
   const slug = safeMirrorSlug(options.serverName);
-  const targetDir = path.join(safeRoot, slug);
+  // The persistent world ID survives renames and moves. A space is impossible in a legacy
+  // slug, so older installations cannot accidentally share this retention namespace.
+  const targetDir = path.join(safeRoot, `SeedHost ${options.serverId}`);
   const relative = path.relative(safeRoot, targetDir);
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || relative.includes(path.sep)) {
     throw new Error('Mirror server subfolder must stay inside the chosen backup mirror folder');
@@ -78,21 +84,9 @@ export async function mirrorSnapshotToFolder(options: {
     throw new Error('Mirror server subfolder must be an ordinary directory');
   }
 
-  const shortId = options.snapshotId.slice(0, 8);
-  const filename = `${slug}-${timestampTag()}-${shortId}.zip`;
-  const archivePath = path.join(targetDir, filename);
-  const entries: ZipEntry[] = manifest.files.map((file) => ({
-    name: file.path,
-    file: path.join(options.storeDir, 'objects', file.hash),
-  }));
-  const { bytes } = await writeZip(archivePath, entries);
-
-  // Prune only our own timestamped zip archives beyond retentionCount.
-  const prefix = `${slug}-`;
-  // String.raw keeps the backslashes: in a plain template literal `\d` collapses to `d`, so nothing ever matched
-  // and old zips were never deleted.
-  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(String.raw`^${escaped}\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-[a-f0-9]{8}\.zip$`);
+  // Only consider our own files present before writing. Simultaneous writers must never
+  // prune one another's new copy. Legacy archives remain outside this folder.
+  const pattern = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-[a-f0-9]{8}-[a-f0-9]{32}-[A-Za-z0-9._-]{1,48}\.zip$/;
   const existing: Array<{ name: string; mtimeMs: number }> = [];
   for (const name of await readdir(targetDir)) {
     if (!pattern.test(name)) continue;
@@ -100,9 +94,19 @@ export async function mirrorSnapshotToFolder(options: {
     if (st && st.isFile() && !st.isSymbolicLink()) existing.push({ name, mtimeMs: st.mtimeMs });
   }
   existing.sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+  // Even two retries of the same revision in one second must have different destinations.
+  const nonce = randomUUID().replaceAll('-', '');
+  const filename = `${timestampTag()}-${options.snapshotId.slice(0, 8)}-${nonce}-${slug}.zip`;
+  const archivePath = path.join(targetDir, filename);
+  const entries: ZipEntry[] = manifest.files.map((file) => ({
+    name: file.path,
+    expected: file,
+    file: path.join(options.storeDir, 'objects', file.hash),
+  }));
+  const { bytes } = await writeZip(archivePath, entries);
+  await syncDirectory(targetDir);
   let prunedArchives = 0;
-  for (const stale of existing.slice(retention)) {
-    if (stale.name === filename) continue;
+  for (const stale of existing.slice(retention - 1)) {
     await rm(path.join(targetDir, stale.name), { force: true });
     prunedArchives++;
   }

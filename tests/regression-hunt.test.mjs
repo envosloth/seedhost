@@ -48,7 +48,7 @@ test('backup mirror slugs never escape the chosen mirror folder', async (t) => {
   await mkdir(mirror, { recursive: true });
   await writeFile(path.join(source, 'world', 'level.dat'), 'world-bytes');
   const snapshot = await createSnapshot(source, store);
-  const result = await mirrorSnapshotToFolder({ storeDir: store, snapshotId: snapshot.id, serverName: '..', mirrorDir: mirror, forbiddenRoots: [source, store], retentionCount: 2 });
+  const result = await mirrorSnapshotToFolder({ serverId: 'a'.repeat(32), storeDir: store, snapshotId: snapshot.id, serverName: '..', mirrorDir: mirror, forbiddenRoots: [source, store], retentionCount: 2 });
   const rel = path.relative(mirror, result.archivePath);
   assert.ok(rel && !rel.startsWith('..') && !path.isAbsolute(rel), 'archive stays inside the mirror folder');
   assert.equal(path.dirname(path.dirname(result.archivePath)), mirror);
