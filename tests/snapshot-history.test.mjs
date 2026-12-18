@@ -20,7 +20,7 @@ test('snapshot history lists the bounded current revision; deferred retention ke
  assert.equal(bounded[0].current,true);assert.equal(bounded[0].fileCount,3);assert.ok(bounded[0].bytes>0);
  await assert.rejects(readFile(path.join(initial.storeDir,'snapshots',initial.snapshotId+'.json')),{code:'ENOENT'});
  // While recovery evidence is required, retention defers and listed ancestry keeps its parent chain.
- app.saved.pendingGroups.push({fingerprint:'a'.repeat(64),parkOnStop:false,adoptable:false});
+ app.saved.activation={serverId:'z'.repeat(32),pending:null,previousActiveServerId:null};
  await writeFile(path.join(initial.serverDir,'level.txt'),'third');await app.createSnapshot();
  const deferred=await app.listSnapshots();assert.equal(deferred.length,2);
  assert.equal(deferred[0].current,true);assert.equal(deferred[1].id,deferred[0].parentId);
@@ -28,7 +28,7 @@ test('snapshot history lists the bounded current revision; deferred retention ke
 test('restore keeps the previous world and safety revision without rewinding authority',async t=>{
  const {app}=await fixture(t);const initial=(await app.getState()).server;
  // Restore serves retained history; recovery evidence is what keeps a replaced revision listed.
- app.saved.pendingGroups.push({fingerprint:'a'.repeat(64),parkOnStop:false,adoptable:false});
+ app.saved.activation={serverId:'z'.repeat(32),pending:null,previousActiveServerId:null};
  await writeFile(path.join(initial.serverDir,'level.txt'),'second');await app.createSnapshot();
  const previous=(await app.getState()).server;
  await app.restoreSnapshot(initial.snapshotId);
@@ -63,7 +63,7 @@ test('retention pruning produces a finite available history instead of breaking 
 });
 test('a restore that fails partway removes the new folder it started instead of leaving it behind',async t=>{
  const {app}=await fixture(t);const initial=(await app.getState()).server;
- app.saved.pendingGroups.push({fingerprint:'a'.repeat(64),parkOnStop:false,adoptable:false});
+ app.saved.activation={serverId:'z'.repeat(32),pending:null,previousActiveServerId:null};
  await writeFile(path.join(initial.serverDir,'level.txt'),'second');await app.createSnapshot();
  const current=(await app.getState()).server;
  const {readdir}=await import('node:fs/promises');

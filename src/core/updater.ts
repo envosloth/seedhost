@@ -57,6 +57,8 @@ export interface UpdaterOptions {
   relaunchCommand?: string;
   /** Test-only git remote URL override for source-checkout fetch tests. */
   gitRemoteUrl?: string;
+  /** How long a package download may receive no data before it gives up. Test-only override; default 60 s. */
+  downloadStallMs?: number;
 }
 export interface UpdateAssetRef { name: string; url: string; size: number; }
 export interface UpdateCandidate {
@@ -746,9 +748,33 @@ export class Updater {
 
   private async streamToFile(raw: string, destination: string, expectedSize: number, onProgress: (received: number) => void): Promise<void> {
     let url = this.assertUrl(raw, ASSET_HOSTS, true);
+    // Judge the download by progress, not total time: a release is well over 100 MB, so any fixed limit fails slow
+    // connections. Abort only when no response or data arrives for the whole stall window.
+    const stallMs = this.options.downloadStallMs ?? 60_000;
+    const controller = new AbortController();
+    let stalled = false;
+    let stallTimer: NodeJS.Timeout | undefined;
+    const armStall = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => { stalled = true; controller.abort(); }, stallMs);
+      stallTimer.unref?.();
+    };
+    try {
+      armStall();
+      await this.streamToFileWith(url, destination, expectedSize, onProgress, controller.signal, armStall);
+    } catch (error) {
+      if (stalled) throw new Error(`The update download stopped receiving data for ${Math.round(stallMs / 1000)} seconds. Check your internet connection and try again.`);
+      throw error;
+    } finally {
+      clearTimeout(stallTimer);
+    }
+  }
+
+  private async streamToFileWith(url: URL, destination: string, expectedSize: number, onProgress: (received: number) => void, signal: AbortSignal, progressed: () => void): Promise<void> {
     let response: Response | null = null;
     for (let hop = 0; hop < 4 && !response; hop++) {
-      const candidate = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(60000), headers: { 'User-Agent': 'SeedHost-Updater', Accept: 'application/octet-stream' } });
+      const candidate = await fetch(url, { redirect: 'manual', signal, headers: { 'User-Agent': 'SeedHost-Updater', Accept: 'application/octet-stream' } });
+      progressed();
       if (candidate.status >= 300 && candidate.status < 400) {
         const location = candidate.headers.get('location');
         if (!location) throw new Error('An update redirect is missing its destination');
@@ -767,6 +793,7 @@ export class Updater {
       for (;;) {
         const chunk = await reader.read();
         if (chunk.done) break;
+        progressed();
         received += chunk.value.byteLength;
         if (received > MAX_PACKAGE_BYTES) throw new Error('The update package is larger than expected');
         let offset = 0;

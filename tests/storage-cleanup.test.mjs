@@ -40,14 +40,14 @@ async function fixture(t, { appVersion = '0.9.1-beta', worlds = 1 } = {}) {
 
 /** Saves `count` backups whose history automatic retention keeps (recovery evidence defers it), then lifts that. */
 async function history(app, count, unique = 10_000) {
-  app.saved.pendingGroups.push({ fingerprint: 'a'.repeat(64), parkOnStop: false, adoptable: false, relayName: 'x', since: 1 });
+  app.saved.activation = { serverId: 'z'.repeat(32), pending: null, previousActiveServerId: null };
   for (let i = 1; i <= count; i++) {
     const server = (await app.getState()).server;
     await writeFile(path.join(server.serverDir, 'level.dat'), `v${i}`);
     await writeFile(path.join(server.serverDir, 'unique.bin'), Buffer.alloc(unique, i));
     await app.createSnapshot();
   }
-  app.saved.pendingGroups.length = 0;
+  app.saved.activation = null;
   return app.listSnapshots();
 }
 
