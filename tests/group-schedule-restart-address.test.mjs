@@ -7,7 +7,13 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createIdentity } from '../dist/src/core/peer-transport.js';
 import { SeedHostApplication } from '../dist/src/core/application.js';
 import { RelayNode } from '../dist/src/core/relay.js';
-import { windowsAgentFixture } from './windows-agent-fixture.mjs';
+
+// One fake playit agent per platform, as in group-shared-address.test.mjs: it logs "<secret path>\t<pid>" when it
+// accepts the key, then keeps running until it is stopped.
+async function agentBytes(pidLog) {
+  if (process.platform === 'win32') return (await import('./windows-agent-fixture.mjs')).windowsAgentFixture({ pidLog });
+  return Buffer.from(`#!/bin/sh\nk=c; while [ \${#k} -lt 64 ]; do k="\${k}c"; done\n[ "$(cat "$2")" = "$k" ] || exit 3\nprintf '%s\\t%s\\n' "$2" "$$" >> '${pidLog}'\nexec sleep 100000\n`);
+}
 
 // A nightly scheduled restart of a group world must bring the group's shared address back with the server; otherwise
 // nobody can join until the host notices and restarts it by hand.
@@ -28,7 +34,8 @@ function provider() {
     connect_addresses: [{ value: { address: ADDRESS } }] }], creates: 0, approvals: 0 };
 }
 function agentFor(bytes) {
-  return { url: `https://github.com/playit-cloud/playit-agent/releases/download/v1.0.10/agent-owner.exe`, sha256: createHash('sha256').update(bytes).digest('hex'), file: 'agent-owner.exe', bytes };
+  const file = process.platform === 'win32' ? 'agent-owner.exe' : 'agent-owner.sh';
+  return { url: `https://github.com/playit-cloud/playit-agent/releases/download/v1.0.10/${file}`, sha256: createHash('sha256').update(bytes).digest('hex'), file, bytes };
 }
 function playitDeps(state, binary) {
   return {
@@ -67,7 +74,7 @@ test('a scheduled restart of a group world brings the group address back up', as
   });
   const state = provider();
   relay = new RelayNode(path.join(root, 'relay'), await createIdentity(), { name: 'Owner group', log: () => {}, vault: vault() });
-  const ownerDeps = playitDeps(state, agentFor(await windowsAgentFixture({ pidLog: PID_LOG })));
+  const ownerDeps = playitDeps(state, agentFor(await agentBytes(PID_LOG)));
   owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), {
     groupAddress: ownerDeps,
     resolveGroupLaunchProfile: async () => ({ executable: process.execPath, args: [fixture, '--lifetime-ms=60000'] }),
