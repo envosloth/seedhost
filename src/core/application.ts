@@ -265,6 +265,8 @@ const SNAPSHOT_OPTIONS = Object.freeze({ exclude: isEphemeralServerFile });
 
 const OPTIMIZE_BACKUP = 'Before optimizing';
 const UNDO_OPTIMIZE_BACKUP = 'Before undoing Optimize';
+/** Names of the backups SeedHost pins by itself before a risky change (reset, Optimize, Undo, version switch). */
+const AUTOMATIC_BACKUP_NAME = /^Before (resetting world|optimizing|undoing Optimize|switching to )/;
 /** One line of Optimize's preview. `scope`: 'pc' settings belong to this PC only; 'world' ones travel with the world. */
 export interface OptimizeChange { id: string; group: 'loader' | 'memory' | 'java' | 'game' | 'paper' | 'mods'; scope: 'pc' | 'world'; title: string; notice: string | null; caution: string | null; hint: string }
 interface OptimizePlanInternal {
@@ -404,6 +406,8 @@ export class SeedHostApplication {
   /** The UDP port Geyser was started with, for the process that is running now. */
   private bedrockLaunch?: { process: ServerProcess; serverId: string; port: number };
   private failedStop?: { serverId: string; attemptId: string; process: ServerProcess };
+  /** A group world a refused Quit stopped but couldn't hand to the always-on PC; the next Quit retries the hand-off. */
+  private unpublishedOnQuit?: string;
   private unexpectedExit?: OwnershipLedger;
   private listener?: { host: string; port: number; close: () => Promise<void> };
   private readonly rotations = new Map<string,number>();
@@ -523,10 +527,7 @@ export class SeedHostApplication {
     }
     try { const snapshot = await readScheduleSnapshot(this.root); this.schedules = snapshot.jobs; this.scheduleRevision = snapshot.revision; this.scheduleError = null; }
     catch (error) { this.scheduleError = 'Scheduler disabled: ' + String((error as Error).message).slice(0, 240); this.log(this.scheduleError); }
-    if (!this.scheduleTimer && !this.scheduleError) {
-      this.scheduleTimer = setInterval(() => { void this.tickServerSchedules().catch(error => this.log('Scheduler: ' + String((error as Error).message))); }, 1000);
-      this.scheduleTimer.unref();
-    }
+    this.startScheduleTimer();
     try { for (const k of JSON.parse(await readFile(path.join(this.root,'welcome-history.json'),'utf8'))) if(typeof k==='string')this.greeted.add(k); } catch { /* first run */ }
     await this.loadDisbands();
     this.opened = true;
@@ -539,8 +540,21 @@ export class SeedHostApplication {
       void this.ensureInstalled(unfinished).catch(error => this.log(
         'The interrupted install could not be finished right now; start the world to retry it. ' + String((error as Error).message).slice(0, 400), unfinished.id));
     }
-    // A group world this PC holds without hosting it (a Start that failed, a crash, a change whose hand-back didn't
-    // finish, or a state an older version left behind) goes back to the group now, and is re-checked while the app runs.
+    this.startGroupChecks();
+  }
+
+  private startScheduleTimer(): void {
+    if (!this.scheduleTimer && !this.scheduleError) {
+      this.scheduleTimer = setInterval(() => { void this.tickServerSchedules().catch(error => this.log('Scheduler: ' + String((error as Error).message))); }, 1000);
+      this.scheduleTimer.unref();
+    }
+  }
+
+  /**
+   * A group world this PC holds without hosting it (a Start that failed, a crash, a change whose hand-back didn't
+   * finish, or a state an older version left behind) goes back to the group now, and is re-checked while the app runs.
+   */
+  private startGroupChecks(): void {
     const disbandInterval = this.options.groupDisbandCheckMs ?? (this.groupHandbackCheckMs ? 30000 : 0);
     if (disbandInterval > 0 && !this.disbandTimer) {
       this.disbandTimer = setInterval(() => this.pollDisbands(), disbandInterval);
@@ -552,6 +566,14 @@ export class SeedHostApplication {
       this.handbackTimer.unref();
       setTimeout(() => { void this.reconcileGroupHandbacks(); }, 0).unref();
     }
+  }
+
+  /** Quit was refused: the app keeps running, so everything close() paused must run again. */
+  private resumeAfterRefusedClose(): void {
+    if (!this.opened) return;
+    this.closing = false;
+    this.startScheduleTimer();
+    this.startGroupChecks();
   }
 
   async getState() {
@@ -886,7 +908,9 @@ export class SeedHostApplication {
    * that could still need old history is unresolved (a pending claim, an offer, a hosting session, unreconciled metadata).
    */
   private async retentionInputs(server: SavedServer): Promise<{ keep: string[]; pinned: string[] }> {
-    if (this.saved.activation || this.saved.pendingGroups.length) throw new Error('Pending claim or activation requires retained recovery evidence');
+    // An unfinished claim (journalled in `activation`) may still need old history to recover. A joined group whose world
+    // isn't downloaded yet has no history on this PC, so it must not switch clean-up off for every world.
+    if (this.saved.activation) throw new Error('Pending claim or activation requires retained recovery evidence');
     const keep: string[] = [];
     const pinned: string[] = [];
     for (const entry of this.saved.servers) {
@@ -1064,6 +1088,11 @@ export class SeedHostApplication {
         await rm(entry.storeDir, { recursive: true, force: true });
         await tidyEmptyStoreContainer(this.root, path.dirname(path.resolve(entry.storeDir)));
       } catch { leftover.push(entry.storeDir); }
+    } else if (!storeStillUsed && samePath(entry.storeDir, sharedDefaultStore(this.root))) {
+      // The profile's shared store (imported worlds) with no world left using it: nothing in it can be restored any
+      // more, and pruning refuses an empty keep-list, so the backups would otherwise stay on disk unseen.
+      try { await rm(entry.storeDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }); }
+      catch { leftover.push(entry.storeDir); }
     } else {
       try { pruned = await pruneStore(entry.storeDir, { keep: await this.retainedRevisions(entry.storeDir), ancestors: CLEANUP_ANCESTORS }); }
       catch (error) { this.log('Deleted ' + entry.name + ', but its backups could not be pruned: ' + String((error as Error).message)); }
@@ -2431,8 +2460,9 @@ export class SeedHostApplication {
     }
     if (samePath(resolved, sharedDefaultStore(this.root)) || stillUsed) {
       // Other servers (or a claim still being set up) use this store: only the moved server's own revisions go, and
-      // only those no other server's history still reaches. A pending claim keeps everything for its recovery.
-      if (this.saved.activation || this.saved.pendingGroups.length) {
+      // only those no other server's history still reaches. A pending claim keeps everything for its recovery; a joined
+      // group whose world isn't downloaded yet has no history here and doesn't block this.
+      if (this.saved.activation) {
         this.log('The moved server’s old backups were left in Seed Hosting’s folder while a shared world is being set up; Clean up removes them later.');
         return { removed: false, leftover: null };
       }
@@ -3158,7 +3188,22 @@ export class SeedHostApplication {
           await this.stopServerInsideOperation();
           if (server.group) await this.claimBoundServer(this.requireRelay(), token);
           this.clearServerLogs(server.id);
-          await this.launchInsideOperation(async () => true);
+          // Bring the group's shared address back with the server, exactly like Start does; the Stop above shut it down.
+          let groupAddress: Promise<boolean> | undefined;
+          const startGroupAddress = () => this.timed('group address', () => this.startGroupSharedAddress(server)).catch((error) => {
+            this.log('The group address did not come back after the scheduled restart: ' + String((error as Error)?.message ?? error).slice(0, 240), server.id);
+            return false;
+          });
+          try {
+            await this.launchInsideOperation(async () => true, server.group ? () => { groupAddress ??= startGroupAddress(); } : undefined);
+          } catch (error) {
+            if (groupAddress) { await groupAddress; await this.stopGroupSharedAddress().catch(() => undefined); }
+            throw error;
+          }
+          if (server.group && this.process?.pid !== undefined) {
+            await (groupAddress ?? startGroupAddress());
+            this.watchGroupAddressOnline(server.id, server.group.fingerprint);
+          }
           running.lastOutcome = 'Completed graceful restart and backup';
           this.log('Scheduled restart completed for ' + server.name, server.id);
         } else { throw new Error('Invalid server schedule action'); }
@@ -3380,17 +3425,7 @@ export class SeedHostApplication {
       await ledger.updateSnapshot(safety.id);
       server.snapshotId = safety.id;
       await this.persist();
-      const currentPrefs = this.serverHostingPrefs(server.id);
-      const keptPins = [...new Set([...currentPrefs.pinnedSnapshots, safety.id])];
-      const droppedPins = keptPins.slice(0, Math.max(0, keptPins.length - MAX_PINNED_BACKUPS));
-      this.hostingPrefs.servers[server.id] = {
-        ...currentPrefs,
-        pinnedSnapshots: keptPins.slice(-MAX_PINNED_BACKUPS),
-        releasedSnapshots: [...new Set([...currentPrefs.releasedSnapshots, ...droppedPins])].slice(-50),
-      };
-      await writeHostingPrefs(this.root, this.hostingPrefs).catch(() => undefined);
-      await saveBackupNote(this.root, server.id, safety.id, backupName).catch(() => undefined);
-      this.log(`Saved pinned backup “${backupName}” (${safety.id}).${droppedPins.length ? ` Unpinned the oldest pinned backup to stay within the ${MAX_BACKUP_RETENTION}-backup limit.` : ''}`, server.id);
+      await this.pinNamedBackup(server, safety.id, backupName);
 
       const xmxMatch = server.profile.args.find((a) => /^-Xmx(\d+)([mMgG])$/.exec(a));
       const parsedXmx = xmxMatch ? /^-Xmx(\d+)([mMgG])$/.exec(xmxMatch) : null;
@@ -3881,19 +3916,33 @@ export class SeedHostApplication {
     };
   }
 
-  /** A named backup kept out of the automatic clean-up (pinned), shown by name in Backups. */
+  /**
+   * A named backup SeedHost takes before a risky change (reset, Optimize, Undo, version switch), kept out of the
+   * automatic clean-up (pinned) and shown by name in Backups. It may take a free pin slot or replace an older automatic
+   * pin, but never a backup the person pinned: those are promised to survive clean-up. When every slot holds the
+   * person's own pins, the backup is saved unpinned and the log says so.
+   */
   private async pinNamedBackup(server: SavedServer, snapshotId: string, name: string): Promise<void> {
     const currentPrefs = this.serverHostingPrefs(server.id);
-    const keptPins = [...new Set([...currentPrefs.pinnedSnapshots, snapshotId])];
-    const droppedPins = keptPins.slice(0, Math.max(0, keptPins.length - MAX_PINNED_BACKUPS));
+    const notes = (await readBackupNotes(this.root).catch(() => ({} as Awaited<ReturnType<typeof readBackupNotes>>)))[server.id] ?? {};
+    const automatic = (id: string) => AUTOMATIC_BACKUP_NAME.test(notes[id] ?? '');
+    const others = currentPrefs.pinnedSnapshots.filter((id) => id !== snapshotId);
+    const dropped: string[] = [];
+    while (others.length >= MAX_PINNED_BACKUPS) {
+      const oldestAutomatic = others.findIndex(automatic);
+      if (oldestAutomatic < 0) break;
+      dropped.push(...others.splice(oldestAutomatic, 1));
+    }
+    const pinned = others.length < MAX_PINNED_BACKUPS;
     this.hostingPrefs.servers[server.id] = {
       ...currentPrefs,
-      pinnedSnapshots: keptPins.slice(-MAX_PINNED_BACKUPS),
-      releasedSnapshots: [...new Set([...currentPrefs.releasedSnapshots, ...droppedPins])].slice(-50),
+      pinnedSnapshots: pinned ? [...others, snapshotId] : others,
+      releasedSnapshots: [...new Set([...currentPrefs.releasedSnapshots, ...dropped])].slice(-50),
     };
     await writeHostingPrefs(this.root, this.hostingPrefs).catch(() => undefined);
     await saveBackupNote(this.root, server.id, snapshotId, name).catch(() => undefined);
-    this.log(`Saved pinned backup “${name}” (${snapshotId}).`, server.id);
+    if (pinned) this.log(`Saved pinned backup “${name}” (${snapshotId}).${dropped.length ? ' It replaced the older automatic pinned backup.' : ''}`, server.id);
+    else this.log(`Saved backup “${name}” (${snapshotId}). Kept your ${others.length} pinned backups, so this one isn’t pinned and later clean-up may remove it. Unpin one in Backups to keep it.`, server.id);
   }
 
   /** Measure on a throwaway copy with a fresh test world; never fails the caller (null = not measured). */
@@ -4533,6 +4582,17 @@ export class SeedHostApplication {
           }
           if (this.process === launched) this.emitStateEvent();
           if ((state !== 'offline' && state !== 'failed') || this.process !== launched || this.controlledProcess === launched) return;
+          if (this.failedStop?.process === launched) {
+            // The person pressed Stop and Java needed longer than the stop timeout. Its exit ends their Stop: it is
+            // not a crash and must never restart the server. Ownership stays uncertain (set when the Stop timed out),
+            // so Confirm stopped & recover still checks the save before anything else happens.
+            this.failedStop = undefined;
+            this.closeGroupHostSession();
+            void this.closeGameGateway();
+            this.log('Java finished stopping after the stop timeout. Its save was not verified: press Confirm stopped & recover to check it and take a fresh backup.', server.id);
+            this.emitStateEvent();
+            return;
+          }
           this.closeGroupHostSession();
           void this.closeGameGateway();
           this.unexpectedExit = ledger;
@@ -7132,7 +7192,13 @@ export class SeedHostApplication {
   }
 
   private async park(verifiedSnapshotId?: string): Promise<void> {
+    // The group's always-on PC refuses a hand-off while this PC's last hosting session is still unresolved there.
+    // A Stop that couldn't reach it leaves exactly that state; resolve it first (a no-op when nothing is pending),
+    // so the automatic hand-back and "Give the world back" work instead of retrying a refusal forever.
+    const server = this.activeServer();
+    if (server?.group) await this.finishGroupHostReservation(server.id);
     await this.transferOwnership(this.requireRelay(), verifiedSnapshotId);
+    if (server && this.unpublishedOnQuit === server.id) this.unpublishedOnQuit = undefined;
   }
 
   private isRelay(peer: SavedPeer): boolean {
@@ -8148,12 +8214,27 @@ export class SeedHostApplication {
     clearInterval(this.disbandTimer); this.disbandTimer = undefined;
     clearInterval(this.handbackTimer); this.handbackTimer = undefined;
     if (this.handbackRun) await this.handbackRun;
-    if (this.busy) throw new Error('An operation is in progress; wait before closing');
+    if (this.busy) { this.resumeAfterRefusedClose(); throw new Error('An operation is in progress; wait before closing'); }
     this.cancelPendingCrashRestart();
     clearInterval(this.scheduleTimer); this.scheduleTimer = undefined;
     if (this.scheduleTick) await this.scheduleTick;
-    await this.closeGameGateway();
-    if (this.process?.pid) await this.stopServer();
+    try {
+      await this.closeGameGateway();
+      if (this.process?.pid) await this.stopServer();
+      else {
+        // An earlier Quit stopped a group world but couldn't hand it to the always-on PC. Retry that hand-off now;
+        // closing quietly would strand the session's progress on this PC.
+        const pending = this.unpublishedOnQuit;
+        if (pending && this.saved.servers.some(entry => entry.id === pending)) {
+          await this.operation('stopServer', () => this.onServer(pending, () => this.stopServerInsideOperation()));
+        }
+      }
+      this.unpublishedOnQuit = undefined;
+    } catch (error) {
+      if ((error as { code?: string })?.code === GROUP_PUBLISH_PENDING) this.unpublishedOnQuit ??= this.activeServer()?.id;
+      this.resumeAfterRefusedClose();
+      throw error;
+    }
     await this.stopGroupSharedAddress().catch(() => undefined);
     if (this.listener) { await this.listener.close(); this.listener = undefined; }
     this.closeGroupHostSession();

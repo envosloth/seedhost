@@ -9,6 +9,21 @@ import { PlayitApiRefusal, safeDirectEndpoint, type DirectEndpoint } from './pla
 import { ensureBedrockTunnel, removeBedrockTunnels } from './bedrock-tunnel.js';
 import { checkPlayitAddress, type HealthTarget } from './address-health.js';
 
+/**
+ * Windows denies replacing a file another process briefly holds open (an antivirus or indexer scan, or a reader
+ * without delete-sharing). Retry only that transient denial, as the relay friends store does; a lasting one still fails.
+ */
+async function renameRetryingWindowsLock(from: string, to: string): Promise<void> {
+  const delays = process.platform === 'win32' ? [10, 20, 40, 80, 160, 320] : [];
+  for (let attempt = 0; ; attempt++) {
+    try { await rename(from, to); return; }
+    catch (error) {
+      if (attempt >= delays.length || !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    }
+  }
+}
+
 /*
  * One-click public address.
  *
@@ -293,7 +308,7 @@ export class PublicAddress {
       try { await handle.writeFile(JSON.stringify(saved)); await handle.sync(); } finally { await handle.close(); }
       // Cancellation may happen at every filesystem await, not just when enqueued.
       if (epoch !== this.epoch) return;
-      await rename(temporary, this.savedFile);
+      await renameRetryingWindowsLock(temporary, this.savedFile);
     } finally { await rm(temporary, { force: true }); }
   }
 
@@ -386,8 +401,9 @@ export class PublicAddress {
     this.cancelled = true; ++this.epoch;
     await this.stopAgent();
     // A rename already issued cannot be cancelled. Drain it before reading, then
-    // publish off last; otherwise a first credential write can appear after ENOENT.
-    await this.writing;
+    // publish off last; otherwise a first credential write can appear after ENOENT. An earlier save that failed was
+    // already reported; it must not stop the person from turning the address off.
+    await this.writing.catch(() => undefined);
     const saved = await this.read();
     if (saved) await this.write({ ...saved, enabled: false });
     this.running = undefined;
@@ -826,7 +842,7 @@ export class PublicAddress {
 
   /** Runtime shutdown is not the user's off choice. Fence all continuations and
    * drain already-issued publication without clearing enabled or route ownership. */
-  async close(): Promise<void> { this.invalidateVerification('off'); this.cancelled = true; ++this.epoch; this.running = undefined; await this.stopAgent(); await this.writing; this.progress = { state: 'off', address: null, detail: 'Public agent stopped on this PC.', approveUrl: null }; }
+  async close(): Promise<void> { this.invalidateVerification('off'); this.cancelled = true; ++this.epoch; this.running = undefined; await this.stopAgent(); await this.writing.catch(() => undefined); this.progress = { state: 'off', address: null, detail: 'Public agent stopped on this PC.', approveUrl: null }; }
 }
 
 /**

@@ -40,14 +40,13 @@ test('a conflict branch descending through the replaceable chain retains its sha
  await readSnapshot(store,branch.id);await readSnapshot(store,fork.id);await readSnapshot(store,two.id);
  await assert.rejects(readFile(path.join(store,'snapshots',one.id+'.json')),{code:'ENOENT'});
 });
-for(const protection of ['offer','uncertain','unreadable-ledger','journal','pending-group','activation']) test('automatic retention refuses '+protection,async t=>{
+for(const protection of ['offer','uncertain','unreadable-ledger','journal','activation']) test('automatic retention refuses '+protection,async t=>{
  const {app,add,root,identity}=await fixture(t),other=await add('other'),server=await add('active');
  const prior=await readSnapshot(server.storeDir,server.snapshotId),ledger=new OwnershipLedger(other.ledgerFile,identity.fingerprint);
  if(protection==='offer') await ledger.prepareTransfer('a'.repeat(64),other.snapshotId);
  if(protection==='uncertain') await ledger.markUncertain();
  if(protection==='unreadable-ledger') await writeFile(other.ledgerFile,'corrupt');
  if(protection==='journal') await saveAdmission(path.join(root,'profile'),{version:1,serverId:other.id,deviceId:identity.fingerprint,relayFingerprint:'a'.repeat(64),revision:{generation:1,snapshotId:prior.id,lineage:'lineage',reservation:crypto.randomUUID()},attempted:true,acknowledged:false,stopped:false,recoverySnapshot:prior.id,phase:'attempted'});
- if(protection==='pending-group') app.saved.pendingGroups.push({fingerprint:'a'.repeat(64),parkOnStop:false,adoptable:false});
  if(protection==='activation') app.saved.activation={serverId:other.id};
  await writeFile(path.join(server.serverDir,'world.dat'),'replacement');await app.createSnapshot();
  await readSnapshot(server.storeDir,prior.id);await readFile(path.join(server.storeDir,'objects',prior.files.find(f=>f.path==='world.dat').hash));
@@ -106,4 +105,12 @@ test('repeated graceful Stop keeps only its durable final backup',async t=>{
   assert.equal((await app.listSnapshots()).length,1);await missing(path.join(server.storeDir,'snapshots',old+'.json'));
   assert.equal((await app.getState()).server.ownership.state,'owned');
  }
+});
+test('automatic retention still runs while a joined group has no downloaded world (it holds no history here)',async t=>{
+ const {app,add}=await fixture(t),server=await add('active');
+ const prior=await readSnapshot(server.storeDir,server.snapshotId);
+ app.saved.pendingGroups.push({fingerprint:'a'.repeat(64),parkOnStop:false,adoptable:false});
+ await writeFile(path.join(server.serverDir,'world.dat'),'replacement');await app.createSnapshot();
+ assert.ok(!(await app.getState()).logs.some(line=>/retention deferred/.test(line)));
+ await assert.rejects(readFile(path.join(server.storeDir,'snapshots',prior.id+'.json')),{code:'ENOENT'});
 });

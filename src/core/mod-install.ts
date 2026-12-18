@@ -40,14 +40,26 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
     }
     return version;
   };
-  const visit = async (key: string | null, pinned: string | null, inherited: ModSide[] | undefined, depth: number): Promise<void> => {
+  // An unpinned dependency ("needs Fabric API", any version) that is already installed for this exact target and
+  // still fits is kept. Otherwise a routine upstream update of the dependency would block every install and update.
+  const installedVersion = async (projectId: string): Promise<ModVersion | undefined> => {
+    for (const record of index.mods.filter((entry) => entry.source.projectId === projectId)) {
+      if (record.source.loader !== target.loader || record.source.gameVersion !== target.gameVersion || !await sourceMatches(serverDir, record)) continue;
+      const version = await getVersion(record.source.versionId).catch(() => undefined);
+      if (version && version.projectId === projectId && version.file.sha512 === record.source.sha512 && versionCompatible(version, target)) return version;
+    }
+    return undefined;
+  };
+  const dependents = new Map<string, string>();
+  const visit = async (key: string | null, pinned: string | null, inherited: ModSide[] | undefined, depth: number, parentTitle?: string): Promise<void> => {
     if (++visits > 1000 || depth > 32 || selected.size > 100) throw new Error('Mod dependency graph exceeds the safety limit');
     const pinnedVersion = pinned ? await getVersion(pinned) : undefined;
     if (pinnedVersion && key && pinnedVersion.projectId !== key) throw new Error('Required dependency version belongs to another project');
     const project = await getProject(key ?? pinnedVersion!.projectId);
     const previous = selected.get(project.id);
     if (previous && pinned && previous.version.id !== pinned) throw new Error(`Conflicting required versions of ${project.title}; nothing installed`);
-    const version = previous?.version ?? pinnedVersion ?? await client.compatibleVersion(project.id, target, project.title);
+    if (parentTitle && !dependents.has(project.id)) dependents.set(project.id, parentTitle);
+    const version = previous?.version ?? pinnedVersion ?? (depth > 0 ? await installedVersion(project.id) : undefined) ?? await client.compatibleVersion(project.id, target, project.title);
     if (version.projectId !== project.id || !versionCompatible(version, target)) throw new Error(`${project.title} has no version for ${target.loader} ${target.gameVersion}`);
     const wanted = inherited ?? project.placement;
     if (wanted.some((side) => !project.supportedSides.includes(side))) throw new Error(`${project.title} does not support the required mod target`);
@@ -55,7 +67,7 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
     if (previous && merged.length === previous.targets.length) return; // Cycles are bounded and side propagation reaches a fixed point.
     selected.set(project.id, { project, version, targets: merged });
     if (selected.size > 100) throw new Error('Mod dependency graph exceeds the safety limit');
-    for (const dependency of version.requiredProjects) await visit(dependency.projectId, dependency.versionId, merged, depth + 1);
+    for (const dependency of version.requiredProjects) await visit(dependency.projectId, dependency.versionId, merged, depth + 1, project.title);
   };
   await visit(input.projectId, input.versionId ?? null, input.targets, 0);
 
@@ -81,7 +93,12 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
   for (const mod of selected.values()) {
     const records = index.mods.filter((record) => record.source.projectId === mod.project.id);
     for (const record of records) {
-      if (await sourceMatches(serverDir, record) && (record.source.versionId !== mod.version.id || record.source.sha512 !== mod.version.file.sha512 || record.source.loader !== target.loader || record.source.gameVersion !== target.gameVersion)) throw new Error(`${mod.project.title} has a conflicting installed version; remove it first`);
+      if (await sourceMatches(serverDir, record) && (record.source.versionId !== mod.version.id || record.source.sha512 !== mod.version.file.sha512 || record.source.loader !== target.loader || record.source.gameVersion !== target.gameVersion)) {
+        const dependent = dependents.get(mod.project.id);
+        // A dependency other mods rely on can't be removed, so point at the step that works: updating it.
+        if (dependent) throw new Error(`${dependent} needs a newer ${mod.project.title} than the one installed. Update ${mod.project.title} in the Mods tab first, then try again. Nothing was changed.`);
+        throw new Error(`${mod.project.title} has a conflicting installed version; remove it first`);
+      }
     }
     const targets: ModSide[] = [];
     for (const side of mod.targets) {

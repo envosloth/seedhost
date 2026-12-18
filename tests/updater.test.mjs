@@ -506,3 +506,47 @@ test('Linux apply scripts and launcher use pure LF, pass bash -n syntax check, a
   assert.match(launcher, /SEEDHOST_LAUNCHER/);
   assert.match(launcher, /install_mode="packaged"/);
 });
+
+
+// A package download is judged by progress, not by total time: a ~160 MB release on a slow line must finish, and a
+// transfer that stops sending data must fail with a plain reason instead of hanging or aborting mid-way.
+function trickleServer({ total, chunk, everyMs, stallAfter = Infinity }) {
+  const server = createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': String(total) });
+    let sent = 0;
+    const timer = setInterval(() => {
+      if (sent >= stallAfter) return; // Keeps the connection open with no further data.
+      const n = Math.min(chunk, total - sent);
+      if (n <= 0) { clearInterval(timer); response.end(); return; }
+      response.write(Buffer.alloc(n, 7)); sent += n;
+    }, everyMs);
+    response.on('close', () => clearInterval(timer));
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}` })));
+}
+
+test('a slow but steady package download is not cut off by a fixed time limit', async (t) => {
+  const root = await mkdtemp(path.join(scratch, 'sh-update-slow-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { server, base } = await trickleServer({ total: 400, chunk: 20, everyMs: 60 });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  // Progress never pauses for 400 ms, but the whole transfer takes about 1.2 s: three times the stall window.
+  const updater = new Updater({ root: path.join(root, 'updates'), currentVersion: '1.0.3', packaged: true, platform: 'win32', arch: 'x64', apiOrigin: base, downloadStallMs: 400 });
+  const destination = path.join(root, 'package.part');
+  const started = Date.now();
+  await updater.streamToFile(`${base}/SeedHost-1.0.4-win32-x64.zip`, destination, 400, () => {});
+  assert.ok(Date.now() - started > 800, 'the transfer outlived the stall window several times over');
+  assert.equal((await readFile(destination)).length, 400);
+});
+
+test('a package download that stops receiving data fails with a plain reason', async (t) => {
+  const root = await mkdtemp(path.join(scratch, 'sh-update-stall-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { server, base } = await trickleServer({ total: 400, chunk: 20, everyMs: 30, stallAfter: 100 });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const updater = new Updater({ root: path.join(root, 'updates'), currentVersion: '1.0.3', packaged: true, platform: 'win32', arch: 'x64', apiOrigin: base, downloadStallMs: 400 });
+  const started = Date.now();
+  await assert.rejects(updater.streamToFile(`${base}/SeedHost-1.0.4-win32-x64.zip`, path.join(root, 'package.part'), 400, () => {}),
+    /stopped receiving data/i);
+  assert.ok(Date.now() - started < 5000, 'a stalled download gives up after the stall window, not after minutes');
+});
