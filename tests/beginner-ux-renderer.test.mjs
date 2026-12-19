@@ -467,4 +467,3 @@ test('the first-run guide offers a modpack from the create form too', async t =>
   await page.locator('#setup-modpack-back').click();
   assert.equal(await page.locator('#setup-create-form').isVisible(),true,'Back returns to the create form, not the welcome choices');
 });
-

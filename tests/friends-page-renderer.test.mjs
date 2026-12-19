@@ -251,4 +251,3 @@ test('the world\'s Sharing list shows a member as in the group instead of offeri
  assert.match(await env.textContent(),/in this group/i);
  assert.equal(await bob.locator('[data-host-invite]').count(),1);
 });
-
