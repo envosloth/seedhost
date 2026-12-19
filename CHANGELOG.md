@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.5
+
+Stable release for Windows and Linux x64. Both portable builds are unsigned.
 
 - **New server:** The create form now offers **Install a modpack instead**. Pick a modpack from Modrinth or open a local .mrpack file, and Seed Hosting sets up the loader, Java and mods for the new world. **Back** returns to the create form with what you typed.
 - **Friends:** A friend who is already in one of your hosting groups is no longer offered an invite to it: not in their Friends menu, not in the world's Sharing list and not in the setup guide. When they leave the group, the invite comes back.
