@@ -197,8 +197,9 @@ test('error banner keeps the plain message and adds Copy details', async () => {
   const message = await page.locator('#error-text').textContent();
   assert.match(message, /Couldn’t switch servers/);
   await click('#error-copy');
+  // The label says Copied for 2 s; watch for it instead of reading it once later on a busy machine.
+  await page.waitForFunction(() => /Copied/.test(document.getElementById('error-copy').textContent));
   await page.waitForFunction(async m => (await window.dashboardFixture.clipboardText()) === m, message);
-  assert.match(await page.locator('#error-copy').textContent(), /Copied/);
 });
 
 test('journey: create a world → start → stop → open its page → delete (fixture only)', async () => {
