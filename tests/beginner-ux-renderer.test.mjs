@@ -34,7 +34,8 @@ async function renderer(t, state = appState()) {
         if (serverId===null) {f.state.newServerOnboarding=saved;if(!f.state.server)f.state.onboarding=saved;}
         else {f.state.onboarding=saved;if(f.state.server)f.guides[serverId??f.state.server.id]=saved;else f.state.newServerOnboarding=saved;}
       }
-      if (method === 'createServer') {
+      if (method === 'searchModpacks') return { hits: [{ projectId: 'pack-cobble', title: 'Cobblemon Official', author: 'fixture', description: 'Pokémon in Minecraft.', loaders: ['fabric'], gameVersions: ['1.21.1'] }], total: 1 };
+      if (method === 'createServer' || method === 'createServerFromMrpack') {
         if(f.cancelCreate)return null;
         if(f.failCreate)throw new Error('TEST create failure');
         if(f.createReadbackMismatch)return undefined;
@@ -419,3 +420,51 @@ test('hosting acceptance keeps an existing local world and never suggests receiv
   assert.deepEqual(await page.evaluate(()=>window.fixture.state.server),world);
   assert.equal(await page.locator('#friend-code,#invite-code').count(),0);
 });
+
+test('New server offers a modpack as well as a blank world, and Back keeps what was typed', async t => {
+  const existing=server(), finished={...progress('ready'),dismissed:true,completed:true,skipped:['friends','gateway']};
+  const page=await renderer(t, appState(existing,{onboarding:finished,newServerOnboarding:progress()}));
+  await page.locator('#add-server').click();
+  assert.equal(await page.locator('#setup-create-form').isVisible(),true,'New server still opens straight on the create form');
+  const offer=page.locator('#setup-create-use-modpack');
+  assert.equal(await offer.isVisible(),true,'the create form offers a modpack');
+  assert.match(await offer.textContent(),/modpack/i);
+  await page.locator('#setup-name').fill('Second world');
+  await offer.click();
+  assert.equal(await page.locator('#setup-modpack-form').isVisible(),true);
+  assert.equal(await page.locator('#setup-create-form').isHidden(),true);
+  assert.equal(await page.locator('#setup-title').textContent(),'Install a modpack');
+  await page.waitForFunction(()=>document.querySelectorAll('#setup-modpack-list button[data-setup-modpack]').length===1);
+  assert.ok(await page.evaluate(()=>window.fixture.calls.some(c=>c.method==='searchModpacks')),'popular modpacks load straight away');
+  // Back returns to the create form it came from, with the typed name intact.
+  await page.locator('#setup-modpack-back').click();
+  assert.equal(await page.locator('#setup-create-form').isVisible(),true);
+  assert.equal(await page.locator('#setup-name').inputValue(),'Second world');
+});
+
+test('a modpack chosen from New server becomes a new world next to the existing one', async t => {
+  const existing=server(), finished={...progress('ready'),dismissed:true,completed:true,skipped:['friends','gateway']};
+  const page=await renderer(t, appState(existing,{onboarding:finished,newServerOnboarding:progress()}));
+  await page.locator('#add-server').click();
+  await page.locator('#setup-create-use-modpack').click();
+  await page.locator('#setup-modpack-list button[data-setup-modpack="pack-cobble"]').click();
+  assert.equal(await page.locator('#setup-modpack-name').inputValue(),'Cobblemon Official');
+  await page.locator('#setup-modpack-create').click();
+  await page.waitForFunction(()=>window.fixture.calls.some(c=>c.method==='createServerFromMrpack'));
+  const call=await page.evaluate(()=>window.fixture.calls.find(c=>c.method==='createServerFromMrpack').payload);
+  assert.equal(call.source,'modrinth'); assert.equal(call.projectId,'pack-cobble'); assert.equal(call.name,'Cobblemon Official');
+  await page.waitForFunction(()=>window.fixture.state.servers.length===2);
+  assert.ok(await page.evaluate(()=>window.fixture.state.servers.some(s=>s.id==='beginner-fixture')),'the existing world is untouched');
+});
+
+test('the first-run guide offers a modpack from the create form too', async t => {
+  const page=await renderer(t);
+  // With no world yet, the guide is already open on its welcome choices.
+  await page.locator('#setup-choose-create').click();
+  assert.equal(await page.locator('#setup-create-use-modpack').isVisible(),true);
+  await page.locator('#setup-create-use-modpack').click();
+  assert.equal(await page.locator('#setup-modpack-form').isVisible(),true);
+  await page.locator('#setup-modpack-back').click();
+  assert.equal(await page.locator('#setup-create-form').isVisible(),true,'Back returns to the create form, not the welcome choices');
+});
+

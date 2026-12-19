@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **New server:** The create form now offers **Install a modpack instead**. Pick a modpack from Modrinth or open a local .mrpack file, and Seed Hosting sets up the loader, Java and mods for the new world. **Back** returns to the create form with what you typed.
+
 ## 1.0.4
 
 Stable release for Windows and Linux x64. Both portable builds are unsigned.
