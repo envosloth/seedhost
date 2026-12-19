@@ -6378,10 +6378,11 @@ export class SeedHostApplication {
       catch (error) {
         // This PC already received the group's own authenticated refusal (closed, or this PC removed), and now its
         // always-on PC can't be reached (it is normally switched off after a disband). The membership already ended, so
-        // removing the group finishes here instead of waiting forever. Nothing is deleted on this path.
+        // removing the group finishes here instead of waiting forever. A handed-back copy is out of date (the group has
+        // that world) and goes exactly as it does when the always-on PC is online; a copy this PC holds is kept.
         offlineClosed = this.confirmedClosed.has(fingerprint) && !deniedByRelay(error) && !(error instanceof RelayMembershipEnded);
         if (offlineClosed) {
-          this.log('This group was already closed by its owner, and its always-on PC can’t be reached now, so this PC removed it from its list. Any copy of the world here was kept as a normal world.');
+          this.log('This group was already closed by its owner, and its always-on PC can’t be reached now, so this PC removed it from its list.');
         } else {
         // The group's own always-on PC refuses this PC (the group was disbanded, or this PC removed): the membership
         // already ended, so leaving finishes here. Offline or unverifiable answers still change nothing.
@@ -6396,7 +6397,7 @@ export class SeedHostApplication {
       // The relay refuses to let the holder of the newest world leave, so the group keeps every change. A copy this
       // PC has handed back is only a stale local copy of the group's world, and leaving removes it from this PC.
       // A copy this PC still records as its own ('owned') is kept: fail closed when the two records disagree.
-      const deleteCopy = server !== null && handedBack && !offlineClosed;
+      const deleteCopy = server !== null && handedBack;
       const index = server ? this.saved.servers.indexOf(server) : -1;
       if (server) server.group = null;
       if (deleteCopy) {

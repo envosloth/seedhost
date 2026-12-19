@@ -68,15 +68,18 @@ test('a group that is only unreachable (never confirmed closed) still refuses to
   assert.equal((await f.member.listHostingGroups()).length, 1, 'membership retained');
 });
 
-test('a world copy from a confirmed-closed group is kept as a normal world when its always-on PC is offline', async (t) => {
+// The member's copy was handed back, so the group already has that world and this copy is out of date. With the
+// group's always-on PC online, leaving a closed group removes such a copy; offline must do the same. Keeping it would
+// leave a world that can neither start nor be deleted (its ownership points at the closed group's PC).
+test('an out-of-date copy from a confirmed-closed group is removed when its always-on PC is offline, as when online', async (t) => {
   const f = await disbanded(t, { claim: true });
   const before = (await f.member.getState()).server;
   await f.member.checkHostingGroups();
   await f.relay.close();
   const result = await f.member.leaveGroup(before.id, f.pin);
   assert.equal(result.left, true);
-  assert.equal(result.deleted, false, 'nothing is deleted without the always-on PC confirming it right now');
+  assert.equal(result.deleted, true, 'the stale copy is removed');
   const state = await f.member.getState();
-  assert.ok(state.servers.some((entry) => entry.id === before.id), 'the copy stays on this PC');
+  assert.ok(!state.servers.some((entry) => entry.id === before.id), 'no stuck world is left in the list');
   assert.deepEqual(await f.member.listHostingGroups(), []);
 });
