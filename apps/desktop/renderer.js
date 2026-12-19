@@ -3164,7 +3164,8 @@
       const online = $('keep-online-online');
       const stateName = offline ? 'offline'
         : effectivePhase === 'online' ? 'online'
-        : effectivePhase === 'setup' || effectivePhase === 'needs-setup' ? 'setup'
+        // needs-setup waits on the user, so it never gets the pulsing "in progress" state (its label says what to do).
+        : effectivePhase === 'setup' ? 'setup'
         : effectivePhase === 'error' ? 'offline'
         : !k.keptByThisPc ? 'online' : 'offline';
       if (online.dataset.state !== stateName) online.dataset.state = stateName;
