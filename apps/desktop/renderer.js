@@ -547,6 +547,7 @@
     $('setup-import').disabled = blocked || Boolean(server);
     $('setup-choose-create').disabled = blocked || Boolean(server);
     if ($('setup-choose-modpack')) $('setup-choose-modpack').disabled = blocked || Boolean(server);
+    if ($('setup-create-use-modpack')) $('setup-create-use-modpack').disabled = blocked || Boolean(server);
     $('setup-choose-join').disabled = blocked;
     // Runtime stage.
     const runtimeLocked = blocked || !server || !isStopped() || !ownsServer() || Boolean(server.modInstallError);
@@ -817,8 +818,17 @@
   });
   $('import-server-empty').addEventListener('click', () => { if (!$('import-server-empty').disabled) openImport(); });
   $('setup-choose-create').addEventListener('click', () => { if ($('setup-choose-create').disabled) return; setupMode = 'create'; renderSetup(); $('setup-name').focus(); });
-  $('setup-choose-modpack')?.addEventListener('click', () => { if ($('setup-choose-modpack').disabled) return; setupMode = 'modpack'; renderSetup(); if (setupModpackQuery === null && !setupModpackLoading) void searchSetupModpacks(0, ''); $('setup-modpack-query')?.focus(); });
-  $('setup-modpack-back')?.addEventListener('click', () => { setupMode = 'choose'; renderSetup(); });
+  // A modpack can be picked from the welcome choices or straight from the create form (New server opens there).
+  // Back returns to whichever screen the person came from, with anything typed there kept.
+  let setupModpackReturn = 'choose';
+  function openSetupModpack(from) {
+    setupModpackReturn = from; setupMode = 'modpack'; renderSetup();
+    if (setupModpackQuery === null && !setupModpackLoading) void searchSetupModpacks(0, '');
+    $('setup-modpack-query')?.focus();
+  }
+  $('setup-choose-modpack')?.addEventListener('click', () => { if (!$('setup-choose-modpack').disabled) openSetupModpack('choose'); });
+  $('setup-create-use-modpack')?.addEventListener('click', () => { if (!$('setup-create-use-modpack').disabled) openSetupModpack('create'); });
+  $('setup-modpack-back')?.addEventListener('click', () => { setupMode = setupModpackReturn; renderSetup(); if (setupMode === 'create') $('setup-name').focus(); });
   $('setup-choose-join').addEventListener('click', async () => {
     if ($('setup-choose-join').disabled) return;
     await saveSetup('friends');
@@ -856,7 +866,7 @@
     renderFriends();
   });
   $('setup-back').addEventListener('click', () => {
-    if (setupDraft.step === 'server' && (setupMode === 'create' || setupMode === 'modpack')) { setupMode = 'choose'; return renderSetup(); }
+    if (setupDraft.step === 'server' && (setupMode === 'create' || setupMode === 'modpack')) { setupMode = setupMode === 'modpack' ? setupModpackReturn : 'choose'; return renderSetup(); }
     return saveSetup(setupSteps[Math.max(0, setupSteps.indexOf(setupDraft.step) - 1)]);
   });
   // “Join a friend’s world” lands on the Friends page: the guide closes first, then sign-in or the add-by-username form is focused.

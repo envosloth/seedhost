@@ -211,3 +211,43 @@ test('open hosting groups put secondary actions in a menu with inline confirmati
  await page.waitForFunction(fp=>!document.querySelector(`[data-hosting-group="${fp}"]`),CLOVER);
  assert.deepEqual((await page.evaluate(()=>window.fixture.calls)).filter(c=>c.method==='leaveGroup').map(c=>c.payload),[{id:'alpha',fingerprint:CLOVER}]);
 });
+
+// A friend who is already in a hosting group is never offered an invite to it; once they leave, the invite returns.
+test('Invite to group disappears for a friend already in that group and comes back after they leave',async()=>{
+ const members=(...names)=>[{name:'pugsy',you:true,owner:true},...names.map(name=>({name,you:false,owner:false}))];
+ await reset({accountFriends:[{username:'envo_sloth',since:1720000000000},{username:'bob_builder',since:1720000000000}],
+  groups:[group(CLOVER,'Clover Springs',{pending:false,serverId:'alpha',serverName:'Clover Springs'}),group(MINE,'Mossy crew',{pending:false,serverId:'beta',serverName:'Mossy Hollow'})],
+  checked:[{fingerprint:CLOVER,closed:false,reachable:true,members:members('envo_sloth')},{fingerprint:MINE,closed:false,reachable:true,members:members('@Envo_Sloth')}]});
+ await friendsPage();
+ const env=page.locator('#account-friends-list [data-friend-username="envo_sloth"]'),bob=page.locator('#account-friends-list [data-friend-username="bob_builder"]');
+ await page.locator('#hosting-groups-card .group-member-name').filter({hasText:'envo_sloth'}).first().waitFor();
+ await env.locator('.card-menu > summary').click();
+ assert.equal(await env.locator('[data-friend-invite]').count(),0,'no invite to a group they are already in');
+ assert.match(await env.locator('.card-menu').textContent(),/already in/i,'the menu says why');
+ await env.locator('.card-menu > summary').click();
+ await bob.locator('.card-menu > summary').click();
+ assert.equal(await bob.locator('[data-friend-invite]').count(),2,'friends outside the groups can still be invited');
+ await bob.locator('.card-menu > summary').click();
+ // envo_sloth leaves Clover Springs: the next group check brings that invite back (and only that one).
+ await page.evaluate(({CLOVER,MINE})=>{window.fixture.checked=[{fingerprint:CLOVER,closed:false,reachable:true,members:[{name:'pugsy',you:true,owner:true}]},{fingerprint:MINE,closed:false,reachable:true,members:[{name:'pugsy',you:true,owner:true},{name:'@Envo_Sloth',you:false,owner:false}]}];},{CLOVER,MINE});
+ await page.locator('#hosting-requests-refresh').click();
+ await page.waitForFunction(()=>![...document.querySelectorAll('#hosting-groups-card [data-hosting-group]')][0]?.textContent.includes('envo_sloth'));
+ await env.locator('.card-menu > summary').click();
+ const invites=env.locator('[data-friend-invite]');
+ assert.equal(await invites.count(),1);
+ assert.equal((await invites.textContent()).trim(),'Invite to “Clover Springs”');
+});
+
+test('the world\'s Sharing list shows a member as in the group instead of offering Invite',async()=>{
+ await reset({accountFriends:[{username:'envo_sloth',since:1720000000000},{username:'bob_builder',since:1720000000000}],
+  groups:[group(CLOVER,'Clover Springs',{pending:false,serverId:'alpha',serverName:'Mossy Hollow'})],
+  checked:[{fingerprint:CLOVER,closed:false,reachable:true,members:[{name:'pugsy',you:true,owner:true},{name:'envo_sloth',you:false,owner:false}]}]});
+ await page.evaluate(CLOVER=>{window.fixture.state.relay={fingerprint:CLOVER,host:'127.0.0.1',port:47625,name:'Clover Springs'};window.fixture.listener?.({type:'state'});window.dispatchEvent(new Event('seedhost-account-changed'));},CLOVER);
+ await friendsPage();
+ await page.locator('#hosting-groups-card .group-member-name').filter({hasText:'envo_sloth'}).first().waitFor();
+ const env=page.locator('#hosting-friend-list [data-host-invite-username="envo_sloth"]'),bob=page.locator('#hosting-friend-list [data-host-invite-username="bob_builder"]');
+ await page.waitForFunction(()=>document.querySelector('#hosting-friend-list [data-host-invite-username="envo_sloth"]')&&!document.querySelector('#hosting-friend-list [data-host-invite="envo_sloth"]'));
+ assert.equal(await env.locator('[data-host-invite]').count(),0);
+ assert.match(await env.textContent(),/in this group/i);
+ assert.equal(await bob.locator('[data-host-invite]').count(),1);
+});

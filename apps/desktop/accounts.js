@@ -13,6 +13,11 @@
   const validGroupCheck=g=>g&&validPin(g.fingerprint)&&typeof g.closed==='boolean'&&typeof g.reachable==='boolean'&&Array.isArray(g.members);
   const isGroupClosed=g=>Boolean(groupChecks.get(g.fingerprint)?.closed??g.closed);
   const openGroups=()=>hostingGroups.filter(g=>!isGroupClosed(g));
+  // Who the group's own always-on PC lists as members (last check). Members join with their account username, so a
+  // friend already in a group is never offered an invite to it; after they leave, the next check brings it back.
+  const memberHandle=name=>String(name).replace(/^@/,'').toLowerCase();
+  const groupMembers=pin=>{const check=groupChecks.get(pin);return check&&!check.closed?check.members.map(m=>memberHandle(m.name)):[];};
+  const inGroup=(username,pin)=>groupMembers(pin).includes(String(username).toLowerCase());
   function dedupeGroups(list){
     const byPin=new Map();
     for(const g of Array.isArray(list)?list:[]){
@@ -50,6 +55,7 @@
       groupCheckAt=Date.now();
       renderGroups();
       renderFriendLists();
+      renderGuideGroup();
     }catch{/* Best-effort group status check: local group list stays intact. */}
     finally{groupCheckInFlight=false;}
   }
@@ -571,7 +577,7 @@
       }
       return a.username.localeCompare(b.username);
     });
-    const invitableKey=invitable.map(g=>[g.fingerprint,g.name,g.serverId]);
+    const invitableKey=invitable.map(g=>[g.fingerprint,g.name,g.serverId,groupMembers(g.fingerprint)]);
     const friendEntries=sortedFriends.map(f=>{
       const online=presence.supported?presence.online.has(f.username.toLowerCase()):null;
       return {
@@ -586,8 +592,11 @@
           if(presence.supported)li.append(presenceNode(Boolean(online),true));
           const menu=makeMenu(`More options for @${f.username}`,m=>{
             const items=[];
-            if(invitable.length){
-              for(const g of invitable){
+            const canInvite=invitable.filter(g=>!inGroup(f.username,g.fingerprint));
+            if(invitable.length&&!canInvite.length){
+              items.push(element('p','',invitable.length===1?`@${f.username} is already in “${invitable[0].name}”.`:`@${f.username} is already in all your hosting groups.`));
+            }else if(invitable.length){
+              for(const g of canInvite){
                 const inv=element('button','',`Invite to “${g.name}”`);inv.type='button';inv.dataset.friendInvite=g.fingerprint;
                 inv.addEventListener('click',()=>{m.open=false;if(!inv.disabled)void inviteFriendToGroup(f.username,g);});
                 items.push(inv);
@@ -614,10 +623,11 @@
     // Invite buttons only appear for accepted friends and only once a hosting group exists.
     const inviteEntries=signedIn?friends.map(f=>({
       key:f.username,
-      sig:JSON.stringify([f.username,hasGroup,serverName]),
+      sig:JSON.stringify([f.username,hasGroup,serverName,hasGroup&&inGroup(f.username,selectedGroupPin)]),
       build:()=>{
         const li=element('li','friend-item'); li.dataset.hostInviteUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase(); withLook(li,f.username);
         li.append(element('span','friend-name','@'+f.username));
+        if(hasGroup&&inGroup(f.username,selectedGroupPin)){li.append(element('span','subtle-label','In this group'));return li;}
         const invite=element('button','button button-small','Invite');
         invite.type='button'; invite.dataset.hostInvite=f.username; invite.disabled=!hasGroup||working;
         invite.setAttribute('aria-label',`Invite @${f.username} to host ${serverName||'this server'}`);
@@ -798,10 +808,11 @@
     if(!hasGroup||!status?.signedIn)return;
     const rows=inviteRows().filter(x=>x.account===guideAccount()&&x.fingerprint===selectedGroupPin&&x.serverId===selectedServerId);
     const list=$('setup-invites'),pending=$('setup-pending');
-    const signature=JSON.stringify([selectedGroupPin,rows,friends.map(f=>f.username),status.online,working,[...sending]]);
+    const signature=JSON.stringify([selectedGroupPin,rows,friends.map(f=>f.username),status.online,working,[...sending],groupMembers(selectedGroupPin)]);
     if(list.dataset.sig===signature)return;
     list.dataset.sig=signature;list.replaceChildren();pending.replaceChildren();
     for(const f of friends){
+      if(inGroup(f.username,selectedGroupPin)){const li=element('li','');li.append(element('span','',`@${f.username}`),element('span','subtle-label','In the group'));list.append(li);continue;}
       const row=rows.find(x=>x.username===f.username)??newInvite(f.username);
       const li=element('li',''),btn=element('button','button button-small',row.stage==='sent'?'Invited':row.stage==='retry'?'Retry':'Invite');
       btn.type='button';btn.disabled=working||!status.online||row.stage==='sent'||sending.has(inviteKey(row));
@@ -1015,7 +1026,8 @@
       if(current()){listsLoaded=true;renderFriendLists();}
       // Asking every group's always-on PC is a network round trip each: do it while Friends is open (and once at start),
       // at most every 15 seconds, and never hold the rest of the refresh for it.
-      if(current()&&status.signedIn&&(!$('friends-panel').hidden||!groupCheckAt)&&Date.now()-groupCheckAt>15000)void checkGroups(true);
+      const inviteListShown=$('hosting-friend-list')?.offsetParent!==null||Boolean($('setup-dialog')?.open);
+      if(current()&&status.signedIn&&(!$('friends-panel').hidden||inviteListShown||!groupCheckAt)&&Date.now()-groupCheckAt>15000)void checkGroups(true);
     }catch(e){ if(current())$('account-friends-feedback').textContent=message(e); }
     finally{ finishLoading?.(); checking=false; if(updateAgain&&!working){updateAgain=false;void update();} }
   }
