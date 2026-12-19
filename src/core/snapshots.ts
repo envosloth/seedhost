@@ -262,24 +262,16 @@ async function writeDurable(filename: string, data: string): Promise<BigIntStats
 }
 
 /**
- * The temporary has already been written, flushed and hashed while streaming. When `link` creates the target fresh
- * (no EEXIST), confirming exact inode identity proves the published path points to that freshly verified immutable
- * inode without re-reading multi-GB worlds from disk. On EEXIST (existing or concurrent collision), the published
- * target is still fully SHA-256 verified.
+ * The temporary has already been written, flushed and hashed while streaming. After linking, the target is either that
+ * same file or a previously published one; either way its bytes are read back once and must match before anything
+ * refers to it. Same inode and size do not prove the bytes (a damaged same-size write keeps both), so a backup is never
+ * recorded as good without this re-read.
  */
-async function publish(temporary: string, target: string, expected: { size: number; hash: string }, stagedStat?: BigIntStats): Promise<void> {
-  let existed = false;
+async function publish(temporary: string, target: string, expected: { size: number; hash: string }, _stagedStat?: BigIntStats): Promise<void> {
   try {
     await link(temporary, target); // Atomic, never overwrites a published revision/object.
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    existed = true;
-  }
-  if (!existed && stagedStat) {
-    const actual = await lstat(target, { bigint: true });
-    if (actual.isFile() && !actual.isSymbolicLink() && actual.dev === stagedStat.dev && actual.ino === stagedStat.ino && actual.size === BigInt(expected.size)) {
-      return;
-    }
   }
   const actual = await hashFile(target);
   if (actual.hash !== expected.hash || actual.size !== expected.size) {
