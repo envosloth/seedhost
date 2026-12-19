@@ -860,7 +860,7 @@
     renderFriends();
   });
   $('setup-back').addEventListener('click', () => {
-    if (setupDraft.step === 'server' && (setupMode === 'create' || setupMode === 'modpack')) { setupMode = 'choose'; return renderSetup(); }
+    if (setupDraft.step === 'server' && (setupMode === 'create' || setupMode === 'modpack')) { setupMode = setupMode === 'modpack' ? setupModpackReturn : 'choose'; return renderSetup(); }
     return saveSetup(setupSteps[Math.max(0, setupSteps.indexOf(setupDraft.step) - 1)]);
   });
   // “Join a friend’s world” lands on the Friends page: the guide closes first, then sign-in or the add-by-username form is focused.

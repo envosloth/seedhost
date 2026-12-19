@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.6
+
+Stable release for Windows and Linux x64. Both portable builds are unsigned.
+
+- **Public address (first-time setup):** Significantly faster initial `playit.gg` setup with background binary prefetching into a shared verified cache, progressive fast polling, live `knownAgentId` reuse, immediate `reserved` address display for stopped worlds, and push updates straight into the Setup Guide.
+- **New server chooser:** Opening setup via **New server…**, the sidebar **+** button, `Ctrl+N`, **Create a server**, or reopening with an uncreated draft now always shows all four choices (**Create a new world**, **Install a modpack**, **Use a server I already have**, **Join a friend’s world**) while keeping saved draft values when you pick **Create a new world**. Replaces the inline **Install a modpack instead** banner.
+- **Hosting groups (Keep this group online):** Added a live 3-step setup progress indicator, **Open playit.gg again** and **Manage agents on playit.gg** buttons, bounded retry backoff that stops on permanent errors, deleted-agent/tunnel recovery, and fallback join addresses (direct IP, Tailscale, LAN, and per-host mode).
+- **Group hosting deep links:** Sharing a group now copies a `https://seedhost.org/join#code=…` link (keeping the bearer token strictly in the URL fragment). Friends with Seed Hosting open it straight to a **Join hosting group?** confirmation prompt via `seedhost://`; friends without it are routed to download and prompted to join automatically after opening Seed Hosting. Also adds **Join with link…** on the Friends tab.
+- **Friends:** Server-side refusal for duplicate recipient-pinned invitations plus live membership syncing and stale guide-invite pruning so the invite option always disappears on join and returns on leave across Friends, Sharing → Group, and the Setup Guide.
+- **Reliability & hardening:** Hardened transport timeouts/RST handling, safe server upgrades with rollback, async ZIP handling and zip-bomb checks, POSIX/Windows server-file recovery and backup pruning, bounded launcher line capture and grandchild cleanup, per-server `AdmissionWriteQueue`, and `deleteServer` cleanup for schedules and backup notes.
+
+## 1.0.5
+
+Stable release for Windows and Linux x64. Both portable builds are unsigned.
+
+- **New server:** The create form now offers **Install a modpack instead**. Pick a modpack from Modrinth or open a local .mrpack file, and Seed Hosting sets up the loader, Java and mods for the new world. **Back** returns to the create form with what you typed.
+- **Friends:** A friend who is already in one of your hosting groups is no longer offered an invite to it: not in their Friends menu, not in the world's Sharing list and not in the setup guide. When they leave the group, the invite comes back.
+- **Hosting groups:** A group its owner closed can now be removed from your list even when the owner's always-on PC is switched off. Before, **Remove from list** failed with "Leave was not verified" forever. The group also stays marked Closed after a restart. An out-of-date copy of its world is removed, the same as when that PC is online.
+
 ## 1.0.4
 
 Stable release for Windows and Linux x64. Both portable builds are unsigned.

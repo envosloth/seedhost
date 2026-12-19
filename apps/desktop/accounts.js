@@ -1057,7 +1057,8 @@
       if(current()){listsLoaded=true;renderFriendLists();}
       // Asking every group's always-on PC is a network round trip each: do it while Friends is open (and once at start),
       // at most every 15 seconds, and never hold the rest of the refresh for it.
-      if(current()&&status.signedIn&&(!$('friends-panel').hidden||!groupCheckAt)&&Date.now()-groupCheckAt>15000)void checkGroups(true);
+      const inviteListShown=$('hosting-friend-list')?.offsetParent!==null||Boolean($('setup-dialog')?.open);
+      if(current()&&status.signedIn&&(!$('friends-panel').hidden||inviteListShown||!groupCheckAt)&&Date.now()-groupCheckAt>15000)void checkGroups(true);
     }catch(e){ if(current())$('account-friends-feedback').textContent=message(e); }
     finally{ finishLoading?.(); checking=false; if(updateAgain&&!working){updateAgain=false;void update();} }
   }
