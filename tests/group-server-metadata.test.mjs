@@ -18,7 +18,9 @@ async function fixture(t, memberOptions={}) {
  const root=await mkdtemp(path.join(process.env.TMPDIR,'seed-metadata-'));
  const relay=new RelayNode(path.join(root,'relay'),await createIdentity(),{name:'OwnerUsername hosting group',log(){}});
  const owner=new SeedHostApplication(path.join(root,'owner'),await createIdentity());
- const member=new SeedHostApplication(path.join(root,'member'),await createIdentity(),memberOptions);
+ // These tests drive every hand-off step themselves, so the member's background hand-back (which returns an idle
+ // held world to the group by itself) is off; otherwise it can win the race against the test's own park.
+ const member=new SeedHostApplication(path.join(root,'member'),await createIdentity(),{groupHandbackCheckMs:0,...memberOptions});
  t.after(async()=>{await member.close();await owner.close();await relay.close();await rm(root,{recursive:true,force:true});});
  await relay.open();await relay.listen();await owner.open();await member.open();
  await relay.trust('OwnerUsername',owner.identity.fingerprint);await relay.setOwner(owner.identity.fingerprint);
