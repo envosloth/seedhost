@@ -19,7 +19,10 @@ async function strandedWorld(t) {
   const options = { resolveGroupLaunchProfile: async () => healthy, groupHandbackCheckMs: 200, groupHandbackWaitMs: 5000 };
   const owner = new SeedHostApplication(path.join(root, 'owner'), await createIdentity(), options);
   const memberId = await createIdentity();
-  const member = new SeedHostApplication(path.join(root, 'member'), memberId, options);
+  // This first instance stands in for an app that was shut down for good (PC turned off) after its quit was refused,
+  // so it must not keep handing the world back in the background: a refused quit now keeps that retry running, and
+  // two live apps on one profile (impossible for real: single-instance lock) would race the reopened app below.
+  const member = new SeedHostApplication(path.join(root, 'member'), memberId, { ...options, groupHandbackCheckMs: 0 });
   const opened = [owner];
   t.after(async () => {
     await relay.close().catch(() => undefined);
