@@ -44,7 +44,12 @@ export async function centralDirectory(source: ZipSource): Promise<Map<string, Z
   if (tailLength < 22) throw new Error('Not a zip');
   const tail = await source.read(source.size - tailLength, tailLength);
   let eocd = -1;
-  for (let i = tail.length - 22; i >= 0; i--) if (tail.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  for (let i = tail.length - 22; i >= 0; i--) {
+    if (tail.readUInt32LE(i) === 0x06054b50 && i + 22 + tail.readUInt16LE(i + 20) === tail.length) {
+      eocd = i;
+      break;
+    }
+  }
   if (eocd < 0) throw new Error('Not a zip');
   const count = tail.readUInt16LE(eocd + 10), cdSize = tail.readUInt32LE(eocd + 12), cdOffset = tail.readUInt32LE(eocd + 16);
   if (cdOffset + cdSize > source.size || cdSize > 64 * 1024 * 1024) throw new Error('Corrupt zip');
@@ -111,12 +116,11 @@ const ranges = (value: unknown): string[] => {
 };
 
 /** Loader ranges of a mod json and every nested module under it (depth-limited). Client-only jars are skipped on servers. */
-async function collectLoaderRanges(source: ZipSource, json: ModJson, depth: number, out: Set<string>, budget: { jars: number }): Promise<void> {
+async function collectLoaderRanges(source: ZipSource, entries: Map<string, ZipEntryRef>, json: ModJson, depth: number, out: Set<string>, budget: { jars: number }): Promise<void> {
   if (json.schemaVersion !== 1 || json.environment === 'client') return;
   const depends = json.depends && typeof json.depends === 'object' && !Array.isArray(json.depends) ? json.depends as Record<string, unknown> : {};
   for (const range of ranges(depends.fabricloader)) out.add(range);
   if (depth >= MAX_DEPTH || !Array.isArray(json.jars) || !json.jars.length) return;
-  const entries = await centralDirectory(source);
   for (const item of json.jars) {
     if (budget.jars-- <= 0) return;
     const file = item && typeof item === 'object' ? (item as { file?: unknown }).file : undefined;
@@ -124,8 +128,9 @@ async function collectLoaderRanges(source: ZipSource, json: ModJson, depth: numb
     if (!entry) continue;
     try {
       const inner = bufferSource(await entryData(source, entry, MAX_NESTED_JAR_BYTES));
-      const innerJson = await modJson(inner, await centralDirectory(inner));
-      if (innerJson) await collectLoaderRanges(inner, innerJson, depth + 1, out, budget);
+      const innerEntries = await centralDirectory(inner);
+      const innerJson = await modJson(inner, innerEntries);
+      if (innerJson) await collectLoaderRanges(inner, innerEntries, innerJson, depth + 1, out, budget);
     } catch { /* an unreadable nested jar is Fabric's to report */ }
   }
 }
@@ -142,10 +147,11 @@ export async function readFabricModRequirements(serverDir: string): Promise<Fabr
       const st = await lstat(path.join(modsDir, file));
       if (!st.isFile() || st.isSymbolicLink()) continue;
       const need = await withFileSource(path.join(modsDir, file), async (source) => {
-        const json = await modJson(source, await centralDirectory(source));
+        const entries = await centralDirectory(source);
+        const json = await modJson(source, entries);
         if (!json || json.schemaVersion !== 1 || typeof json.id !== 'string') return null;
         const loader = new Set<string>();
-        await collectLoaderRanges(source, json, 0, loader, { jars: MAX_NESTED_JARS });
+        await collectLoaderRanges(source, entries, json, 0, loader, { jars: MAX_NESTED_JARS });
         if (!loader.size) return null;
         return {
           file, modId: json.id.slice(0, 64),

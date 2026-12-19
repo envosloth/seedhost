@@ -18,6 +18,23 @@ export interface OwnershipState {
 }
 export interface TransferOffer {id:string;lineage:string;source:string;target:string;generation:number;snapshotId:string}
 
+const SQLITE_BUSY_TIMEOUT_MS = 5000;
+const SCHEMA_VERSION = 1;
+
+/** Explicit field-by-field offer equality independent of JSON key order and rejecting extra fields. */
+export function sameOffer(a:unknown,b:unknown):boolean{
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)||Array.isArray(b))return false;
+  const x=a as Record<string,unknown>;
+  const y=b as Record<string,unknown>;
+  if(Object.keys(x).length!==6||Object.keys(y).length!==6)return false;
+  return typeof x.id==='string'&&x.id===y.id&&
+    typeof x.lineage==='string'&&x.lineage===y.lineage&&
+    typeof x.source==='string'&&x.source===y.source&&
+    typeof x.target==='string'&&x.target===y.target&&
+    typeof x.generation==='number'&&x.generation===y.generation&&
+    typeof x.snapshotId==='string'&&x.snapshotId===y.snapshotId;
+}
+
 /**
  * Whether a device in `state` may accept `offer`. Within one lineage, generations increase by one per handoff, so a
  * higher generation proves the offer descends from every authority this device has seen.
@@ -41,14 +58,18 @@ export function canAcceptOffer(state:OwnershipState|undefined,offer:TransferOffe
 export class OwnershipLedger {
   constructor(private readonly file:string,readonly deviceId:string){}
   private openDatabase():DatabaseSync{
-    const db=new DatabaseSync(this.file,{timeout:0});
+    const db=new DatabaseSync(this.file,{timeout:SQLITE_BUSY_TIMEOUT_MS});
     try{
       db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;');
       if(db.prepare('PRAGMA journal_mode').get()?.journal_mode!=='delete'||db.prepare('PRAGMA synchronous').get()?.synchronous!==3)throw new Error('Ownership durability unavailable: DELETE journal and synchronous EXTRA are required');
-      db.exec('CREATE TABLE IF NOT EXISTS ownership (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL) STRICT');
-      db.exec('CREATE TABLE IF NOT EXISTS accepted_offers (id TEXT PRIMARY KEY) STRICT');
-      db.exec('CREATE TABLE IF NOT EXISTS accepted_offer_details (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT');
-      db.exec('CREATE TABLE IF NOT EXISTS withdrawn_offers (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT');
+      const version=(db.prepare('PRAGMA user_version').get() as {user_version?:number}|undefined)?.user_version;
+      if(version!==SCHEMA_VERSION){
+        db.exec('CREATE TABLE IF NOT EXISTS ownership (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL) STRICT');
+        db.exec('CREATE TABLE IF NOT EXISTS accepted_offers (id TEXT PRIMARY KEY) STRICT');
+        db.exec('CREATE TABLE IF NOT EXISTS accepted_offer_details (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT');
+        db.exec('CREATE TABLE IF NOT EXISTS withdrawn_offers (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT');
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      }
       return db;
     }catch(error){
       db.close();
@@ -57,7 +78,7 @@ export class OwnershipLedger {
     }
   }
   private openReadDatabase():DatabaseSync{
-    const db=new DatabaseSync(this.file,{readOnly:true,timeout:0});
+    const db=new DatabaseSync(this.file,{readOnly:true,timeout:SQLITE_BUSY_TIMEOUT_MS});
     try{
       // Force header validation on read so legacy JSON or corrupted files fail closed immediately.
       db.prepare("SELECT name FROM sqlite_master WHERE type='table' LIMIT 1").get();
@@ -151,18 +172,18 @@ export class OwnershipLedger {
     if(!offer || offer.source!==authenticatedSource || offer.target!==this.deviceId || offer.source===offer.target ||
       typeof offer.id!=='string' || !/^[a-f0-9-]{36}$/.test(offer.id) || typeof offer.lineage!=='string' || !offer.lineage ||
       !Number.isSafeInteger(offer.generation) || offer.generation<1 || !/^[a-f0-9]{64}$/.test(offer.snapshotId)) throw new Error('Invalid exact withdrawal offer');
-    return this.transaction<{disposition:'accepted'|'withdrawn';custody:OwnershipState}>(async(s,db)=>{
+    return this.transaction<{disposition:'accepted'|'withdrawn';custody:OwnershipState}>((s,db)=>{
       if(!s)throw new Error('No exact custody for withdrawal');
       const accepted=!!db.prepare('SELECT 1 FROM accepted_offers WHERE id = ?').get(offer.id) || s.acceptedOfferId===offer.id;
       if(accepted){
         const detail=db.prepare('SELECT data FROM accepted_offer_details WHERE id = ?').get(offer.id);
-        if(!detail || JSON.stringify(JSON.parse(detail.data as string))!==JSON.stringify(offer))throw new Error('Exact accepted offer details mismatch or unavailable');
+        if(!detail || !sameOffer(JSON.parse(detail.data as string),offer))throw new Error('Exact accepted offer details mismatch or unavailable');
         if(s.lineage!==offer.lineage || s.generation<offer.generation)throw new Error('Accepted history custody mismatch');
         return {state:s,value:{disposition:'accepted' as const,custody:s}};
       }
       const previous=db.prepare('SELECT data FROM withdrawn_offers WHERE id = ?').get(offer.id);
       if(previous){
-        if(JSON.stringify(JSON.parse(previous.data as string))!==JSON.stringify(offer))throw new Error('Withdrawal exact offer mismatch');
+        if(!sameOffer(JSON.parse(previous.data as string),offer))throw new Error('Withdrawal exact offer mismatch');
         return {state:s,value:{disposition:'withdrawn' as const,custody:s}};
       }
       if(s.state!=='transferred' || s.owner!==authenticatedSource || s.offer || s.lineage!==offer.lineage || s.generation+1!==offer.generation)throw new Error('Withdrawal requires exact checked-out holder custody');
@@ -170,13 +191,13 @@ export class OwnershipLedger {
       return {state:s,value:{disposition:'withdrawn' as const,custody:s}};
     });
   }
-  private async transaction<T>(change:(s:OwnershipState|undefined,db:DatabaseSync)=>Promise<{state:OwnershipState,value:T}>):Promise<T>{
+  private async transaction<T>(change:(s:OwnershipState|undefined,db:DatabaseSync)=>{state:OwnershipState,value:T}):Promise<T>{
     await mkdir(path.dirname(this.file),{recursive:true});
     const db=this.openDatabase();
     try{
       db.exec('BEGIN IMMEDIATE');
       try{
-        const result=await change(this.readState(db),db);
+        const result=change(this.readState(db),db);
         db.prepare('INSERT INTO ownership (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(1,JSON.stringify(result.state));
         db.exec('COMMIT');
         return result.value;
@@ -187,23 +208,23 @@ export class OwnershipLedger {
     }finally{db.close();}
   }
   async initialize(snapshotId:string):Promise<void>{
-    await this.transaction(async s=>{if(s)throw new Error('Ownership already initialized');return {state:{version:1,lineage:randomUUID(),owner:this.deviceId,generation:0,snapshotId,state:'owned'},value:undefined};});
+    await this.transaction(s=>{if(s)throw new Error('Ownership already initialized');return {state:{version:1,lineage:randomUUID(),owner:this.deviceId,generation:0,snapshotId,state:'owned'},value:undefined};});
   }
   async startHosting():Promise<void>{
-    await this.transaction(async s=>{if(!s||s.owner!==this.deviceId||s.state!=='owned')throw new Error('Hosting blocked: ownership is not safely held by this device');return {state:{...s,state:'hosting'},value:undefined};});
+    await this.transaction(s=>{if(!s||s.owner!==this.deviceId||s.state!=='owned')throw new Error('Hosting blocked: ownership is not safely held by this device');return {state:{...s,state:'hosting'},value:undefined};});
   }
   async stopHosting(snapshotId:string):Promise<void>{
-    await this.transaction(async s=>{if(!s||s.owner!==this.deviceId||s.state!=='hosting')throw new Error('This device is not hosting');return {state:{...s,state:'owned',snapshotId},value:undefined};});
+    await this.transaction(s=>{if(!s||s.owner!==this.deviceId||s.state!=='hosting')throw new Error('This device is not hosting');return {state:{...s,state:'owned',snapshotId},value:undefined};});
   }
   async updateSnapshot(snapshotId:string):Promise<void>{
-    await this.transaction(async s=>{if(!s||s.owner!==this.deviceId||s.state!=='owned')throw new Error('Snapshot update requires stopped, safely owned server');return {state:{...s,snapshotId},value:undefined};});
+    await this.transaction(s=>{if(!s||s.owner!==this.deviceId||s.state!=='owned')throw new Error('Snapshot update requires stopped, safely owned server');return {state:{...s,snapshotId},value:undefined};});
   }
   async prepareTransfer(target:string,snapshotId:string,fencedCheckout=false):Promise<TransferOffer>{
-    return this.transaction(async s=>{if(s?.state==='hosting')throw new Error('Stop hosting before handoff');if(!s||s.owner!==this.deviceId||s.state!=='owned'||s.snapshotId!==snapshotId)throw new Error('Ownership or revision mismatch');if(!target||target===this.deviceId)throw new Error('Invalid target device');const lineage=s.lineage??randomUUID();const offer={id:randomUUID(),lineage,source:this.deviceId,target,generation:s.generation+1,snapshotId};return {state:{...s,lineage,state:'offered',offer,...(fencedCheckout?{checkoutPhase:'streaming' as const,checkoutCompletions:0}:{})},value:offer};});
+    return this.transaction(s=>{if(s?.state==='hosting')throw new Error('Stop hosting before handoff');if(!s||s.owner!==this.deviceId||s.state!=='owned'||s.snapshotId!==snapshotId)throw new Error('Ownership or revision mismatch');if(!target||target===this.deviceId)throw new Error('Invalid target device');const lineage=s.lineage??randomUUID();const offer={id:randomUUID(),lineage,source:this.deviceId,target,generation:s.generation+1,snapshotId};return {state:{...s,lineage,state:'offered',offer,...(fencedCheckout?{checkoutPhase:'streaming' as const,checkoutCompletions:0}:{})},value:offer};});
   }
   /** Must share the relay admission lock with cancellation. Persist BEFORE sending complete. */
   async markCheckoutAcceptancePossible(offerId:string,target:string):Promise<void>{
-    await this.transaction(async s=>{
+    await this.transaction(s=>{
       if(!s || s.state!=='offered' || s.owner!==this.deviceId || s.offer?.id!==offerId || s.offer.target!==target)throw new Error('Checkout was fenced or changed before completion');
       if(s.checkoutPhase && (!Number.isSafeInteger(s.checkoutCompletions) || s.checkoutCompletions!<0 || s.checkoutCompletions===Number.MAX_SAFE_INTEGER))throw new Error('Checkout completion fence metadata is unavailable');
       return {state:{...s,...(s.checkoutPhase?{checkoutPhase:'acceptance-possible' as const,checkoutCompletions:s.checkoutCompletions!+1}:{})},value:undefined};
@@ -211,7 +232,7 @@ export class OwnershipLedger {
   }
   /** Compare-and-fence only when no receiver has ever been allowed to accept this offer. */
   async cancelUncommittedCheckout(offerId:string,target:string):Promise<boolean>{
-    return this.transaction(async(s,db)=>{
+    return this.transaction((s,db)=>{
       if(!s)throw new Error('Missing checkout custody');
       if(s.state!=='offered' || s.owner!==this.deviceId || s.offer?.id!==offerId || s.offer.target!==target || s.checkoutPhase!=='streaming' || s.checkoutCompletions!==0)return {state:s,value:false};
       db.prepare('INSERT OR IGNORE INTO withdrawn_offers(id,data) VALUES (?,?)').run(offerId,JSON.stringify(s.offer));
@@ -221,7 +242,7 @@ export class OwnershipLedger {
   }
   /** A pinned false ACK resolves the sole completed stream, never any other outstanding callback. */
   async cancelDeclinedCheckout(offerId:string,target:string):Promise<boolean>{
-    return this.transaction(async(s,db)=>{
+    return this.transaction((s,db)=>{
       if(!s)throw new Error('Missing checkout custody');
       if(s.state!=='offered' || s.owner!==this.deviceId || s.offer?.id!==offerId || s.offer.target!==target || s.checkoutPhase!=='acceptance-possible' || s.checkoutCompletions!==1)return {state:s,value:false};
       db.prepare('INSERT OR IGNORE INTO withdrawn_offers(id,data) VALUES (?,?)').run(offerId,JSON.stringify(s.offer));
@@ -237,7 +258,7 @@ export class OwnershipLedger {
     if(offer.target!==this.deviceId)throw new Error('Ownership offer is for another device');
     if(offer.snapshotId!==verifiedSnapshotId)throw new Error('Verified revision does not match offer');
     if(!Number.isSafeInteger(offer.generation)||offer.generation<1||typeof offer.id!=='string'||offer.id.length>128||typeof offer.lineage!=='string'||!offer.lineage||offer.lineage.length>128)throw new Error('Invalid ownership offer');
-    await this.transaction(async (s,db)=>{
+    await this.transaction((s,db)=>{
       if(db.prepare('SELECT 1 FROM withdrawn_offers WHERE id = ?').get(offer.id)) throw new Error('Ownership offer was durably withdrawn');
       if(!canAcceptOffer(s,offer,authenticatedSource,this.deviceId)){
         const adopt=options?.adoptNewerFrom!==undefined&&authenticatedSource===options.adoptNewerFrom&&s!==undefined&&
@@ -254,7 +275,7 @@ export class OwnershipLedger {
    * returned in a pinned acknowledgment qualifies: network errors and timeouts never prove that nothing committed.
    */
   async cancelTransfer(offerId:string,authenticatedTarget:string):Promise<void>{
-    await this.transaction(async s=>{
+    await this.transaction(s=>{
       if(!s||s.owner!==this.deviceId||s.state!=='offered'||s.offer?.id!==offerId||s.offer.target!==authenticatedTarget)throw new Error('Ownership cancellation mismatch');
       const {offer:_withdrawn,...rest}=s;
       return {state:{...rest,state:'owned'},value:undefined};
@@ -266,7 +287,7 @@ export class OwnershipLedger {
    * path is allowed to restore. Never used for an offer to the relay.
    */
   async abandonUnansweredOffer(offerId:string,authenticatedTarget:string):Promise<void>{
-    await this.transaction(async s=>{
+    await this.transaction(s=>{
       if(!s||s.owner!==this.deviceId||s.state!=='offered'||s.offer?.id!==offerId||s.offer.target!==authenticatedTarget)throw new Error('Ownership cancellation mismatch');
       const {offer:_withdrawn,...rest}=s;
       return {state:{...rest,state:'uncertain' as const},value:undefined};
@@ -278,16 +299,16 @@ export class OwnershipLedger {
    * local authority is untouched; its next park is refused by `canAcceptOffer` (the relay owns the world again).
    */
   async recoverCustodyToRelay(fromDevice:string,expectedGeneration:number):Promise<number>{
-    return this.transaction(async s=>{
+    return this.transaction(s=>{
       if(!s||s.state!=='transferred'||s.owner!==fromDevice||s.offer||s.generation!==expectedGeneration||fromDevice===this.deviceId)throw new Error('Stuck-host recovery requires exact checked-out custody');
       const generation=s.generation+1;
       return {state:{version:1 as const,lineage:s.lineage,owner:this.deviceId,generation,snapshotId:s.snapshotId,state:'owned' as const},value:generation};
     });
   }
   async reconcileRecoveryOffer(offer:TransferOffer,authenticatedTarget:string,disposition:'accepted'|'withdrawn'):Promise<void>{
-    await this.transaction(async s=>{
+    await this.transaction(s=>{
       if(!s || s.owner!==this.deviceId || !['offered','uncertain'].includes(s.state) || s.offer?.target!==authenticatedTarget ||
-        JSON.stringify(s.offer)!==JSON.stringify(offer)) throw new Error('Exact recovery offer reconciliation mismatch');
+        !sameOffer(s.offer,offer)) throw new Error('Exact recovery offer reconciliation mismatch');
       if(disposition==='accepted')return {state:{version:1 as const,lineage:offer.lineage,owner:authenticatedTarget,generation:offer.generation,snapshotId:offer.snapshotId,state:'transferred' as const},value:undefined};
       if(disposition!=='withdrawn')throw new Error('Durable withdrawal receipt required');
       const {offer:_withdrawn,...rest}=s;
@@ -295,14 +316,14 @@ export class OwnershipLedger {
     });
   }
   async markUncertain():Promise<void>{
-    await this.transaction(async s=>{if(!s||s.owner!==this.deviceId)throw new Error('Ownership not held');return {state:{...s,state:'uncertain'},value:undefined};});
+    await this.transaction(s=>{if(!s||s.owner!==this.deviceId)throw new Error('Ownership not held');return {state:{...s,state:'uncertain'},value:undefined};});
   }
   async recoverStopped(confirmedStopped:boolean):Promise<void>{
     if(!confirmedStopped)throw new Error('Confirm the previous process is stopped before recovery');
-    await this.transaction(async s=>{if(!s||s.owner!==this.deviceId||s.state!=='uncertain'||s.offer)throw new Error('Ownership cannot be recovered safely from this state');return {state:{...s,state:'owned'},value:undefined};});
+    await this.transaction(s=>{if(!s||s.owner!==this.deviceId||s.state!=='uncertain'||s.offer)throw new Error('Ownership cannot be recovered safely from this state');return {state:{...s,state:'owned'},value:undefined};});
   }
   async confirmTransfer(offerId:string,authenticatedTarget:string):Promise<void>{
-    await this.transaction(async s=>{
+    await this.transaction(s=>{
       if(!s||s.state!=='offered'||s.offer?.id!==offerId||s.offer.target!==authenticatedTarget)throw new Error('Ownership confirmation mismatch');
       return {state:{version:1,lineage:s.offer.lineage,owner:authenticatedTarget,generation:s.offer.generation,snapshotId:s.offer.snapshotId,state:'transferred'},value:undefined};
     });

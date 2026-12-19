@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { appendFile, lstat, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
@@ -16,6 +16,7 @@ import { loadIdentity } from '../../src/core/identity-store.js';
 import { validateCall } from '../../src/core/ipc-policy.js';
 import { buildIssueReportUrl, type IssueReportInput } from '../../src/core/issue-report.js';
 import { decodeInvite, previewInvite } from '../../src/core/invites.js';
+import { extractProtocolUrlFromArgv, parseGroupJoinLink, type GroupJoinLinkPreview } from '../../src/core/deep-link.js';
 import { applicationMenuTemplate } from './menu.js';
 import { ServerSetupClient, discoverJava, probeJava, type CreateServerInput, type ServerLoader } from '../../src/core/server-setup.js';
 import type { SimpleProfileInput } from '../../src/core/java-arguments.js';
@@ -136,11 +137,14 @@ function closePlayitApproval(url:string):void{
   open.onClosed=null;open.win.close();window?.focus();
 }
 async function openPlayitApprovalWhenReady(read:()=>{state:string;approveUrl:string|null},attempts=12):Promise<void>{
-  for(let attempt=0;attempt<attempts;attempt++){
+  const budgetMs=attempts*250;
+  const deadline=Date.now()+budgetMs;
+  for(;;){
     const status=read();
     if(status.state==='approve'&&status.approveUrl){showPlayitApproval(status.approveUrl);return;}
     if(!['starting','downloading','off'].includes(status.state))return;
-    await new Promise(resolve=>setTimeout(resolve,250));
+    if(Date.now()>=deadline)return;
+    await new Promise(resolve=>setTimeout(resolve,Math.min(60,Math.max(1,deadline-Date.now()))));
   }
 }
 let holderEndpointPublished:{serverId:string;address:string;verifiedAt:number}|null=null;
@@ -153,6 +157,59 @@ const restartedAfterUpdate=process.argv.includes('--updated');
 if(process.argv.includes('--update-failed'))appNotice='The update couldn’t finish. Check the app version in Settings before trying again.';
 if(process.argv.includes('--location-failed'))appNotice='Seed Hosting couldn’t move its data. Nothing was changed; check the new folder and free space, then try again.';
 const startMinimized=process.argv.includes('--minimized')&&!restartedAfterUpdate;
+interface PendingGroupInviteEntry {
+  token: string;
+  source: 'protocol' | 'clipboard' | 'paste';
+  preview: GroupJoinLinkPreview;
+}
+const pendingInviteTokens = new Map<string, PendingGroupInviteEntry>();
+const dismissedInviteCodes = new Set<string>();
+let queuedProtocolInviteToken: string | null = null;
+function inviteClientView(entry: PendingGroupInviteEntry) {
+  return {
+    token: entry.token,
+    source: entry.source,
+    relayName: entry.preview.relayName,
+    world: entry.preview.world,
+    from: entry.preview.from,
+    host: entry.preview.host,
+    port: entry.preview.port,
+    relayFingerprint: entry.preview.relayFingerprint,
+    expiresAt: entry.preview.expiresAt,
+    expired: entry.preview.expired,
+  };
+}
+function registerGroupInvite(preview: GroupJoinLinkPreview, source: 'protocol' | 'clipboard' | 'paste'): PendingGroupInviteEntry {
+  for (const existing of pendingInviteTokens.values()) {
+    if (existing.preview.code === preview.code) {
+      existing.source = source;
+      existing.preview = preview;
+      return existing;
+    }
+  }
+  while (pendingInviteTokens.size >= 16) {
+    const oldest = pendingInviteTokens.keys().next().value;
+    if (oldest) pendingInviteTokens.delete(oldest); else break;
+  }
+  const entry: PendingGroupInviteEntry = { token: randomUUID(), source, preview };
+  pendingInviteTokens.set(entry.token, entry);
+  return entry;
+}
+function captureGroupDeepLink(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false;
+  const parsed = parseGroupJoinLink(rawUrl);
+  if (!parsed) return false;
+  dismissedInviteCodes.delete(parsed.code);
+  const entry = registerGroupInvite(parsed, 'protocol');
+  queuedProtocolInviteToken = entry.token;
+  if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+    if (!backend || !backend.isOwnOrJoinedGroup(parsed.relayFingerprint)) {
+      window.webContents.send('seedhost:event', { type: 'group-invite-link', invite: inviteClientView(entry) });
+    }
+  }
+  return true;
+}
+captureGroupDeepLink(extractProtocolUrlFromArgv(process.argv));
 const defaultRoot=path.join(app.getPath('appData'),'SeedHost');
 const movedRoot=profileArgument?null:readDataLocationSync(defaultRoot);
 const root=profileArgument?path.resolve(profileArgument.slice('--profile-root='.length)):(movedRoot??defaultRoot);
@@ -269,10 +326,13 @@ async function moveDataLocation():Promise<{started:true}|null>{
   } catch(error) { movingData=false; throw error; }
 }
 if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.quit();}else{
-  app.on('second-instance',show);
+  app.on('open-url',(event,url)=>{event.preventDefault();captureGroupDeepLink(url);show();});
+  app.on('second-instance',(_event,argv)=>{captureGroupDeepLink(extractProtocolUrlFromArgv(argv));show();});
   app.on('before-quit',event=>{if(!quitAllowed){event.preventDefault();void quit();}});
   app.on('will-quit',()=>{closeWindowsProbe();});
   app.whenReady().then(async()=>{
+    // Register the seedhost:// protocol only for packaged non-test profiles so dev/test runs never mutate OS registry.
+    if(app.isPackaged&&!profileArgument){try{app.setAsDefaultProtocolClient('seedhost');}catch{/* best-effort protocol registration */}}
     if(!safeStorage.isEncryptionAvailable())throw new Error('OS protected key storage (Windows DPAPI, macOS Keychain, or a Linux Secret Service) is unavailable. Refusing to store an unencrypted identity.');
     let publicSelectionEpoch=0;
     const selectionEpochNow=()=>publicSelectionEpoch;
@@ -464,7 +524,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           }catch{/* startServer / startGroup surfaces setup failures after start completes */}
         })();
       },groupAddress:{vault:{encrypt:v=>safeStorage.encryptString(v),decrypt:v=>safeStorage.decryptString(v)},
-        api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,
+        api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,binaryDir:path.join(root,'public-address','bin'),
         openBrowser:async (url,onClosed)=>showPlayitApproval(url,{onClosed}),closeBrowser:url=>closePlayitApproval(url),trace:traceApproval,
         log:line=>console.log(line.replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300))}});
       await backend.open();
@@ -503,14 +563,32 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
           return {reservedGamePorts,...(extra?{discoveryPort:0}:{})};
         }});
       publicAddress=new PerServerPublicAddresses(root,{vault,
-        api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,openBrowser:async url=>showPlayitApproval(url),trace:traceApproval,
+        api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,
+        openBrowser:async url=>showPlayitApproval(url),closeBrowser:url=>closePlayitApproval(url),trace:traceApproval,
         log:line=>console.log(line.replace(/[a-fA-F0-9]{32,}/g,'[redacted]').slice(0,300)),
+        onAgentStatusChange:(status)=>{
+          pushToRenderer({type:'playit-agent-status',approved:status.state==='reserved',state:status.state,detail:status.detail,approveUrl:status.approveUrl});
+        },
+        onAgentApproved:()=>{
+          pushToRenderer({type:'playit-agent-status',approved:true,state:'reserved',detail:'Approved agent ready.',approveUrl:null});
+          pushToRenderer({type:'state',state:null});
+          // Wake Keep-Online immediately after approval instead of waiting up to 15 s for the next background tick.
+          void keepOnline?.tick().catch(()=>undefined);
+        },
         onServerStatusChange:(serverId,status)=>{
           pushToRenderer({type:'public-status',serverId,status});
-          if(status.state==='reachable'){pushToRenderer({type:'state',state:null});void publishHolderEndpointNow();}
+          if(status.state==='reachable'||(status.state==='reserved'&&status.address)){
+            pushToRenderer({type:'state',state:null});
+            if(status.state==='reachable')void publishHolderEndpointNow();
+          }
         },
         servers:async()=>(await backend.getState()).servers,
         reservedPorts:async()=>helpers.runningGamePorts()});
+      // Quietly prefetch and SHA-256 verify the playit binary in the background on normal runs so first-time address
+      // setup opens the approval window immediately with zero 6 MB download wait.
+      if(!profileArgument&&process.env.SEEDHOST_TEST_LOOPBACK!=='1'){
+        void publicAddress.prefetchBinary().catch(()=>undefined);
+      }
       const initialState=await backend.getState();
       // A group whose always-on PC (this one) stores a world must run even if no world is attached to it any more,
       // or that world could never be reached again.
@@ -532,7 +610,7 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
       const keepOnlineAddresses=new Map<string,GroupSharedAddress>();
       const keepOnlineAddress=(fingerprint:string)=>{
         let address=keepOnlineAddresses.get(fingerprint);
-        if(!address){address=new GroupSharedAddress(path.join(root,'keep-online'),fingerprint,{vault,api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,trace:traceApproval});keepOnlineAddresses.set(fingerprint,address);}
+        if(!address){address=new GroupSharedAddress(path.join(root,'keep-online'),fingerprint,{vault,api:playitApi,claim:playitClaim,probe:probeMinecraftDetailed,binaryDir:publicAddress.sharedBinaryDir,trace:traceApproval});keepOnlineAddresses.set(fingerprint,address);}
         return address;
       };
       keepOnline=new KeepOnlineService({app:backend,helpers,publicAddress,vault,
@@ -1128,7 +1206,10 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const state=await backend.getState(),server=state.servers.find(entry=>entry.id===created.serverId);
             if(server){
               if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
-              else await publicAddress.markPending(server.id);
+              else{
+                await publicAddress.markPending(server.id);
+                if(!profileArgument&&process.env.SEEDHOST_TEST_LOOPBACK!=='1')void publicAddress.prefetchBinary().catch(()=>undefined);
+              }
             }
           }catch{appNotice='Your modpack server was created. Its public address setup needs attention — open Join address controls to retry.';}
           return created;
@@ -1173,7 +1254,10 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             // Public by default: with an approved playit agent the address is reserved right away; otherwise the
             // world waits for the one-time approval (setup guide or its Join address card) and is published then.
             if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
-            else await publicAddress.markPending(server.id);
+            else{
+              await publicAddress.markPending(server.id);
+              if(!profileArgument&&process.env.SEEDHOST_TEST_LOOPBACK!=='1')void publicAddress.prefetchBinary().catch(()=>undefined);
+            }
           }
           catch { appNotice='Your server was created. Its public address setup needs attention — open the server’s Join address controls to retry or review provider approval/limits.'; }
           return created;
@@ -1253,7 +1337,10 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const state=await backend.getState(),server=state.servers.find(entry=>entry.id===created.serverId);
             if(server){
               if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
-              else await publicAddress.markPending(server.id);
+              else{
+                await publicAddress.markPending(server.id);
+                if(!profileArgument&&process.env.SEEDHOST_TEST_LOOPBACK!=='1')void publicAddress.prefetchBinary().catch(()=>undefined);
+              }
             }
           }catch{appNotice='Server imported. Its public address needs attention: open its Tunnels tab.';}
           return created;
@@ -1283,7 +1370,10 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const state=await backend.getState(),server=state.servers.find(entry=>entry.id===created.serverId);
             if(server){
               if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
-              else await publicAddress.markPending(server.id);
+              else{
+                await publicAddress.markPending(server.id);
+                if(!profileArgument&&process.env.SEEDHOST_TEST_LOOPBACK!=='1')void publicAddress.prefetchBinary().catch(()=>undefined);
+              }
             }
           }catch{appNotice='Server imported. Its public address needs attention: open its Tunnels tab.';}
           return created;
@@ -1298,7 +1388,10 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
             const state=await backend.getState(),server=state.servers.find(entry=>!before.has(entry.id));
             if(server){
               if(await publicAddress.agentApproved())await publicAddress.enable(server,state.servers);
-              else await publicAddress.markPending(server.id);
+              else{
+                await publicAddress.markPending(server.id);
+                if(!profileArgument&&process.env.SEEDHOST_TEST_LOOPBACK!=='1')void publicAddress.prefetchBinary().catch(()=>undefined);
+              }
             }
           }catch{appNotice='Your server was imported. Its public address setup needs attention — open its Tunnels tab to retry.';}
           return imported;
@@ -1399,6 +1492,53 @@ if(!app.requestSingleInstanceLock()&&!acquireSingleInstanceAfterUpdate()){app.qu
         case 'createInvite':
 
           return backend.createInvite();
+        case 'createGroupInvite':
+          return backend.createGroupInvite(p.fingerprint as string, (p.serverId as string | null) ?? null);
+        case 'pendingGroupInvite':{
+          // 1. Explicit seedhost:// protocol deep link from launch, second-instance, or open-url.
+          if(queuedProtocolInviteToken){
+            const queued=pendingInviteTokens.get(queuedProtocolInviteToken);
+            if(queued&&!dismissedInviteCodes.has(queued.preview.code)&&!backend.isOwnOrJoinedGroup(queued.preview.relayFingerprint)){
+              return inviteClientView(queued);
+            }
+            queuedProtocolInviteToken=null;
+          }
+          // 2. Post-install deferred handoff: if the friend downloaded from seedhost.org/join, the page copied a
+          // valid checksummed SeedHost group invite link. Never expose arbitrary clipboard text to the renderer,
+          // and never prompt the owner or an already-joined member.
+          let clip='';
+          try{clip=String(await clipboard.readText()??'');}catch{return null;}
+          const parsed=parseGroupJoinLink(clip);
+          if(!parsed||dismissedInviteCodes.has(parsed.code)||backend.isOwnOrJoinedGroup(parsed.relayFingerprint))return null;
+          const entry=registerGroupInvite(parsed,'clipboard');
+          return inviteClientView(entry);
+        }
+        case 'dismissGroupInvite':{
+          const entry=pendingInviteTokens.get(p.token as string);
+          if(entry){
+            dismissedInviteCodes.add(entry.preview.code);
+            if(queuedProtocolInviteToken===entry.token)queuedProtocolInviteToken=null;
+            pendingInviteTokens.delete(entry.token);
+          }
+          return {dismissed:true};
+        }
+        case 'parseGroupInvite':{
+          const parsed=parseGroupJoinLink(p.input as string);
+          if(!parsed)throw new Error('That doesn’t look like a valid SeedHost group invite link or code.');
+          if(backend.isOwnOrJoinedGroup(parsed.relayFingerprint))throw new Error('This PC is already in that hosting group.');
+          dismissedInviteCodes.delete(parsed.code);
+          const entry=registerGroupInvite(parsed,'paste');
+          return inviteClientView(entry);
+        }
+        case 'acceptGroupInviteLink':{
+          const entry=pendingInviteTokens.get(p.token as string);
+          if(!entry)throw new Error('This group invitation is no longer ready. Open the link or paste it again.');
+          const joined=await backend.joinHostingGroup({code:entry.preview.code,name:p.name as string,serverId:null,adoptable:true});
+          dismissedInviteCodes.add(entry.preview.code);
+          if(queuedProtocolInviteToken===entry.token)queuedProtocolInviteToken=null;
+          pendingInviteTokens.delete(entry.token);
+          return joined;
+        }
         case 'listFriends':return backend.listFriends();
         case 'previewInvite': {
           return previewInvite(p.code);

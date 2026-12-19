@@ -1,4 +1,5 @@
 import { randomUUID, createHash, randomBytes, scrypt as derive, timingSafeEqual } from 'node:crypto';
+import { availableParallelism } from 'node:os';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdir, chmod } from 'node:fs/promises';
 import path from 'node:path';
@@ -35,9 +36,23 @@ const DAY = 86400000;
 /** A friend counts as online for this long after their app last checked in (a hidden app checks in every minute). */
 const PRESENCE_MS = 150000;
 const RATE_WINDOW_MS = 60000;
+const MAX_RATE_ENTRIES_PER_CATEGORY = 10000;
+const DEFAULT_HASH_QUEUE_MAX = 32;
+const DEFAULT_HASH_PER_IP_MAX = 2;
 const KEEPALIVE_IDLE_MS = 30000;
 const MAX_KEEPALIVE_REQUESTS = 256;
 const PRUNE_INTERVAL_MS = 30000;
+type RateCategory = 'ip' | 'account' | 'relayHost' | 'relayHostIo';
+interface RateEntry { window: number; count: number; prev: number }
+interface HashWaiter { ip: string; resolve: () => void; reject: (error: Error) => void }
+export interface AccountServiceOptions {
+  presenceMs?: number;
+  rendezvous?: Partial<RendezvousLimits>;
+  maxRateEntries?: number;
+  hashConcurrency?: number;
+  hashQueueMax?: number;
+  hashPerIpMax?: number;
+}
 /** Ops that never mutate durable account/friendship/invitation state: safe for pooled keep-alive reuse. */
 const READ_ONLY_OPS = new Set([
   'capabilities', 'me', 'client-version', 'lookup', 'sent', 'inbox', 'request',
@@ -49,10 +64,30 @@ export class AccountService {
   private db?: DatabaseSync;
   private statements = new Map<string, StatementSync>();
   private listener?: Awaited<ReturnType<typeof listenPeer>>;
-  private rates = new Map<string, { window: number; count: number; prev: number }>();
+  private readonly rateMaps: Record<RateCategory, Map<string, RateEntry>> = {
+    ip: new Map(),
+    account: new Map(),
+    relayHost: new Map(),
+    relayHostIo: new Map(),
+  };
+  /** Backwards-compatible facade for tests clearing or sizing rate-limit state across categories. */
+  private readonly rates = (() => {
+    const maps = this.rateMaps;
+    return {
+      clear() { for (const map of Object.values(maps)) map.clear(); },
+      get size() { return Object.values(maps).reduce((sum, map) => sum + map.size, 0); },
+    };
+  })();
+  private readonly maxRateEntries: number;
   private rateSweepAt = 0;
   private lastPruneAt = 0;
+  private lastSeenPruneAt = 0;
   private hashing = 0;
+  private readonly hashingByIp = new Map<string, number>();
+  private readonly hashQueue: HashWaiter[] = [];
+  private readonly hashConcurrency: number;
+  private readonly hashQueueMax: number;
+  private readonly hashPerIpMax: number;
   /** Test seam: simulate a 0.9.6 directory without keep-alive support. */
   disableKeepAliveForTest = false;
   /** Splices encrypted group connections between a friend and a group's host PC that is not directly reachable. */
@@ -61,8 +96,13 @@ export class AccountService {
    *  is never stored, and a restarted directory simply shows everyone offline until their apps check in again. */
   private readonly seen = new Map<string, number>();
   private readonly presenceMs: number;
-  constructor(readonly root: string, readonly identity: PeerIdentity, options: { presenceMs?: number; rendezvous?: Partial<RendezvousLimits> } = {}) {
+  constructor(readonly root: string, readonly identity: PeerIdentity, options: AccountServiceOptions = {}) {
     this.presenceMs = Number.isSafeInteger(options.presenceMs) && options.presenceMs! > 0 ? options.presenceMs! : PRESENCE_MS;
+    this.maxRateEntries = Number.isSafeInteger(options.maxRateEntries) && options.maxRateEntries! > 0 ? options.maxRateEntries! : MAX_RATE_ENTRIES_PER_CATEGORY;
+    const defaultConcurrency = Math.max(4, Math.min(8, availableParallelism()));
+    this.hashConcurrency = Number.isSafeInteger(options.hashConcurrency) && options.hashConcurrency! > 0 ? options.hashConcurrency! : defaultConcurrency;
+    this.hashQueueMax = Number.isSafeInteger(options.hashQueueMax) && options.hashQueueMax! >= 0 ? options.hashQueueMax! : DEFAULT_HASH_QUEUE_MAX;
+    this.hashPerIpMax = Number.isSafeInteger(options.hashPerIpMax) && options.hashPerIpMax! > 0 ? options.hashPerIpMax! : DEFAULT_HASH_PER_IP_MAX;
     this.rendezvous = new RelayRendezvous(options.rendezvous);
   }
   get endpoint() { return this.listener && { host: this.listener.host, port: this.listener.port }; }
@@ -71,11 +111,53 @@ export class AccountService {
     if (!cached) { cached = this.db!.prepare(sql); this.statements.set(sql, cached); }
     return cached;
   }
+  private maybePruneSeen(now: number): void {
+    const interval = Math.min(PRUNE_INTERVAL_MS, this.presenceMs);
+    if (now - this.lastSeenPruneAt < interval) return;
+    this.lastSeenPruneAt = now;
+    for (const [name, at] of this.seen) {
+      if (now - at >= this.presenceMs) this.seen.delete(name);
+    }
+  }
   private maybePruneExpired(now: number, force = false): void {
+    this.maybePruneSeen(now);
     if (!force && now - this.lastPruneAt < PRUNE_INTERVAL_MS) return;
     this.lastPruneAt = now;
     this.stmt('DELETE FROM requests WHERE expires<=?').run(now);
     this.stmt('DELETE FROM friend_requests WHERE expires<=?').run(now);
+  }
+  private decHashIp(ip: string): void {
+    const count = this.hashingByIp.get(ip);
+    if (count === undefined) return;
+    if (count <= 1) this.hashingByIp.delete(ip);
+    else this.hashingByIp.set(ip, count - 1);
+  }
+  /** Bounded FIFO scrypt gate: higher parallelism across distinct clients while capping any single IP to 2 slots. */
+  private async withHashSlot<T>(ip: string, work: () => Promise<T>): Promise<T> {
+    const perIp = this.hashingByIp.get(ip) ?? 0;
+    if (perIp >= this.hashPerIpMax) throw new Error('Service is busy; try again shortly');
+    if (this.hashing >= this.hashConcurrency) {
+      if (this.hashQueue.length >= this.hashQueueMax) throw new Error('Service is busy; try again shortly');
+      this.hashingByIp.set(ip, perIp + 1);
+      await new Promise<void>((resolve, reject) => {
+        this.hashQueue.push({ ip, resolve, reject });
+      });
+    } else {
+      this.hashing++;
+      this.hashingByIp.set(ip, perIp + 1);
+    }
+    try {
+      return await work();
+    } finally {
+      this.decHashIp(ip);
+      const next = this.hashQueue.shift();
+      if (next) {
+        // Transfer active slot directly to the next FIFO waiter so new callers cannot jump ahead.
+        next.resolve();
+      } else {
+        this.hashing--;
+      }
+    }
   }
   async listen(options: { host?: string; port?: number; proxyProtocolFrom?: string[]; maxConnections?: number; maxHandshakes?: number } = {}): Promise<void> {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
@@ -86,11 +168,16 @@ export class AccountService {
       CREATE TABLE IF NOT EXISTS accounts(username TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions(digest TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES accounts(username), fingerprint TEXT NOT NULL, expires INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS sessions_user ON sessions(username);
+      CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
       CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL, fingerprint TEXT NOT NULL, code TEXT NOT NULL, expires INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS requests_recipient ON requests(recipient);
+      CREATE INDEX IF NOT EXISTS requests_sender_expires ON requests(sender, expires);
+      CREATE INDEX IF NOT EXISTS requests_expires ON requests(expires);
       CREATE TABLE IF NOT EXISTS friend_requests(id TEXT PRIMARY KEY, sender TEXT NOT NULL REFERENCES accounts(username), recipient TEXT NOT NULL REFERENCES accounts(username), expires INTEGER NOT NULL, UNIQUE(sender,recipient), CHECK(sender<>recipient));
       CREATE INDEX IF NOT EXISTS friend_requests_recipient ON friend_requests(recipient);
+      CREATE INDEX IF NOT EXISTS friend_requests_expires ON friend_requests(expires);
       CREATE TABLE IF NOT EXISTS account_friends(username TEXT NOT NULL REFERENCES accounts(username), friend TEXT NOT NULL REFERENCES accounts(username), since INTEGER NOT NULL, PRIMARY KEY(username,friend), CHECK(username<>friend));
+      CREATE INDEX IF NOT EXISTS account_friends_friend ON account_friends(friend);
       -- Protocol 2. No foreign keys on purpose: a directory rolled back to 0.8.x code renames accounts without knowing
       -- these tables, and a foreign key would then refuse that rename. Rows are cleaned up by this code instead.
       CREATE TABLE IF NOT EXISTS profiles(username TEXT PRIMARY KEY, color TEXT, bio TEXT NOT NULL DEFAULT '', photo TEXT, photo_data BLOB, updated INTEGER NOT NULL);
@@ -99,7 +186,7 @@ export class AccountService {
     // The Seed Hosting version each signed-in PC reports (NULL: an app that never reports, so older than 0.8.2), and the
     // sender's version on each hosting invitation. Added in place to databases from earlier directories.
     for (const table of ['sessions', 'requests']) {
-      const columns = this.db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+      const columns = this.stmt(`PRAGMA table_info(${table})`).all().map(c => c.name);
       if (!columns.includes('version')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN version TEXT`);
     }
     const maxConnections = options.maxConnections ?? 2048;
@@ -111,22 +198,34 @@ export class AccountService {
       this.listener = await listenPeer(this.identity, [], (socket, fp) => { void this.handle(socket, fp); }, { ...options, maxConnections, maxHandshakes, authorizeCertificate: async () => 'trusted' });
     } catch (e) { this.statements.clear(); this.db.close(); this.db = undefined; throw e; }
   }
-  private limit(key: string, max: number) {
+  private limit(category: RateCategory, key: string, max: number) {
     const now = Date.now();
     const currentWindow = Math.floor(now / RATE_WINDOW_MS);
     if (now - this.rateSweepAt >= 15000) {
       this.rateSweepAt = now;
-      for (const [k, v] of this.rates) if (currentWindow - v.window > 1) this.rates.delete(k);
+      for (const map of Object.values(this.rateMaps)) {
+        for (const [k, v] of map) if (currentWindow - v.window > 1) map.delete(k);
+      }
     }
-    let entry = this.rates.get(key);
+    const map = this.rateMaps[category];
+    let entry = map.get(key);
     if (!entry) {
-      if (this.rates.size >= 20000) throw new Error('Service is busy; try again shortly');
+      while (map.size >= this.maxRateEntries) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+        map.delete(oldest);
+      }
       entry = { window: currentWindow, count: 0, prev: 0 };
-      this.rates.set(key, entry);
-    } else if (entry.window !== currentWindow) {
-      entry.prev = currentWindow - entry.window === 1 ? entry.count : 0;
-      entry.count = 0;
-      entry.window = currentWindow;
+      map.set(key, entry);
+    } else {
+      // Refresh LRU position so active/hot keys stay at the tail while stale keys evict first.
+      map.delete(key);
+      map.set(key, entry);
+      if (entry.window !== currentWindow) {
+        entry.prev = currentWindow - entry.window === 1 ? entry.count : 0;
+        entry.count = 0;
+        entry.window = currentWindow;
+      }
     }
     const elapsed = (now % RATE_WINDOW_MS) / RATE_WINDOW_MS;
     const effective = entry.count + entry.prev * (1 - elapsed);
@@ -154,16 +253,23 @@ export class AccountService {
         const payload = request.payload as Record<string, unknown>;
         if (RelayRendezvous.handles(request.op)) {
           // Rendezvous connections have their own rate budgets so busy host PCs / friends never hit the account RPC cap.
-          if (request.op === 'relay-host') this.limit('relay-host:' + fp, 60);
-          else if (request.op === 'relay-accept' || request.op === 'relay-standby') this.limit('relay-host-io:' + fp, 1200);
-          else this.limit('relay-connect:' + client, 600);
+          // Enforce per-IP budgets before per-fingerprint budgets so rotating client certificates cannot bypass IP caps.
+          if (request.op === 'relay-host') {
+            this.limit('ip', 'relay-host-ip:' + client, 120);
+            this.limit('relayHost', 'relay-host:' + fp, 60);
+          } else if (request.op === 'relay-accept' || request.op === 'relay-standby') {
+            this.limit('ip', 'relay-host-io-ip:' + client, 2400);
+            this.limit('relayHostIo', 'relay-host-io:' + fp, 1200);
+          } else {
+            this.limit('ip', 'relay-connect:' + client, 600);
+          }
           // The rendezvous owns the socket from here on (a control channel, standby socket, or one end of a splice).
           await this.rendezvous.handle(socket, request.op, payload, fp, client);
           handedOff = true;
           return;
         }
         if (request.op === 'keepalive') {
-          this.limit('keepalive:' + client, 60);
+          this.limit('ip', 'keepalive:' + client, 60);
           if (Object.keys(payload).length !== 0) throw new Error('Invalid account request');
           if (this.disableKeepAliveForTest) throw new Error('Unsupported account operation');
           keepAlive = true;
@@ -172,7 +278,7 @@ export class AccountService {
           await writeFrame(socket, { type: 'account-result', data: { keepalive: true, idleMs: KEEPALIVE_IDLE_MS } });
           continue;
         }
-        this.limit('request:' + client, 120);
+        this.limit('ip', 'request:' + client, 120);
         let photo: Buffer | undefined;
         let opError: unknown;
         let data: unknown;
@@ -202,7 +308,7 @@ export class AccountService {
     if(Object.keys(p).sort().join(',')!=='size,token'||!Number.isSafeInteger(p.size)||(p.size as number)<1)throw new Error('Invalid account request');
     const username=this.session(p.token,fp);
     if((p.size as number)>MAX_PROFILE_PHOTO_BYTES)throw new Error('The photo must be 128 KB or smaller');
-    this.limit('profile:'+username,30);
+    this.limit('account','profile:'+username,30);
     await writeFrame(socket,{type:'account-ready'});
     const frame=await readFrame(socket,Math.ceil(MAX_PROFILE_PHOTO_BYTES/3)*4+64,10000) as Record<string,unknown>;
     if(!frame||frame.type!=='account-photo'||Object.keys(frame).sort().join(',')!=='data,type'||typeof frame.data!=='string'||frame.data.length%4||!/^[A-Za-z0-9+/]*={0,2}$/.test(frame.data))throw new Error('The photo must be a valid PNG or WebP image');
@@ -215,28 +321,30 @@ export class AccountService {
   private canSee(viewer:string,target:string):boolean {
     if(viewer===target)return true;
     const now=Date.now();
-    return Boolean(this.db!.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM account_friends WHERE username=? AND friend=?)
+    return Boolean(this.stmt(`SELECT 1 WHERE EXISTS(SELECT 1 FROM account_friends WHERE username=? AND friend=?)
       OR EXISTS(SELECT 1 FROM friend_requests WHERE sender=? AND recipient=? AND expires>?)
       OR EXISTS(SELECT 1 FROM requests WHERE ((sender=? AND recipient=?) OR (sender=? AND recipient=?)) AND expires>?)
       OR EXISTS(SELECT 1 FROM group_links a JOIN group_links b ON a.relay=b.relay WHERE a.username=? AND b.username=?)`)
       .get(viewer,target,target,viewer,now,viewer,target,target,viewer,now,viewer,target));
   }
   private profileRow(username:string) {
-    const row=this.db!.prepare('SELECT color,bio,photo FROM profiles WHERE username=?').get(username);
+    const row=this.stmt('SELECT color,bio,photo FROM profiles WHERE username=?').get(username);
     return {username,color:(row?.color as string|null)??null,bio:(row?.bio as string)??'',photo:(row?.photo as string|null)??null};
   }
   private saveProfile(username:string,change:{color?:string|null;bio?:string;photo?:string|null;photoData?:Buffer|null}) {
-    const current=this.db!.prepare('SELECT color,bio,photo,photo_data FROM profiles WHERE username=?').get(username);
+    const current=this.stmt('SELECT color,bio,photo,photo_data FROM profiles WHERE username=?').get(username);
     const next={color:'color' in change?change.color!:(current?.color as string|null)??null,bio:'bio' in change?change.bio!:(current?.bio as string)??'',
       photo:'photo' in change?change.photo!:(current?.photo as string|null)??null,data:'photoData' in change?change.photoData!:(current?.photo_data as Uint8Array|null)??null};
-    this.db!.prepare('INSERT INTO profiles(username,color,bio,photo,photo_data,updated) VALUES(?,?,?,?,?,?) ON CONFLICT(username) DO UPDATE SET color=excluded.color,bio=excluded.bio,photo=excluded.photo,photo_data=excluded.photo_data,updated=excluded.updated')
+    this.stmt('INSERT INTO profiles(username,color,bio,photo,photo_data,updated) VALUES(?,?,?,?,?,?) ON CONFLICT(username) DO UPDATE SET color=excluded.color,bio=excluded.bio,photo=excluded.photo,photo_data=excluded.photo_data,updated=excluded.updated')
       .run(username,next.color,next.bio,next.photo,next.data,Date.now());
   }
   private session(token:unknown,fp:string):string {
     if(typeof token!=='string'||!fingerprintOK(token))throw new Error('Sign in again');
-    const row=this.stmt('SELECT username FROM sessions WHERE digest=? AND fingerprint=? AND expires>?').get(digest(token),fp,Date.now());
+    const now=Date.now();
+    const row=this.stmt('SELECT username FROM sessions WHERE digest=? AND fingerprint=? AND expires>?').get(digest(token),fp,now);
     if(!row)throw new Error('Sign in again');
-    this.seen.set(row.username as string,Date.now());
+    this.seen.set(row.username as string,now);
+    this.maybePruneSeen(now);
     return row.username as string;
   }
   private async perform(op:string,p:Record<string,unknown>,fp:string,ip:string,photo?:Buffer):Promise<unknown> {
@@ -249,92 +357,96 @@ export class AccountService {
     }
     if(op==='register'||op==='login') {
       if(Object.keys(p).sort().join(',')!=='password,username')throw new Error('Invalid account request');
-      this.limit('auth:'+ip,10);
+      this.limit('ip','auth:'+ip,10);
       const username=accountUsername(p.username);
       // Account-scoped attempt budget: unlike the per-IP cap, this binds even when guesses come from many source addresses.
-      if(op==='login')this.limit('auth-account:'+username,10);
+      if(op==='login')this.limit('account','auth-account:'+username,10);
       const secret=op==='login'?accountSignInPassword(p.password):accountPassword(p.password);
-      if(this.hashing>=2)throw new Error('Service is busy; try again shortly');
-      if(op==='register' && db.prepare('SELECT 1 FROM accounts WHERE username=?').get(username))throw new Error('That username is taken');
-      if(op==='register' && Number(db.prepare('SELECT COUNT(*) AS n FROM accounts').get()!.n)>=100000)throw new Error('Service is full');
-      const row=db.prepare('SELECT salt,hash FROM accounts WHERE username=?').get(username);
-      const salt=row?.salt as string || randomBytes(32).toString('hex');
-      let hashed:Buffer;
-      this.hashing++;try{hashed=await hashPassword(secret,salt);}finally{this.hashing--;}
+      if(op==='register' && this.stmt('SELECT 1 FROM accounts WHERE username=?').get(username))throw new Error('That username is taken');
+      if(op==='register' && Number(this.stmt('SELECT COUNT(*) AS n FROM accounts').get()!.n)>=100000)throw new Error('Service is full');
+      const { row, salt, hashed } = await this.withHashSlot(ip, async () => {
+        if (!this.db) throw new Error('Service is busy; try again shortly');
+        const currentRow = this.stmt('SELECT salt,hash FROM accounts WHERE username=?').get(username);
+        const currentSalt = currentRow?.salt as string || randomBytes(32).toString('hex');
+        const derived = await hashPassword(secret, currentSalt);
+        return { row: currentRow, salt: currentSalt, hashed: derived };
+      });
+      if (!this.db) throw new Error('Service is busy; try again shortly');
       if(op==='login') {
         if(!row||!timingSafeEqual(hashed,Buffer.from(row.hash as string,'hex')))throw new Error('Username or password is incorrect');
-        const current=db.prepare('SELECT salt,hash FROM accounts WHERE username=?').get(username);
+        const current=this.stmt('SELECT salt,hash FROM accounts WHERE username=?').get(username);
         if(!current||current.salt!==row.salt||current.hash!==row.hash)throw new Error('Account changed; sign in again');
       }
       if(op==='register') {
         // Recheck after asynchronous hashing: concurrent registrations cannot steal or overwrite a name.
-        if(db.prepare('SELECT 1 FROM accounts WHERE username=?').get(username))throw new Error('That username is taken');
-        db.prepare('INSERT INTO accounts VALUES(?,?,?)').run(username,salt,hashed.toString('hex'));
+        if(this.stmt('SELECT 1 FROM accounts WHERE username=?').get(username))throw new Error('That username is taken');
+        this.stmt('INSERT INTO accounts VALUES(?,?,?)').run(username,salt,hashed.toString('hex'));
       }
-      db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());
-      db.prepare('DELETE FROM sessions WHERE username=? AND fingerprint=?').run(username,fp);
-      if(Number(db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE username=?').get(username)!.n)>=8)throw new Error('Device limit reached; sign out on another PC first');
+      this.stmt('DELETE FROM sessions WHERE expires<=?').run(Date.now());
+      this.stmt('DELETE FROM sessions WHERE username=? AND fingerprint=?').run(username,fp);
+      if(Number(this.stmt('SELECT COUNT(*) AS n FROM sessions WHERE username=?').get(username)!.n)>=8)throw new Error('Device limit reached; sign out on another PC first');
       const token=randomBytes(32).toString('hex'), expiresAt=Date.now()+30*DAY;
-      db.prepare('INSERT INTO sessions(digest,username,fingerprint,expires) VALUES(?,?,?,?)').run(digest(token),username,fp,expiresAt);
+      this.stmt('INSERT INTO sessions(digest,username,fingerprint,expires) VALUES(?,?,?,?)').run(digest(token),username,fp,expiresAt);
       return {username,token,expiresAt};
     }
     const username=this.session(p.token,fp);
-    if(['friend-send','friend-accept','friend-decline','friend-remove'].includes(op))this.limit('social:'+username,30);
+    if(['friend-send','friend-accept','friend-decline','friend-remove'].includes(op))this.limit('account','social:'+username,30);
     if(op==='friend-list') {
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
-      return {friends:db.prepare('SELECT friend AS username,since FROM account_friends WHERE username=? ORDER BY friend').all(username)};
+      return {friends:this.stmt('SELECT friend AS username,since FROM account_friends WHERE username=? ORDER BY friend').all(username)};
     }
     if(op==='friend-presence') {
       // Only this account's own friends, and only whether their app checked in recently: nothing else about them.
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
-      const now=Date.now(),friends=db.prepare('SELECT friend FROM account_friends WHERE username=? ORDER BY friend').all(username).map(r=>r.friend as string);
+      const now=Date.now(),friends=this.stmt('SELECT friend FROM account_friends WHERE username=? ORDER BY friend').all(username).map(r=>r.friend as string);
       return {online:friends.filter(name=>now-(this.seen.get(name)??0)<this.presenceMs)};
     }
     if(op==='friend-inbox') {
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
-      return {requests:db.prepare('SELECT id,sender AS "from",expires AS expiresAt FROM friend_requests WHERE recipient=? AND expires>? ORDER BY expires,id').all(username,Date.now()),
-        sent:db.prepare('SELECT id,recipient AS username,expires AS expiresAt FROM friend_requests WHERE sender=? AND expires>? ORDER BY expires,id').all(username,Date.now())};
+      const now=Date.now();
+      return {requests:this.stmt('SELECT id,sender AS "from",expires AS expiresAt FROM friend_requests WHERE recipient=? AND expires>? ORDER BY expires,id').all(username,now),
+        sent:this.stmt('SELECT id,recipient AS username,expires AS expiresAt FROM friend_requests WHERE sender=? AND expires>? ORDER BY expires,id').all(username,now)};
     }
     if(op==='friend-send') {
       if(Object.keys(p).sort().join(',')!=='token,username')throw new Error('Invalid account request');
       const recipient=accountUsername(p.username);
       if(recipient===username)throw new Error('You cannot add yourself');
-      if(!db.prepare('SELECT 1 FROM accounts WHERE username=?').get(recipient))throw new Error('That username does not exist');
-      db.prepare('DELETE FROM friend_requests WHERE expires<=?').run(Date.now());
-      if(db.prepare('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,recipient))throw new Error('Already friends');
+      if(!this.stmt('SELECT 1 FROM accounts WHERE username=?').get(recipient))throw new Error('That username does not exist');
+      this.stmt('DELETE FROM friend_requests WHERE expires<=?').run(Date.now());
+      if(this.stmt('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,recipient))throw new Error('Already friends');
       // Mutual intent: they already asked you, so sending back is acceptance. One atomic step, no second click.
-      const reverse=db.prepare('SELECT id FROM friend_requests WHERE sender=? AND recipient=?').get(recipient,username);
+      const reverse=this.stmt('SELECT id FROM friend_requests WHERE sender=? AND recipient=?').get(recipient,username);
       if(reverse) {
         db.exec('BEGIN IMMEDIATE');
         try {
-          for(const name of [username,recipient])if(Number(db.prepare('SELECT COUNT(*) AS n FROM account_friends WHERE username=?').get(name)!.n)>=1000)throw new Error('Too many friends');
+          for(const name of [username,recipient])if(Number(this.stmt('SELECT COUNT(*) AS n FROM account_friends WHERE username=?').get(name)!.n)>=1000)throw new Error('Too many friends');
           const since=Date.now();
-          db.prepare('INSERT INTO account_friends VALUES(?,?,?)').run(username,recipient,since);
-          db.prepare('INSERT INTO account_friends VALUES(?,?,?)').run(recipient,username,since);
-          db.prepare('DELETE FROM friend_requests WHERE id=?').run(reverse.id as string);
+          this.stmt('INSERT INTO account_friends VALUES(?,?,?)').run(username,recipient,since);
+          this.stmt('INSERT INTO account_friends VALUES(?,?,?)').run(recipient,username,since);
+          this.stmt('DELETE FROM friend_requests WHERE id=?').run(reverse.id as string);
           db.exec('COMMIT');
         }catch(e){db.exec('ROLLBACK');throw e;}
         return {added:true,username:recipient};
       }
-      if(db.prepare('SELECT 1 FROM friend_requests WHERE sender=? AND recipient=?').get(username,recipient))throw new Error('A friend request is already waiting');
-      if(Number(db.prepare('SELECT COUNT(*) AS n FROM friend_requests WHERE sender=?').get(username)!.n)>=30 || Number(db.prepare('SELECT COUNT(*) AS n FROM friend_requests WHERE recipient=?').get(recipient)!.n)>=100)throw new Error('Too many pending friend requests');
-      const id=randomUUID();db.prepare('INSERT INTO friend_requests VALUES(?,?,?,?)').run(id,username,recipient,Date.now()+30*DAY);
+      if(this.stmt('SELECT 1 FROM friend_requests WHERE sender=? AND recipient=?').get(username,recipient))throw new Error('A friend request is already waiting');
+      if(Number(this.stmt('SELECT COUNT(*) AS n FROM friend_requests WHERE sender=?').get(username)!.n)>=30 || Number(this.stmt('SELECT COUNT(*) AS n FROM friend_requests WHERE recipient=?').get(recipient)!.n)>=100)throw new Error('Too many pending friend requests');
+      const id=randomUUID();this.stmt('INSERT INTO friend_requests VALUES(?,?,?,?)').run(id,username,recipient,Date.now()+30*DAY);
       return {sent:true,username:recipient,id};
     }
     if(op==='friend-accept'||op==='friend-decline') {
       if(Object.keys(p).sort().join(',')!=='id,token'||typeof p.id!=='string'||! /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(p.id))throw new Error('Invalid friend request');
       db.exec('BEGIN IMMEDIATE');
       try {
-        const r=db.prepare('SELECT sender FROM friend_requests WHERE id=? AND recipient=? AND expires>?').get(p.id,username,Date.now());
+        const r=this.stmt('SELECT sender FROM friend_requests WHERE id=? AND recipient=? AND expires>?').get(p.id,username,Date.now());
         if(!r)throw new Error('Friend request not found');
         const sender=r.sender as string;
         if(op==='friend-accept') {
-          for(const name of [username,sender])if(Number(db.prepare('SELECT COUNT(*) AS n FROM account_friends WHERE username=?').get(name)!.n)>=1000)throw new Error('Too many friends');
+          for(const name of [username,sender])if(Number(this.stmt('SELECT COUNT(*) AS n FROM account_friends WHERE username=?').get(name)!.n)>=1000)throw new Error('Too many friends');
           const since=Date.now();
-          db.prepare('INSERT INTO account_friends VALUES(?,?,?)').run(username,sender,since);
-          db.prepare('INSERT INTO account_friends VALUES(?,?,?)').run(sender,username,since);
+          this.stmt('INSERT INTO account_friends VALUES(?,?,?)').run(username,sender,since);
+          this.stmt('INSERT INTO account_friends VALUES(?,?,?)').run(sender,username,since);
         }
-        db.prepare('DELETE FROM friend_requests WHERE id=?').run(p.id);db.exec('COMMIT');
+        this.stmt('DELETE FROM friend_requests WHERE id=?').run(p.id);db.exec('COMMIT');
         return op==='friend-accept'?{added:true,username:r.sender}:{declined:true,id:p.id};
       }catch(e){db.exec('ROLLBACK');throw e;}
     }
@@ -343,72 +455,99 @@ export class AccountService {
       const friend=accountUsername(p.username);
       db.exec('BEGIN IMMEDIATE');
       try {
-        if(!db.prepare('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,friend))throw new Error('Friend not found');
-        db.prepare('DELETE FROM account_friends WHERE (username=? AND friend=?) OR (username=? AND friend=?)').run(username,friend,friend,username);
+        if(!this.stmt('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,friend))throw new Error('Friend not found');
+        this.stmt('DELETE FROM account_friends WHERE (username=? AND friend=?) OR (username=? AND friend=?)').run(username,friend,friend,username);
         // A removed friend must not keep a live hosting invitation (or friend request) addressed to or from you.
-        db.prepare('DELETE FROM requests WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)').run(username,friend,friend,username);
-        db.prepare('DELETE FROM friend_requests WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)').run(username,friend,friend,username);
+        this.stmt('DELETE FROM requests WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)').run(username,friend,friend,username);
+        this.stmt('DELETE FROM friend_requests WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)').run(username,friend,friend,username);
         db.exec('COMMIT');return {removed:true,username:friend};
       }catch(e){db.exec('ROLLBACK');throw e;}
     }
     if(op==='update-profile') {
       const keys=Object.keys(p).sort().join(',');
       if(keys!=='currentPassword,token,username'&&keys!=='currentPassword,newPassword,token,username')throw new Error('Invalid account request');
-      this.limit('auth:'+ip,10);
-      this.limit('auth-profile:'+username,10);
+      this.limit('ip','auth:'+ip,10);
+      this.limit('account','auth-profile:'+username,10);
       const nextUsername=accountUsername(p.username), secret=accountSignInPassword(p.currentPassword);
       const newSecret=keys.includes('newPassword')?accountPassword(p.newPassword):undefined;
-      if(this.hashing>=2)throw new Error('Service is busy; try again shortly');
-      const row=db.prepare('SELECT salt,hash FROM accounts WHERE username=?').get(username)!;
-      let salt=row.salt as string, hash=row.hash as string;
-      // Hold one hashing slot across both derivations; at most two account jobs derive concurrently.
-      this.hashing++;
-      try {
-        const hashed=await hashPassword(secret,salt);
-        if(!timingSafeEqual(hashed,Buffer.from(hash,'hex')))throw new Error('Current password is incorrect');
-        if(newSecret!==undefined){salt=randomBytes(32).toString('hex');hash=(await hashPassword(newSecret,salt)).toString('hex');}
-      } finally {this.hashing--;}
+      // Hold one hashing slot across both derivations.
+      const { row, salt, hash } = await this.withHashSlot(ip, async () => {
+        if (!this.db) throw new Error('Service is busy; try again shortly');
+        const currentRow = this.stmt('SELECT salt,hash FROM accounts WHERE username=?').get(username);
+        if (!currentRow) throw new Error('Account changed; sign in again');
+        let nextSalt = currentRow.salt as string, nextHash = currentRow.hash as string;
+        const hashed = await hashPassword(secret, nextSalt);
+        if (!timingSafeEqual(hashed, Buffer.from(nextHash, 'hex'))) throw new Error('Current password is incorrect');
+        if (newSecret !== undefined) {
+          nextSalt = randomBytes(32).toString('hex');
+          nextHash = (await hashPassword(newSecret, nextSalt)).toString('hex');
+        }
+        return { row: currentRow, salt: nextSalt, hash: nextHash };
+      });
+      if (!this.db) throw new Error('Service is busy; try again shortly');
       db.exec('BEGIN IMMEDIATE');
       try {
         if(this.session(p.token,fp)!==username)throw new Error('Account changed; sign in again');
-        const current=db.prepare('SELECT salt,hash FROM accounts WHERE username=?').get(username);
+        const current=this.stmt('SELECT salt,hash FROM accounts WHERE username=?').get(username);
         if(!current||current.salt!==row.salt||current.hash!==row.hash)throw new Error('Account changed; sign in again');
         if(nextUsername!==username) {
-          if(db.prepare('SELECT 1 FROM accounts WHERE username=?').get(nextUsername))throw new Error('That username is taken');
+          if(this.stmt('SELECT 1 FROM accounts WHERE username=?').get(nextUsername))throw new Error('That username is taken');
           // Insert before moving the session foreign keys; the original credentials and device bindings remain intact.
-          db.prepare('INSERT INTO accounts VALUES(?,?,?)').run(nextUsername,row.salt as string,row.hash as string);
-          db.prepare('UPDATE sessions SET username=? WHERE username=?').run(nextUsername,username);
-          db.prepare('UPDATE requests SET sender=? WHERE sender=?').run(nextUsername,username);
-          db.prepare('UPDATE requests SET recipient=? WHERE recipient=?').run(nextUsername,username);
-          db.prepare('UPDATE friend_requests SET sender=? WHERE sender=?').run(nextUsername,username);
-          db.prepare('UPDATE friend_requests SET recipient=? WHERE recipient=?').run(nextUsername,username);
-          db.prepare('UPDATE account_friends SET username=? WHERE username=?').run(nextUsername,username);
-          db.prepare('UPDATE account_friends SET friend=? WHERE friend=?').run(nextUsername,username);
+          this.stmt('INSERT INTO accounts VALUES(?,?,?)').run(nextUsername,row.salt as string,row.hash as string);
+          this.stmt('UPDATE sessions SET username=? WHERE username=?').run(nextUsername,username);
+          this.stmt('UPDATE requests SET sender=? WHERE sender=?').run(nextUsername,username);
+          this.stmt('UPDATE requests SET recipient=? WHERE recipient=?').run(nextUsername,username);
+          this.stmt('UPDATE friend_requests SET sender=? WHERE sender=?').run(nextUsername,username);
+          this.stmt('UPDATE friend_requests SET recipient=? WHERE recipient=?').run(nextUsername,username);
+          this.stmt('UPDATE account_friends SET username=? WHERE username=?').run(nextUsername,username);
+          this.stmt('UPDATE account_friends SET friend=? WHERE friend=?').run(nextUsername,username);
           // The look travels with the account; a stale row left under the new name (a rename made by older code) yields.
-          db.prepare('DELETE FROM profiles WHERE username=?').run(nextUsername);
-          db.prepare('UPDATE profiles SET username=? WHERE username=?').run(nextUsername,username);
-          db.prepare('DELETE FROM group_links WHERE username=?').run(nextUsername);
-          db.prepare('UPDATE group_links SET username=? WHERE username=?').run(nextUsername,username);
-          db.prepare('DELETE FROM accounts WHERE username=?').run(username);
+          this.stmt('DELETE FROM profiles WHERE username=?').run(nextUsername);
+          this.stmt('UPDATE profiles SET username=? WHERE username=?').run(nextUsername,username);
+          this.stmt('DELETE FROM group_links WHERE username=?').run(nextUsername);
+          this.stmt('UPDATE group_links SET username=? WHERE username=?').run(nextUsername,username);
+          this.stmt('DELETE FROM accounts WHERE username=?').run(username);
         }
         if(newSecret!==undefined) {
-          db.prepare('UPDATE accounts SET salt=?,hash=? WHERE username=?').run(salt,hash,nextUsername);
-          db.prepare('DELETE FROM sessions WHERE username=? AND digest<>?').run(nextUsername,digest(p.token as string));
+          this.stmt('UPDATE accounts SET salt=?,hash=? WHERE username=?').run(salt,hash,nextUsername);
+          this.stmt('DELETE FROM sessions WHERE username=? AND digest<>?').run(nextUsername,digest(p.token as string));
         }
         db.exec('COMMIT');
       } catch(e) {db.exec('ROLLBACK');throw e;}
+      if (nextUsername !== username) {
+        const seenAt = this.seen.get(username);
+        this.seen.delete(username);
+        this.seen.set(nextUsername, seenAt ?? Date.now());
+      }
       return {username:nextUsername};
     }
     if(op==='profile-get') {
       if(Object.keys(p).sort().join(',')!=='token,usernames'||!Array.isArray(p.usernames)||!p.usernames.length||p.usernames.length>MAX_PROFILE_BATCH)throw new Error('Invalid account request');
       const names=[...new Set(p.usernames.map(name=>accountUsername(name)))];
+      const now=Date.now();
+      const placeholders=names.map(()=>'?').join(',');
+      // Resolve existence, visibility and profile fields in one batched SQLite query (cached per batch size <= 100).
+      const rows=this.stmt(`SELECT a.username,p.color,p.bio,p.photo FROM accounts a
+        LEFT JOIN profiles p ON p.username=a.username
+        WHERE a.username IN (${placeholders})
+          AND (a.username=?
+            OR EXISTS(SELECT 1 FROM account_friends WHERE username=? AND friend=a.username)
+            OR EXISTS(SELECT 1 FROM friend_requests WHERE sender=a.username AND recipient=? AND expires>?)
+            OR EXISTS(SELECT 1 FROM requests WHERE ((sender=? AND recipient=a.username) OR (sender=a.username AND recipient=?)) AND expires>?)
+            OR EXISTS(SELECT 1 FROM group_links g1 JOIN group_links g2 ON g1.relay=g2.relay WHERE g1.username=? AND g2.username=a.username))`)
+        .all(...names,username,username,username,now,username,username,now,username);
+      const byName=new Map<string,{username:string;color:string|null;bio:string;photo:string|null}>();
+      for(const row of rows) {
+        const uname=row.username as string;
+        byName.set(uname,{username:uname,color:(row.color as string|null)??null,bio:(row.bio as string|null)??'',photo:(row.photo as string|null)??null});
+      }
       // Strangers get nothing back for a name, exactly as for one that does not exist.
-      const profiles=names.filter(name=>db.prepare('SELECT 1 FROM accounts WHERE username=?').get(name)&&this.canSee(username,name)).map(name=>this.profileRow(name));
+      const profiles=names.map(name=>byName.get(name)).filter((row):row is NonNullable<typeof row>=>row!==undefined);
       return {profiles};
     }
     if(op==='profile-set') {
       if(Object.keys(p).sort().join(',')!=='bio,color,token')throw new Error('Invalid account request');
-      this.limit('profile:'+username,30);
+      this.limit('account','profile:'+username,30);
       const color=profileColor(p.color),bio=profileBio(p.bio);
       this.saveProfile(username,{color,bio});
       return this.profileRow(username);
@@ -422,14 +561,14 @@ export class AccountService {
     }
     if(op==='profile-photo-remove') {
       if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');
-      this.limit('profile:'+username,30);
+      this.limit('account','profile:'+username,30);
       this.saveProfile(username,{photo:null,photoData:null});
       return {photo:null};
     }
     if(op==='profile-photo') {
       if(Object.keys(p).sort().join(',')!=='token,username')throw new Error('Invalid account request');
       const target=accountUsername(p.username);
-      const row=this.canSee(username,target)?db.prepare('SELECT photo,photo_data FROM profiles WHERE username=? AND photo IS NOT NULL').get(target):undefined;
+      const row=this.canSee(username,target)?this.stmt('SELECT photo,photo_data FROM profiles WHERE username=? AND photo IS NOT NULL').get(target):undefined;
       if(!row||!row.photo_data)throw new Error('Profile photo not found');
       return {username:target,photo:row.photo,data:Buffer.from(row.photo_data as Uint8Array).toString('base64')};
     }
@@ -437,17 +576,17 @@ export class AccountService {
     if(op==='client-version') {
       // Which Seed Hosting this signed-in PC runs, so a friend inviting it (or invited by it) can be told it is too old.
       if(Object.keys(p).sort().join(',')!=='token,version'||!validAppVersion(p.version))throw new Error('Invalid account request');
-      db.prepare('UPDATE sessions SET version=? WHERE digest=? AND fingerprint=?').run(p.version,digest(p.token as string),fp);
+      this.stmt('UPDATE sessions SET version=? WHERE digest=? AND fingerprint=?').run(p.version,digest(p.token as string),fp);
       return {version:p.version};
     }
-    if(op==='logout') {if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');db.prepare('DELETE FROM sessions WHERE digest=?').run(digest(p.token as string));return {signedOut:true};}
+    if(op==='logout') {if(Object.keys(p).join(',')!=='token')throw new Error('Invalid account request');this.stmt('DELETE FROM sessions WHERE digest=?').run(digest(p.token as string));return {signedOut:true};}
     if(op==='lookup') {
       if(Object.keys(p).sort().join(',')!=='token,username')throw new Error('Invalid account request');
       const recipient=accountUsername(p.username);
       if(recipient===username)throw new Error('You cannot invite yourself');
       // Hosting invitations carry a relay address the recipient may trust and join: strangers never get one.
-      if(!db.prepare('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,recipient))throw new Error('Add this person as a friend before inviting them');
-      const rows=db.prepare('SELECT fingerprint,version FROM sessions WHERE username=? AND expires>? ORDER BY expires DESC').all(recipient,Date.now());
+      if(!this.stmt('SELECT 1 FROM account_friends WHERE username=? AND friend=?').get(username,recipient))throw new Error('Add this person as a friend before inviting them');
+      const rows=this.stmt('SELECT fingerprint,version FROM sessions WHERE username=? AND expires>? ORDER BY expires DESC').all(recipient,Date.now());
       const devices:string[]=[],versions:(string|null)[]=[];
       for(const r of rows)if(!devices.includes(r.fingerprint as string)){devices.push(r.fingerprint as string);versions.push(validAppVersion(r.version)?r.version:null);}
       if(!devices.length)throw new Error('That username is not available; ask your friend to sign in');
@@ -486,7 +625,7 @@ export class AccountService {
       // delivered for it. Sender-scoped: only the signed-in account's own requests for that exact group are removed,
       // for every recipient; nobody can withdraw another sender's invitation or one they received.
       if(Object.keys(p).sort().join(',')!=='relayFingerprint,token'||!fingerprintOK(p.relayFingerprint))throw new Error('Invalid account request');
-      this.limit('retract:'+username,30);
+      this.limit('account','retract:'+username,30);
       const ids=this.stmt('SELECT id,code FROM requests WHERE sender=? AND expires>?').all(username,now)
         .filter(row=>{try{return decodeInvite(row.code as string).relayFingerprint===p.relayFingerprint}catch{return false}}).map(row=>row.id as string);
       db.exec('BEGIN IMMEDIATE');
@@ -527,6 +666,11 @@ export class AccountService {
     this.stmt('INSERT OR IGNORE INTO group_links VALUES(?,?,?)').run(relay,recipient,'member');
   }
   async close() {
+    while (this.hashQueue.length) {
+      const waiter = this.hashQueue.shift()!;
+      this.decHashIp(waiter.ip);
+      waiter.reject(new Error('Service is busy; try again shortly'));
+    }
     this.rendezvous.close();
     if(this.listener){await this.listener.close();this.listener=undefined;}
     this.statements.clear();
@@ -566,7 +710,7 @@ export class AccountClient {
   }
 
   private park(entry: PooledAccountSocket): void {
-    if (this.closed || entry.socket.destroyed || !entry.socket.writable || entry.used >= MAX_KEEPALIVE_REQUESTS - 1 || this.idle.length >= MAX_ACCOUNT_POOL) {
+    if (this.closed || entry.socket.destroyed || !entry.socket.writable || entry.socket.readableEnded || entry.socket.writableEnded || entry.used >= MAX_KEEPALIVE_REQUESTS - 1 || this.idle.length >= MAX_ACCOUNT_POOL) {
       entry.socket.destroy();
       return;
     }
@@ -582,7 +726,7 @@ export class AccountClient {
     while (this.idle.length) {
       const entry = this.idle.pop()!;
       this.dropEntry(entry);
-      if (!entry.socket.destroyed && entry.socket.writable) {
+      if (!entry.socket.destroyed && entry.socket.writable && !entry.socket.readableEnded && !entry.socket.writableEnded) {
         entry.socket.ref?.();
         return entry;
       }
@@ -601,16 +745,20 @@ export class AccountClient {
         this.keepAlive = { supported: true, at: Date.now() };
         return { socket, used: 0 };
       }
-      if (reply?.type === 'account-error' && (reply.message === 'Unsupported account operation' || reply.message === 'Sign in again')) {
-        this.keepAlive = { supported: false, at: Date.now() };
-        socket.destroy();
-        return null;
+      if (reply?.type === 'account-error') {
+        if (reply.message === 'Unsupported account operation' || reply.message === 'Sign in again') {
+          this.keepAlive = { supported: false, at: Date.now() };
+          socket.destroy();
+          return null;
+        }
+        if (Object.keys(reply).sort().join(',') === 'message,type' && typeof reply.message === 'string' && reply.message && reply.message.length <= 200) {
+          throw new AccountOperationError(reply.message);
+        }
       }
+      throw new Error('Invalid account service reply');
+    } catch (error) {
       socket.destroy();
-      return null;
-    } catch {
-      socket.destroy();
-      return null;
+      throw error;
     }
   }
 

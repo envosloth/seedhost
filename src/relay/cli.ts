@@ -2,6 +2,7 @@
 // Headless SeedHost relay: an always-on custodian that stores the latest server revision between hosts.
 import { parseArgs } from 'node:util';
 import { RelayNode, loadOrCreateRelayIdentity, reclaimAbandonedTransfers, DEFAULT_RELAY_PORT } from '../core/relay.js';
+import { withRelayLock } from '../core/relay-friends-store.js';
 import { isValidEndpointHost } from '../core/endpoints.js';
 import { PublicAddress, playitClaim } from '../core/public-address.js';
 import { playitApi, probeMinecraft } from '../core/playit-network.js';
@@ -53,7 +54,13 @@ const root = values.root;
 const identity = await loadOrCreateRelayIdentity(root);
 const keep = values.keep === undefined ? undefined : Number(values.keep);
 if (keep !== undefined && (!Number.isInteger(keep) || keep < 1)) fail('--keep must be a positive whole number');
-const relay = new RelayNode(root, identity, { keepRevisions: keep });
+// Headless box: seal group/public address keys with a key derived from this relay's private identity.
+const seal = createHash('sha256').update('seedhost-public-address').update(identity.keyPem).digest();
+const vault = {
+  encrypt: (text: string) => { const iv = randomBytes(12); const c = createCipheriv('aes-256-gcm', seal, iv); const data = Buffer.concat([c.update(text, 'utf8'), c.final()]); return Buffer.concat([iv, c.getAuthTag(), data]); },
+  decrypt: (data: Buffer) => { const d = createDecipheriv('aes-256-gcm', seal, data.subarray(0, 12)); d.setAuthTag(data.subarray(12, 28)); return d.update(data.subarray(28), undefined, 'utf8') + d.final('utf8'); },
+};
+const relay = new RelayNode(root, identity, { keepRevisions: keep, vault });
 // `clean` reports what it reclaimed itself, so it must not let open() do the reclaiming first.
 if (command !== 'clean') await relay.open();
 if (values.name && (command === 'init' || command === 'serve')) await relay.setName(values.name);
@@ -110,7 +117,7 @@ switch (command) {
     break;
   }
   case 'clean': {
-    const reclaimed = await reclaimAbandonedTransfers(path.join(root, 'store'));
+    const reclaimed = await withRelayLock(root, () => reclaimAbandonedTransfers(path.join(root, 'store')));
     console.log(`RECLAIMED=${reclaimed.directories} DIRECTORIES=${reclaimed.bytes} BYTES`);
     console.log(reclaimed.directories
       ? `Removed ${reclaimed.directories} abandoned transfer staging director${reclaimed.directories === 1 ? 'y' : 'ies'} (${(reclaimed.bytes / 1024 ** 2).toFixed(1)} MiB). Stored worlds and backups were not touched.`
@@ -135,12 +142,6 @@ switch (command) {
     catch (error) { await relay.close(); throw error; }
     if (relay.gameEndpoint) {
       // Members can turn the public address on from their own Seed Hosting with one click.
-      // Headless box: the agent key is sealed with a key derived from this relay's private identity (no desktop keychain).
-      const seal = createHash('sha256').update('seedhost-public-address').update(identity.keyPem).digest();
-      const vault = {
-        encrypt: (text: string) => { const iv = randomBytes(12); const c = createCipheriv('aes-256-gcm', seal, iv); const data = Buffer.concat([c.update(text, 'utf8'), c.final()]); return Buffer.concat([iv, c.getAuthTag(), data]); },
-        decrypt: (data: Buffer) => { const d = createDecipheriv('aes-256-gcm', seal, data.subarray(0, 12)); d.setAuthTag(data.subarray(12, 28)); return d.update(data.subarray(28), undefined, 'utf8') + d.final('utf8'); },
-      };
       const gameTarget = relay.gameEndpoint;
       const secretFile = values['playit-secret'];
       relay.publicAddress = new PublicAddress(root, { vault, api: playitApi, claim: playitClaim, probe: probeMinecraft, externalAgent: values['playit-external'] === 'yes',

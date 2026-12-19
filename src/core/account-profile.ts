@@ -40,14 +40,25 @@ const fail = (message = INVALID): never => { throw new Error(message); };
 export function validateProfilePhoto(bytes: Buffer): { type: 'png' | 'webp'; width: number; height: number } {
   if (!Buffer.isBuffer(bytes) || bytes.length < 16) fail();
   if (bytes.length > MAX_PROFILE_PHOTO_BYTES) fail('The photo must be 128 KB or smaller');
-  const found = bytes.subarray(0, 8).equals(PNG_SIGNATURE) ? { type: 'png' as const, ...pngSize(bytes) }
-    : bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP' ? { type: 'webp' as const, ...webpSize(bytes) }
-    : fail();
+  if (bytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    const chunks = pngChunks(bytes);
+    const size = pngSize(chunks);
+    checkDimensions(size);
+    pngPixels(chunks, size.width, size.height);
+    return { type: 'png', ...size };
+  }
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') {
+    const size = webpSize(bytes);
+    checkDimensions(size);
+    return { type: 'webp', ...size };
+  }
+  return fail();
+}
+
+function checkDimensions(found: { width: number; height: number }) {
   if (found.width > MAX_PROFILE_PHOTO_SIDE || found.height > MAX_PROFILE_PHOTO_SIDE) fail('The photo must be at most 256 × 256 pixels');
   if (found.width !== found.height) fail('The photo must be square');
   if (found.width < MIN_PROFILE_PHOTO_SIDE) fail('The photo must be at least 16 × 16 pixels');
-  if (found.type === 'png') pngPixels(bytes, found.width, found.height);
-  return found;
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -73,13 +84,13 @@ function pngChunks(bytes: Buffer) {
   if (at !== bytes.length || chunks[0]?.type !== 'IHDR' || chunks.at(-1)?.type !== 'IEND' || chunks.filter(c => c.type === 'IHDR' || c.type === 'IEND').length !== 2) fail();
   return chunks;
 }
-function pngSize(bytes: Buffer) {
-  const ihdr = pngChunks(bytes)[0]!.data;
+function pngSize(chunks: { type: string; data: Buffer }[]) {
+  const ihdr = chunks[0]!.data;
   if (ihdr.length !== 13) fail();
   return { width: ihdr.readUInt32BE(0), height: ihdr.readUInt32BE(4) };
 }
-function pngPixels(bytes: Buffer, width: number, height: number) {
-  const chunks = pngChunks(bytes), ihdr = chunks[0]!.data;
+function pngPixels(chunks: { type: string; data: Buffer }[], width: number, height: number) {
+  const ihdr = chunks[0]!.data;
   const depth = ihdr[8]!, colour = ihdr[9]!;
   if (!PNG_DEPTHS[colour]?.includes(depth) || ihdr[10] !== 0 || ihdr[11] !== 0 || ihdr[12] !== 0) fail();
   if (colour === 3 && !chunks.some(c => c.type === 'PLTE')) fail();

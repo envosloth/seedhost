@@ -80,7 +80,7 @@ test('a PC that already has the group\'s latest world is not told to sync it', a
 });
 
 test('setup Escape cannot close while creation is in flight', async () => {
-  await reset(); await click('#add-server');
+  await reset(); await click('#add-server'); await click('#setup-choose-create');
   await page.evaluate(()=>{window.dashboardFixture.set({holdCalls:['createServer']});const version=document.querySelector('#setup-version');version.add(new Option('1.21.1','1.21.1'));version.value='1.21.1';version.dispatchEvent(new Event('change',{bubbles:true}));});
   await page.locator('#setup-name').fill('Held world');await click('#setup-create');
   await page.waitForFunction(()=>window.dashboardFixture.read().heldCalls?.createServer);
@@ -216,7 +216,7 @@ const click = selector => page.locator(selector).click();
 test('X and Escape abandon an uncreated setup without any mutation', async () => {
   for (const exit of ['X','Escape']) {
     await reset(); const original=(await read()).state;
-    await click('#add-server'); await page.locator('#setup-name').fill('');
+    await click('#add-server'); await click('#setup-choose-create'); await page.locator('#setup-name').fill('');
     assert.doesNotMatch(await page.locator('#setup-save-close').getAttribute('aria-label'), /progress is saved/i, 'cancel must not promise a saved draft');
     if(exit==='X') await click('#setup-save-close'); else await page.keyboard.press('Escape');
     await page.waitForFunction(()=>!document.querySelector('#setup-dialog').open);

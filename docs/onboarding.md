@@ -2,7 +2,7 @@
 
 Open **Setup guide** in the sidebar at any time. A fresh profile with no world opens it automatically. It has five stages: **Your server**, **Public address**, **Memory**, **Friends** and **Done**.
 
-The first stage offers four ways to start: **Create a new world**, **Install a modpack**, **Use a server I already have** or **Join a friend's world**. **Public address** and **Friends** are optional, and each has **Skip** (with **Undo skip**). **Set up later**, the ✕ button or Escape closes the guide while keeping non-secret drafts and the current stage. The stage rail ticks off stages that are actually configured, from backend state rather than visits. Closing the guide never starts a server.
+The first stage always opens with four ways to start — whether it is your first world or another server via **New server…** (`Ctrl+N`): **Create a new world**, **Install a modpack**, **Use a server I already have** or **Join a friend's world**. Any saved uncreated draft stays filled in when you choose **Create a new world**. **Public address** and **Friends** are optional, and each has **Skip** (with **Undo skip**). **Set up later**, the ✕ button or Escape closes the guide while keeping non-secret drafts and the current stage. The stage rail ticks off stages that are actually configured, from backend state rather than visits. Closing the guide never starts a server.
 
 ## Home and your worlds
 

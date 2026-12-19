@@ -1,12 +1,13 @@
 import { createHash, createPrivateKey, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
-import { appendFile, lstat, mkdir, open, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { TLSSocket } from 'node:tls';
 import type { Duplex } from 'node:stream';
 import { createIdentity, isVerifiedPeerSocket, listenPeer, readFrame, readInviteFrame, writeInviteFrame, writeFrame, type PeerIdentity } from './peer-transport.js';
-import { OwnershipLedger, canAcceptOffer } from './ownership.js';
+import { OwnershipLedger, canAcceptOffer, type OwnershipState } from './ownership.js';
 import { receiveSnapshot, sendSnapshot } from './transfers.js';
 import { loadManifest, pruneStore, syncDirectory } from './snapshots.js';
+import { durableWriteFile } from './atomic-fs.js';
 import { RELAY_PROTOCOL_VERSION, validHostEndpoint, HOST_CONSOLE_RING_MAX, HOST_CONSOLE_MIN_ASK_MS, HOST_CONSOLE_SIGNAL_MS, sanitizeConsoleLine, validateConsoleCommand, type ConsoleLineEntry, type HostEndpoint, type RelayCustody } from './relay-client.js';
 import { encodeInvite, USERNAME_INVITE_HOURS, type CreatedInvite } from './invites.js';
 import { validHostStats, decodeLiveStats, legacyHostStats, liveFromLegacy, HOST_STATS_MIN_ASK_MS, HOST_STATS_SIGNAL_MS, type LiveStats } from './host-stats.js';
@@ -51,6 +52,9 @@ interface HostSession {
   consoleSeq: number;
   consoleWaiters: Set<() => void>;
   pendingCommands: Map<string, PendingConsoleCommand>;
+  pingTimer?: NodeJS.Timeout;
+  lastActivityMono: number;
+  pongSupported: boolean;
 }
 
 export interface RelayOptions {
@@ -64,6 +68,10 @@ export interface RelayOptions {
   idleReleaseMs?: number;
   /** Per-member console command rate limit on the relay (default: 5 commands per 5 seconds). */
   consoleCommandRateLimit?: { max: number; windowMs: number };
+  /** Interval for lightweight keepalive pings on retained host sessions (default 30 s). */
+  hostSessionPingMs?: number;
+  /** Silence cutoff for pong-capable host sessions before closing a dead socket (default 90 s). */
+  hostSessionSilenceMs?: number;
 }
 
 /**
@@ -96,9 +104,15 @@ const DEFAULT_PORT = 47625;
 const REQUEST_TIMEOUT_MS = 5000;
 /** A holder must have been silent this long before the group owner may take the world back from it. */
 export const STUCK_HOST_TIMEOUT_MS = 10 * 60_000;
-/** Last-contact timestamps are kept in memory for every request and flushed at most this often per device. */
+/** Last-contact timestamps are kept in memory for every request and flushed at most this often via one debounced timer. */
 const CONTACT_PERSIST_INTERVAL_MS = 5000;
 const CONTACT_FILE_VERSION = 1;
+/** Grace window after an invite's expiry during which expired/revoked tombstones earn a bootstrap refusal reply. */
+const INVITE_TOMBSTONE_GRACE_MS = 7 * 24 * 3600_000;
+const DEFAULT_HOST_SESSION_PING_MS = 30_000;
+const DEFAULT_HOST_SESSION_SILENCE_MS = 90_000;
+const MAX_QUEUE_DEPTH = 64;
+const utf8FatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
 /** MiB formatting for operator-facing messages. */
 const mib = (bytes: number) => `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
@@ -156,6 +170,7 @@ export class RelayNode {
   private listener?: { host: string; port: number; close: () => Promise<void>; inject: (socket: Duplex) => void };
   /** Park and claim run one at a time, in arrival order. Status reads never wait. */
   private queue: Promise<void> = Promise.resolve();
+  private queueDepth = 0;
   /** Live second-route candidates for automatically inferred routes (e.g. LAN when the primary is Tailscale). */
   private alternateHosts?: () => string[];
   private game?: RelayGameGateway;
@@ -181,20 +196,33 @@ export class RelayNode {
   private contactsLoaded = false;
   private closed = false;
   private openedAt = Date.now();
-  private contactWrite: Promise<void> = Promise.resolve();
-  private readonly contactPersisted = new Map<string, number>();
+  private contactsDirty = false;
+  private contactsTimer?: NodeJS.Timeout;
+  private contactsFlush?: Promise<void>;
   private readonly snapshotBytesCache = new Map<string, number>();
+  /** Refcounted snapshot IDs currently being streamed by serveFetch/serveClaim/serveHomeMove, protected from pruneStore. */
+  private readonly pinnedSnapshots = new Map<string, number>();
+  /** Stat-keyed cache of ownership.sqlite so 4 Hz gateway validation skips reopening SQLite when unchanged. */
+  private ownershipCache?: { statKey: string; state: OwnershipState | null };
+  /** Stat-keyed cache of invites/ directory admission status so untrusted TLS connections never double-scan invites/. */
+  private inviteCache?: { dirKey: string; configKey: string | undefined; hasLiveInvite: boolean; hasRecentTombstone: boolean; validUntil: number };
+  /** Active in-process home-move transfer id so slow large-world copies (>10 min) never expire mid-transfer. */
+  private activeHomeMoveId: string | null = null;
   private readonly keepRevisions: number;
   private readonly log: (line: string) => void;
   private readonly defaultName: string;
   private readonly vault?: IdentityVault;
   private readonly idleReleaseMs: number;
+  private readonly hostSessionPingMs: number;
+  private readonly hostSessionSilenceMs: number;
 
   constructor(readonly root: string, readonly identity: PeerIdentity, options: RelayOptions = {}) {
     this.keepRevisions = options.keepRevisions ?? 10;
     this.idleReleaseMs = options.idleReleaseMs ?? IDLE_RELEASE_MS;
     if (!Number.isSafeInteger(this.idleReleaseMs) || this.idleReleaseMs < 1 || this.idleReleaseMs > STUCK_HOST_TIMEOUT_MS) throw new RangeError('idleReleaseMs must be a positive whole number of milliseconds, at most the stuck-host window');
     if (!Number.isInteger(this.keepRevisions) || this.keepRevisions < 1) throw new RangeError('keepRevisions must be a positive integer');
+    this.hostSessionPingMs = options.hostSessionPingMs !== undefined && Number.isSafeInteger(options.hostSessionPingMs) && options.hostSessionPingMs >= 20 ? options.hostSessionPingMs : DEFAULT_HOST_SESSION_PING_MS;
+    this.hostSessionSilenceMs = options.hostSessionSilenceMs !== undefined && Number.isSafeInteger(options.hostSessionSilenceMs) && options.hostSessionSilenceMs >= this.hostSessionPingMs ? options.hostSessionSilenceMs : Math.max(DEFAULT_HOST_SESSION_SILENCE_MS, this.hostSessionPingMs * 3);
     this.log = options.log ?? ((line) => console.log(line));
     this.vault = options.vault;
     const rl = options.consoleCommandRateLimit;
@@ -204,6 +232,72 @@ export class RelayNode {
     };
     this.defaultName = friendName(options.name ?? 'SeedHost relay', 100);
     if (Buffer.byteLength(this.defaultName) > 100) throw new Error('Relay name must fit in 100 UTF-8 bytes');
+  }
+
+  /** Serialize stateful queue work with bounded depth and closed/destroyed cancellation. */
+  private enqueue<T>(work: () => Promise<T>, socket?: TLSSocket): Promise<T> {
+    if (this.closed || socket?.destroyed) {
+      return Promise.reject(new Error('Relay connection closed before queued operation started'));
+    }
+    if (this.queueDepth >= MAX_QUEUE_DEPTH) {
+      return Promise.reject(new Error('Relay is busy; too many queued operations, try again in a moment'));
+    }
+    this.queueDepth++;
+    const run = this.queue.then(async () => {
+      if (this.closed || socket?.destroyed) {
+        throw new Error('Relay connection closed before queued operation started');
+      }
+      return work();
+    });
+    this.queue = run.then(
+      () => { this.queueDepth = Math.max(0, this.queueDepth - 1); },
+      () => { this.queueDepth = Math.max(0, this.queueDepth - 1); },
+    );
+    return run;
+  }
+
+  private pinSnapshot(snapshotId: string): void {
+    this.pinnedSnapshots.set(snapshotId, (this.pinnedSnapshots.get(snapshotId) ?? 0) + 1);
+  }
+
+  private unpinSnapshot(snapshotId: string): void {
+    const count = this.pinnedSnapshots.get(snapshotId) ?? 0;
+    if (count <= 1) this.pinnedSnapshots.delete(snapshotId);
+    else this.pinnedSnapshots.set(snapshotId, count - 1);
+  }
+
+  private invalidateInviteCache(): void {
+    this.inviteCache = undefined;
+  }
+
+  private isMovingActive(moving: RelayConfig['moving']): boolean {
+    if (!moving) return false;
+    if (this.activeHomeMoveId !== null && moving.id === this.activeHomeMoveId) return true;
+    return Date.now() - moving.at < MOVE_CONFIRM_MS;
+  }
+
+  private hasLiveTrustedHostSession(holder: string): boolean {
+    const session = this.hostSessions.get(holder);
+    return Boolean(session && !session.socket.destroyed && !this.config.disbandedBy && this.config.trusted.some((m) => m.fingerprint === holder));
+  }
+
+  private destroyHostSession(fingerprint: string): void {
+    const session = this.hostSessions.get(fingerprint);
+    if (!session) return;
+    if (session.pingTimer) { clearInterval(session.pingTimer); session.pingTimer = undefined; }
+    this.hostSessions.delete(fingerprint);
+    if (this.lastConsoleState?.owner === fingerprint) this.lastConsoleState = undefined;
+    session.socket.destroy();
+  }
+
+  private pruneUntrustedHostSessions(): void {
+    if (this.hostSessions.size === 0) return;
+    for (const fingerprint of [...this.hostSessions.keys()]) {
+      if (this.config.disbandedBy || !this.config.trusted.some((m) => m.fingerprint === fingerprint)) {
+        this.destroyHostSession(fingerprint);
+      }
+    }
+    if (this.config.disbandedBy) this.lastConsoleState = undefined;
   }
 
   get endpoint(): { host: string; port: number } | undefined {
@@ -240,12 +334,39 @@ export class RelayNode {
     this.game = game;
   }
 
+  private async cachedOwnershipState(): Promise<OwnershipState | null> {
+    const file = path.join(this.root, 'ownership.sqlite');
+    let statKey: string;
+    try {
+      const info = await stat(file, { bigint: true });
+      statKey = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        if (this.ownershipCache?.statKey === 'ENOENT') return null;
+        this.ownershipCache = { statKey: 'ENOENT', state: null };
+        return null;
+      }
+      throw error;
+    }
+    if (this.ownershipCache && this.ownershipCache.statKey === statKey) return this.ownershipCache.state;
+    let state: OwnershipState | null;
+    try { state = await this.ledger().status(); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.ownershipCache = { statKey, state: null };
+        return null;
+      }
+      throw error;
+    }
+    this.ownershipCache = { statKey, state };
+    return state;
+  }
+
   private async gameRoute(): Promise<GameRoute | null> {
     await this.reload();
-    if (this.config.moving || this.config.movedTo) return null;
-    let state;
-    try { state = await this.ledger().status(); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+    if (this.isMovingActive(this.config.moving) || this.config.movedTo) return null;
+    const state = await this.cachedOwnershipState();
+    if (!state) return null;
     if (state.version !== 1 || state.state !== 'transferred' || state.offer !== undefined ||
         !fingerprintOK(state.owner) || !fingerprintOK(state.snapshotId) || !Number.isSafeInteger(state.generation) || state.generation < 1 ||
         typeof state.lineage !== 'string' || !state.lineage || state.lineage.length > 128 || /[\u0000-\u001f\u007f]/u.test(state.lineage) ||
@@ -271,6 +392,8 @@ export class RelayNode {
   async open(): Promise<void> {
     this.closed = false;
     this.openedAt = Date.now();
+    this.ownershipCache = undefined;
+    this.invalidateInviteCache();
     await mkdir(this.root, { recursive: true });
     await mkdir(this.invites, { recursive: true, mode: 0o700 });
     await this.reload();
@@ -295,6 +418,7 @@ export class RelayNode {
         if (this.configStatKey === 'ENOENT') return;
         this.config = await readRelayConfig(this.root, this.defaultName);
         this.configStatKey = 'ENOENT';
+        this.pruneUntrustedHostSessions();
         return;
       }
       throw error;
@@ -302,6 +426,7 @@ export class RelayNode {
     if (this.configStatKey === key) return;
     this.config = await readRelayConfig(this.root, this.defaultName);
     this.configStatKey = key;
+    this.pruneUntrustedHostSessions();
   }
 
   private async cacheConfigStat(): Promise<void> {
@@ -328,21 +453,42 @@ export class RelayNode {
 
   /**
    * Record that a trusted device authenticated a request. Updated in memory on every request (that is what the
-   * stuck-host check reads) and flushed to disk at most once every few seconds per device so a status poll cannot
-   * turn into an fsync storm.
+   * stuck-host check reads) and flushed to disk via a single debounced timer so active polls never cause fsync storms.
    */
   private async touchDevice(fingerprint: string): Promise<void> {
     if (this.closed) return;
     const now = Date.now();
     if (now <= (this.contacts[fingerprint] ?? 0)) return;
     this.contacts[fingerprint] = now;
-    if (now - (this.contactPersisted.get(fingerprint) ?? 0) < CONTACT_PERSIST_INTERVAL_MS) return;
-    this.contactPersisted.set(fingerprint, now);
-    const snapshot = { version: CONTACT_FILE_VERSION, devices: { ...this.contacts } };
-    // Persist asynchronously off the request path so contacts.json fsyncs never stall friend RPCs; close() awaits flush.
-    this.contactWrite = this.contactWrite
-      .then(() => durableJSON(path.join(this.root, 'contacts.json'), snapshot))
-      .catch((error) => { this.log('Last-contact history could not be saved: ' + (error as Error).message); });
+    this.contactsDirty = true;
+    if (!this.contactsTimer) {
+      this.contactsTimer = setTimeout(() => {
+        this.contactsTimer = undefined;
+        void this.flushContacts();
+      }, CONTACT_PERSIST_INTERVAL_MS);
+      this.contactsTimer.unref?.();
+    }
+  }
+
+  private flushContacts(): Promise<void> {
+    if (this.contactsFlush) return this.contactsFlush;
+    if (!this.contactsDirty) return Promise.resolve();
+    const run = (async () => {
+      while (this.contactsDirty) {
+        this.contactsDirty = false;
+        const snapshot = { version: CONTACT_FILE_VERSION, devices: { ...this.contacts } };
+        try {
+          await durableJSON(path.join(this.root, 'contacts.json'), snapshot);
+        } catch (error) {
+          this.log('Last-contact history could not be saved: ' + (error as Error).message);
+          break;
+        }
+      }
+    })().finally(() => {
+      if (this.contactsFlush === run) this.contactsFlush = undefined;
+    });
+    this.contactsFlush = run;
+    return run;
   }
 
   /** Append-only operator audit trail for consequential, hard-to-undo relay actions. Never fatal. */
@@ -362,13 +508,14 @@ export class RelayNode {
       await durableJSON(path.join(this.root, 'relay.json'), config);
       this.config = config;
       await this.cacheConfigStat();
+      this.pruneUntrustedHostSessions();
       return result;
     });
   }
 
   private requireMember(source: string, config = this.config): void {
     if (config.disbandedBy || !config.trusted.some((member) => member.fingerprint === source)) throw new Error('Invite required; untrusted device refused');
-    if (config.moving && Date.now() - config.moving.at < MOVE_CONFIRM_MS) throw new Error(`This group is moving to ${this.nameOf(config.moving.to) ?? 'another member'}’s PC; try again in a minute.`);
+    if (this.isMovingActive(config.moving)) throw new Error(`This group is moving to ${this.nameOf(config.moving!.to) ?? 'another member'}’s PC; try again in a minute.`);
     if (config.movedTo) throw new Error(`This group now runs on ${this.nameOf(config.movedTo.device) ?? 'another member'}’s PC. Seed Hosting reconnects to it by itself; try again in a minute.`);
   }
 
@@ -417,7 +564,7 @@ export class RelayNode {
   /** Permanent group-wide revocation, serialized with park/claim. Retains every world revision and ledger; the owner's
    *  own unresolved hosting admission cannot keep a group alive, while another member's pending start still blocks it. */
   async disbandGroup(source: string): Promise<void> {
-    const run = this.queue.then(() => this.mutate(async config => {
+    await this.enqueue(() => this.mutate(async config => {
       this.requireMember(source, config);
       if (config.owner !== source) throw new Error('Only the group owner can disband the group');
       const observation = await this.hostObservation();
@@ -435,13 +582,12 @@ export class RelayNode {
       delete config.owner;
       delete config.sharedAddress;
     }));
-    this.queue = run.catch(() => {});
-    await run;
+    this.pruneUntrustedHostSessions();
     await this.game?.validate();
   }
 
   async leaveGroup(source: string): Promise<void> {
-    const run = this.queue.then(() => this.mutate(async config => {
+    await this.enqueue(() => this.mutate(async config => {
       if (config.leftMembers?.includes(source)) return;
       this.requireMember(source, config);
       if (config.owner === source) throw new Error('The group owner cannot leave; hand back the world and disband instead');
@@ -454,8 +600,7 @@ export class RelayNode {
       config.leftMembers = [...(config.leftMembers ?? []), source];
       await this.removeInvites(record => record.issuer === source || record.recipient === source);
     }));
-    this.queue = run.catch(() => {});
-    await run;
+    this.destroyHostSession(source);
     await this.game?.validate();
   }
 
@@ -471,6 +616,7 @@ export class RelayNode {
       if (state.state !== 'offered' || state.offer?.target !== fingerprint || !await ledger.cancelUncommittedCheckout(state.offer.id, fingerprint)) {
         throw new Error('Checkout acceptance is possible or unknown; the recipient must retry the exact claim and hand the world back. A lost acknowledgment is not cancellation.');
       }
+      this.ownershipCache = undefined;
     });
     await this.game?.validate();
   }
@@ -482,8 +628,7 @@ export class RelayNode {
    * that PC looks alive: it must have been silent for STUCK_HOST_TIMEOUT_MS and have no live host session.
    */
   async recoverStuckHosting(source: string): Promise<{ generation: number; silentForMs: number }> {
-    let result: { generation: number; silentForMs: number } | undefined;
-    const run = this.queue.then(() => withRelayLock(this.root, async () => {
+    const result = await this.enqueue(() => withRelayLock(this.root, async () => {
       await this.reload(); this.requireMember(source);
       const observation = await this.hostObservation();
       const activeObservation = observation && ['starting', 'hosting'].includes(observation.state) ? observation : null;
@@ -499,14 +644,14 @@ export class RelayNode {
       }
       const holder = custody.owner;
       if (!activeObservation && holder === source) throw new Error('This PC already holds the world; stop or hand it off locally instead.');
-      const session = this.hostSessions.get(holder);
-      if (session && !session.socket.destroyed) throw new Error('That PC is still connected as the host; nothing was changed');
+      if (this.hasLiveTrustedHostSession(holder)) throw new Error('That PC is still connected as the host; nothing was changed');
       // A device missing from contacts.json (upgrade or unreadable history) is treated as newly seen at open().
       const silentForMs = Math.max(0, Date.now() - (this.contacts[holder] ?? this.openedAt));
       if (silentForMs < STUCK_HOST_TIMEOUT_MS) {
         throw new Error(`That PC was in contact ${Math.round(silentForMs / 1000)} seconds ago. Recovery is allowed after ${Math.round(STUCK_HOST_TIMEOUT_MS / 60_000)} minutes without contact, and nothing was changed.`);
       }
       const generation = await this.ledger().recoverCustodyToRelay(holder, custody.generation);
+      this.ownershipCache = undefined;
       await durableJSON(path.join(this.root, 'host-observation.json'), {
         owner: holder, generation, snapshotId: custody.snapshotId, lineage: custody.lineage,
         ...(activeObservation?.reservation ? { reservation: activeObservation.reservation } : {}), state: 'recovered',
@@ -514,12 +659,10 @@ export class RelayNode {
       await this.audit('recover-stuck-hosting', source, { device: holder, generation, previousGeneration: custody.generation,
         snapshotId: custody.snapshotId, silentForMs });
       this.log(`Recovered the world from ${this.nameOf(holder) ?? 'a device'} after ${Math.round(silentForMs / 60_000)} minutes without contact (generation ${generation}). Anything that PC changed since its last hand-off was not kept.`);
-      result = { generation, silentForMs };
+      return { generation, silentForMs };
     }));
-    this.queue = run.catch(() => {});
-    await run;
     await this.game?.validate();
-    return result!;
+    return result;
   }
 
   /**
@@ -529,42 +672,39 @@ export class RelayNode {
    * online and runs a current Seed Hosting hands an idle world back by itself within seconds.
    */
   async releaseIdleHolder(source: string): Promise<IdleReleaseResult> {
-    let result: IdleReleaseResult | undefined;
-    const run = this.queue.then(() => withRelayLock(this.root, async () => {
+    const result = await this.enqueue(() => withRelayLock(this.root, async () => {
       await this.reload(); this.requireMember(source);
       const custody = await this.ledger().statusOrNull();
       const none: IdleReleaseResult = { released: false, generation: custody?.generation ?? null, holderName: null, silentForMs: null, releaseAfterMs: this.idleReleaseMs, observed: null };
-      if (!custody || custody.state !== 'transferred' || custody.offer || custody.owner === this.identity.fingerprint || custody.owner === source) { result = none; return; }
+      if (!custody || custody.state !== 'transferred' || custody.offer || custody.owner === this.identity.fingerprint || custody.owner === source) return none;
       const holder = custody.owner;
       const observation = await this.hostObservation();
       const exact = observation && observation.owner === holder && observation.generation === custody.generation &&
         observation.snapshotId === custody.snapshotId && observation.lineage === custody.lineage ? observation : null;
       const observed = (exact && ['starting', 'cancelled', 'hosting', 'stopped'].includes(exact.state) ? exact.state : 'none') as IdleReleaseResult['observed'];
-      const session = this.hostSessions.get(holder);
-      const connected = Boolean(session && !session.socket.destroyed);
+      const connected = this.hasLiveTrustedHostSession(holder);
       const silentForMs = Math.max(0, Date.now() - (this.contacts[holder] ?? this.openedAt));
-      result = { ...none, holderName: this.nameOf(holder), silentForMs, observed };
+      const base: IdleReleaseResult = { ...none, holderName: this.nameOf(holder), silentForMs, observed };
       // A world that ran on that PC may hold gameplay nobody else has: only the ten-minute recovery applies to it.
-      if (connected || observed === 'hosting' || observed === 'stopped' || silentForMs < this.idleReleaseMs) return;
+      if (connected || observed === 'hosting' || observed === 'stopped' || silentForMs < this.idleReleaseMs) return base;
       const generation = await this.ledger().recoverCustodyToRelay(holder, custody.generation);
+      this.ownershipCache = undefined;
       await durableJSON(path.join(this.root, 'host-observation.json'), {
         owner: holder, generation, snapshotId: custody.snapshotId, lineage: custody.lineage,
         ...(exact?.reservation ? { reservation: exact.reservation } : {}), state: 'recovered',
       });
       await this.audit('release-idle-holder', source, { device: holder, generation, previousGeneration: custody.generation, observed, silentForMs });
       this.log(`Took the world back from ${this.nameOf(holder) ?? 'a PC'}, which had it without hosting it and was silent for ${Math.round(silentForMs / 1000)} seconds (generation ${generation}). Nothing had been played on it.`);
-      result = { ...result, released: true, generation };
+      return { ...base, released: true, generation };
     }));
-    this.queue = run.catch(() => {});
-    await run;
     await this.game?.validate();
-    return result!;
+    return result;
   }
 
   async removeFriend(source: string, fingerprint: string): Promise<void> {
     if (!fingerprintOK(fingerprint)) throw new Error('Invalid friend');
     // Serialize with custody transfers, then recheck authority under the durable configuration lock.
-    const run = this.queue.then(() => this.mutate(async config => {
+    await this.enqueue(() => this.mutate(async config => {
       this.requireMember(source, config);
       if (config.owner !== source) throw new Error('Only the group owner can remove a member');
       if (fingerprint === config.owner) throw new Error('The group owner cannot be removed');
@@ -573,6 +713,7 @@ export class RelayNode {
       if (custody?.pendingTarget === fingerprint) {
         const state = await this.ledger().status();
         if (!state.offer || !await this.ledger().cancelUncommittedCheckout(state.offer.id, fingerprint)) throw new Error('Checkout acceptance is possible or unknown; this friend must retry the exact claim and hand the world back before removal.');
+        this.ownershipCache = undefined;
         custody = await this.custody();
       }
       if (custody?.owner === fingerprint) throw new Error('Ask this friend to hand the world back before removing them');
@@ -580,8 +721,7 @@ export class RelayNode {
       config.trusted = config.trusted.filter(m => m.fingerprint !== fingerprint);
       await this.removeInvites(record => record.issuer === fingerprint || record.recipient === fingerprint);
     }));
-    this.queue = run.catch(() => {});
-    await run;
+    this.destroyHostSession(fingerprint);
     await this.game?.validate();
     this.log('Group member removed by the group owner.');
   }
@@ -592,7 +732,7 @@ export class RelayNode {
     // check + removal (a serving relay in another process — app vs CLI — has its own queue): a relay must never
     // commit a park or claim decision between the check and the removal. A handoff to this device that is still
     // pending refuses to be cut mid-flight; revoking a settled holder proceeds and disconnects their access.
-    const run = this.queue.then(() => withRelayLock(this.root, async () => {
+    await this.enqueue(() => withRelayLock(this.root, async () => {
       const config = await readRelayConfig(this.root, this.defaultName);
       if (!config.trusted.some((host) => host.fingerprint === fingerprint)) throw new Error('Not a trusted relay friend');
       const name = config.trusted.find((host) => host.fingerprint === fingerprint)?.name ?? 'a friend';
@@ -614,10 +754,9 @@ export class RelayNode {
       await durableJSON(path.join(this.root, 'relay.json'), config);
       this.config = config;
       await this.cacheConfigStat();
+      this.destroyHostSession(fingerprint);
       this.log('Locally removed ' + name + ' from this group.');
     }));
-    this.queue = run.catch(() => {});
-    await run;
     await this.game?.validate();
   }
 
@@ -662,6 +801,9 @@ export class RelayNode {
         if (!config.memberInvites && config.owner !== issuer) throw new Error('Only the relay owner can create invites');
         if (recipient !== undefined && (!fingerprintOK(recipient) || config.owner !== issuer)) throw new Error('Only the group owner can invite by username');
       }
+      if (issuer !== null && recipient !== undefined && recipient !== config.owner && config.trusted.some((member) => member.fingerprint === recipient)) {
+        throw new Error('This friend is already in this hosting group');
+      }
       const endpoint = advertise ?? config.advertise ?? this.endpoint;
       if (!validAdvertise(endpoint)) throw new Error('Invite needs a reachable advertised relay address and port (not a wildcard bind address)');
       // Only automatically chosen routes get a second address: a deliberate route (public ingress, proxy) is exact.
@@ -681,6 +823,7 @@ export class RelayNode {
       }
       if ((await readdir(this.invites)).filter((file) => /^[a-f0-9]{64}\.json$/.test(file)).length >= 100) throw new Error('Too many pending relay invites');
       await durableJSON(path.join(this.invites, this.tokenHash(token) + '.json'), { version: 1, expiresAt, issuer, ...(recipient ? { recipient } : {}) } satisfies PendingInvite);
+      this.invalidateInviteCache();
       return { code, expiresAt };
     });
   }
@@ -693,6 +836,7 @@ export class RelayNode {
       if (record && matches(record)) await rm(path.join(this.invites, file), { force: true });
     }
     await syncDirectory(this.invites);
+    this.invalidateInviteCache();
   }
 
   private async readInvite(file: string): Promise<PendingInvite | null> {
@@ -703,23 +847,53 @@ export class RelayNode {
     return record;
   }
 
-  private async hasPendingInvite(): Promise<boolean> {
-    for (const file of (await readdir(this.invites)).filter((file) => /^[a-f0-9]{64}\.json$/.test(file))) {
-      const record = await this.readInvite(file);
-      if (record && record.expiresAt > Date.now() && (record.issuer === null ||
-          ((this.config.memberInvites || this.config.owner === record.issuer) && this.config.trusted.some((entry) => entry.fingerprint === record.issuer)))) return true;
+  /**
+   * Single-scan, directory-stat-cached admission check for untrusted invite handshakes.
+   * Grants a bounded bootstrap socket when either a live invite exists OR an expired/revoked invite record is within
+   * its 7-day grace window (so redeemInvite can return the exact refusal message), without keeping admission open
+   * forever or double-scanning invites/ on every untrusted TLS connection.
+   */
+  private async hasInviteAdmission(): Promise<boolean> {
+    const now = Date.now();
+    let info;
+    try { info = await stat(this.invites, { bigint: true }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.inviteCache = { dirKey: 'ENOENT', configKey: this.configStatKey, hasLiveInvite: false, hasRecentTombstone: false, validUntil: Infinity };
+        return false;
+      }
+      throw error;
     }
-    return false;
-  }
-
-  /** An invite record that is expired or revoked still earns a bounded bootstrap socket so redeemInvite can
-   *  return the exact refusal (expired / revoked) instead of an admission denial that looks like a closed group. */
-  private async hasInviteRecord(): Promise<boolean> {
-    for (const file of (await readdir(this.invites)).filter((file) => /^[a-f0-9]{64}\.json$/.test(file))) {
+    const entries = await readdir(this.invites);
+    const inviteFiles = entries.filter((file) => /^[a-f0-9]{64}\.json$/.test(file));
+    const dirKey = `${info.ino}:${info.mtimeNs}:${info.ctimeNs}:${inviteFiles.length}`;
+    if (inviteFiles.length === 0) {
+      this.inviteCache = { dirKey, configKey: this.configStatKey, hasLiveInvite: false, hasRecentTombstone: false, validUntil: Infinity };
+      return false;
+    }
+    if (this.inviteCache && this.inviteCache.dirKey === dirKey && this.inviteCache.configKey === this.configStatKey && now < this.inviteCache.validUntil) {
+      return this.inviteCache.hasLiveInvite || this.inviteCache.hasRecentTombstone;
+    }
+    let hasLiveInvite = false;
+    let hasRecentTombstone = false;
+    let validUntil = Infinity;
+    for (const file of inviteFiles) {
       const record = await this.readInvite(file).catch(() => null);
-      if (record) return true;
+      if (!record) continue;
+      const graceEnd = record.expiresAt + INVITE_TOMBSTONE_GRACE_MS;
+      if (now >= graceEnd) continue;
+      const issuerAllowed = record.issuer === null ||
+        ((this.config.memberInvites || this.config.owner === record.issuer) && this.config.trusted.some((entry) => entry.fingerprint === record.issuer));
+      if (record.expiresAt > now && issuerAllowed) {
+        hasLiveInvite = true;
+        if (record.expiresAt < validUntil) validUntil = record.expiresAt;
+      } else {
+        hasRecentTombstone = true;
+      }
+      if (graceEnd < validUntil) validUntil = graceEnd;
     }
-    return false;
+    this.inviteCache = { dirKey, configKey: this.configStatKey, hasLiveInvite, hasRecentTombstone, validUntil };
+    return hasLiveInvite || hasRecentTombstone;
   }
 
   private async redeemInvite(token: unknown, name: unknown, source: string): Promise<void> {
@@ -749,17 +923,19 @@ export class RelayNode {
     // Receipt + membership were committed atomically before deletion; a crash here is still single-use.
     await rm(path.join(this.invites, hash + '.json'), { force: true });
     await syncDirectory(this.invites);
+    this.invalidateInviteCache();
   }
 
   /** Loopback by default. Binding a LAN address is an explicit choice of the person running the relay. */
-  async listen({ host = '127.0.0.1', port = 0, advertise, advertiseHost, alternateHosts }: { host?: string; port?: number; advertise?: { host: string; port: number }; advertiseHost?: string; alternateHosts?: () => string[] } = {}): Promise<void> {
+  async listen({ host = '127.0.0.1', port = 0, advertise, advertiseHost, alternateHosts, maxConnections = 256, maxHandshakes = 32 }: { host?: string; port?: number; advertise?: { host: string; port: number }; advertiseHost?: string; alternateHosts?: () => string[]; maxConnections?: number; maxHandshakes?: number } = {}): Promise<void> {
     if (this.listener) throw new Error('Relay is already listening');
+    this.closed = false;
     if (alternateHosts !== undefined && typeof alternateHosts !== 'function') throw new Error('Invalid alternate relay routes');
     this.alternateHosts = alternateHosts;
     if (advertise !== undefined && !validAdvertise(advertise)) throw new Error('Invalid advertised relay address');
     if (advertiseHost !== undefined && !validAdvertise({ host: advertiseHost, port: 1 })) throw new Error('Invalid fallback relay address');
     this.listener = await listenPeer(this.identity, [],
-      (socket, source) => { void this.handle(socket, source); }, { host, port, authorizeCertificate: async (source) => {
+      (socket, source) => { void this.handle(socket, source); }, { host, port, maxConnections, maxHandshakes, authorizeCertificate: async (source) => {
         await this.reload();
         if (this.config.disbandedBy) return this.config.disbandedBy === source || this.config.disbandNotice?.recipients.includes(source) ? 'trusted' : false;
         if (this.config.trusted.some((entry) => entry.fingerprint === source) || this.config.leftMembers?.includes(source)) return 'trusted';
@@ -768,7 +944,7 @@ export class RelayNode {
         // restricts bootstrap sockets to join, and redeemInvite binds receipt reuse
         // to the original certificate. Expired receipts do not reopen admission.
         const hasReceipt = Object.values(this.config.redeemed ?? {}).some(receipt => receipt.expiresAt > Date.now());
-        return await this.hasPendingInvite() || await this.hasInviteRecord() || hasReceipt ? 'invite' : false;
+        return hasReceipt || await this.hasInviteAdmission() ? 'invite' : false;
       } });
     try {
       await this.mutate(async (config) => {
@@ -827,12 +1003,17 @@ export class RelayNode {
     });
   }
 
-  /** Accepts ONLY the exact host-endpoint, host-stats and host-console frames from the authenticated holder; anything else is ignored. */
+  /** Accepts ONLY the exact host-endpoint, host-stats, host-console and host-pong frames from the authenticated holder; anything else is ignored. */
   private acceptHostFrame(session: HostSession, who: string, body: Buffer): void {
     let frame: unknown;
-    try { frame = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)); }
+    try { frame = JSON.parse(utf8FatalDecoder.decode(body)); }
     catch { this.log(`Relay ${who}: ignored malformed join-address frame.`); return; }
+    session.lastActivityMono = performance.now();
     const record = frame as Record<string, unknown>;
+    if (record && typeof frame === 'object' && !Array.isArray(frame) && record.type === 'host-pong') {
+      if (Object.keys(record).join(',') === 'type') session.pongSupported = true;
+      return;
+    }
     if (record && typeof frame === 'object' && !Array.isArray(frame) && record.type === 'host-stats') {
       // An older host's seven numbers. Numbers only, exact keys; a bad sample is dropped quietly (it is sent every
       // second or so while viewed). What it does not send (server CPU, -Xmx, TPS, MSPT) is unknown, never zero.
@@ -1077,15 +1258,16 @@ export class RelayNode {
       if ((op === 'home-move-status' || op === 'home-move-done') && source === moved.device) return;
       throw new Error(`This group now runs on ${this.nameOf(moved.device) ?? 'another member'}’s PC. Seed Hosting reconnects to it by itself; try again in a minute.`);
     }
-    if (moving && Date.now() - moving.at < MOVE_CONFIRM_MS && !['status', 'friends', 'always-on-status', 'leave-status', 'disband-status', 'gateway-status', 'host-stats', 'host-stats-2', 'host-console', 'shared-address', 'recovery-status', 'home-move-status'].includes(op)) {
-      throw new Error(`This group is moving to ${this.nameOf(moving.to) ?? 'another member'}’s PC; try again in a minute.`);
+    if (this.isMovingActive(moving) && !['status', 'friends', 'always-on-status', 'leave-status', 'disband-status', 'gateway-status', 'host-stats', 'host-stats-2', 'host-console', 'shared-address', 'recovery-status', 'home-move-status'].includes(op)) {
+      throw new Error(`This group is moving to ${this.nameOf(moving!.to) ?? 'another member'}’s PC; try again in a minute.`);
     }
   }
 
   /** The PC that asked (and was allowed) to keep the group online takes over this authority: see docs/always-on.md. */
   private async serveHomeMove(socket: TLSSocket, source: string): Promise<void> {
     const id = randomUUID();
-    const run = this.queue.then(async () => {
+    await this.enqueue(async () => {
+      if (this.closed || socket.destroyed) return;
       const custody = await withRelayLock(this.root, async () => {
         // A request read before close() can reach this point only after the relay reopened (its socket was destroyed
         // by close()). Starting the move then would mark the group as moving for a copy that can never be sent.
@@ -1100,16 +1282,19 @@ export class RelayNode {
         if (observation && ['starting', 'hosting'].includes(observation.state)) throw new Error('Someone is starting or hosting the world. Try again when they stop.');
         const held = await this.ledger().statusOrNull();
         if (held && (held.state !== 'owned' || held.offer)) throw new Error(`The world is with ${this.nameOf(held.offer?.target ?? held.owner) ?? 'another PC'} right now. Try again when it’s back with the group.`);
-        if ([...this.hostSessions.values()].some(session => !session.socket.destroyed)) throw new Error('Someone is hosting the world. Try again when they stop.');
+        if ([...this.hostSessions.keys()].some(fp => this.hasLiveTrustedHostSession(fp))) throw new Error('Someone is hosting the world. Try again when they stop.');
         this.config.moving = { to: source, id, at: Date.now() };
+        this.activeHomeMoveId = id;
         this.configStatKey = undefined;
         await durableJSON(path.join(this.root, 'relay.json'), this.config);
         await this.cacheConfigStat();
+        if (held) this.pinSnapshot(held.snapshotId);
         return held ?? null;
       });
       await this.game?.validate();
       let sent = false;
       try {
+        await this.flushContacts().catch(() => undefined);
         // Small group files first (names, sizes and hashes, then their bytes in bounded frames), then the world itself
         // through the ordinary verified snapshot transfer.
         const files: Array<{ name: string; data: Buffer }> = [];
@@ -1135,16 +1320,20 @@ export class RelayNode {
           await writeFrame(socket, { type: 'relay-home-chunk', data: file.data.subarray(at, at + HOME_CHUNK_BYTES).toString('base64') }, 60_000);
         }
         if (custody) await sendSnapshot(socket, this.store, custody.snapshotId);
+        // Large-world uploads may exceed MOVE_CONFIRM_MS: refresh the confirmation window right after transfer completes.
+        await this.mutate(async config => {
+          if (config.moving?.id === id) config.moving = { ...config.moving, at: Date.now() };
+        });
         sent = true;
       } finally {
+        if (custody) this.unpinSnapshot(custody.snapshotId);
+        if (this.activeHomeMoveId === id) this.activeHomeMoveId = null;
         // Until the new PC confirms its copy (home-move-status), every member operation waits; a copy that never
         // arrives is cancelled here at once, and an unconfirmed one expires after MOVE_CONFIRM_MS.
         if (!sent) await this.mutate(async config => { if (config.moving?.id === id) delete config.moving; }).catch(() => undefined);
         await this.game?.validate();
       }
-    });
-    this.queue = run.catch(() => {});
-    await run;
+    }, socket);
   }
 
   /**
@@ -1157,7 +1346,7 @@ export class RelayNode {
       await this.mutate(async config => {
         if (config.moving?.to !== source || config.moving.id !== id) throw new Error('The move was cancelled');
         // Members were free to change the world again after the wait expired: that copy is stale, never committed.
-        if (Date.now() - config.moving.at >= MOVE_CONFIRM_MS) { delete config.moving; return; }
+        if (!this.isMovingActive(config.moving)) { delete config.moving; return; }
         delete config.moving;
         config.movedTo = { device: source, id, at: Date.now(), done: false };
       });
@@ -1303,7 +1492,9 @@ export class RelayNode {
       if (request.op === 'withdraw-offer') {
         const result = await withRelayLock(this.root, async () => {
           await this.reload(); this.requireMember(source);
-          return this.ledger().withdrawIncoming(request.offer as import('./ownership.js').TransferOffer, source);
+          const withdrawn = await this.ledger().withdrawIncoming(request.offer as import('./ownership.js').TransferOffer, source);
+          this.ownershipCache = undefined;
+          return withdrawn;
         });
         await writeFrame(socket, {type:'relay-withdrawal', offer:request.offer, ...result});
         return;
@@ -1346,7 +1537,9 @@ export class RelayNode {
         });
         if (request.op === 'host-running') {
           const previous = this.hostSessions.get(source);
+          if (previous?.pingTimer) { clearInterval(previous.pingTimer); previous.pingTimer = undefined; }
           previous?.socket.destroy();
+          try { if (typeof socket.setKeepAlive === 'function') socket.setKeepAlive(true, 15000); } catch { /* non-TCP stream */ }
           const gen = request.generation as number, snap = request.snapshotId as string;
           const sameRev = previous && previous.generation === gen && previous.snapshotId === snap;
           const preserved = !sameRev && this.lastConsoleState && this.lastConsoleState.owner === source && this.lastConsoleState.generation === gen && this.lastConsoleState.snapshotId === snap ? this.lastConsoleState : null;
@@ -1361,9 +1554,11 @@ export class RelayNode {
             consoleLines: sameRev ? previous.consoleLines : preserved ? preserved.consoleLines : [],
             consoleSeq: sameRev ? previous.consoleSeq : preserved ? preserved.consoleSeq : 0,
             consoleWaiters: new Set(), pendingCommands: new Map(),
+            lastActivityMono: performance.now(), pongSupported: false,
           };
           this.hostSessions.set(source, session);
           const clear = () => {
+            if (session.pingTimer) { clearInterval(session.pingTimer); session.pingTimer = undefined; }
             if (this.hostSessions.get(source) === session) {
               this.lastConsoleState = { owner: source, generation: session.generation, snapshotId: session.snapshotId, sessionId: session.sessionId, consoleLines: session.consoleLines, consoleSeq: session.consoleSeq };
               this.hostSessions.delete(source);
@@ -1379,6 +1574,20 @@ export class RelayNode {
           // Incremental telemetry reader on the retained socket: idle sessions have no finite deadline, so the
           // request/readFrame loop (which validates a finite deadline <= 120 s) must never be used here.
           this.attachHostEndpointParser(session, source);
+          const pingTimer = setInterval(() => {
+            if (this.closed || session.socket.destroyed || this.hostSessions.get(source) !== session) {
+              clearInterval(pingTimer);
+              return;
+            }
+            if (session.pongSupported && performance.now() - session.lastActivityMono >= this.hostSessionSilenceMs) {
+              session.socket.destroy();
+              return;
+            }
+            // Small (20-byte) liveness frame compatible with older hosts (<=256B limit, unknown types ignored).
+            void writeFrame(session.socket, { type: 'host-ping' }).catch(() => { session.socket.destroy(); });
+          }, this.hostSessionPingMs);
+          pingTimer.unref?.();
+          session.pingTimer = pingTimer;
           retained = true;
         }
         await writeFrame(socket, { type: 'relay-host-accepted' });
@@ -1445,11 +1654,32 @@ export class RelayNode {
           return;
         }
         // The agent key itself: only the exact PC holding the hosting lease may ask for it, and only over the pinned
-        // group channel. A member that merely belongs to the group never receives it.
-        if (!shared || !this.vault) throw new Error('This group has no shared public address yet');
-        if (custody?.state !== 'transferred' || custody.owner !== source) throw new Error('Only the PC that holds the hosting lease can run the group’s public address');
-        const key = this.vault.decrypt(Buffer.from(shared.keyEncrypted, 'base64'));
-        await writeFrame(socket, { type: 'relay-shared-key', record: { version: 1, agentId: shared.agentId, tunnelId: shared.tunnelId, tunnelName: shared.tunnelName, address: shared.address, port: shared.port }, key });
+        // group channel. Serialized under withRelayLock so membership, custody, and host observation cannot race revocation.
+        const sharedKey = await withRelayLock(this.root, async () => {
+          await this.reload();
+          this.requireMember(source);
+          const lockedShared = this.config.sharedAddress;
+          if (!lockedShared || !this.vault) throw new Error('This group has no shared public address yet');
+          const lockedCustody = await this.ledger().statusOrNull();
+          if (lockedCustody?.state !== 'transferred' || lockedCustody.owner !== source) throw new Error('Only the PC that holds the hosting lease can run the group’s public address');
+          const observation = await this.hostObservation();
+          if (observation && observation.owner !== source && ['starting', 'hosting'].includes(observation.state)) {
+            throw new Error('Another hosting session is unresolved; cannot issue the group’s public address key');
+          }
+          const exactObservation = observation && observation.owner === source &&
+            observation.generation === lockedCustody.generation &&
+            observation.snapshotId === lockedCustody.snapshotId &&
+            observation.lineage === lockedCustody.lineage;
+          if (exactObservation && !['starting', 'hosting'].includes(observation.state) && this.config.owner !== source) {
+            throw new Error('Only an active hosting session can run the group’s public address');
+          }
+          const key = this.vault.decrypt(Buffer.from(lockedShared.keyEncrypted, 'base64'));
+          return {
+            record: { version: 1, agentId: lockedShared.agentId, tunnelId: lockedShared.tunnelId, tunnelName: lockedShared.tunnelName, address: lockedShared.address, port: lockedShared.port },
+            key,
+          };
+        });
+        await writeFrame(socket, { type: 'relay-shared-key', ...sharedKey });
         return;
       }
       if (request.op === 'public-status' || request.op === 'public-enable' || request.op === 'public-disable') {
@@ -1457,14 +1687,14 @@ export class RelayNode {
         if (!pa) { await writeFrame(socket, { type: 'relay-public', state: 'unsupported', address: null, detail: 'This always-on PC can’t make a public address. Update Seed Hosting on it.', approveUrl: null }); return; }
         // Serialize provider work with revocation. Recheck at admission, not just at TLS authentication.
         // Disband acknowledges only after already-admitted provider work has settled.
-        const run = this.queue.then(async () => {
+        const status = await this.enqueue(async () => {
+          if (this.closed || socket.destroyed) return null;
           await this.reload();
           this.requireMember(source);
           if (request.op !== 'public-status' && !this.game) throw new Error('Turn on the player address on the always-on PC first');
           return request.op === 'public-enable' ? pa.enable() : request.op === 'public-disable' ? pa.disable() : pa.refresh();
-        });
-        this.queue = run.then(() => undefined, () => undefined);
-        const status = await run;
+        }, socket);
+        if (!status || this.closed || socket.destroyed) return;
         if (request.op !== 'public-status') this.log(`Public address ${request.op === 'public-enable' ? 'turned on' : 'turned off'} by ${who}.`);
         await writeFrame(socket, { type: 'relay-public', ...status });
         return;
@@ -1512,7 +1742,8 @@ export class RelayNode {
           this.statsAsks.set(source, now);
           if (this.statsAsks.size > 256) this.statsAsks.clear();
         }
-        const custody = await withRelayLock(this.root, async () => { await this.reload(); this.requireMember(source); return this.custody(); });
+        await this.reload(); this.requireMember(source);
+        const custody = await this.custody();
         const current = this.currentHostSession(custody);
         if (current) this.signalStatsWanted(current);
         const now = Date.now(), type = live ? 'relay-host-stats-2' : 'relay-host-stats';
@@ -1530,7 +1761,8 @@ export class RelayNode {
         if (now - last < HOST_CONSOLE_MIN_ASK_MS && now >= last) throw new Error('Asking for live console too often; wait a moment.');
         this.consoleAsks.set(source, now);
         if (this.consoleAsks.size > 256) this.consoleAsks.clear();
-        const custody = await withRelayLock(this.root, async () => { await this.reload(); this.requireMember(source); return this.custody(); });
+        await this.reload(); this.requireMember(source);
+        const custody = await this.custody();
         const current = this.currentHostSession(custody);
         if (!current || !custody) {
           await writeFrame(socket, { type: 'relay-host-console', hosting: false, supported: true, holder: null, holderName: null, sessionId: null, cursor: 0, reset: false, lines: [] });
@@ -1549,21 +1781,25 @@ export class RelayNode {
         const oldest = session.consoleLines.length ? session.consoleLines[0]!.seq : cursor + 1;
         const reset = (after as number) > 0 && ((after as number) > cursor || (after as number) < oldest - 1);
         let lines = (after as number) === 0 || reset ? session.consoleLines.slice() : session.consoleLines.filter((entry) => entry.seq > (after as number));
-        // Keep well inside the 256 KiB frame cap even with maximum-length lines.
-        let approxBytes = 256;
+        // Budget exact UTF-8 JSON bytes so multi-byte / escaped lines can never overflow the 256 KiB client frame limit.
+        const envelope = {
+          type: 'relay-host-console', hosting: true, supported: session.consoleReady,
+          holder: custody.owner, holderName: this.nameOf(custody.owner), sessionId: session.sessionId,
+          cursor, reset, lines: [] as ConsoleLineEntry[],
+        };
+        let totalBytes = Buffer.byteLength(JSON.stringify(envelope), 'utf8');
+        const maxFrameBytes = 240_000;
         let start = lines.length;
         while (start > 0) {
-          const nextBytes = lines[start - 1]!.text.length * 3 + 24;
-          if (approxBytes + nextBytes > 220000) break;
-          approxBytes += nextBytes;
+          const entry = lines[start - 1]!;
+          const entryBytes = Buffer.byteLength(JSON.stringify(entry), 'utf8') + (start < lines.length ? 1 : 0);
+          if (totalBytes + entryBytes > maxFrameBytes) break;
+          totalBytes += entryBytes;
           start--;
         }
         if (start > 0) lines = lines.slice(start);
-        await writeFrame(socket, {
-          type: 'relay-host-console', hosting: true, supported: session.consoleReady,
-          holder: custody.owner, holderName: this.nameOf(custody.owner), sessionId: session.sessionId,
-          cursor, reset, lines,
-        });
+        envelope.lines = lines;
+        await writeFrame(socket, envelope);
         return;
       }
       if (request.op === 'host-console-command') {
@@ -1607,31 +1843,26 @@ export class RelayNode {
         return;
       }
       if (request.op === 'status') {
-        const { custody, pendingStart, stuckHosting } = await withRelayLock(this.root, async () => {
-          await this.reload(); this.requireMember(source);
-          const observation = await this.hostObservation();
-          const pending = observation?.state === 'starting';
-          const custody = await this.custody();
-          // A host that admitted a start, opened a session, or checked out the world and vanished: the owner may take
-          // the world back once that PC has been silent for STUCK_HOST_TIMEOUT_MS and has no live session.
-          let stuck: { device: string; name: string | null; silentForMs: number; timeoutMs: number; connected: boolean; recoverable: boolean } | null = null;
-          if (observation && ['starting', 'hosting'].includes(observation.state)) {
-            const session = this.hostSessions.get(observation.owner);
-            const connected = Boolean(session && !session.socket.destroyed);
-            const silentForMs = Math.max(0, Date.now() - (this.contacts[observation.owner] ?? this.openedAt));
-            stuck = { device: observation.owner, name: this.nameOf(observation.owner), silentForMs, timeoutMs: STUCK_HOST_TIMEOUT_MS,
-              connected, recoverable: !connected && silentForMs >= STUCK_HOST_TIMEOUT_MS };
-          } else if (custody && custody.state === 'transferred' && !custody.pendingTarget && custody.owner !== source) {
-            const session = this.hostSessions.get(custody.owner);
-            const connected = Boolean(session && !session.socket.destroyed);
-            const silentForMs = Math.max(0, Date.now() - (this.contacts[custody.owner] ?? this.openedAt));
-            if (!connected && silentForMs >= STUCK_HOST_TIMEOUT_MS) {
-              stuck = { device: custody.owner, name: this.nameOf(custody.owner), silentForMs, timeoutMs: STUCK_HOST_TIMEOUT_MS,
-                connected: false, recoverable: true };
-            }
+        await this.reload(); this.requireMember(source);
+        const observation = await this.hostObservation();
+        const pendingStart = observation?.state === 'starting';
+        const custody = await this.custody();
+        // A host that admitted a start, opened a session, or checked out the world and vanished: members may take
+        // the world back once that PC has been silent for STUCK_HOST_TIMEOUT_MS and has no live trusted session.
+        let stuckHosting: { device: string; name: string | null; silentForMs: number; timeoutMs: number; connected: boolean; recoverable: boolean } | null = null;
+        if (observation && ['starting', 'hosting'].includes(observation.state)) {
+          const connected = this.hasLiveTrustedHostSession(observation.owner);
+          const silentForMs = Math.max(0, Date.now() - (this.contacts[observation.owner] ?? this.openedAt));
+          stuckHosting = { device: observation.owner, name: this.nameOf(observation.owner), silentForMs, timeoutMs: STUCK_HOST_TIMEOUT_MS,
+            connected, recoverable: !connected && silentForMs >= STUCK_HOST_TIMEOUT_MS };
+        } else if (custody && custody.state === 'transferred' && !custody.pendingTarget && custody.owner !== source) {
+          const connected = this.hasLiveTrustedHostSession(custody.owner);
+          const silentForMs = Math.max(0, Date.now() - (this.contacts[custody.owner] ?? this.openedAt));
+          if (!connected && silentForMs >= STUCK_HOST_TIMEOUT_MS) {
+            stuckHosting = { device: custody.owner, name: this.nameOf(custody.owner), silentForMs, timeoutMs: STUCK_HOST_TIMEOUT_MS,
+              connected: false, recoverable: true };
           }
-          return { custody, pendingStart: pending, stuckHosting: stuck };
-        });
+        }
         const session = custody ? this.hostSessions.get(custody.owner) : undefined;
         // The SAME predicate gates `hosting` and the published endpoint: a transferred custody with a live,
         // generation/snapshot-matching session from a trusted member.
@@ -1648,12 +1879,11 @@ export class RelayNode {
         await this.serveFetch(socket, source, who, request.op === 'fetch-v3' ? 3 : 2);
         return;
       }
-      const run = this.queue.then(async () => {
+      await this.enqueue(async () => {
+        if (this.closed || socket.destroyed) return;
         await this.reload(); this.requireMember(source);
         return request.op === 'park' ? this.receivePark(socket, source, who) : this.serveClaim(socket, source, who, request.op === 'claim-v3' ? 3 : 2);
-      });
-      this.queue = run.catch(() => {});
-      await run;
+      }, socket);
     } catch (error) {
       this.log(`Relay ${who}: ${(error as Error).message}`);
       if (!socket.destroyed) await writeInviteFrame(socket, { type: 'error', message: (error as Error).message.slice(0, 512) }).catch(() => {});
@@ -1665,6 +1895,7 @@ export class RelayNode {
   /** A host hands the server to the relay. Conflicting offers are declined, which lets the host keep ownership. */
   private async receivePark(socket: TLSSocket, source: string, who: string): Promise<void> {
     const ledger = this.ledger();
+    let parked: { snapshotId: string; replay: boolean } | undefined;
     await receiveSnapshot(socket, source, this.store, async (snapshot, authenticated, offer) => {
       if (!offer) return false;
       // Re-acknowledging an exact durable acceptance is a recovery path, not a new park.
@@ -1713,45 +1944,61 @@ export class RelayNode {
           return false;
         }
         await ledger.acceptTransfer(offer, authenticated, snapshot.id);
+        this.ownershipCache = undefined;
         await this.game?.validate();
         return true;
       });
       if (!accepted) return false;
-      await this.recordParkedRevision(snapshot.id, replay, who);
+      await this.recordParkedHistory(snapshot.id, replay, who);
+      // Prune outside withRelayLock (so control RPCs never block on prune I/O), but finish before returning the ACK
+      // so callers observing the store right after parkAtRelay() see the bounded history deterministically.
+      await this.pruneParkedStore(snapshot.id, replay, who);
       return true;
     });
   }
 
   /**
-   * Retention bookkeeping for a park the ledger already committed. It runs under the same cross-process lock as
-   * acceptance, claim preparation and revocation so a concurrently parked revision can never be pruned against a
-   * stale keep set. Two invariants keep the group available:
-   * - the revision custody holds NOW is always kept, whatever an earlier retention cycle recorded;
-   * - a replay of an already accepted offer is an acknowledgment only. It never re-enters the rolling history and
-   *   therefore can never promote old revisions over the one custody actually holds.
-   * Cleanup is best effort: authority has already committed and must not be reported as failed.
+   * Update relay.json's rolling history for a park the ledger already committed (under withRelayLock).
+   * A replay of an already-accepted offer never re-enters rolling history. Best effort: authority already committed.
    */
-  private async recordParkedRevision(snapshotId: string, replay: boolean, who: string): Promise<void> {
+  private async recordParkedHistory(snapshotId: string, replay: boolean, who: string): Promise<void> {
     try {
       await withRelayLock(this.root, async () => {
         const config: RelayNodeConfig = await readRelayConfig(this.root, this.defaultName);
         if (!replay) config.history = [...config.history.filter((id) => id !== snapshotId), snapshotId].slice(-this.keepRevisions);
-        let custodySnapshot: string | undefined;
-        try { custodySnapshot = (await this.ledger().status()).snapshotId; }
-        catch (error) {
-          // Fail closed: without the durable authority there is no proven revision to prune against.
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        }
         config.redeemed = Object.fromEntries(Object.entries(config.redeemed ?? {}).filter(([, receipt]) => receipt.expiresAt > Date.now()));
         this.configStatKey = undefined;
         await durableJSON(path.join(this.root, 'relay.json'), config);
         this.config = config;
         await this.cacheConfigStat();
-        const keep = [...new Set([...(custodySnapshot ? [custodySnapshot] : []), ...config.history])];
-        if (!keep.length) return;
-        const pruned = await pruneStore(this.store, { keep });
-        this.log(`Parked ${snapshotId} from ${who}${replay ? ' (already accepted; custody unchanged)' : ''}. Pruned ${pruned.snapshotsRemoved} old revision(s).`);
       });
+    } catch (error) {
+      this.log(`Parked ${snapshotId} from ${who}, but history update failed: ${(error as Error).message}`);
+    }
+  }
+
+  /**
+   * Post-ack store pruning outside withRelayLock. Two invariants keep the group available:
+   * - the revision custody holds NOW and every in-flight fetch/claim/move snapshot are always kept;
+   * - a replay of an already accepted offer never entered rolling history and cannot evict the current revision.
+   */
+  private async pruneParkedStore(snapshotId: string, replay: boolean, who: string): Promise<void> {
+    try {
+      const config = await readRelayConfig(this.root, this.defaultName);
+      let custodySnapshot: string | undefined;
+      try { custodySnapshot = (await this.ledger().status()).snapshotId; }
+      catch (error) {
+        // Fail closed: without the durable authority there is no proven revision to prune against.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      const keep = [...new Set([
+        ...(custodySnapshot ? [custodySnapshot] : []),
+        ...config.history,
+        ...this.pinnedSnapshots.keys(),
+      ])];
+      if (!keep.length) return;
+      const pruned = await pruneStore(this.store, { keep });
+      this.log(`Parked ${snapshotId} from ${who}${replay ? ' (already accepted; custody unchanged)' : ''}. Pruned ${pruned.snapshotsRemoved} old revision(s).`);
     } catch (error) {
       this.log(`Parked ${snapshotId} from ${who}, but history cleanup failed: ${(error as Error).message}`);
     }
@@ -1767,10 +2014,15 @@ export class RelayNode {
       await this.reload(); this.requireMember(source);
       const custody = await this.custody();
       if (!custody) throw new Error('The relay holds no server yet. Park one on it first.');
+      this.pinSnapshot(custody.snapshotId);
       return custody.snapshotId;
     });
-    const result = await sendSnapshot(socket, this.store, snapshotId, undefined, undefined, { protocolVersion });
-    this.log(`Sent ${who} a copy of revision ${snapshotId} (${result.filesSent} new file(s)); custody unchanged.`);
+    try {
+      const result = await sendSnapshot(socket, this.store, snapshotId, undefined, undefined, { protocolVersion });
+      this.log(`Sent ${who} a copy of revision ${snapshotId} (${result.filesSent} new file(s)); custody unchanged.`);
+    } finally {
+      this.unpinSnapshot(snapshotId);
+    }
   }
 
   /** The relay hands the server to a trusted host, or resends a pending claim to the host it is pending for. */
@@ -1786,7 +2038,9 @@ export class RelayNode {
       if (!custody) throw new Error('The relay holds no server yet. Park one on it first.');
       if (custody.state === 'owned') {
         const prepared = await ledger.prepareTransfer(target, custody.snapshotId, true);
+        this.ownershipCache = undefined;
         await this.game?.validate();
+        this.pinSnapshot(prepared.snapshotId);
         return prepared;
       }
       if (custody.state === 'offered') {
@@ -1794,47 +2048,63 @@ export class RelayNode {
           const name = this.nameOf(custody.pendingTarget);
           throw new Error(`The server is pending checkout to ${name}; ${name} must retry its claim to finish it.`);
         }
-        return (await ledger.status()).offer!;
+        const existing = (await ledger.status()).offer!;
+        this.pinSnapshot(existing.snapshotId);
+        return existing;
       }
       if (custody.owner === target) throw new Error('Your device already holds the server; there is nothing to claim.');
       const name = this.nameOf(custody.owner) ?? 'Another member';
       throw new Error(`${name}’s PC has the world right now, so it can’t be handed to you yet. A current Seed Hosting hands it back by itself as soon as it isn’t hosting; try again in a moment.`);
     });
     let result;
-    try { result = await sendSnapshot(socket, this.store, offer.snapshotId, offer, () => withRelayLock(this.root, async () => {
-      await this.reload(); this.requireMember(target);
-      await ledger.markCheckoutAcceptancePossible(offer.id, target);
-    }), { protocolVersion }); }
-    catch (error) {
-      const recovered = await withRelayLock(this.root, async () => ledger.cancelUncommittedCheckout(offer.id, target));
-      this.log(`Claim by ${who} did not complete (${(error as Error).message}); ${recovered ? 'pre-acceptance checkout was safely fenced and returned to the relay' : 'acceptance is possible or unknown; it stays pending for the same PC to retry'}.`);
-      throw error;
+    try {
+      try { result = await sendSnapshot(socket, this.store, offer.snapshotId, offer, () => withRelayLock(this.root, async () => {
+        await this.reload(); this.requireMember(target);
+        await ledger.markCheckoutAcceptancePossible(offer.id, target);
+        this.ownershipCache = undefined;
+      }), { protocolVersion }); }
+      catch (error) {
+        const recovered = await withRelayLock(this.root, async () => {
+          const ok = await ledger.cancelUncommittedCheckout(offer.id, target);
+          this.ownershipCache = undefined;
+          return ok;
+        });
+        this.log(`Claim by ${who} did not complete (${(error as Error).message}); ${recovered ? 'pre-acceptance checkout was safely fenced and returned to the relay' : 'acceptance is possible or unknown; it stays pending for the same PC to retry'}.`);
+        throw error;
+      }
+    } finally {
+      this.unpinSnapshot(offer.snapshotId);
     }
     if (!result.ownershipAccepted) {
-      const recovered = await withRelayLock(this.root, async () => ledger.cancelDeclinedCheckout(offer.id, target));
+      const recovered = await withRelayLock(this.root, async () => {
+        const ok = await ledger.cancelDeclinedCheckout(offer.id, target);
+        this.ownershipCache = undefined;
+        return ok;
+      });
       this.log(`${who} declined this claim attempt; ${recovered ? 'the relay safely holds the server' : 'another or earlier acceptance remains possible; exact recipient reconciliation is required'}.`);
       return;
     }
-    await ledger.confirmTransfer(offer.id, target);
+    await withRelayLock(this.root, async () => {
+      await ledger.confirmTransfer(offer.id, target);
+      this.ownershipCache = undefined;
+    });
     await this.game?.validate();
     this.log(`Checked the server out to ${who} at generation ${offer.generation}.`);
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    for (const session of this.hostSessions.values()) session.socket.destroy();
+    for (const session of this.hostSessions.values()) {
+      if (session.pingTimer) { clearInterval(session.pingTimer); session.pingTimer = undefined; }
+      session.socket.destroy();
+    }
     this.hostSessions.clear();
     await this.publicAddress?.close();
     if (this.game) { await this.game.close(); this.game = undefined; }
     if (this.listener) { await this.listener.close(); this.listener = undefined; }
     await this.queue.catch(() => {});
-    const dirty = Object.entries(this.contacts).some(([fp, at]) => at > (this.contactPersisted.get(fp) ?? 0));
-    if (dirty) {
-      const snapshot = { version: CONTACT_FILE_VERSION, devices: { ...this.contacts } };
-      for (const [fp, at] of Object.entries(this.contacts)) this.contactPersisted.set(fp, at);
-      this.contactWrite = this.contactWrite.then(() => durableJSON(path.join(this.root, 'contacts.json'), snapshot)).catch(() => {});
-    }
-    await this.contactWrite.catch(() => {});
+    if (this.contactsTimer) { clearTimeout(this.contactsTimer); this.contactsTimer = undefined; }
+    await this.flushContacts().catch(() => {});
   }
 }
 
@@ -1857,8 +2127,7 @@ export async function loadOrCreateRelayIdentity(root: string): Promise<PeerIdent
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
   const identity = await createIdentity();
-  const handle = await open(file, 'wx', 0o600);
-  try { await handle.writeFile(JSON.stringify({ version: 1, ...identity })); await handle.sync(); } finally { await handle.close(); }
+  await durableWriteFile(file, JSON.stringify({ version: 1, ...identity }), { mode: 0o600 });
   return identity;
 }
 

@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { renameRetryingWindowsLock } from './atomic-fs.js';
 import { CLIENT_PACK_DIR, modsDirectory, type ModKind } from './mods.js';
 import { MOD_INDEX_FILE, readModIndex, writeModIndex } from './mod-index.js';
 import { fabricLauncherClassPath } from './fabric-loader.js';
@@ -124,13 +125,31 @@ export async function rememberWorkingMods(serverDir: string, loader: ModLoader |
   const fingerprint = await modSetFingerprint(serverDir, loader);
   if ((await readModSetManifest(dir))?.fingerprint === fingerprint) return false;
   const staging = path.join(serverDir, `${LAST_WORKING_DIR}.${randomUUID()}.tmp`);
+  const old = path.join(serverDir, `${LAST_WORKING_DIR}.${randomUUID()}.old`);
+  let movedOld = false;
   try {
     await captureModSet(serverDir, staging, loader);
-    const old = path.join(serverDir, `${LAST_WORKING_DIR}.${randomUUID()}.old`);
-    if (await lstat(dir).catch(() => null)) await rename(dir, old);
-    await rename(staging, dir);
-    await rm(old, { recursive: true, force: true });
-  } finally { await rm(staging, { recursive: true, force: true }); }
+    if (await lstat(dir).catch(() => null)) {
+      await renameRetryingWindowsLock(dir, old);
+      movedOld = true;
+    }
+    try {
+      await renameRetryingWindowsLock(staging, dir);
+    } catch (error) {
+      if (movedOld) {
+        await renameRetryingWindowsLock(old, dir).catch(() => undefined);
+        movedOld = false;
+      }
+      throw error;
+    }
+    if (movedOld) {
+      await rm(old, { recursive: true, force: true }).catch(() => undefined);
+      movedOld = false;
+    }
+  } finally {
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    if (movedOld) await rm(old, { recursive: true, force: true }).catch(() => undefined);
+  }
   return true;
 }
 
@@ -146,16 +165,63 @@ export async function applyFabricLoaderFiles(serverDir: string, sourceDir: strin
   const next = await fabricLauncherClassPath(sourceDir);
   if (!next) throw new Error('The downloaded Fabric Loader has an unexpected layout');
   for (const file of next) if (await sizeOf(path.join(sourceDir, ...file.split('/'))) === null) throw new Error('The downloaded Fabric Loader is incomplete');
+  if (await sizeOf(path.join(sourceDir, LAUNCHER)) === null) throw new Error('The downloaded Fabric Loader is incomplete');
   const previous = await fabricLauncherClassPath(serverDir) ?? [];
-  // Old libraries first; the launcher last, so an interrupted swap is detected (and redone) on the next Start.
-  for (const file of previous) await rm(path.join(serverDir, ...file.split('/')), { force: true });
+  const runId = randomUUID();
   await mkdir(path.join(serverDir, 'libraries'), { recursive: true });
-  for (const file of next) await copyFile(path.join(sourceDir, ...file.split('/')), path.join(serverDir, ...file.split('/')));
-  const temporary = path.join(serverDir, `${LAUNCHER}.${randomUUID()}.tmp`);
+
+  // Stage every new library and the new launcher first; if staging fails, existing files are untouched.
+  const stagedLibs: Array<{ staged: string; live: string }> = [];
+  const stagedLauncher = path.join(serverDir, `${LAUNCHER}.${runId}.tmp`);
+  const backedUp: Array<{ live: string; backup: string }> = [];
+  const placed: string[] = [];
   try {
-    await copyFile(path.join(sourceDir, LAUNCHER), temporary);
-    await rename(temporary, path.join(serverDir, LAUNCHER));
-  } finally { await rm(temporary, { force: true }); }
+    for (const file of next) {
+      const live = path.join(serverDir, ...file.split('/'));
+      const staged = `${live}.${runId}.tmp`;
+      await copyFile(path.join(sourceDir, ...file.split('/')), staged);
+      stagedLibs.push({ staged, live });
+    }
+    await copyFile(path.join(sourceDir, LAUNCHER), stagedLauncher);
+
+    // Move existing libraries and launcher aside, then atomically rename staged replacements into place.
+    try {
+      const allLibPaths = new Set<string>([
+        ...previous.map((f) => path.join(serverDir, ...f.split('/'))),
+        ...stagedLibs.map((item) => item.live),
+      ]);
+      for (const live of allLibPaths) {
+        if (await sizeOf(live) !== null) {
+          const backup = `${live}.${runId}.bak`;
+          await renameRetryingWindowsLock(live, backup);
+          backedUp.push({ live, backup });
+        }
+      }
+      for (const { staged, live } of stagedLibs) {
+        await renameRetryingWindowsLock(staged, live);
+        placed.push(live);
+      }
+      const launcherLive = path.join(serverDir, LAUNCHER);
+      if (await sizeOf(launcherLive) !== null) {
+        const launcherBackup = `${launcherLive}.${runId}.bak`;
+        await renameRetryingWindowsLock(launcherLive, launcherBackup);
+        backedUp.push({ live: launcherLive, backup: launcherBackup });
+      }
+      await renameRetryingWindowsLock(stagedLauncher, launcherLive);
+      placed.push(launcherLive);
+    } catch (error) {
+      for (const live of placed.reverse()) await rm(live, { force: true }).catch(() => undefined);
+      for (const { live, backup } of backedUp.reverse()) {
+        await renameRetryingWindowsLock(backup, live).catch(() => undefined);
+      }
+      throw error;
+    }
+
+    for (const { backup } of backedUp) await rm(backup, { force: true }).catch(() => undefined);
+  } finally {
+    for (const { staged } of stagedLibs) await rm(staged, { force: true }).catch(() => undefined);
+    await rm(stagedLauncher, { force: true }).catch(() => undefined);
+  }
 }
 
 /** Move a server mod to the players' mods (and its mod-list entry with it). */

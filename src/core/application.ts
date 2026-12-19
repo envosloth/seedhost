@@ -14,6 +14,7 @@ import { resolveJavaAotArgs } from './java-aot.js';
 import { ServerProcess } from './launcher.js';
 import { preflightMinecraftPort } from './port-preflight.js';
 import { readAdmission, saveAdmission, type AdmissionJournal } from './recovery-journal.js';
+import { AdmissionWriteQueue } from './app-store.js';
 import { launchedBeforeBoot, processImageName, sameProgram } from './process-image.js';
 import { OwnershipLedger, canAcceptOffer, type TransferOffer } from './ownership.js';
 import { receiveSnapshot, requireFreeSpaceFor, sendSnapshotToPeer } from './transfers.js';
@@ -40,7 +41,7 @@ import { GeyserDownloads, bedrockSupport, chooseBedrockPort, preferredBedrockPor
 import { STUCK_HOST_TIMEOUT_MS } from './relay.js';
 import { freemem, hostname, totalmem } from 'node:os';
 import { adviseMemory, type MemoryAdvice } from './memory-advice.js';
-import { readBackupNotes, saveBackupNote } from './backup-notes.js';
+import { deleteBackupNotesForServer, readBackupNotes, saveBackupNote } from './backup-notes.js';
 import { listManagedFiles, readManagedText, writeManagedText, resolveServerPath } from './server-files.js';
 import { assertServerFileTransactionsComplete } from './server-file-recovery.js';
 import { PATH_TOO_LONG, SERVER_BACKUPS_FOLDER, SERVER_LOCATION_FOLDER, STORE_LONGEST_RELATIVE, ServerLocationError, checkServerLocation, chosenFolderOf, claimServerContainer, ownsContainer, chosenStoreFolderOf, clearMoveJournal, copyServerFolder, copyServerStore, defaultServerContainer, formatBytes, freeBytesAt, isDedicatedStoreDir, isServerFolderName, isStoreFolderName, newStoreFolderId, pathTooLong, readLastLocation, readMoveJournal, removeMovedFromSharedStore, samePath, scanServerFolder, scanServerStore, serverContainerFor, sharedDefaultStore, storeContainerFor, tidyEmptyContainer, tidyEmptyStoreContainer, within, writeLastLocation, writeMoveJournal } from './server-location.js';
@@ -431,6 +432,22 @@ export class SeedHostApplication {
   private scheduleRevision: string | null = null;
   private scheduleTimer?: ReturnType<typeof setInterval>;
   private scheduleTick?: Promise<void>;
+  private readonly countdownControllers = new Map<string, AbortController>();
+  private readonly admissionQueue = new AdmissionWriteQueue();
+  private cancelCountdown(serverId?: string): void {
+    if (serverId !== undefined) {
+      const controller = this.countdownControllers.get(serverId);
+      if (controller) {
+        this.countdownControllers.delete(serverId);
+        controller.abort();
+      }
+      return;
+    }
+    for (const [id, controller] of [...this.countdownControllers.entries()]) {
+      this.countdownControllers.delete(id);
+      controller.abort();
+    }
+  }
   private readonly metrics = new ServerMetrics();
   private hostingPrefs: HostingPrefsFile = defaultHostingPrefs();
   private readonly tickHealth = new TickHealthTracker();
@@ -509,21 +526,44 @@ export class SeedHostApplication {
       if (scope?.serverId && scope.ledgerKey) this.legacyOnboardingScope = { id: scope.serverId, ledgerKey: scope.ledgerKey };
     }
     catch { this.log('Saved setup progress is unreadable; existing server controls remain available. Original metadata was left unchanged.'); }
-    if (this.activeServer()) {
-      const ledger = this.ledger();
+    let reconciledSnapshot = false;
+    const activeId = this.activeServer()?.id ?? null;
+    for (const entry of this.saved.servers) {
+      const ledger = new OwnershipLedger(entry.ledgerFile, this.identity.fingerprint);
       // A damaged ledger must never abort startup either: stay readable, keep every journal, and assume nothing.
       const ownership = await ledger.statusOrNull().catch(error => {
-        this.log('Ownership record is unreadable; this server stays fenced and nothing is assumed. ' + String(error));
+        if (entry.id === activeId) this.log('Ownership record is unreadable; this server stays fenced and nothing is assumed. ' + String(error));
         return undefined;
       });
       if (ownership === undefined) {
         // A pre-journal interrupted claim (state written by an older build) or an externally missing record:
         // keep state readable and leave the ordinary claim retry as the recovery path. Ownership is never assumed.
-        this.log('A server entry has no ownership record yet. State stays readable; an ordinary claim retry completes it, and nothing is assumed about ownership.');
+        if (entry.id === activeId) this.log('A server entry has no ownership record yet. State stays readable; an ordinary claim retry completes it, and nothing is assumed about ownership.');
       } else if (ownership.state === 'hosting') {
         await ledger.markUncertain();
-        this.log('Previous hosting session is uncertain. Confirm that its process stopped before recovery.');
+        this.log('Previous hosting session is uncertain. Confirm that its process stopped before recovery.', entry.id);
+      } else if (ownership.state === 'owned' && ownership.owner === this.identity.fingerprint && ownership.snapshotId && ownership.snapshotId !== entry.snapshotId) {
+        // Crash between SQLite ledger update and state.json persist: reconcile ONLY when the saved snapshotId is a
+        // verified ancestor of the ledger's newer snapshot (never silently mask corrupted/unrelated metadata).
+        let isAncestor = false;
+        if (entry.snapshotId) {
+          let cursor: string | null = ownership.snapshotId;
+          for (let depth = 0; cursor && depth < 16; depth++) {
+            const manifest: SnapshotManifest | null = await loadManifest(entry.storeDir, cursor).catch(() => null);
+            if (!manifest) break;
+            if (manifest.parentId === entry.snapshotId) { isAncestor = true; break; }
+            cursor = manifest.parentId;
+          }
+        }
+        if (isAncestor) {
+          entry.snapshotId = ownership.snapshotId;
+          reconciledSnapshot = true;
+          this.log(`Reconciled saved backup pointer for ${entry.name} from its ownership record.`, entry.id);
+        }
       }
+    }
+    if (reconciledSnapshot) {
+      await this.persist().catch(error => this.log('Reconciled snapshot pointer could not be persisted yet: ' + String((error as Error).message).slice(0, 200)));
     }
     try { const snapshot = await readScheduleSnapshot(this.root); this.schedules = snapshot.jobs; this.scheduleRevision = snapshot.revision; this.scheduleError = null; }
     catch (error) { this.scheduleError = 'Scheduler disabled: ' + String((error as Error).message).slice(0, 240); this.log(this.scheduleError); }
@@ -1099,9 +1139,23 @@ export class SeedHostApplication {
     }
     if (leftover.length) this.log('Removed ' + entry.name + ' from the app, but some files could not be deleted: ' + leftover.join(', '));
     else this.log('Deleted ' + entry.name + ', its managed copy and its own backups' + (pruned ? ' (' + (pruned.bytesFreed / 1024 ** 2).toFixed(1) + ' MiB freed)' : '') + '. Other servers and your original folder were not touched.');
+    this.cancelCountdown(id);
     this.lastCrashByServer.delete(id);
     this.crashRestartTimes.delete(id);
     this.crashRestartPaused.delete(id);
+    this.overviewCache.delete(id);
+    this.livePlayersByServer.delete(id);
+    this.recentUuidByServer.delete(id);
+    this.handbackNotes.delete(id);
+    this.handbackSettled.delete(id);
+    this.handbackBackoff.delete(id);
+    const removedJobs = this.schedules.filter(job => job.serverId === id);
+    if (removedJobs.length) {
+      for (const job of removedJobs) this.rotations.delete(job.id);
+      this.schedules = this.schedules.filter(job => job.serverId !== id);
+      await this.persistSchedules(this.schedules).catch(() => undefined);
+    }
+    await deleteBackupNotesForServer(this.root, id).catch(() => undefined);
     if (this.hostingPrefs.servers[id]) {
       delete this.hostingPrefs.servers[id];
       await writeHostingPrefs(this.root, this.hostingPrefs).catch(() => undefined);
@@ -3107,25 +3161,71 @@ export class SeedHostApplication {
     try { await this.scheduleTick; } finally { this.scheduleTick = undefined; }
   }
 
-  private async runRestartCountdown(serverId: string, totalSeconds: number, warning?:string): Promise<void> {
-    if (totalSeconds <= 0 || this.process?.state !== 'running') return;
-    const sorted = countdown(totalSeconds);
-    let remaining = sorted[0]!;
-    for (let i = 0; i < sorted.length; i++) {
-      if (this.process?.state !== 'running') return;
-      const sec = sorted[i]!;
-      const label = sec >= 60 && sec % 60 === 0 ? `${sec / 60} minute${sec === 60 ? '' : 's'}` : `${sec} seconds`;
-      try { this.process.sendCommand('say '+(warning ? (warning.includes('{time}')?warning.replaceAll('{time}',label):`${warning} ${label}`) : `Server restarting in ${label}...`)); } catch { return; }
-      this.log(`Scheduled restart warning sent (${label} remaining).`, serverId);
-      const nextMark = sorted[i + 1] ?? 0;
-      const waitMs = Math.max(0, (remaining - nextMark) * 1000);
-      remaining = nextMark;
-      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+  private async runRestartCountdown(serverId: string, totalSeconds: number, warning?: string, expectedProcess?: ServerProcess): Promise<boolean> {
+    if (totalSeconds <= 0) return true;
+    const proc = expectedProcess ?? this.process;
+    if (!proc || this.process !== proc || proc.state !== 'running') return false;
+    this.cancelCountdown(serverId);
+    const controller = new AbortController();
+    this.countdownControllers.set(serverId, controller);
+    const onStopOrState = (nextState: string) => { if (nextState !== 'running') controller.abort(); };
+    proc.on('state', onStopOrState);
+    const sleepAbortable = (ms: number): Promise<boolean> => new Promise((resolve) => {
+      if (controller.signal.aborted) { resolve(false); return; }
+      const onAbort = () => { clearTimeout(timer); resolve(false); };
+      const timer = setTimeout(() => { controller.signal.removeEventListener('abort', onAbort); resolve(true); }, ms);
+      timer.unref?.();
+      controller.signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      const sorted = countdown(totalSeconds);
+      let remaining = sorted[0]!;
+      for (let i = 0; i < sorted.length; i++) {
+        if (controller.signal.aborted || this.closing || this.process !== proc || proc.state !== 'running') return false;
+        const sec = sorted[i]!;
+        const label = sec >= 60 && sec % 60 === 0 ? `${sec / 60} minute${sec === 60 ? '' : 's'}` : `${sec} seconds`;
+        try { proc.sendCommand('say ' + (warning ? (warning.includes('{time}') ? warning.replaceAll('{time}', label) : `${warning} ${label}`) : `Server restarting in ${label}...`)); } catch { return false; }
+        this.log(`Scheduled restart warning sent (${label} remaining).`, serverId);
+        const nextMark = sorted[i + 1] ?? 0;
+        const waitMs = Math.max(0, (remaining - nextMark) * 1000);
+        remaining = nextMark;
+        if (waitMs > 0) {
+          const completedWait = await sleepAbortable(waitMs);
+          if (!completedWait) return false;
+        }
+      }
+      return !controller.signal.aborted && !this.closing && this.process === proc && proc.state === 'running';
+    } finally {
+      proc.off('state', onStopOrState);
+      if (this.countdownControllers.get(serverId) === controller) this.countdownControllers.delete(serverId);
     }
   }
 
   private async runSchedule(job: ServerSchedule, now = Date.now()): Promise<void> {
     if (this.scheduleError) throw new Error(this.scheduleError);
+    // Run any warning countdown OUTSIDE the global operation lock so console commands and manual Stop stay responsive.
+    let countdownDone = false;
+    if ((job.action === 'restart' || job.action === 'stop') && job.warnSeconds && job.warnSeconds > 0) {
+      const server = this.saved.servers.find(entry => entry.id === job.serverId);
+      const proc = this.process;
+      if (server && server.id === this.saved.activeServerId && proc?.state === 'running') {
+        if (job.action === 'restart' && job.skipEmpty && !(await this.knownPlayers(server.id))) {
+          await this.operation('runServerSchedule', async () => {
+            await this.checkScheduleRevision();
+            const running = { ...job, lastRunAt: now, nextRunAt: computeNextScheduleRun(job, now), lastOutcome: 'Skipped: no players confirmed online' };
+            this.schedules = this.schedules.map(old => old.id === job.id ? running : old);
+            await this.persistSchedules(this.schedules);
+          });
+          return;
+        }
+        const proceeded = await this.runRestartCountdown(server.id, job.warnSeconds, job.warning, proc);
+        if (!proceeded) {
+          this.log(`Scheduled ${job.action} cancelled because the server stopped during the warning countdown.`, server.id);
+          return;
+        }
+        countdownDone = true;
+      }
+    }
     await this.operation('runServerSchedule', async (token) => {
       await this.checkScheduleRevision();
       validateScheduleInput({
@@ -3175,7 +3275,7 @@ export class SeedHostApplication {
           this.log('Scheduled local backup saved for ' + server.name);
         } else if (job.action === 'stop') {
           if (server.id !== this.saved.activeServerId || this.process?.state !== 'running' || owner.state !== 'hosting') throw new Error('Stop schedule requires this server running on this PC');
-          if (job.warnSeconds && job.warnSeconds > 0) await this.runRestartCountdown(server.id, job.warnSeconds);
+          if (!countdownDone && job.warnSeconds && job.warnSeconds > 0) await this.runRestartCountdown(server.id, job.warnSeconds);
           await this.stopServerInsideOperation();
           running.lastOutcome = 'Completed graceful stop and final local backup';
         } else if (job.action === 'restart') {
@@ -3184,7 +3284,7 @@ export class SeedHostApplication {
             running.lastOutcome='Skipped: no players confirmed online';
             await this.persistSchedules(this.schedules); return;
           }
-          if (job.warnSeconds && job.warnSeconds > 0) await this.runRestartCountdown(server.id, job.warnSeconds,job.warning);
+          if (!countdownDone && job.warnSeconds && job.warnSeconds > 0) await this.runRestartCountdown(server.id, job.warnSeconds,job.warning);
           await this.stopServerInsideOperation();
           if (server.group) await this.claimBoundServer(this.requireRelay(), token);
           this.clearServerLogs(server.id);
@@ -4787,6 +4887,7 @@ export class SeedHostApplication {
   }
 
   async stopServer(): Promise<void> {
+    this.cancelCountdown(this.activeServer()?.id);
     await this.operation('stopServer', () => this.stopServerInsideOperation());
   }
 
@@ -4797,6 +4898,7 @@ export class SeedHostApplication {
   }
 
   async forceStopServer(serverId: string, attemptId: string): Promise<void> {
+    this.cancelCountdown(serverId);
     await this.operation('forceStopServer', async () => {
       const server = this.activeServer(), process = this.process;
       if (!process || server?.id !== serverId || this.stopRecovery(serverId)?.attemptId !== attemptId) {
@@ -6198,6 +6300,36 @@ export class SeedHostApplication {
 
   async createInvite() {
     return this.operation('createInvite', () => relayInvite(this.identity, this.requireRelay()));
+  }
+
+  /** Whether this PC owns or already belongs to the group pinned by `relayFingerprint`. */
+  isOwnOrJoinedGroup(relayFingerprint: string): boolean {
+    if (typeof relayFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(relayFingerprint)) return false;
+    if (relayFingerprint === this.identity.fingerprint) return true;
+    return this.saved.servers.some((entry) => entry.group?.fingerprint === relayFingerprint)
+      || this.saved.pendingGroups.some((entry) => entry.fingerprint === relayFingerprint);
+  }
+
+  /**
+   * Create a shareable 24-hour single-use invite code for a specific pinned hosting group.
+   * Refuses stale context if the group or bound server changed.
+   */
+  async createGroupInvite(groupFingerprint: string, serverId: string | null = null): Promise<{ code: string; expiresAt: number; relayName: string; worldName: string | null }> {
+    if (typeof groupFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(groupFingerprint)) throw new Error('Invalid hosting group');
+    if (serverId !== null && !isServerId(serverId)) throw new Error('Invalid server id');
+    return this.operation('createGroupInvite', async () => {
+      const peer = this.saved.peers.find((entry) => entry.fingerprint === groupFingerprint);
+      if (!peer) throw new Error('The hosting group changed. Refresh before creating an invite link.');
+      const matchedServer = serverId !== null
+        ? this.saved.servers.find((entry) => entry.id === serverId && entry.group?.fingerprint === groupFingerprint)
+        : this.saved.servers.find((entry) => entry.group?.fingerprint === groupFingerprint);
+      const stillRecorded = Boolean(matchedServer) || this.saved.pendingGroups.some((entry) => entry.fingerprint === groupFingerprint);
+      if (!stillRecorded || (serverId !== null && !matchedServer)) {
+        throw new Error('The selected server’s hosting group changed. Refresh before creating an invite link.');
+      }
+      const invite = await relayInvite(this.identity, peer);
+      return { ...invite, relayName: peer.name, worldName: matchedServer?.name ?? null };
+    });
   }
 
   /**
@@ -8211,6 +8343,7 @@ export class SeedHostApplication {
 
   async close(): Promise<void> {
     this.closing = true;
+    this.cancelCountdown();
     clearInterval(this.disbandTimer); this.disbandTimer = undefined;
     clearInterval(this.handbackTimer); this.handbackTimer = undefined;
     if (this.handbackRun) await this.handbackRun;

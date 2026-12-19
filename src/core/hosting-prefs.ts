@@ -1,9 +1,8 @@
 import { constants } from 'node:fs';
-import { lstat, open, realpath, rename, rm } from 'node:fs/promises';
+import { lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { durableWriteFile } from './atomic-fs.js';
 import { isServerId } from './saved-state.js';
-import { syncDirectory } from './snapshots.js';
 
 export const DEFAULT_BACKUP_RETENTION = 1;
 /** Hard product cap: SeedHost keeps at most this many backups per server, pinned ones included. */
@@ -203,9 +202,5 @@ export async function writeHostingPrefs(root: string, prefs: HostingPrefsFile): 
   await assertOrdinaryRoot(root, file);
   const payload = JSON.stringify({ version: 1, startMinimizedToTray: prefs.startMinimizedToTray, servers: normalizedServers });
   if (Buffer.byteLength(payload) > MAX_FILE_BYTES) throw new Error('Hosting preferences exceed size limit');
-  const temp = `${file}.${randomUUID()}.tmp`;
-  const handle = await open(temp, 'wx', 0o600);
-  try { await handle.writeFile(payload); await handle.sync(); } finally { await handle.close(); }
-  try { await rename(temp, file); await syncDirectory(root); }
-  finally { await rm(temp, { force: true }); }
+  await durableWriteFile(file, payload, { mode: 0o600 });
 }

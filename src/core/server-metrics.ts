@@ -91,7 +91,7 @@ async function readProcess(pid: number, dependencies: NonNullable<ServerMetricsO
     const uptime = Number(boot.trim().split(/\s+/)[0]);
     if (!Number.isSafeInteger(ticks) || ticks <= 0 || !rss || !Number.isFinite(uptime)) throw new Error('Invalid Linux process metrics');
     return { pid, cpuSeconds: after.cpuTicks / ticks, memoryBytes: Number(rss[1]) * 1024,
-      uptimeSeconds: uptime - after.startTicks / ticks, identity: after.identity };
+      uptimeSeconds: Math.max(0, uptime - after.startTicks / ticks), identity: after.identity };
   }
   if (platform === 'darwin') {
     // BSD/macOS field names and empty headers, NOT GNU-only etimes or pcpu lifetime averages.

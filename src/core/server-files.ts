@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { lstat, open, readdir, realpath, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { windowsServerWrite } from './windows-server-writer.js';
@@ -84,7 +84,26 @@ export async function writeManagedText(profileRoot: string, serverDir: string, r
   catch (error) { throw new Error((error as Error).message + '. Recovery copy, if created: ' + backupFile + '. Refresh before retrying.'); }
   const saved = await readManagedText(profileRoot, serverDir, relative);
   if (saved.hash !== textHash(text)) throw new Error('Server file changed after saving; refresh before retrying. Previous bytes retained in ' + backupFile);
+  await pruneOldBackups(directory, backupFile).catch(() => undefined);
+  await rmdir(path.join(serverDir, '.seedhost-journals')).catch(() => undefined);
   return { path: relative, hash: saved.hash, bytes: saved.bytes, backupFile };
+}
+
+const MAX_TEXT_BACKUPS_PER_DIR = 3;
+async function pruneOldBackups(directory: string, keepFile: string): Promise<void> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const backups: Array<{ full: string; mtimeMs: number }> = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^\.seedhost-backup-[0-9a-f-]+\.bak$/i.test(entry.name)) continue;
+    const full = path.join(directory, entry.name);
+    if (samePath(full, keepFile)) continue;
+    const st = await lstat(full).catch(() => null);
+    if (st && st.isFile() && !st.isSymbolicLink()) backups.push({ full, mtimeMs: st.mtimeMs });
+  }
+  backups.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const stale of backups.slice(MAX_TEXT_BACKUPS_PER_DIR - 1)) {
+    await unlink(stale.full).catch(() => undefined);
+  }
 }
 
 export async function readManagedText(profileRoot: string, serverDir: string, relative: string, recover = true) {

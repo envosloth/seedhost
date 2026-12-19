@@ -21,6 +21,7 @@ export function serverExtensionsDirName(loader?: ModLoader | null): 'mods' | 'pl
 const MAX_MOD_BYTES = 512 * 1024 ** 2;
 const MAX_BATCH = 200;
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+const LINK_FALLBACK_CODES = new Set(['EPERM', 'ENOTSUP', 'EXDEV', 'EACCES']);
 
 export const isModKind = (value: unknown): value is ModKind => value === 'server' || value === 'client';
 
@@ -134,7 +135,15 @@ export async function addModBatch(serverDir: string, items: Array<{ kind: ModKin
     }
     for (const mod of staged) {
       publishUncertain = true;
-      await link(mod.temporary, mod.destination);
+      try {
+        await link(mod.temporary, mod.destination);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? '';
+        if (!LINK_FALLBACK_CODES.has(code)) throw error;
+        await copyFile(mod.temporary, mod.destination, constants.COPYFILE_EXCL);
+        const copied = await open(mod.destination, syncOpenFlags('file'));
+        try { await copied.sync(); mod.identity = await copied.stat(); } finally { await copied.close(); }
+      }
       published.push(mod);
       publishUncertain = false;
       added.push(mod.name);

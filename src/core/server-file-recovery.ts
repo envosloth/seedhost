@@ -1,7 +1,15 @@
 import path from 'node:path';
 import { lstat, readdir } from 'node:fs/promises';
 import { windowsServerRecover } from './windows-server-writer.js';
+import { posixServerRecover } from './posix-server-writer.js';
 import { resolveServerPath } from './server-files.js';
+
+/** Heavy Minecraft data/runtime trees never hold managed text-editor transactions. */
+const SKIP_SCAN_DIRS = new Set([
+  'world', 'world_nether', 'world_the_end', 'region', 'dim-1', 'dim1',
+  'playerdata', 'entities', 'poi', 'logs', 'crash-reports',
+  'libraries', 'versions', 'cache', 'bundler', '.fabric', '.quilt', 'mods',
+]);
 
 /** Never follow links while locating evidence. Bounded scans fail closed. */
 async function journals(serverDir: string): Promise<string[]> {
@@ -16,7 +24,7 @@ async function journals(serverDir: string): Promise<string[]> {
       if (++count > 100_000) throw new Error('Server recovery scan limit exceeded; launch/snapshot refused');
       const file = path.join(directory, entry.name);
       if (/^\.seedhost-transaction-/i.test(entry.name)) found.push(file);
-      else if (entry.isDirectory() && !entry.isSymbolicLink()) pending.push(file);
+      else if (entry.isDirectory() && !entry.isSymbolicLink() && !SKIP_SCAN_DIRS.has(entry.name.toLowerCase())) pending.push(file);
     }
   }
   return found.sort();
@@ -34,7 +42,10 @@ export async function recoverManagedServerFiles(profileRoot: string, serverDir: 
   for (const journal of await journals(serverDir)) {
     const relative = path.relative(serverDir, path.dirname(journal)).replaceAll('\\', '/');
     await resolveServerPath(profileRoot, serverDir, relative, true);
-    try { await windowsServerRecover(journal); }
+    try {
+      if (process.platform === 'win32') await windowsServerRecover(journal);
+      else await posixServerRecover(journal);
+    }
     catch (error) { throw new Error('Unresolved server file recovery; evidence retained; launch/snapshot refused. ' + (error as Error).message); }
   }
   await assertServerFileTransactionsComplete(serverDir);

@@ -62,11 +62,12 @@ Type=Application
 Name=SeedHost
 GenericName=Minecraft Server Manager
 Comment=Host, hand off and relay a Minecraft Java server between your PCs
-Exec=$bin_dir/seedhost
+Exec=$bin_dir/seedhost %u
 Icon=seedhost
 Terminal=false
 Categories=Game;
 Keywords=minecraft;server;mods;relay;
+MimeType=x-scheme-handler/seedhost;
 StartupNotify=true
 StartupWMClass=SeedHost
 EOF

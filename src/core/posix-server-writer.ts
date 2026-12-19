@@ -187,3 +187,140 @@ export async function posixServerWrite(
     if (dirHandle) await dirHandle.close().catch(() => undefined);
   }
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ID_RE = /^[0-9]{1,20}:[0-9]{1,20}$/;
+const HASH_RE = /^[0-9a-f]{64}$/;
+
+async function readVerifiedEvidence(filePath: string, expectedId: string, expectedHash: string, allowMissing = false): Promise<boolean> {
+  let handle: FileHandle;
+  try {
+    handle = await open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    if (allowMissing && (error as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
+    throw new Error('Recovery evidence open failed; evidence retained');
+  }
+  try {
+    const st = await handle.stat({ bigint: true });
+    if (!st.isFile() || st.nlink !== 1n || Number(st.size) > MAX_BYTES) {
+      throw new Error('Recovery file is not ordinary; evidence retained');
+    }
+    const id = `${st.dev}:${st.ino}`;
+    if (id !== expectedId) throw new Error('Recovery file identity changed; evidence retained');
+    const size = Number(st.size);
+    const buf = Buffer.alloc(size);
+    let readTotal = 0;
+    while (readTotal < size) {
+      const { bytesRead } = await handle.read(buf, readTotal, size - readTotal, readTotal);
+      if (!bytesRead) break;
+      readTotal += bytesRead;
+    }
+    if (readTotal !== size || sha256(buf) !== expectedHash) {
+      throw new Error('Recovery file hash changed; evidence retained');
+    }
+    return true;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Recover an interrupted `seedhost-save-v1` journal on POSIX platforms (also testable cross-platform).
+ * Never overwrites an ambiguous or rival target; verifies device:inode and SHA-256 of every evidence file.
+ */
+export async function posixServerRecover(journal: string): Promise<void> {
+  const parent = path.dirname(journal);
+  const journalName = path.basename(journal);
+  if (!journalName.startsWith('.seedhost-transaction-') || !journalName.endsWith('.journal')) {
+    throw new Error('Recovery journal name invalid');
+  }
+  const nonce = journalName.slice('.seedhost-transaction-'.length, -'.journal'.length);
+  if (!UUID_RE.test(nonce)) throw new Error('Recovery journal nonce invalid');
+
+  const jHandle = await open(journal, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  let rawJournal: string;
+  try {
+    const jStat = await jHandle.stat();
+    if (!jStat.isFile() || jStat.nlink !== 1 || jStat.size > MAX_BYTES) {
+      throw new Error('Recovery journal is not ordinary; evidence retained');
+    }
+    rawJournal = (await jHandle.readFile()).toString('utf8');
+  } finally {
+    await jHandle.close();
+  }
+
+  const lines = rawJournal.split(/\r?\n/);
+  if (lines.length !== 9 || lines[0] !== 'seedhost-save-v1') {
+    throw new Error('Recovery journal malformed; evidence retained');
+  }
+  for (let i = 4; i < 8; i++) {
+    const ok = i % 2 === 0 ? ID_RE.test(lines[i]!) : HASH_RE.test(lines[i]!);
+    if (!ok) throw new Error('Recovery metadata malformed; evidence retained');
+  }
+
+  const decode = (s: string) => Buffer.from(s, 'base64').toString('utf8');
+  const target = decode(lines[1]!);
+  const backup = decode(lines[2]!);
+  const stage = decode(lines[3]!);
+  const [origId, origHash, stageId, stageHash] = [lines[4]!, lines[5]!, lines[6]!, lines[7]!];
+
+  if (
+    path.basename(backup) !== `.seedhost-backup-${nonce}.bak` ||
+    path.basename(stage) !== `.seedhost-edit-${nonce}.tmp` ||
+    path.basename(target).toLowerCase().startsWith('.seedhost')
+  ) {
+    throw new Error('Recovery names invalid; evidence retained');
+  }
+  for (const candidate of [target, backup, stage]) {
+    if (path.dirname(candidate) !== parent || path.resolve(candidate) !== candidate) {
+      throw new Error('Recovery paths invalid; evidence retained');
+    }
+  }
+
+  let targetExists = true;
+  let targetId = '';
+  let targetHash = '';
+  try {
+    const tHandle = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const st = await tHandle.stat({ bigint: true });
+      if (!st.isFile() || st.nlink !== 1n || Number(st.size) > MAX_BYTES) {
+        throw new Error('Recovery target is not ordinary; evidence retained');
+      }
+      targetId = `${st.dev}:${st.ino}`;
+      targetHash = sha256(await tHandle.readFile());
+    } finally {
+      await tHandle.close();
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') targetExists = false;
+    else throw error;
+  }
+
+  if (!targetExists) {
+    // Interrupted after original moved to backup and before stage published: restore verified original.
+    await readVerifiedEvidence(backup, origId, origHash, false);
+    await readVerifiedEvidence(stage, stageId, stageHash, false);
+    await rename(backup, target);
+    await unlink(stage);
+    await unlink(journal);
+    return;
+  }
+
+  if (targetId === origId && targetHash === origHash) {
+    // Original is still in place: clean up verified stage (if present) and journal.
+    const hasStage = await readVerifiedEvidence(stage, stageId, stageHash, true);
+    if (hasStage) await unlink(stage);
+    await unlink(journal);
+    return;
+  }
+
+  if (targetId === stageId && targetHash === stageHash) {
+    // New staged file was already published: verify backup and clean up journal.
+    await readVerifiedEvidence(backup, origId, origHash, false);
+    await unlink(journal);
+    return;
+  }
+
+  throw new Error('Recovery target identity/hash ambiguous; evidence retained');
+}

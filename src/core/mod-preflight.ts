@@ -194,30 +194,43 @@ async function readJar(source: ZipSource, depth: number, budget: { nested: numbe
     const toml = await text(source, entries, file);
     if (toml === null) continue;
     const parsed = parseModsToml(toml);
-    const first = parsed.mods[0];
-    if (!first || typeof first.modId !== 'string') continue;
+    const validMods = parsed.mods.filter((mod): mod is Record<string, string | boolean> & { modId: string } => typeof mod.modId === 'string' && Boolean(mod.modId));
+    const first = validMods[0];
+    if (!first) continue;
     platforms.push(platform);
-    let version = typeof first.version === 'string' ? first.version : '';
-    if (version.includes('${')) {
-      const manifest = await text(source, entries, 'META-INF/MANIFEST.MF');
-      version = /^Implementation-Version:\s*(\S+)/m.exec(manifest ?? '')?.[1] ?? '';
-    }
+    let manifestVersion: string | undefined;
+    const resolveVersion = async (rawVersion: unknown): Promise<string> => {
+      let version = typeof rawVersion === 'string' ? rawVersion : '';
+      if (version.includes('${')) {
+        if (manifestVersion === undefined) {
+          const manifest = await text(source, entries, 'META-INF/MANIFEST.MF');
+          manifestVersion = /^Implementation-Version:\s*(\S+)/m.exec(manifest ?? '')?.[1] ?? '';
+        }
+        version = manifestVersion;
+      }
+      return version.slice(0, 64);
+    };
     const provides: Array<{ id: string; version: string }> = [];
-    for (const mod of parsed.mods) if (typeof mod.modId === 'string') provides.push({ id: mod.modId, version: mod === first ? version.slice(0, 64) : '' });
     const depends: ModDependency[] = [];
     const breaks: ModDependency[] = [];
-    for (const dep of parsed.dependencies[first.modId] ?? []) {
-      if (typeof dep.modId !== 'string') continue;
-      const required = dep.mandatory === true || dep.type === 'required' || (dep.mandatory === undefined && dep.type === undefined);
-      const side = typeof dep.side === 'string' ? dep.side.toUpperCase() : 'BOTH';
-      if (side === 'CLIENT') continue;
-      const entry = { id: dep.modId, ranges: [typeof dep.versionRange === 'string' && dep.versionRange ? dep.versionRange : '*'], style: 'maven' as const };
-      if (dep.type === 'incompatible') breaks.push(entry);
-      else if (required) depends.push(entry);
+    let primaryVersion = '';
+    for (const mod of validMods) {
+      const modVersion = await resolveVersion(mod.version);
+      if (mod === first) primaryVersion = modVersion;
+      provides.push({ id: mod.modId, version: modVersion });
+      for (const dep of parsed.dependencies[mod.modId] ?? []) {
+        if (typeof dep.modId !== 'string') continue;
+        const required = dep.mandatory === true || dep.type === 'required' || (dep.mandatory === undefined && dep.type === undefined);
+        const side = typeof dep.side === 'string' ? dep.side.toUpperCase() : 'BOTH';
+        if (side === 'CLIENT') continue;
+        const entry = { id: dep.modId, ranges: [typeof dep.versionRange === 'string' && dep.versionRange ? dep.versionRange : '*'], style: 'maven' as const };
+        if (dep.type === 'incompatible') breaks.push(entry);
+        else if (required) depends.push(entry);
+      }
     }
     perPlatform[platform] = {
       id: first.modId, name: (typeof first.displayName === 'string' ? first.displayName : first.modId).slice(0, 64),
-      version: version.slice(0, 64), environment: '*', depends, breaks, provides,
+      version: primaryVersion, environment: '*', depends, breaks, provides,
     };
     if (jarjarFiles.length) nestedByPlatform[platform] = [...jarjarFiles];
   }
@@ -293,7 +306,7 @@ export function mavenRangeSatisfies(version: string | null, range: string): bool
   return anyKnown ? false : null;
 }
 function compareMaven(a: string, b: string): number | null {
-  const split = (v: string) => v.split(/[.\-+]/).filter(Boolean);
+  const split = (v: string) => v.split('+')[0]!.split(/[.\-]/).filter(Boolean);
   const pa = split(a), pb = split(b);
   if (!pa.length || !pb.length) return null;
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {

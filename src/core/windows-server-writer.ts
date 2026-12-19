@@ -174,7 +174,11 @@ export async function windowsServerRecover(journal: string): Promise<void> {
 }
 async function nativeOperation(file: string, payload: Record<string, unknown>, includeFile: boolean): Promise<void> {
   if (process.platform !== 'win32') throw new Error('Safe server save unavailable on this platform');
-  const executable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  if (!/^[A-Za-z]:\\/.test(sysRoot) || sysRoot.startsWith('\\\\') || sysRoot.split(/[\\/]/).includes('..')) {
+    throw new Error('SystemRoot must be an absolute local drive path');
+  }
+  const executable = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const ancestors: string[] = [];
   let current = path.parse(file).root;
   ancestors.push(current);

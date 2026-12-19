@@ -7,6 +7,8 @@ test('fresh empty state has exact centered create action and resumable optional 
   assert.equal(await page.locator('#create-server-empty').count(), 1, 'empty state offers create a server');
   assert.equal(await page.locator('#create-server-empty').textContent(), 'Create a server');
   assert.equal(await page.locator('#setup-dialog').isVisible(), true);
+  assert.equal(await page.locator('#setup-choices').isVisible(), true, 'starts on the 4-option chooser');
+  await page.locator('#setup-choose-create').click();
   await page.locator('#setup-name').fill('Saved draft');
   // Selecting a stage explicitly saves progress; Escape afterwards has nothing new to save and never dismisses.
   await page.locator('[data-setup-step="server"]').click(); await settled(page);
@@ -17,6 +19,8 @@ test('fresh empty state has exact centered create action and resumable optional 
   // A new test-only bridge boot uses the saved contract (real durability belongs to the live tool).
   const reopened = await renderer(t, { ...appState(), onboarding: saved });
   await reopened.waitForFunction(() => document.querySelector('#setup-dialog').open);
+  assert.equal(await reopened.locator('#setup-choices').isVisible(), true, 'reopened setup still shows the 4-option chooser first');
+  await reopened.locator('#setup-choose-create').click();
   assert.equal(await reopened.locator('#setup-name').inputValue(), 'Saved draft');
   assert.equal(await page.locator('#mod-search-form').count(), 1);
   assert.equal(await page.locator('#friend-add-form').count(), 1, 'the ordinary add-by-username form is present without a group');

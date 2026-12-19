@@ -23,7 +23,11 @@ const APP_ARTIFACT = new RegExp(
     'version',
     'chrome[-_].*',
     'lib.*\\.so(?:\\.\\d+)*',
-    '.*\\.(?:pak|dll|bin|dat|so)',
+    '.*\\.(?:pak|dll|so)',
+    'icudtl\\.dat',
+    'v8_context_snapshot\\.bin',
+    'snapshot_blob\\.bin',
+    'natives_blob\\.bin',
     'vk_swiftshader_icd\\.json',
     'install-launcher\\.sh',
     'desktop\\.ini',
@@ -34,9 +38,23 @@ const APP_ARTIFACT = new RegExp(
 );
 
 /** Folders shared with other things that an update must never mirror into, even if they look clean. */
-function sharedFolders(home: string): string[] {
-  return ['', 'Desktop', 'Downloads', 'Documents', 'Pictures', 'Videos', 'Music', 'OneDrive']
-    .map((name) => path.resolve(home, name));
+function sharedFolders(home: string, platform: NodeJS.Platform): string[] {
+  const userFolders = [
+    '',
+    'Desktop',
+    'Downloads',
+    'Documents',
+    'Pictures',
+    'Videos',
+    'Music',
+    'OneDrive',
+    path.join('OneDrive', 'Desktop'),
+    path.join('OneDrive', 'Documents'),
+  ].map((name) => path.resolve(home, name));
+  if (platform !== 'win32') {
+    userFolders.push(path.resolve('/opt'), path.resolve('/usr/local/bin'));
+  }
+  return userFolders;
 }
 
 const sameFolder = (a: string, b: string, platform: NodeJS.Platform) =>
@@ -60,7 +78,7 @@ export async function checkInstallFolder(
   const home = options.homeDirectory ?? os.homedir();
   const move = 'Move the SeedHost files into a folder of their own, start SeedHost from there, then update again.';
 
-  if (path.parse(target).root === target || sharedFolders(home).some((folder) => sameFolder(folder, target, platform))) {
+  if (path.parse(target).root === target || sharedFolders(home, platform).some((folder) => sameFolder(folder, target, platform))) {
     return { ok: false, reason: 'shared-folder', unexpected: [], message: `SeedHost is running from a shared folder (${target}), so updating could delete other files there. ${move}` };
   }
 

@@ -63,7 +63,7 @@ test('an unreachable group host is reached through the directory with the pinned
   // Host PC offline: a clear, retryable reason instead of a silent timeout.
   await host.stop();
   await waitFor(() => service.rendezvous.stats().hosts === 0);
-  await assert.rejects(connectPeer(memberId, groupId.fingerprint, UNREACHABLE, listener.port), error => /host PC is offline/.test(error.message) && error.code === 'PEER_DISCONNECTED');
+  await assert.rejects(connectPeer(memberId, groupId.fingerprint, UNREACHABLE, listener.port), error => /host PC is offline/.test(error.message) && error.code === 'PEER_HOST_OFFLINE');
 
   // It comes back by itself once the host PC reconnects.
   host.start();

@@ -37,3 +37,13 @@ export async function saveBackupNote(root: string, serverId: string, snapshotId:
   await writeFile(temp, JSON.stringify({ version: 1, servers: notes }, null, 2), { mode: 0o600 });
   await rename(temp, path.join(root, FILE));
 }
+
+export async function deleteBackupNotesForServer(root: string, serverId: string): Promise<void> {
+  const notes = await readBackupNotes(root);
+  if (!Object.prototype.hasOwnProperty.call(notes, serverId)) return;
+  delete notes[serverId];
+  await mkdir(root, { recursive: true });
+  const temp = path.join(root, `${FILE}.${randomUUID()}.tmp`);
+  await writeFile(temp, JSON.stringify({ version: 1, servers: notes }, null, 2), { mode: 0o600 });
+  await rename(temp, path.join(root, FILE));
+}

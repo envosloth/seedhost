@@ -94,14 +94,16 @@ async function listEntries(handle: FileHandle, size: number, limits: ZipLimits):
     // Zip64 extended information: only the fields whose 32-bit value is saturated are present, in this order.
     for (let at = 0; at + 4 <= extra.length;) {
       const id = extra.readUInt16LE(at), length = extra.readUInt16LE(at + 2);
+      const end = at + 4 + length;
+      if (end > extra.length) throw DAMAGED('a Zip64 extra field is cut short');
       if (id === 0x0001) {
         let field = at + 4;
-        const next = () => { if (field + 8 > at + 4 + length) throw DAMAGED('a Zip64 record is short'); const value = Number(extra.readBigUInt64LE(field)); field += 8; return value; };
+        const next = () => { if (field + 8 > end) throw DAMAGED('a Zip64 record is short'); const value = Number(extra.readBigUInt64LE(field)); field += 8; return value; };
         if (entrySize === 0xffffffff) entrySize = next();
         if (compressedSize === 0xffffffff) compressedSize = next();
         if (localOffset === 0xffffffff) localOffset = next();
       }
-      at += 4 + length;
+      at = end;
     }
     const directory = rawName.endsWith('/') || rawName.endsWith('\\');
     const unixType = madeBy === 3 ? (external >>> 16) & 0o170000 : 0;
@@ -128,6 +130,14 @@ async function listEntries(handle: FileHandle, size: number, limits: ZipLimits):
     if (folders.has(key)) throw new Error(`This .zip uses ${JSON.stringify(entry.name)} as both a file and a folder.`);
     files.add(key);
   }
+  // Reject overlapping local headers (a classic zip-bomb amplification trick where many entries alias the same payload).
+  const byOffset = entries.filter(entry => !entry.directory).sort((a, b) => a.localOffset - b.localOffset);
+  for (let i = 1; i < byOffset.length; i++) {
+    const prev = byOffset[i - 1]!, curr = byOffset[i]!;
+    if (curr.localOffset < prev.localOffset + 30 + prev.compressedSize) {
+      throw new Error('This .zip has overlapping entries, like a zip bomb. Nothing was imported.');
+    }
+  }
   return entries;
 }
 
@@ -148,12 +158,24 @@ export async function extractZip(archive: string, target: string, options: Extra
     const entries = await listEntries(handle, opened.size, limits);
     const files = entries.filter(entry => !entry.directory);
     const totalBytes = files.reduce((sum, entry) => sum + entry.size, 0);
+    const totalCompressed = files.reduce((sum, entry) => sum + entry.compressedSize, 0);
     if (totalBytes > limits.maxTotalBytes) throw new Error(`This .zip unpacks to ${(totalBytes / 1024 ** 3).toFixed(1)} GB, larger than the ${(limits.maxTotalBytes / 1024 ** 3).toFixed(1)} GB limit.`);
+    if (totalBytes > 4 * 1024 ** 2 && totalBytes > Math.max(totalCompressed, 1) * limits.maxRatio) {
+      throw new Error('This .zip is compressed unusually tightly, like a zip bomb. Nothing was imported.');
+    }
     const free = await statfs(target).then(s => Number(s.bavail) * Number(s.bsize)).catch(() => null);
     const needed = totalBytes * 2 + (options.reserveBytes ?? 0); // unpacked copy + the app's own working copy
     if (free !== null && free < needed) throw new Error(`Not enough disk space: needs about ${(needed / 1024 ** 3).toFixed(1)} GB, ${(free / 1024 ** 3).toFixed(1)} GB free.`);
     const progress: ZipProgress = { doneBytes: 0, totalBytes, doneFiles: 0, totalFiles: files.length };
-    options.onProgress?.({ ...progress });
+    let lastProgressAt = 0;
+    const reportProgress = (force = false) => {
+      if (!options.onProgress) return;
+      const now = Date.now();
+      if (!force && now - lastProgressAt < 50) return;
+      lastProgressAt = now;
+      options.onProgress({ ...progress });
+    };
+    reportProgress(true);
     try {
       for (const entry of entries) {
         const destination = path.join(target, ...entry.name.split('/'));
@@ -161,10 +183,11 @@ export async function extractZip(archive: string, target: string, options: Extra
         if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw UNSAFE(entry.name);
         if (entry.directory) { await mkdir(destination, { recursive: true }); continue; }
         await mkdir(path.dirname(destination), { recursive: true });
-        await extractEntry(handle, opened.size, entry, destination, bytes => { progress.doneBytes += bytes; options.onProgress?.({ ...progress }); });
+        await extractEntry(handle, opened.size, entry, destination, bytes => { progress.doneBytes += bytes; reportProgress(false); });
         progress.doneFiles++;
-        options.onProgress?.({ ...progress });
+        reportProgress(false);
       }
+      reportProgress(true);
     } catch (error) {
       for (const name of await readdir(target).catch(() => [] as string[])) await rm(path.join(target, name), { recursive: true, force: true }).catch(() => undefined);
       throw error;

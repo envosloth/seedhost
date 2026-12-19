@@ -12,6 +12,8 @@ export interface TransferPeer { fingerprint: string; host: string; port: number 
 export interface ReceiveOptions {
   /** Free space that must remain on the receiving volume after the transfer. Default 1 GiB. */
   reserveBytes?: number;
+  /** Interval (ms) between Protocol v3 `need-progress` heartbeats while verifying pre-existing objects. Default 20000 ms (0 disables). */
+  needProgressIntervalMs?: number;
 }
 export type TransferProtocolVersion = 2 | 3;
 export interface SendOptions {
@@ -28,6 +30,9 @@ const V3_CHUNK_BYTES = 262144;
 const VERIFY_CHUNK_BYTES = 262144;
 const IO_CONCURRENCY = 8;
 const MAX_FRAME_BYTES = 1048576;
+const NEED_BATCH_SIZE = 12000;
+const DEFAULT_NEED_PROGRESS_INTERVAL_MS = 20000;
+const MAX_NEED_PROGRESS_FRAMES = 1800;
 const MAX_MANIFEST_BYTES = 64 * 1024 ** 2;
 const MAX_FILE_ENTRIES = 65536;
 const MAX_OBJECT_BYTES = 16 * 1024 ** 3;
@@ -206,7 +211,7 @@ export interface SendResult { snapshot: SnapshotManifest; filesSent: number; byt
  * operation); everything after it is the ordinary transfer protocol.
  */
 export async function sendSnapshotToPeer(identity: PeerIdentity, peer: TransferPeer, storeDir: string,
-  snapshotId: string, offer?: TransferOffer, { preface, protocolVersion = PROTOCOL_VERSION }: SendOptions = {}): Promise<SendResult> {
+  snapshotId: string, offer?: TransferOffer, { preface, protocolVersion = PROTOCOL_VERSION_V3 }: SendOptions = {}): Promise<SendResult> {
   const prepared = await prepareSend(storeDir, snapshotId, offer);
   const socket = await connectPeer(identity, peer.fingerprint, peer.host, peer.port);
   try {
@@ -239,15 +244,32 @@ async function sendPrepared(socket: TLSSocket, { storeDir, snapshotId, snapshot,
       fileCount: snapshot.files.length, offer: offer ?? null });
     for (const files of batches) await writeTransferFrame(socket, { type: 'files', files });
     // The receiver re-verifies objects it already holds before answering, which can take a while on large stores.
-    const request = await frame(socket, SLOW_PHASE_TIMEOUT_MS);
-    fields(request, ['type', 'hashes']);
-    if (request.type !== 'need' || !Array.isArray(request.hashes)) throw new Error('Invalid missing-object request');
+    // Accept periodic `need-progress` heartbeats (resetting the phase deadline) and 0+ `need-batch` frames before final `need`.
     const requested = new Set<string>();
-    if (request.hashes.length > objects.size) throw new Error('Missing-object request count exceeds advertised objects');
-    for (const hash of request.hashes) {
-      hex(hash);
-      if (!objects.has(hash) || requested.has(hash)) throw new Error('Unadvertised or duplicate requested object');
-      requested.add(hash);
+    let progressFrames = 0;
+    for (;;) {
+      const request = await frame(socket, SLOW_PHASE_TIMEOUT_MS);
+      if (request.type === 'need-progress') {
+        fields(request, ['type']);
+        if (++progressFrames > MAX_NEED_PROGRESS_FRAMES) throw new Error('Too many missing-object progress heartbeats');
+        continue;
+      }
+      fields(request, ['type', 'hashes']);
+      if ((request.type !== 'need' && request.type !== 'need-batch') || !Array.isArray(request.hashes)) {
+        throw new Error('Invalid missing-object request');
+      }
+      if (request.type === 'need-batch' && request.hashes.length === 0) {
+        throw new Error('Invalid empty missing-object batch');
+      }
+      if (requested.size + request.hashes.length > objects.size) {
+        throw new Error('Missing-object request count exceeds advertised objects');
+      }
+      for (const hash of request.hashes) {
+        hex(hash);
+        if (!objects.has(hash) || requested.has(hash)) throw new Error('Unadvertised or duplicate requested object');
+        requested.add(hash);
+      }
+      if (request.type === 'need') break;
     }
     let filesSent = 0, bytesSent = 0;
     for (const hash of requested) {
@@ -295,6 +317,8 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
   try {
     const reserveBytes = options.reserveBytes ?? DEFAULT_RESERVE_BYTES;
     if (!Number.isSafeInteger(reserveBytes) || reserveBytes < 0) throw new RangeError('reserveBytes must be a non-negative safe integer');
+    const needProgressIntervalMs = options.needProgressIntervalMs ?? DEFAULT_NEED_PROGRESS_INTERVAL_MS;
+    if (!Number.isSafeInteger(needProgressIntervalMs) || needProgressIntervalMs < 0) throw new RangeError('needProgressIntervalMs must be a non-negative safe integer');
     hex(authenticatedFingerprint);
     const raw = socket.getPeerCertificate().raw;
     if (!raw || createHash('sha256').update(raw).digest('hex') !== authenticatedFingerprint) throw new Error('Authenticated source fingerprint mismatch');
@@ -318,14 +342,35 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
     await mkdir(storeDir, { recursive: true });
     // Parallel SHA-256 verification of pre-existing objects preserves fail-closed integrity while cutting wait times on large modpacks.
     const uniqueObjects = [...objects.values()];
-    const missingFlags = await mapLimit(uniqueObjects, IO_CONCURRENCY, async (object) => {
-      try { await verifyFile(path.join(storeDir, 'objects', object.hash), object); return false; }
-      catch (error) {
-        // A corrupt published object is not silently trusted or overwritten. Quarantine is a separate local operation.
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        return true;
-      }
-    });
+    let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+    let heartbeatInFlight: Promise<void> = Promise.resolve();
+    let verifying = true;
+    if (version === PROTOCOL_VERSION_V3 && uniqueObjects.length > 0 && needProgressIntervalMs > 0) {
+      let sendingBeat = false;
+      heartbeatTimer = setInterval(() => {
+        if (!verifying || sendingBeat || socket.destroyed) return;
+        sendingBeat = true;
+        heartbeatInFlight = writeTransferFrame(socket, { type: 'need-progress' })
+          .catch(() => undefined)
+          .finally(() => { sendingBeat = false; });
+      }, needProgressIntervalMs);
+      heartbeatTimer.unref?.();
+    }
+    let missingFlags: boolean[];
+    try {
+      missingFlags = await mapLimit(uniqueObjects, IO_CONCURRENCY, async (object) => {
+        try { await verifyFile(path.join(storeDir, 'objects', object.hash), object); return false; }
+        catch (error) {
+          // A corrupt published object is not silently trusted or overwritten. Quarantine is a separate local operation.
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          return true;
+        }
+      });
+    } finally {
+      verifying = false;
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      await heartbeatInFlight;
+    }
     const hashes: string[] = [];
     let neededBytes = 0;
     for (let i = 0; i < uniqueObjects.length; i++) {
@@ -337,7 +382,15 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
     if (neededBytes > 0) await requireFreeSpace(storeDir, neededBytes, reserveBytes);
     staging = await mkdtemp(path.join(storeDir, '.transfer-'));
     await mkdir(path.join(staging, 'objects'));
-    await writeTransferFrame(socket, { type: 'need', hashes });
+    if (hashes.length <= NEED_BATCH_SIZE) {
+      await writeTransferFrame(socket, { type: 'need', hashes });
+    } else {
+      for (let offset = 0; offset < hashes.length; offset += NEED_BATCH_SIZE) {
+        const slice = hashes.slice(offset, offset + NEED_BATCH_SIZE);
+        const isLast = offset + NEED_BATCH_SIZE >= hashes.length;
+        await writeTransferFrame(socket, { type: isLast ? 'need' : 'need-batch', hashes: slice });
+      }
+    }
     const stagedStats = new Map<string, BigIntStats>();
     let filesSent = 0, bytesSent = 0;
     for (const hash of hashes) {

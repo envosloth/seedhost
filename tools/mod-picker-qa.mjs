@@ -40,6 +40,7 @@ async function openSetupMods(qa) {
   const { page } = qa;
   await qa.reset(fixtureMods); await page.locator('#home-tab').click(); await page.waitForTimeout(200);
   await page.locator('#add-server').click(); await page.waitForFunction(() => document.querySelector('#setup-dialog').open);
+  await page.locator('#setup-choose-create').click();
   await page.locator('input[name="setup-loader-choice"][value="fabric"]').check({ force: true });
   await page.waitForFunction(() => document.querySelectorAll('#setup-mod-list .setup-mod').length === 4 && document.querySelector('#setup-mod-list').getAttribute('aria-busy') === 'false');
 }

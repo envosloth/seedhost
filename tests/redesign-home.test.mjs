@@ -209,6 +209,7 @@ test('journey: create a world → start → stop → open its page → delete (f
     f.createdServer = made; f.dashboard.charlie = { ...f.dashboard.alpha, serverId: 'charlie' };
   });
   await click('#create-server-empty');
+  await click('#setup-choose-create');
   await page.locator('#setup-create-form').waitFor({ state: 'visible' });
   await page.locator('#setup-name').fill('Pine Valley');
   await page.waitForFunction(() => [...document.querySelectorAll('#setup-version option')].some(o => o.value === '1.21.1'));

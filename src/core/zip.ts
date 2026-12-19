@@ -1,7 +1,11 @@
-import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
+import { crc32, deflateRaw, inflateRawSync } from 'node:zlib';
+import { promisify } from 'node:util';
 import { constants, createReadStream } from 'node:fs';
 import { lstat, open, rename, rm, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
+
+const deflateRawAsync = promisify(deflateRaw);
+const WINDOWS_DEVICE_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?:\..*)?$/i;
 
 export interface ZipEntry {
   /** Name inside the archive, using forward slashes. */
@@ -77,7 +81,7 @@ export async function writeZip(destination: string, entries: ZipEntry[]): Promis
       if (entry.expected && (data.length !== entry.expected.size || createHash('sha256').update(data).digest('hex') !== entry.expected.hash)) {
         throw new Error(`Backup integrity check failed for ${entry.name}`);
       }
-      const compressed = deflateRawSync(data, { level: 6 });
+      const compressed = await deflateRawAsync(data, { level: 6 });
       const stored = compressed.length >= data.length;
       const body = stored ? data : compressed;
       const method = stored ? 0 : 8;
@@ -208,6 +212,7 @@ export async function readZip(archivePath: string, options: ReadZipOptions = {})
     if (cursor + 46 > cdOffset + cdSize || buf.readUInt32LE(cursor) !== 0x02014b50) {
       throw new Error('Corrupt ZIP central directory record');
     }
+    const versionMadeBy = buf.readUInt16LE(cursor + 4) >> 8;
     const flags = buf.readUInt16LE(cursor + 8);
     if ((flags & 0x1) !== 0) throw new Error('Encrypted ZIP entries are not supported');
     const method = buf.readUInt16LE(cursor + 10);
@@ -217,14 +222,27 @@ export async function readZip(archivePath: string, options: ReadZipOptions = {})
     const nameLen = buf.readUInt16LE(cursor + 28);
     const extraLen = buf.readUInt16LE(cursor + 30);
     const commentLen = buf.readUInt16LE(cursor + 32);
+    const externalAttr = buf.readUInt32LE(cursor + 38);
     const localHeaderOffset = buf.readUInt32LE(cursor + 42);
     if (cursor + 46 + nameLen + extraLen + commentLen > cdOffset + cdSize) throw new Error('Truncated ZIP central directory entry');
     const rawName = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
     cursor += 46 + nameLen + extraLen + commentLen;
 
+    const unixType = versionMadeBy === 3 ? (externalAttr >>> 16) & 0o170000 : 0;
+    if (unixType === 0o120000 || (versionMadeBy !== 3 && (externalAttr & 0x400) !== 0)) {
+      throw new Error(`Unsafe ZIP symlink entry: ${JSON.stringify(rawName)}`);
+    }
+    if (unixType && unixType !== 0o100000 && unixType !== 0o040000) {
+      throw new Error(`Unsafe ZIP entry type: ${JSON.stringify(rawName)}`);
+    }
+
     // Directory entries end with '/'.
     if (rawName.endsWith('/')) continue;
-    if (!rawName || rawName.startsWith('/') || rawName.includes('\\') || rawName.includes('\0') || rawName.split('/').some(part => !part || part === '.' || part === '..')) {
+    if (
+      !rawName || rawName.startsWith('/') || rawName.includes('\\') || rawName.includes('\0')
+      || /^[A-Za-z]:/.test(rawName)
+      || rawName.split('/').some(part => !part || part === '.' || part === '..' || WINDOWS_DEVICE_NAME.test(part) || /[<>:"|?*\x00-\x1f]/.test(part))
+    ) {
       throw new Error(`Unsafe ZIP entry path: ${JSON.stringify(rawName)}`);
     }
     const lower = rawName.toLowerCase();
@@ -247,7 +265,8 @@ export async function readZip(archivePath: string, options: ReadZipOptions = {})
     if (method === 0) {
       data = Buffer.from(compressed);
     } else if (method === 8) {
-      data = inflateRawSync(compressed, { maxOutputLength: maxEntryBytes });
+      const bound = Math.min(uncompressedSize, maxEntryBytes);
+      data = inflateRawSync(compressed, { maxOutputLength: Math.max(1, bound) });
     } else {
       throw new Error(`Unsupported ZIP compression method ${method} for ${rawName}`);
     }

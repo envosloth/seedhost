@@ -1,6 +1,6 @@
-import { copyFile, lstat, mkdir, readdir, rm } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { indexedMods, modTarget, readModIndex, writeModIndex } from './mod-index.js';
 import { isGameVersion, isModLoader, ModrinthClient, type ModLoader } from './modrinth.js';
@@ -8,7 +8,7 @@ import { modsDirectory, type ModKind } from './mods.js';
 import { validateLaunchProfile, type LaunchProfile } from './saved-state.js';
 import type { PreparedServer, ServerLoader } from './server-setup.js';
 
-export type UpgradeModStatus = 'compatible' | 'upgradable' | 'incompatible' | 'manual';
+export type UpgradeModStatus = 'compatible' | 'upgradable' | 'incompatible' | 'manual' | 'error';
 
 export interface UpgradeModCheck {
   kind: ModKind;
@@ -144,7 +144,20 @@ export async function previewServerUpgrade(
           results[i] = { kind: entry.kind, name: entry.name, title: entry.title, projectId: entry.projectId, currentVersion: entry.currentVersion, targetVersion: latest.versionNumber, status: 'upgradable', reason: null };
         }
       } catch (error) {
-        results[i] = { kind: entry.kind, name: entry.name, title: entry.title, projectId: entry.projectId, currentVersion: entry.currentVersion, targetVersion: null, status: 'incompatible', reason: (error as Error).message.slice(0, 180) };
+        const msg = String((error as Error)?.message ?? error);
+        const status = (error as { status?: number })?.status;
+        const genuinelyIncompatible = status !== 429 && !(typeof status === 'number' && status >= 500)
+          && /\bhas no version for\b|\bno compatible version\b/i.test(msg);
+        results[i] = {
+          kind: entry.kind,
+          name: entry.name,
+          title: entry.title,
+          projectId: entry.projectId,
+          currentVersion: entry.currentVersion,
+          targetVersion: null,
+          status: genuinelyIncompatible ? 'incompatible' : 'error',
+          reason: msg.slice(0, 180),
+        };
       }
     }
   });
@@ -166,7 +179,7 @@ export async function previewServerUpgrade(
     backupName: switchBackupName(targetLoader, input.targetGameVersion),
     update: mods.filter((m) => m.status === 'upgradable').map((m) => m.title),
     turnOff: mods.filter((m) => m.status === 'incompatible').map((m) => m.title),
-    unchecked: mods.filter((m) => m.status === 'manual').map((m) => m.title),
+    unchecked: mods.filter((m) => m.status === 'manual' || m.status === 'error').map((m) => m.title),
   };
 }
 
@@ -193,18 +206,58 @@ export async function applyPreparedServerUpgrade(
   currentProfile: LaunchProfile,
   prepared: PreparedServer,
 ): Promise<LaunchProfile> {
-  // Remove previous launcher jars so stale loader jars never confuse detection or startup.
-  const obsoleteJars = ['server.jar', 'fabric-server-launch.jar', 'paper-server.jar', 'purpur-server.jar'];
-  for (const jar of obsoleteJars) {
-    await rm(path.join(serverDir, jar), { force: true }).catch(() => undefined);
+  if (typeof prepared.assertSource === 'function') {
+    await prepared.assertSource();
   }
-  await rm(path.join(serverDir, 'libraries'), { recursive: true, force: true }).catch(() => undefined);
 
-  // Copy prepared launcher files (excluding eula.txt so existing acceptance is untouched).
-  for (const name of await readdir(prepared.sourceDir)) {
-    if (name === 'eula.txt' || name === 'server.properties') continue;
-    await copyRecursive(path.join(prepared.sourceDir, name), path.join(serverDir, name));
+  const incomingNames = (await readdir(prepared.sourceDir)).filter((name) => name !== 'eula.txt' && name !== 'server.properties');
+  const obsoleteJars = ['server.jar', 'fabric-server-launch.jar', 'fabric-server-launcher.jar', 'quilt-server-launch.jar', 'quilt-server-launcher.jar', 'paper-server.jar', 'purpur-server.jar'];
+  const staleLoaderMarkers: string[] = ['.quilt'];
+  if (prepared.loader !== 'purpur') staleLoaderMarkers.push('purpur.yml');
+  if (prepared.loader !== 'fabric') staleLoaderMarkers.push('.fabric');
+
+  const toStage = new Set<string>([...obsoleteJars, 'libraries', ...incomingNames, ...staleLoaderMarkers]);
+  const rollbackDir = path.join(serverDir, `.seedhost-upgrade-rollback-${randomUUID()}`);
+  const backedUp: string[] = [];
+  const created: string[] = [];
+
+  await mkdir(rollbackDir, { recursive: true });
+  try {
+    // Move existing binaries/libraries/stale markers into rollbackDir so a copy failure restores everything cleanly.
+    for (const name of toStage) {
+      const targetPath = path.join(serverDir, name);
+      const exists = await lstat(targetPath).then(() => true, () => false);
+      if (exists) {
+        await rename(targetPath, path.join(rollbackDir, name));
+        backedUp.push(name);
+      }
+    }
+
+    // Re-check source integrity immediately before copying files.
+    if (typeof prepared.assertSource === 'function') {
+      await prepared.assertSource();
+    }
+
+    // Copy prepared launcher files (excluding eula.txt and server.properties).
+    for (const name of incomingNames) {
+      created.push(name);
+      await copyRecursive(path.join(prepared.sourceDir, name), path.join(serverDir, name));
+    }
+  } catch (error) {
+    // Roll back: remove partial copies, then restore every backed-up file/directory.
+    for (const name of created) {
+      await rm(path.join(serverDir, name), { recursive: true, force: true }).catch(() => undefined);
+    }
+    for (const name of backedUp) {
+      await rm(path.join(serverDir, name), { recursive: true, force: true }).catch(() => undefined);
+      await rename(path.join(rollbackDir, name), path.join(serverDir, name)).catch(() => undefined);
+    }
+    await rm(rollbackDir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
   }
+
+  // Copy succeeded: remove rollback archive (which also drops obsolete jars and stale loader markers).
+  await rm(rollbackDir, { recursive: true, force: true }).catch(() => undefined);
 
   // Preserve existing memory (-Xmx) and timeouts from the server's current profile.
   const xmx = currentProfile.args.find((a) => /^-Xmx\d+[mMgG]$/.test(a));

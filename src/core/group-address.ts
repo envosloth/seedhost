@@ -88,6 +88,7 @@ export interface SharedAddressDeps {
   closeBrowser?: PublicAddressDeps['closeBrowser'];
   adoptKey?: PublicAddressDeps['adoptKey'];
   binary?: PublicAddressDeps['binary'];
+  binaryDir?: PublicAddressDeps['binaryDir'];
   fetchBinary?: PublicAddressDeps['fetchBinary'];
   pollMs?: number;
   createVisibleMs?: number;
@@ -195,7 +196,7 @@ export class GroupSharedAddress {
     if (this.credential) return this.credential;
     const refuse = async () => { throw new Error('The group’s own playit agent is used here; no playit sign-in is needed or asked for.'); };
     this.credential = new PublicAddress(this.dir, {
-      vault: this.deps.vault, api: this.deps.api, probe: this.deps.probe, binary: this.deps.binary,
+      vault: this.deps.vault, api: this.deps.api, probe: this.deps.probe, binary: this.deps.binary, binaryDir: this.deps.binaryDir,
       fetchBinary: this.deps.fetchBinary, pollMs: this.deps.pollMs, createVisibleMs: this.deps.createVisibleMs, trace: this.deps.trace,
       log: this.deps.log, knownAgentId: agentId,
       claim: refuse, openBrowser: refuse, adoptKey: async () => key, claimTimeoutMs: 1,
@@ -313,7 +314,7 @@ export class GroupSharedAddress {
   /** The setup's own agent process: the owner's approval for the group, kept in `setup/` until the group saved it. */
   private setupCredentialFor(port: number): PublicAddress {
     this.setupCredential ??= new PublicAddress(this.setupDir, {
-      vault: this.deps.vault, api: this.deps.api, probe: this.deps.probe, binary: this.deps.binary,
+      vault: this.deps.vault, api: this.deps.api, probe: this.deps.probe, binary: this.deps.binary, binaryDir: this.deps.binaryDir,
       fetchBinary: this.deps.fetchBinary, pollMs: this.deps.pollMs, trace: this.deps.trace,
       // The group's approval window has no other way back: closing it ends the setup with a clear message, and the
       // setup closes the window it opened when the approval step ends.
@@ -353,7 +354,8 @@ export class GroupSharedAddress {
    * one. Waits for playit to see the agent online before creating it, and for playit to assign its address.
    */
   private async setupTunnel(key: string, agentId: string, port: number, trace: (line: string) => void): Promise<{ tunnel: any; reservation: SetupReservation }> {
-    const pollMs = Math.max(1, this.deps.pollMs ?? 2000);
+    const fastSteps = [300, 500, 750, 1000, 1500, 2000];
+    const stepDelay = (attempt: number) => this.deps.pollMs !== undefined ? Math.max(1, this.deps.pollMs) : fastSteps[Math.min(attempt, fastSteps.length - 1)]!;
     const list = async (): Promise<any[]> => {
       const answer = await this.deps.api(key, '/v1/tunnels/list');
       if (!Array.isArray(answer?.tunnels) || answer.tunnels.length > 1000) throw new Error('Unexpected playit tunnel list');
@@ -377,7 +379,7 @@ export class GroupSharedAddress {
         origin: { type: 'agent', data: { agent_id: agentId, local_ip: '127.0.0.1', local_port: port } }, enabled: true,
         alloc: { type: 'region', details: { region: 'global' } }, firewall_id: null, proxy_protocol: null };
       const created = await createOnceAgentCheckedIn(() => this.deps.api(key, '/tunnels/create', request), {
-        waitMs: this.deps.agentReadyMs ?? AGENT_CHECK_IN_MS, pollMs,
+        waitMs: this.deps.agentReadyMs ?? AGENT_CHECK_IN_MS, pollMs: this.deps.pollMs,
         waiting: () => {
           if (waiting) return;
           waiting = true;
@@ -393,7 +395,7 @@ export class GroupSharedAddress {
     this.step('playit is assigning the group’s address (usually under a minute)…');
     const deadline = Date.now() + (this.deps.addressReadyMs ?? ADDRESS_READY_MS);
     let announced = false;
-    for (;;) {
+    for (let attempt = 0; ; attempt++) {
       tunnel = ours(await list(), reservation!);
       if (tunnel && tunnelEndpoints(tunnel).hostname) {
         if (tunnel.id !== reservation!.tunnelId) { reservation = { ...reservation!, tunnelId: tunnel.id }; await this.writeSetup(reservation); }
@@ -401,7 +403,7 @@ export class GroupSharedAddress {
       }
       if (tunnel && !announced) { announced = true; trace('playit is assigning the group’s address'); }
       if (Date.now() >= deadline) throw new Error(GROUP_ADDRESS_SLOW);
-      await new Promise((resolve) => setTimeout(resolve, Math.max(1, Math.min(pollMs, deadline - Date.now()))));
+      await new Promise((resolve) => setTimeout(resolve, Math.max(1, Math.min(stepDelay(attempt), deadline - Date.now()))));
     }
   }
 

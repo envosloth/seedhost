@@ -16,7 +16,7 @@ export async function playitApi(key:string, route:string, payload:unknown={}) {
     const response=await fetch('https://api.playit.gg'+route,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',Authorization:'Agent-Key '+key},body:JSON.stringify(payload)});
     if(!response.body)throw Error();
     const reader=response.body.getReader();let size=0;const chunks:Uint8Array[]=[];
-    try{for(;;){const r=await reader.read();if(r.done)break;size+=r.value.length;if(size>1024*1024)throw Error();chunks.push(r.value);}}finally{await reader.cancel();}
+    try{for(;;){const r=await reader.read();if(r.done)break;size+=r.value.length;if(size>1024*1024)throw Error();chunks.push(r.value);}}finally{await reader.cancel().catch(()=>undefined);}
     const result=JSON.parse(Buffer.concat(chunks).toString());
     // An agent deleted (or replaced) on playit.gg: its key is answered with HTTP 401 {status:'error',data:{type:'auth'}}.
     // That is definitive, not "uncertain": the only way forward is approving a new agent.
@@ -41,7 +41,16 @@ export function publicIPv4(ip:string):boolean {
 const vi=(n:number)=>{const out:number[]=[];do{let b=n&127;n>>>=7;if(n)b|=128;out.push(b);}while(n);return Buffer.from(out);};
 function readVi(b:Buffer, offset:number):[number,number]|null {let n=0;for(let i=0;i<5;i++){if(offset+i>=b.length)return null;const v=b[offset+i]!;n|=(v&127)<<(7*i);if(!(v&128))return [n,offset+i+1];}throw Error();}
 const PLAYIT_HOST=/^[a-z0-9][a-z0-9-]{0,62}\.(?:tun\.ply\.gg|(?:[a-z0-9]{1,8}\.)?joinmc\.link)$/;
-function timeout(ms:number):Promise<never>{return new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('timeout')),ms);t.unref();});}
+function withTimeout<T>(promise:Promise<T>,ms:number):Promise<T>{
+  return new Promise<T>((resolve,reject)=>{
+    const t=setTimeout(()=>reject(Error('timeout')),ms);
+    t.unref?.();
+    promise.then(
+      value=>{clearTimeout(t);resolve(value);},
+      error=>{clearTimeout(t);reject(error);},
+    );
+  });
+}
 export interface MinecraftEndpoint { host:string; port:number; serverName:string }
 export interface MinecraftDns {
   resolveSrv: (name:string) => Promise<Array<{name:string;port:number;priority:number;weight:number}>>;
@@ -55,12 +64,21 @@ const edgeHost = (host:string) => host.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-
  */
 const PLAYIT_NAMESERVERS=['ns1.playit-dns.com','ns2.playit-dns.com'];
 let authoritative:{servers:string[];at:number}|undefined;
+let cachedResolver:{key:string;resolver:Resolver}|undefined;
 async function authoritativeServers():Promise<string[]>{
   if(authoritative&&Date.now()-authoritative.at<3_600_000)return authoritative.servers;
-  const answers=await Promise.all(PLAYIT_NAMESERVERS.map(name=>Promise.race([lookup(name,{family:4,all:true}),timeout(3000)]).catch(()=>[] as Array<{address:string;family:number}>)));
+  const answers=await Promise.all(PLAYIT_NAMESERVERS.map(name=>withTimeout(lookup(name,{family:4,all:true}),3000).catch(()=>[] as Array<{address:string;family:number}>)));
   const servers=[...new Set(answers.flat().map(answer=>answer.address).filter(publicIPv4))].slice(0,4);
   if(servers.length)authoritative={servers,at:Date.now()};
   return servers;
+}
+function getAuthoritativeResolver(servers:string[]):Resolver{
+  const key=servers.join(',');
+  if(cachedResolver&&cachedResolver.key===key)return cachedResolver.resolver;
+  const resolver=new Resolver({timeout:2500,tries:2});
+  resolver.setServers(servers);
+  cachedResolver={key,resolver};
+  return resolver;
 }
 const DNS_UNAVAILABLE=new Set(['ETIMEOUT','ECONNREFUSED','EREFUSED','ESERVFAIL','ECANCELLED','ECONNRESET','EAI_AGAIN','ENETUNREACH','EBADRESP','EBADFAMILY','ENOTIMP','timeout']);
 /** Authoritative-first resolver for playit names; never trusts a stale negative cache on this PC. */
@@ -68,7 +86,7 @@ export function playitDns():MinecraftDns{
   const viaAuthority=async<T>(query:(resolver:Resolver)=>Promise<T>,fallback:()=>Promise<T>):Promise<T>=>{
     const servers=await authoritativeServers().catch(()=>[] as string[]);
     if(!servers.length)return fallback();
-    const resolver=new Resolver({timeout:2500,tries:2});resolver.setServers(servers);
+    const resolver=getAuthoritativeResolver(servers);
     try{return await query(resolver);}
     catch(error){if(DNS_UNAVAILABLE.has((error as NodeJS.ErrnoException).code??(error as Error).message))return fallback();throw error;}
   };
@@ -82,14 +100,14 @@ export async function resolveMinecraftEndpoint(ep:MinecraftEndpoint, dns:Minecra
   if(!PLAYIT_HOST.test(ep.host)||ep.serverName!==ep.host||!Number.isInteger(ep.port)||ep.port<1||ep.port>65535)throw Error('Unsafe Minecraft endpoint');
   let host=ep.host,port=ep.port;
   let records:Awaited<ReturnType<MinecraftDns['resolveSrv']>>=[];
-  try{records=await Promise.race([dns.resolveSrv('_minecraft._tcp.'+host),timeout(5000)]);}
+  try{records=await withTimeout(dns.resolveSrv('_minecraft._tcp.'+host),5000);}
   catch(error){if(!['ENODATA','ENOTFOUND'].includes((error as NodeJS.ErrnoException).code ?? ''))throw Error('Minecraft DNS unavailable');}
   if(records.length){
     if(records.length>100 || records.some(r=>!edgeHost(r.name)||!Number.isInteger(r.port)||r.port<1||r.port>65535||!Number.isInteger(r.priority)||r.priority<0||r.priority>65535||!Number.isInteger(r.weight)||r.weight<0||r.weight>65535))throw Error('Unsafe Minecraft SRV');
     const selected=[...records].sort((a,b)=>a.priority-b.priority||b.weight-a.weight||a.name.localeCompare(b.name)||a.port-b.port)[0]!;
     host=selected.name;port=selected.port;
   }
-  const addresses=await Promise.race([dns.lookup(host,{family:4,all:true}),timeout(5000)]);
+  const addresses=await withTimeout(dns.lookup(host,{family:4,all:true}),5000);
   if(!addresses.length||addresses.length>100||addresses.some(a=>a.family!==4||!publicIPv4(a.address)))throw Error('Unsafe Minecraft DNS address');
   return {host:addresses[0]!.address,port,serverName:ep.serverName};
 }
@@ -111,6 +129,7 @@ function statusPing(host:string,port:number,serverName:string):Promise<boolean>{
     const socket=connect({host,port});let buf=Buffer.alloc(0);let done=false;
     const finish=(ok:boolean)=>{if(done)return;done=true;clearTimeout(timer);socket.destroy();resolve(ok);};
     const timer=setTimeout(()=>finish(false),8000);
+    timer.unref?.();
     socket.on('error',()=>finish(false));socket.on('end',()=>finish(false));
     socket.on('connect',()=>{const name=Buffer.from(serverName);const p=Buffer.alloc(2);p.writeUInt16BE(port);const body=Buffer.concat([vi(0),vi(776),vi(name.length),name,p,vi(1)]);socket.write(Buffer.concat([vi(body.length),body,Buffer.from([1,0])]));});
     socket.on('data',chunk=>{try{

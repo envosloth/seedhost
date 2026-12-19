@@ -1,13 +1,14 @@
 import { constants } from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
 import { createSocket } from 'node:dgram';
-import { lstat, mkdir, mkdtemp, open, readdir, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { durableWriteJson } from './atomic-fs.js';
+import { streamDownloadToFile } from './download-stream.js';
 import { addModBatch, isModName, listMods, modsDirectory, removeMod } from './mods.js';
 import { modTarget, readModIndex, writeModIndex } from './mod-index.js';
 import { installMod } from './mod-install.js';
 import { assertModInstallComplete } from './mod-transaction.js';
-import { isGameVersion, type ModLoader, type ModrinthClient } from './modrinth.js';
+import { isGameVersion, type ModLoader, type ModrinthClient, type ModVersion } from './modrinth.js';
 
 /*
  * "Let Bedrock players join": GeyserMC's Geyser translates Bedrock Edition to Java Edition inside the server, and
@@ -50,7 +51,7 @@ export function bedrockSupport(loader: unknown): BedrockSupport {
 // ---------------------------------------------------------------- GeyserMC download API
 
 export interface GeyserArtifact { project: 'geyser' | 'floodgate'; version: string; build: number; platform: BedrockPlatform; name: string; sha256: string }
-const versionOK = (value: unknown): value is string => typeof value === 'string' && /^\d{1,4}(?:\.\d{1,4}){1,3}$/.test(value);
+const versionOK = (value: unknown): value is string => typeof value === 'string' && /^\d{1,4}(?:\.\d{1,4}){1,3}(?:-SNAPSHOT)?$/.test(value);
 const buildOK = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0 && (value as number) < 1e7;
 const MAX_JSON = 4 * 1024 * 1024;
 const MAX_JAR = 256 * 1024 * 1024;
@@ -114,16 +115,36 @@ export class GeyserDownloads {
     return GeyserDownloads.artifact(project, version, newest.build, platform, newest);
   }
 
-  /** Download into `directory` and refuse anything whose SHA-256 differs from GeyserMC's. */
+  /** Stream download directly to disk inside `directory` and refuse anything whose SHA-256 differs from GeyserMC's. */
   async download(artifact: GeyserArtifact, directory: string): Promise<string> {
-    const bytes = await this.get(`/v2/projects/${artifact.project}/versions/${artifact.version}/builds/${artifact.build}/downloads/${artifact.platform}`, MAX_JAR);
-    if (createHash('sha256').update(bytes).digest('hex') !== artifact.sha256) {
-      throw new Error(`${artifact.name} failed its GeyserMC checksum, so it was not installed. Nothing was changed; try again later.`);
-    }
     await mkdir(directory, { recursive: true });
     const file = path.join(directory, artifact.name);
-    const handle = await open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o644);
-    try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+    const url = new URL(`/v2/projects/${artifact.project}/versions/${artifact.version}/builds/${artifact.build}/downloads/${artifact.platform}`, this.origin);
+    let result;
+    try {
+      result = await streamDownloadToFile(url, file, {
+        maxBytes: MAX_JAR,
+        stallMs: this.timeoutMs,
+        retries: 1,
+        redirect: 'error',
+        headers: { 'user-agent': 'seedhost/seedhost (github.com/seedhost/seedhost)' },
+        hashAlgorithms: ['sha256'],
+        mode: 0o644,
+        sync: true,
+      });
+    } catch (error) {
+      await rm(file, { force: true }).catch(() => undefined);
+      const status = (error as { status?: number })?.status;
+      if (typeof status === 'number') throw new Error(`GeyserMC’s download site answered HTTP ${status}.`, { cause: error });
+      if (/exceeded allowed size/i.test(String((error as Error)?.message ?? ''))) {
+        throw new Error('GeyserMC’s answer is larger than expected, so it was not used.', { cause: error });
+      }
+      throw new Error(`GeyserMC’s download site can’t be reached (${(error as Error).message}). Check your internet connection.`, { cause: error });
+    }
+    if (result.hashes.sha256 !== artifact.sha256) {
+      await rm(file, { force: true }).catch(() => undefined);
+      throw new Error(`${artifact.name} failed its GeyserMC checksum, so it was not installed. Nothing was changed; try again later.`);
+    }
     return file;
   }
 }
@@ -169,12 +190,7 @@ export async function saveBedrockGroupAddress(serverDir: string, endpoint: Bedro
 
 async function writeSaved(serverDir: string, saved: Saved): Promise<void> {
   const file = path.join(serverDir, BEDROCK_FILE);
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  try {
-    const handle = await open(temporary, 'wx', 0o644);
-    try { await handle.writeFile(JSON.stringify(validate(saved))); await handle.sync(); } finally { await handle.close(); }
-    await rename(temporary, file);
-  } finally { await rm(temporary, { force: true }); }
+  await durableWriteJson(file, validate(saved), { mode: 0o644 });
 }
 
 /** Remove a Modrinth-installed mod and its index record (best effort for files already gone). */
@@ -187,14 +203,14 @@ async function removeIndexed(serverDir: string, name: string, loader: ModLoader)
 export interface BedrockSources { geyser: GeyserDownloads; modrinth: ModrinthClient }
 
 /** Which GeyserMC build supports this Minecraft version on this server type (from GeyserMC's Modrinth listing). */
-async function geyserBuildFor(modrinth: ModrinthClient, loader: ModLoader, gameVersion: string): Promise<{ version: string; build: number }> {
+async function geyserBuildFor(modrinth: ModrinthClient, loader: ModLoader, gameVersion: string): Promise<{ build: { version: string; build: number } | null; modrinthVersion: ModVersion }> {
   const unsupported = `Geyser doesn’t support Minecraft ${gameVersion} on ${LOADER_NAMES[loader] ?? loader} yet. Bedrock players can join once Geyser does, or on a newer Minecraft version.`;
-  let number: string;
-  try { number = (await modrinth.compatibleVersion(GEYSER_MODRINTH_PROJECT, { loader, gameVersion }, 'Geyser')).versionNumber; }
+  let modrinthVersion: ModVersion;
+  try { modrinthVersion = await modrinth.compatibleVersion(GEYSER_MODRINTH_PROJECT, { loader, gameVersion }, 'Geyser'); }
   catch (error) { if (/has no version for/.test(String((error as Error)?.message))) throw new Error(unsupported); throw error; }
-  const match = /^(\d{1,4}(?:\.\d{1,4}){1,3})-b(\d{1,7})$/.exec(number);
-  if (!match) throw new Error('GeyserMC’s listing names a Geyser build in an unexpected form; nothing was installed.');
-  return { version: match[1]!, build: Number(match[2]) };
+  const match = /^(\d{1,4}(?:\.\d{1,4}){1,3}(?:-SNAPSHOT)?)-b(\d{1,7})$/.exec(modrinthVersion.versionNumber);
+  if (!match) return { build: null, modrinthVersion };
+  return { build: { version: match[1]!, build: Number(match[2]) }, modrinthVersion };
 }
 
 /**
@@ -213,11 +229,20 @@ export async function enableBedrock(serverDir: string, stagingRoot: string, sour
   const gameVersion = target.gameVersion;
 
   const pick = await geyserBuildFor(sources.modrinth, loader, gameVersion);
-  const geyser = await sources.geyser.build('geyser', pick.version, pick.build, platform);
+  let geyser: GeyserArtifact | null = null;
+  if (pick.build) {
+    try {
+      geyser = await sources.geyser.build('geyser', pick.build.version, pick.build.build, platform);
+    } catch {
+      // Fall back to Modrinth's verified Geyser jar if the GeyserMC build API does not carry this build.
+      geyser = null;
+    }
+  }
+  const geyserName = geyser ? geyser.name : pick.modrinthVersion.file.filename;
   const floodgate = platform === 'spigot' ? await sources.geyser.latest('floodgate', 'spigot') : null;
   const existing = new Set((await listMods(serverDir, 'server', loader)).map((mod) => mod.name.toLowerCase()));
-  for (const artifact of [geyser, floodgate]) {
-    if (artifact && existing.has(artifact.name.toLowerCase())) throw new Error(`${artifact.name} is already in this server’s ${platform === 'spigot' ? 'plugins' : 'mods'} folder. Remove it first, then turn Bedrock on again.`);
+  for (const name of [geyserName, floodgate?.name]) {
+    if (name && existing.has(name.toLowerCase())) throw new Error(`${name} is already in this server’s ${platform === 'spigot' ? 'plugins' : 'mods'} folder. Remove it first, then turn Bedrock on again.`);
   }
 
   await mkdir(stagingRoot, { recursive: true });
@@ -225,9 +250,15 @@ export async function enableBedrock(serverDir: string, stagingRoot: string, sour
   const added: Array<{ name: string; indexed: boolean }> = [];
   try {
     // Verified downloads first: a checksum failure changes nothing in the server folder.
-    const geyserFile = await sources.geyser.download(geyser, path.join(stage, 'geyser'));
+    const geyserFile = geyser
+      ? await sources.geyser.download(geyser, path.join(stage, 'geyser'))
+      : await sources.modrinth.download(pick.modrinthVersion.file, path.join(stage, 'geyser'));
     const floodgateFile = floodgate ? await sources.geyser.download(floodgate, path.join(stage, 'floodgate')) : null;
-    const files: BedrockFile[] = [{ name: geyser.name, project: 'geyser', source: 'geysermc', version: `${geyser.version}-b${geyser.build}`, sha256: geyser.sha256 }];
+    const files: BedrockFile[] = [
+      geyser
+        ? { name: geyser.name, project: 'geyser', source: 'geysermc', version: `${geyser.version}-b${geyser.build}`, sha256: geyser.sha256 }
+        : { name: pick.modrinthVersion.file.filename, project: 'geyser', source: 'modrinth', version: pick.modrinthVersion.versionNumber },
+    ];
     if (floodgate) files.push({ name: floodgate.name, project: 'floodgate', source: 'geysermc', version: `${floodgate.version}-b${floodgate.build}`, sha256: floodgate.sha256 });
     else {
       const result = await installMod(serverDir, stage, sources.modrinth, { projectId: FLOODGATE_MODRINTH_PROJECT, targets: ['server'] });
@@ -250,8 +281,11 @@ export async function enableBedrock(serverDir: string, stagingRoot: string, sour
     await addModBatch(serverDir, items, () => writeSaved(serverDir, saved), loader);
     return { enabled: true, platform, files, groupAddress: null };
   } catch (error) {
-    // Only what this call added is removed; Fabric API it added is a plain verified mod and is removed with it.
-    for (const mod of added.reverse()) await removeIndexed(serverDir, mod.name, loader).catch(() => undefined);
+    // Only roll back if no incomplete mod-install fence is active; otherwise leave explicit repair intact.
+    const fenceClear = await assertModInstallComplete(serverDir).then(() => true, () => false);
+    if (fenceClear) {
+      for (const mod of added.reverse()) await removeIndexed(serverDir, mod.name, loader).catch(() => undefined);
+    }
     throw error;
   } finally { await rm(stage, { recursive: true, force: true }); }
 }
@@ -261,12 +295,11 @@ export async function disableBedrock(serverDir: string): Promise<BedrockState> {
   await assertModInstallComplete(serverDir);
   const current = await readBedrock(serverDir);
   if (!current.enabled) return current;
-  const target = await modTarget(serverDir);
-  const loader = (target.loader ?? (current.platform === 'spigot' ? 'paper' : current.platform)) as ModLoader;
-  // Removing files is checked against the platform recorded at install time, not a later type change.
-  const directory = modsDirectory(serverDir, 'server', current.platform === 'spigot' ? 'paper' : current.platform as ModLoader);
+  // Removing files is always checked against the platform recorded at install time, not a later loader change.
+  const installLoader = (current.platform === 'spigot' ? 'paper' : current.platform!) as ModLoader;
+  const directory = modsDirectory(serverDir, 'server', installLoader);
   for (const file of current.files) {
-    if (file.source === 'modrinth') await removeIndexed(serverDir, file.name, loader);
+    if (file.source === 'modrinth') await removeIndexed(serverDir, file.name, installLoader);
     else await rm(path.join(directory, file.name), { force: true });
   }
   for (const relative of CONFIG_DIRS[current.platform!]) {
@@ -289,16 +322,36 @@ export function launchesJava(executable: string): boolean {
   return /^javaw?(?:\.exe)?$/i.test(path.basename(executable.replaceAll('\\', '/')));
 }
 
+const JVM_VALUE_FLAGS = new Set([
+  '--add-opens', '--add-exports', '--add-modules', '--add-reads',
+  '--upgrade-module-path', '--limit-modules', '--patch-module',
+  '-cp', '-classpath', '--class-path', '-p', '--module-path',
+]);
+const LAUNCH_TERMINATORS = new Set(['-jar', '-m', '--module', '--']);
+
 /**
- * Geyser reads `-DgeyserUdpPort` at start (GeyserImpl); it goes before the launcher (`-jar`, `-cp`, an `@argfile` or
- * the main class), never into program arguments. With a known non-Java `executable` (a test fixture) nothing is added.
+ * Geyser reads `-DgeyserUdpPort` at start (GeyserImpl); it goes before the launcher (`-jar`, an `@argfile` or
+ * the main class), skipping value-taking JVM flags so flag/value pairs are never split, and never enters program arguments.
+ * With a known non-Java `executable` (a test fixture) nothing is added.
  */
 export function withBedrockPort(args: readonly string[], port: number | null, executable?: string): string[] {
   if (executable !== undefined && !launchesJava(executable)) return [...args];
-  const end = args.findIndex((arg) => !arg.startsWith('-') || ['-jar', '-cp', '-classpath', '--class-path', '-p', '--module-path', '-m', '--module', '--'].includes(arg));
-  const split = end < 0 ? args.length : end;
-  const jvm = args.slice(0, split).filter((arg) => !arg.startsWith('-DgeyserUdpPort='));
   if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('Invalid Bedrock port');
+  let split = args.length;
+  const jvm: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (LAUNCH_TERMINATORS.has(arg) || !arg.startsWith('-')) {
+      split = i;
+      break;
+    }
+    if (JVM_VALUE_FLAGS.has(arg)) {
+      jvm.push(arg);
+      if (i + 1 < args.length) jvm.push(args[++i]!);
+      continue;
+    }
+    if (!arg.startsWith('-DgeyserUdpPort=')) jvm.push(arg);
+  }
   return [...jvm, ...(port === null ? [] : [`-DgeyserUdpPort=${port}`]), ...args.slice(split)];
 }
 

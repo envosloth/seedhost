@@ -40,6 +40,7 @@ async function openPicker(qa, loader) {
   });
   await page.locator('#home-tab').click();
   await page.locator('#add-server').click();
+  await page.locator('#setup-choose-create').click();
   await page.locator(`input[name="setup-loader-choice"][value="${loader}"]`).check({ force: true });
   await page.locator('#setup-mod-list > li').last().waitFor();
   await qa.show('#setup-mods');

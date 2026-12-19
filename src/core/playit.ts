@@ -1,9 +1,9 @@
 import { constants } from 'node:fs';
-import { mkdir, open, rename, rm } from 'node:fs/promises';
+import { open, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import type { IdentityVault } from './identity-store.js';
 import type { GatewayStatus } from './game-gateway.js';
+import { durableWriteJson } from './atomic-fs.js';
 
 export type PlayitGateway = GatewayStatus & { fingerprint: string; controlPort: number };
 export interface PlayitDependencies {
@@ -37,13 +37,7 @@ export class PlayitIntegration {
     } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw new Error('Saved playit connection cannot be read. Disconnect and reconnect it; server controls are unaffected.'); }
   }
   private async save(s: Stored): Promise<void> {
-    await mkdir(this.root, { recursive: true });
-    const temp = this.file + '.' + randomUUID() + '.tmp';
-    try {
-      const h = await open(temp, 'wx', 0o600);
-      try { await h.writeFile(JSON.stringify(s)); await h.sync(); } finally { await h.close(); }
-      await rename(temp, this.file);
-    } finally { await rm(temp, { force: true }); }
+    await durableWriteJson(this.file, s, { ensureDir: true, mode: 0o600 });
   }
   async status() {
     try { const s = await this.read(); return { connected: !!s, state: s ? 'unchecked' : 'off', detail: s ? 'Connected. Check your public address.' : 'Optional: connect playit to let friends join without a VPN.' }; }

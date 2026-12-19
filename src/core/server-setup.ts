@@ -1,13 +1,33 @@
 import { execFile } from 'node:child_process';
+import { constants as fsConstants } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { realpath, stat, lstat, mkdtemp, mkdir, writeFile, rm, rename, readFile, symlink, readdir } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { copyFile, realpath, stat, lstat, mkdtemp, mkdir, writeFile, rm, rename, readFile, symlink, readdir } from 'node:fs/promises';
+import { randomUUID, createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { renameRetryingWindowsLock } from './atomic-fs.js';
+import { RETRYABLE_HTTP_STATUS, createStallWatch, retryDelayMs, streamDownloadToFile } from './download-stream.js';
 import { writeZip } from './zip.js';
-import { createHash } from 'node:crypto';
 import { validateLaunchProfile, type LaunchProfile } from './saved-state.js';
 import { compareFabricVersions, isLoaderVersion as isFabricLoaderVersion } from './fabric-loader.js';
 import { isGameVersion } from './modrinth.js';
 import { compareGameVersions } from './server-upgrade.js';
+
+const inFlightJavaRuntimes = new Map<string, Promise<JavaRuntime>>();
+
+function parseNeoForgeVersion(raw: string): { gameVersion: string; unstable: boolean } | null {
+  // 21.1.77 is Minecraft 1.21.1 and 20.4.x is 1.20.4; from 26.x NeoForge is the Minecraft version plus a build (26.4.0.16 is 26.4, 26.4.1.5 is 26.4.1).
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:-(beta|alpha)(?:[.-][0-9A-Za-z.]+)?)?$/.exec(raw);
+  if (!m) return null;
+  const [, major, minor, patch, build, unstable] = m;
+  const gameVersion = build !== undefined
+    ? `${major}.${minor}${patch === '0' ? '' : '.' + patch}`
+    : Number(major) < 26
+      ? `1.${major}${minor === '0' ? '' : '.' + minor}`
+      : null;
+  if (!gameVersion) return null;
+  return { gameVersion, unstable: Boolean(unstable) };
+}
 
 export type ServerLoader = 'vanilla' | 'fabric' | 'paper' | 'purpur' | 'neoforge' | 'forge';
 export const SUPPORTED_SERVER_LOADERS: readonly ServerLoader[] = ['vanilla', 'fabric', 'paper', 'purpur', 'neoforge', 'forge'];
@@ -123,30 +143,150 @@ export class ServerSetupClient {
   }
   private async bytes(raw: unknown, hosts: string[], maxBytes = this.maxMetadataBytes, operation?: AbortSignal): Promise<Buffer> {
     const url = this.allowed(raw, hosts);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error('Official download timeout')), this.timeoutMs);
-    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-    try {
-      const signal = operation ? AbortSignal.any([controller.signal, operation]) : controller.signal;
-      const response = await fetch(url, { redirect: 'manual', signal, headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/seedhost/seedhost)' } });
-      if (!response.ok) { await response.body?.cancel(); throw new Error('Official metadata request failed (redirects are refused)'); }
-      const length = response.headers.get('content-length');
-      if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxBytes)) { await response.body?.cancel(); throw new Error('Official response is too large'); }
-      if (!response.body) throw new Error('Empty official response');
-      reader = response.body.getReader();
-      const chunks: Buffer[] = []; let total = 0;
-      while (true) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        total += chunk.value.length;
-        if (total > maxBytes) throw new Error('Official response is too large');
-        chunks.push(Buffer.from(chunk.value));
+    const retries = 2;
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      if (operation?.aborted) throw operation.reason ?? new Error('Official download aborted');
+      const watch = createStallWatch(this.timeoutMs, operation);
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      let retryWaitMs: number | null = null;
+      try {
+        const response = await fetch(url, { redirect: 'manual', signal: watch.signal, headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/seedhost/seedhost)' } });
+        watch.progressed();
+        if (!response.ok) {
+          const status = response.status;
+          const headers = response.headers;
+          await response.body?.cancel().catch(() => undefined);
+          if (attempt < retries && RETRYABLE_HTTP_STATUS.has(status)) {
+            retryWaitMs = retryDelayMs(attempt, headers);
+            lastError = new Error(`Official metadata request failed (HTTP ${status})`);
+            continue;
+          }
+          throw new Error('Official metadata request failed (redirects are refused)');
+        }
+        const length = response.headers.get('content-length');
+        if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxBytes)) { await response.body?.cancel(); throw new Error('Official response is too large'); }
+        if (!response.body) throw new Error('Empty official response');
+        reader = response.body.getReader();
+        const chunks: Buffer[] = []; let total = 0;
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          watch.progressed();
+          total += chunk.value.length;
+          if (total > maxBytes) throw new Error('Official response is too large');
+          chunks.push(Buffer.from(chunk.value));
+        }
+        return Buffer.concat(chunks, total);
+      } catch (error) {
+        await reader?.cancel().catch(() => undefined);
+        if (operation?.aborted) throw operation.reason ?? error;
+        if (watch.wasStalled()) throw new Error('Official download timeout', { cause: error });
+        const retryable = error instanceof TypeError || /ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR|fetch failed|socket/i.test(String(error));
+        if (attempt < retries && retryable) {
+          lastError = error;
+          retryWaitMs = retryDelayMs(attempt);
+        } else {
+          throw error;
+        }
+      } finally {
+        watch.dispose();
       }
-      return Buffer.concat(chunks, total);
-    } finally {
-      clearTimeout(timer);
-      await reader?.cancel().catch(() => undefined);
-      controller.abort();
+      if (retryWaitMs !== null) {
+        await delay(retryWaitMs, undefined, { signal: operation }).catch(() => {
+          throw operation?.reason ?? new Error('Official download aborted');
+        });
+      }
+    }
+    throw lastError ?? new Error('Official metadata request failed');
+  }
+  private async downloadToFile(
+    raw: unknown,
+    hosts: string[],
+    destination: string,
+    opts: {
+      maxBytes: number;
+      expectedSize?: number;
+      hashAlgorithm: 'sha1' | 'sha256' | 'md5';
+      expectedHash: string;
+      mode?: number;
+      operation?: AbortSignal;
+      integrityError: string;
+      assertDestination?: () => Promise<void>;
+    },
+  ): Promise<number> {
+    const url = this.allowed(raw, hosts);
+    if (opts.operation?.aborted) throw opts.operation.reason ?? new Error('Official download aborted');
+    // Compatibility for tests that replace `client.bytes` directly on an instance.
+    if (Object.hasOwn(this, 'bytes')) {
+      const buf = await this.bytes(url, hosts, opts.maxBytes, opts.operation);
+      if ((opts.expectedSize !== 0 && !buf.length)
+          || (opts.expectedSize !== undefined && buf.length !== opts.expectedSize)
+          || createHash(opts.hashAlgorithm).update(buf).digest('hex') !== opts.expectedHash) {
+        throw new Error(opts.integrityError);
+      }
+      if (opts.operation?.aborted) throw opts.operation.reason ?? new Error('Official download aborted');
+      await opts.assertDestination?.();
+      await mkdir(path.dirname(destination), { recursive: true });
+      if (opts.operation?.aborted) throw opts.operation.reason ?? new Error('Official download aborted');
+      await writeFile(destination, buf, { flag: 'wx', mode: opts.mode ?? 0o600 });
+      return buf.length;
+    }
+    // Stream into an isolated OS temp file first, verify size + hash, and ONLY THEN re-verify `assertDestination`
+    // and publish to `destination` so a replaced ancestor junction during the network await can never receive bytes.
+    const stagedTemp = path.join(tmpdir(), `seedhost-dl-${randomUUID()}.tmp`);
+    try {
+      const result = await streamDownloadToFile(url, stagedTemp, {
+        maxBytes: opts.maxBytes,
+        expectedSize: opts.expectedSize,
+        stallMs: this.timeoutMs,
+        retries: 2,
+        signal: opts.operation,
+        headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/seedhost/seedhost)' },
+        redirect: 'manual',
+        maxRedirects: 0,
+        hashAlgorithms: [opts.hashAlgorithm],
+        mode: opts.mode ?? 0o600,
+        validateUrl: (candidate, hop) => {
+          if (hop > 0) throw new Error('Official metadata request failed (redirects are refused)');
+          this.allowed(candidate.href, hosts);
+        },
+      });
+      if ((opts.expectedSize !== 0 && !result.bytes)
+          || (opts.expectedSize !== undefined && result.bytes !== opts.expectedSize)
+          || result.hashes[opts.hashAlgorithm] !== opts.expectedHash) {
+        throw new Error(opts.integrityError);
+      }
+      if (opts.operation?.aborted) throw opts.operation.reason ?? new Error('Official download aborted');
+      await opts.assertDestination?.();
+      await mkdir(path.dirname(destination), { recursive: true });
+      await opts.assertDestination?.();
+      if (opts.operation?.aborted) throw opts.operation.reason ?? new Error('Official download aborted');
+      try {
+        await rename(stagedTemp, destination);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'EXDEV') {
+          await copyFile(stagedTemp, destination, fsConstants.COPYFILE_EXCL);
+          await rm(stagedTemp, { force: true }).catch(() => undefined);
+        } else {
+          throw err;
+        }
+      }
+      return result.bytes;
+    } catch (error) {
+      await rm(stagedTemp, { force: true }).catch(() => undefined);
+      await rm(destination, { force: true }).catch(() => undefined);
+      if (opts.operation?.aborted) throw opts.operation.reason ?? error;
+      const message = error instanceof Error ? error.message : String(error);
+      if (/stalled/i.test(message)) throw new Error(`Official download timeout (${message})`, { cause: error });
+      if (/does not match expected metadata/i.test(message)) throw new Error(opts.integrityError, { cause: error });
+      if (/exceeded allowed size/i.test(message)) {
+        if (opts.expectedSize !== undefined && opts.maxBytes >= opts.expectedSize) {
+          throw new Error(opts.integrityError, { cause: error });
+        }
+        throw new Error('Official response is too large (download budget exceeded)', { cause: error });
+      }
+      throw error;
     }
   }
   /** Official releases, plus (`withTests`) the snapshots, pre-releases and release candidates Seed Hosting can name. */
@@ -199,12 +339,9 @@ export class ServerSetupClient {
       const listObj = object(await this.metadataJson(`${this.testOrigin ?? 'https://maven.neoforged.net'}/api/maven/versions/releases/net/neoforged/neoforge`, ['maven.neoforged.net']));
       if (!Array.isArray(listObj.versions) || listObj.versions.length > 20000) throw new Error('Invalid NeoForge release list');
       for (const raw of listObj.versions) {
-        // 21.1.77 is Minecraft 1.21.1 and 20.4.x is 1.20.4; from 26.x NeoForge is the Minecraft version plus a build (26.4.0.16 is 26.4).
-        const m = typeof raw === 'string' ? /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(-beta|-alpha)?$/.exec(raw) : null;
-        if (!m) continue;
-        const [, major, minor, patch, build, unstable] = m;
-        const id = build !== undefined ? `${major}.${minor}${patch === '0' ? '' : '.' + patch}` : Number(major) < 26 ? `1.${major}${minor === '0' ? '' : '.' + minor}` : null;
-        offer(id, Boolean(unstable));
+        const parsed = typeof raw === 'string' ? parseNeoForgeVersion(raw) : null;
+        if (!parsed) continue;
+        offer(parsed.gameVersion, parsed.unstable);
       }
     } else if (loader === 'forge') {
       const promos = object(object(await this.metadataJson(`${this.testOrigin ?? 'https://files.minecraftforge.net'}/net/minecraftforge/forge/promotions_slim.json`, ['files.minecraftforge.net'])).promos);
@@ -258,11 +395,17 @@ export class ServerSetupClient {
       const checksum = library.checksum ?? (await this.bytes(library.url + '.sha256', ['maven.fabricmc.net'], 256, operation)).toString('utf8').trim();
       if (!isHash(checksum, 64)) throw new Error('Fabric Maven SHA-256 checksum is missing or invalid; no unverified fallback');
       if (remainingBytes < 1 || library.size !== undefined && (library.size as number) > remainingBytes) throw new Error('Server executable download budget exceeded');
-      const bytes = await this.bytes(library.url, ['maven.fabricmc.net'], Math.min((library.size as number | undefined) ?? this.maxArtifactBytes, remainingBytes), operation);
-      remainingBytes -= bytes.length;
-      if (!bytes.length || library.size !== undefined && bytes.length !== library.size || createHash('sha256').update(bytes).digest('hex') !== checksum) throw new Error('Fabric library integrity check failed');
-      await assertDestination();
-      await writeFile(path.join(sourceDir, library.filename), bytes, { flag: 'wx', mode: 0o600 });
+      const downloaded = await this.downloadToFile(library.url, ['maven.fabricmc.net'], path.join(sourceDir, library.filename), {
+        maxBytes: Math.min((library.size as number | undefined) ?? this.maxArtifactBytes, remainingBytes),
+        expectedSize: library.size as number | undefined,
+        hashAlgorithm: 'sha256',
+        expectedHash: checksum,
+        mode: 0o600,
+        operation,
+        integrityError: 'Fabric library integrity check failed',
+        assertDestination,
+      });
+      remainingBytes -= downloaded;
     }
     const header = (name: string, value: string) => {
       let line = `${name}: ${value}`; const lines: string[] = [];
@@ -316,12 +459,16 @@ export class ServerSetupClient {
     if (!isHash(sha256, 64) || !Number.isSafeInteger(size) || (size as number) < 1 || (size as number) > this.maxArtifactBytes) {
       throw new Error('Paper build metadata is missing a verifiable SHA-256 checksum or size');
     }
-    const jarBytes = await this.bytes(serverDl.url, ['fill-data.papermc.io', 'fill.papermc.io'], size as number, operation);
-    if (jarBytes.length !== size || createHash('sha256').update(jarBytes).digest('hex') !== sha256) {
-      throw new Error('Paper server jar integrity check failed (SHA-256 mismatch)');
-    }
-    await assertDestination();
-    await writeFile(path.join(sourceDir, 'paper-server.jar'), jarBytes, { flag: 'wx', mode: 0o600 });
+    await this.downloadToFile(serverDl.url, ['fill-data.papermc.io', 'fill.papermc.io'], path.join(sourceDir, 'paper-server.jar'), {
+      maxBytes: size as number,
+      expectedSize: size as number,
+      hashAlgorithm: 'sha256',
+      expectedHash: sha256,
+      mode: 0o600,
+      operation,
+      integrityError: 'Paper server jar integrity check failed (SHA-256 mismatch)',
+      assertDestination,
+    });
   }
 
   private async preparePurpur(sourceDir: string, gameVersion: string, operation: AbortSignal, assertDestination: () => Promise<void>): Promise<void> {
@@ -330,12 +477,15 @@ export class ServerSetupClient {
     const build = typeof buildMeta.build === 'string' && /^[0-9]{1,12}$/.test(buildMeta.build) ? buildMeta.build : null;
     const md5 = buildMeta.md5;
     if (!build || !isHash(md5, 32)) throw new Error(`Purpur build metadata for Minecraft ${gameVersion} is missing a verifiable checksum`);
-    const jarBytes = await this.bytes(`${apiBase}/v2/purpur/${encodeURIComponent(gameVersion)}/${build}/download`, ['api.purpurmc.org'], this.maxArtifactBytes, operation);
-    if (!jarBytes.length || createHash('md5').update(jarBytes).digest('hex') !== md5) {
-      throw new Error('Purpur server jar integrity check failed (MD5 mismatch)');
-    }
-    await assertDestination();
-    await writeFile(path.join(sourceDir, 'purpur-server.jar'), jarBytes, { flag: 'wx', mode: 0o600 });
+    await this.downloadToFile(`${apiBase}/v2/purpur/${encodeURIComponent(gameVersion)}/${build}/download`, ['api.purpurmc.org'], path.join(sourceDir, 'purpur-server.jar'), {
+      maxBytes: this.maxArtifactBytes,
+      hashAlgorithm: 'md5',
+      expectedHash: md5,
+      mode: 0o600,
+      operation,
+      integrityError: 'Purpur server jar integrity check failed (MD5 mismatch)',
+      assertDestination,
+    });
   }
 
   private runInstaller(javaExecutable: string, installerJar: string, cwd: string, operation: AbortSignal): Promise<void> {
@@ -343,7 +493,7 @@ export class ServerSetupClient {
       const env = { ...process.env };
       delete env.JAVA_TOOL_OPTIONS; delete env.JDK_JAVA_OPTIONS; delete env._JAVA_OPTIONS;
       const child = execFile(javaExecutable, ['-jar', installerJar, '--installServer'], {
-        cwd, shell: false, windowsHide: true, timeout: 300_000, maxBuffer: 4 * 1024 * 1024, env,
+        cwd, shell: false, windowsHide: true, timeout: 300_000, maxBuffer: 32 * 1024 * 1024, env,
       }, (error, _stdout, stderr) => {
         if (error) {
           const tail = String(stderr || '').trim().split(/\r?\n/).slice(-6).join(' ');
@@ -360,24 +510,25 @@ export class ServerSetupClient {
     const mavenBase = this.testOrigin ?? 'https://maven.neoforged.net';
     const listObj = object(JSON.parse((await this.bytes(`${mavenBase}/api/maven/versions/releases/net/neoforged/neoforge`, ['maven.neoforged.net'], this.maxMetadataBytes, operation)).toString('utf8')));
     if (!Array.isArray(listObj.versions)) throw new Error('Invalid NeoForge release list');
-    const prefixes: string[] = [];
-    const legacy = /^1\.(\d+)(?:\.(\d+))?$/.exec(gameVersion);
-    if (legacy) prefixes.push(`${legacy[1]}.${legacy[2] ?? '0'}.`);
-    else prefixes.push(`${gameVersion}.`);
-    const matching = listObj.versions.filter((v): v is string => typeof v === 'string' && versionId(v) && prefixes.some((p) => v.startsWith(p)));
+    const matching = listObj.versions
+      .filter((v): v is string => typeof v === 'string' && versionId(v) && parseNeoForgeVersion(v)?.gameVersion === gameVersion)
+      .sort(compareFabricVersions);
     if (!matching.length) throw new Error(`NeoForge has no release for Minecraft ${gameVersion}`);
-    const stable = matching.filter((v) => !v.includes('-beta') && !v.includes('-alpha'));
+    const stable = matching.filter((v) => !parseNeoForgeVersion(v)?.unstable);
     const nfVersion = (stable.length ? stable : matching).at(-1)!;
     const installerUrl = `${mavenBase}/releases/net/neoforged/neoforge/${encodeURIComponent(nfVersion)}/neoforge-${encodeURIComponent(nfVersion)}-installer.jar`;
     const sha256 = (await this.bytes(installerUrl + '.sha256', ['maven.neoforged.net'], 256, operation)).toString('utf8').trim().split(/\s+/)[0];
     if (!isHash(sha256, 64)) throw new Error('NeoForge installer SHA-256 checksum is missing or invalid');
-    const bytes = await this.bytes(installerUrl, ['maven.neoforged.net'], this.maxArtifactBytes, operation);
-    if (!bytes.length || createHash('sha256').update(bytes).digest('hex') !== sha256) {
-      throw new Error('NeoForge installer integrity check failed (SHA-256 mismatch)');
-    }
-    await assertDestination();
     const installerPath = path.join(sourceDir, `neoforge-${nfVersion}-installer.jar`);
-    await writeFile(installerPath, bytes, { flag: 'wx', mode: 0o600 });
+    await this.downloadToFile(installerUrl, ['maven.neoforged.net'], installerPath, {
+      maxBytes: this.maxArtifactBytes,
+      hashAlgorithm: 'sha256',
+      expectedHash: sha256,
+      mode: 0o600,
+      operation,
+      integrityError: 'NeoForge installer integrity check failed (SHA-256 mismatch)',
+      assertDestination,
+    });
     try {
       await this.runInstaller(javaExecutable, installerPath, sourceDir, operation);
     } finally {
@@ -402,13 +553,16 @@ export class ServerSetupClient {
     const installerUrl = `${mavenBase}/net/minecraftforge/forge/${encodeURIComponent(fullVer)}/forge-${encodeURIComponent(fullVer)}-installer.jar`;
     const sha1 = (await this.bytes(installerUrl + '.sha1', ['maven.minecraftforge.net'], 256, operation)).toString('utf8').trim().split(/\s+/)[0];
     if (!isHash(sha1, 40)) throw new Error('Forge installer SHA-1 checksum is missing or invalid');
-    const bytes = await this.bytes(installerUrl, ['maven.minecraftforge.net'], this.maxArtifactBytes, operation);
-    if (!bytes.length || createHash('sha1').update(bytes).digest('hex') !== sha1) {
-      throw new Error('Forge installer integrity check failed (SHA-1 mismatch)');
-    }
-    await assertDestination();
     const installerPath = path.join(sourceDir, `forge-${fullVer}-installer.jar`);
-    await writeFile(installerPath, bytes, { flag: 'wx', mode: 0o600 });
+    await this.downloadToFile(installerUrl, ['maven.minecraftforge.net'], installerPath, {
+      maxBytes: this.maxArtifactBytes,
+      hashAlgorithm: 'sha1',
+      expectedHash: sha1,
+      mode: 0o600,
+      operation,
+      integrityError: 'Forge installer integrity check failed (SHA-1 mismatch)',
+      assertDestination,
+    });
     try {
       await this.runInstaller(javaExecutable, installerPath, sourceDir, operation);
     } finally {
@@ -461,12 +615,12 @@ export class ServerSetupClient {
       if (java.major < required) throw new Error(`Minecraft ${input.gameVersion} requires Java ${required} or newer; selected Java is ${java.major}`);
     } else java = await this.ensureJava(runtimeRoot!, required, component, operation);
     const needsMojangJar = input.loader === 'vanilla' || input.loader === 'fabric';
-    let bytes: Buffer = Buffer.alloc(0);
+    let mojangServerDownload: { url: string; size: number; sha1: string } | null = null;
     if (needsMojangJar) {
       const download = object(object(metadata.downloads).server);
       if (!Number.isSafeInteger(download.size) || (download.size as number) < 1 || (download.size as number) > this.maxArtifactBytes || !isHash(download.sha1, 40)) throw new Error('Missing verifiable official server download');
-      bytes = await this.bytes(download.url, ['piston-data.mojang.com', 'launcher.mojang.com'], download.size as number, operation);
-      if (bytes.length !== download.size || createHash('sha1').update(bytes).digest('hex') !== download.sha1) throw new Error('Server download integrity check failed');
+      const allowedUrl = this.allowed(download.url, ['piston-data.mojang.com', 'launcher.mojang.com']);
+      mojangServerDownload = { url: allowedUrl, size: download.size as number, sha1: download.sha1 };
     }
     // Official metadata/runtime/artifact reads can take minutes. Revalidate the
     // captured directory identity at publication, not only before those awaits.
@@ -481,9 +635,18 @@ export class ServerSetupClient {
     try {
       await assertSource();
       let launchArgs: string[];
-      if (needsMojangJar) {
-        await writeFile(path.join(sourceDir, 'server.jar'), bytes, { flag: 'wx', mode: 0o600 });
-        if (input.loader === 'fabric') await this.prepareFabric(sourceDir, input.gameVersion, java.major, this.maxArtifactBytes - bytes.length, operation, assertSource);
+      if (needsMojangJar && mojangServerDownload) {
+        const downloaded = await this.downloadToFile(mojangServerDownload.url, ['piston-data.mojang.com', 'launcher.mojang.com'], path.join(sourceDir, 'server.jar'), {
+          maxBytes: mojangServerDownload.size,
+          expectedSize: mojangServerDownload.size,
+          hashAlgorithm: 'sha1',
+          expectedHash: mojangServerDownload.sha1,
+          mode: 0o600,
+          operation,
+          integrityError: 'Server download integrity check failed',
+          assertDestination: assertSource,
+        });
+        if (input.loader === 'fabric') await this.prepareFabric(sourceDir, input.gameVersion, java.major, this.maxArtifactBytes - downloaded, operation, assertSource);
         const jarName = input.loader === 'fabric' ? 'fabric-server-launch.jar' : 'server.jar';
         launchArgs = [`-Xms${Math.min(512, input.memoryMiB)}M`, `-Xmx${input.memoryMiB}M`, '-jar', jarName, 'nogui'];
       } else if (input.loader === 'paper') {
@@ -520,7 +683,7 @@ export class ServerSetupClient {
     const operation = AbortSignal.timeout(this.operationTimeoutMs);
     let official: { required: number; component: unknown } | null = null;
     try {
-      const release = (await this.releases(operation)).versions.find(version => version.id === gameVersion);
+      const release = (await this.releases(operation, true)).versions.find(version => version.id === gameVersion);
       if (release) {
         const raw = await this.bytes(release.url, ['piston-meta.mojang.com', 'launchermeta.mojang.com'], this.maxMetadataBytes, operation);
         if (createHash('sha1').update(raw).digest('hex') !== release.sha1) throw new Error('Version metadata integrity check failed');
@@ -545,13 +708,46 @@ export class ServerSetupClient {
   private async ensureJava(runtimeRoot: string, required: number, component: unknown, operation: AbortSignal): Promise<JavaRuntime> {
     // Servers older than Java 17 (Minecraft 1.16 and earlier) can break on newer Java; require an exact match there.
     const fits = (java: JavaRuntime) => required < 17 ? java.major === required : java.major >= required;
-    if (runtimeComponent(component)) {
-      const managed = await readManagedRuntime(runtimeRoot, component);
-      if (managed && fits(managed)) return managed;
+    if (!runtimeComponent(component)) {
+      const system = (await discoverJava()).filter(fits).sort((a, b) => a.major - b.major);
+      if (system[0]) return system[0];
+      throw new Error(`Minecraft needs Java ${required}, and no official runtime is published for this release`);
     }
+    const key = `${process.platform === 'win32' ? path.resolve(runtimeRoot).toLowerCase() : path.resolve(runtimeRoot)}::${component}`;
+    for (;;) {
+      operation.throwIfAborted();
+      const inflight = inFlightJavaRuntimes.get(key);
+      if (inflight) {
+        const runtime = await Promise.race([
+          inflight,
+          new Promise<never>((_resolve, reject) => {
+            const onAbort = () => reject(operation.reason ?? new Error('Official download aborted'));
+            if (operation.aborted) onAbort();
+            else operation.addEventListener('abort', onAbort, { once: true });
+            void inflight.then(
+              () => operation.removeEventListener('abort', onAbort),
+              () => operation.removeEventListener('abort', onAbort),
+            );
+          }),
+        ]);
+        if (fits(runtime)) return runtime;
+        throw new Error(`Official runtime reports Java ${runtime.major}; Minecraft needs Java ${required}`);
+      }
+      const task = this.ensureJavaExclusive(runtimeRoot, required, component, operation);
+      inFlightJavaRuntimes.set(key, task);
+      try {
+        return await task;
+      } finally {
+        if (inFlightJavaRuntimes.get(key) === task) inFlightJavaRuntimes.delete(key);
+      }
+    }
+  }
+  private async ensureJavaExclusive(runtimeRoot: string, required: number, component: string, operation: AbortSignal): Promise<JavaRuntime> {
+    const fits = (java: JavaRuntime) => required < 17 ? java.major === required : java.major >= required;
+    const managed = await readManagedRuntime(runtimeRoot, component);
+    if (managed && fits(managed)) return managed;
     const system = (await discoverJava()).filter(fits).sort((a, b) => a.major - b.major);
     if (system[0]) return system[0];
-    if (!runtimeComponent(component)) throw new Error(`Minecraft needs Java ${required}, and no official runtime is published for this release`);
     const platform = mojangRuntimePlatform();
     if (!platform) throw new Error(`Automatic Java isn’t available for this computer; install Java ${required} and choose it`);
     const list = object(JSON.parse((await this.bytes(this.origin + RUNTIME_LIST, ['piston-meta.mojang.com', 'launchermeta.mojang.com'], this.maxMetadataBytes, operation)).toString('utf8')));
@@ -599,13 +795,25 @@ export class ServerSetupClient {
           const entry = queue.shift();
           if (!entry || entry.type !== 'file') { if (!entry) return; continue; }
           try {
-            const bytes = entry.size ? await this.bytes(entry.url, ['piston-data.mojang.com', 'launcher.mojang.com'], entry.size, signal) : Buffer.alloc(0);
-            if (bytes.length !== entry.size || createHash('sha1').update(bytes).digest('hex') !== entry.sha1) throw new Error('Java runtime integrity check failed');
-            if (cancel.signal.aborted) return;
             const target = path.join(temporary, ...entry.name.split('/'));
-            await mkdir(path.dirname(target), { recursive: true });
-            if (cancel.signal.aborted) return;
-            await writeFile(target, bytes, { flag: 'wx', mode: entry.executable ? 0o755 : 0o644 });
+            const mode = entry.executable ? 0o755 : 0o644;
+            if (!entry.size) {
+              if (createHash('sha1').update(Buffer.alloc(0)).digest('hex') !== entry.sha1) throw new Error('Java runtime integrity check failed');
+              if (cancel.signal.aborted) return;
+              await mkdir(path.dirname(target), { recursive: true });
+              if (cancel.signal.aborted) return;
+              await writeFile(target, Buffer.alloc(0), { flag: 'wx', mode });
+            } else {
+              await this.downloadToFile(entry.url, ['piston-data.mojang.com', 'launcher.mojang.com'], target, {
+                maxBytes: entry.size,
+                expectedSize: entry.size,
+                hashAlgorithm: 'sha1',
+                expectedHash: entry.sha1,
+                mode,
+                operation: signal,
+                integrityError: 'Java runtime integrity check failed',
+              });
+            }
           } catch (error) {
             if (!firstError) { firstError = error; cancel.abort(error); }
             return;
@@ -624,7 +832,7 @@ export class ServerSetupClient {
       await writeFile(path.join(temporary, RUNTIME_MARKER), JSON.stringify({ version: 1, component, platform, java: javaPath }) + '\n', { flag: 'wx', mode: 0o644 });
       operation.throwIfAborted();
       await rm(final, { recursive: true, force: true }); // Only an unmarked/incompatible leftover of our own runtime folder can be here.
-      await rename(temporary, final);
+      await renameRetryingWindowsLock(temporary, final);
     } catch (error) {
       await rm(temporary, { recursive: true, force: true });
       throw error;

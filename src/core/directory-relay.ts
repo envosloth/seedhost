@@ -23,8 +23,8 @@ const UNSUPPORTED = 'Unsupported account operation';
 
 interface HostEntry { socket: TLSSocket; ip: string }
 interface Pending { host: string; ip: string; resolve: (socket: TLSSocket) => void; reject: (error: Error) => void }
-interface Splice { a: TLSSocket; b: TLSSocket; host: string; ip: string }
-interface StandbyEntry { socket: TLSSocket; host: string; timer: NodeJS.Timeout; rejectEarly: () => void; onClose: () => void }
+interface Splice { a: TLSSocket; b: TLSSocket; host: string; ip: string; close: () => void }
+interface StandbyEntry { socket: TLSSocket; host: string; ip: string; timer: NodeJS.Timeout; rejectEarly: () => void; onClose: () => void }
 export interface RendezvousLimits {
   acceptTimeoutMs: number;
   perHost: number;
@@ -35,15 +35,34 @@ export interface RendezvousLimits {
   standbyTotal: number;
   standbyIdleMs: number;
   controlIdleMs: number;
+  maxHosts: number;
+  maxHostsPerIp: number;
+  standbyPerIp: number;
+  spliceIdleMs: number;
+}
+
+function incCount(map: Map<string, number>, key: string): void {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+function decCount(map: Map<string, number>, key: string): void {
+  const current = map.get(key);
+  if (current === undefined) return;
+  if (current <= 1) map.delete(key);
+  else map.set(key, current - 1);
 }
 
 /** Directory side. Owns sockets handed to it by the account service. */
 export class RelayRendezvous {
   static handles(op: string): boolean { return OPS.has(op); }
   private readonly hosts = new Map<string, HostEntry>();
+  private readonly hostsByIp = new Map<string, number>();
   private readonly pending = new Map<string, Pending>();
   private readonly splices = new Set<Splice>();
+  private readonly hostCounts = new Map<string, number>();
+  private readonly clientCounts = new Map<string, number>();
+  private connecting = 0;
   private readonly standby = new Map<string, Set<StandbyEntry>>();
+  private readonly standbyByIp = new Map<string, number>();
   private standbyCount = 0;
   private readonly dropTimers = new Map<string, NodeJS.Timeout>();
   private closed = false;
@@ -61,6 +80,10 @@ export class RelayRendezvous {
       // 0.8.2-0.9.2 hosts ping every 25 s and 0.9.3+ every 15 s: keep the 0.9.x directory's 75 s so a delayed
       // ping on a busy uplink never drops an older host's control connection.
       controlIdleMs: 75_000,
+      maxHosts: 1024,
+      maxHostsPerIp: 16,
+      standbyPerIp: 32,
+      spliceIdleMs: 5 * 60_000,
       ...limits,
     };
   }
@@ -75,7 +98,7 @@ export class RelayRendezvous {
     if (this.closed) throw new Error('Service is busy; try again shortly');
     if (op === 'relay-host') return this.host(socket, payload, fingerprint, ip);
     if (op === 'relay-accept') return this.accept(socket, payload, fingerprint);
-    if (op === 'relay-standby') return this.registerStandby(socket, payload, fingerprint);
+    if (op === 'relay-standby') return this.registerStandby(socket, payload, fingerprint, ip);
     if (op === 'relay-connect') return this.connect(socket, payload, ip);
     throw new Error(UNSUPPORTED);
   }
@@ -91,6 +114,7 @@ export class RelayRendezvous {
     const pool = this.standby.get(entry.host);
     if (pool?.delete(entry)) {
       this.standbyCount = Math.max(0, this.standbyCount - 1);
+      decCount(this.standbyByIp, entry.ip);
       if (pool.size === 0) this.standby.delete(entry.host);
     }
   }
@@ -117,12 +141,12 @@ export class RelayRendezvous {
     return null;
   }
 
-  private async registerStandby(socket: TLSSocket, payload: Record<string, unknown>, fingerprint: string): Promise<void> {
+  private async registerStandby(socket: TLSSocket, payload: Record<string, unknown>, fingerprint: string, ip: string): Promise<void> {
     RelayRendezvous.exact(payload, '');
     const host = this.hosts.get(fingerprint);
     if (!host || host.socket.destroyed) throw new Error(HOST_OFFLINE_MESSAGE);
     const existing = this.standby.get(fingerprint);
-    if (this.standbyCount >= this.limits.standbyTotal || (existing?.size ?? 0) >= this.limits.standbyPerHost) {
+    if (this.standbyCount >= this.limits.standbyTotal || (existing?.size ?? 0) >= this.limits.standbyPerHost || (this.standbyByIp.get(ip) ?? 0) >= this.limits.standbyPerIp) {
       throw new Error('Standby pool full');
     }
     socket.setKeepAlive(true, 10000);
@@ -131,13 +155,15 @@ export class RelayRendezvous {
     if (this.closed || socket.destroyed || !this.hosts.has(fingerprint)) { socket.destroy(); return; }
     let pool = this.standby.get(fingerprint);
     if (!pool) { pool = new Set(); this.standby.set(fingerprint, pool); }
-    if (this.standbyCount >= this.limits.standbyTotal || pool.size >= this.limits.standbyPerHost) {
+    if (this.standbyCount >= this.limits.standbyTotal || pool.size >= this.limits.standbyPerHost || (this.standbyByIp.get(ip) ?? 0) >= this.limits.standbyPerIp) {
+      if (pool.size === 0) this.standby.delete(fingerprint);
       socket.destroy();
       return;
     }
     const entry: StandbyEntry = {
       socket,
       host: fingerprint,
+      ip,
       timer: setTimeout(() => { this.removeStandbyEntry(entry); socket.destroy(); }, this.limits.standbyIdleMs),
       rejectEarly: () => { if (socket.readableLength > 0) { this.removeStandbyEntry(entry); socket.destroy(); } },
       onClose: () => { this.removeStandbyEntry(entry); },
@@ -145,6 +171,7 @@ export class RelayRendezvous {
     entry.timer.unref?.();
     pool.add(entry);
     this.standbyCount++;
+    incCount(this.standbyByIp, ip);
     socket.on('readable', entry.rejectEarly);
     socket.once('close', entry.onClose);
     entry.rejectEarly();
@@ -153,19 +180,29 @@ export class RelayRendezvous {
   /** The TLS client certificate proves the caller holds the group's relay key: only it can receive that group's connections. */
   private async host(socket: TLSSocket, payload: Record<string, unknown>, fingerprint: string, ip: string): Promise<void> {
     RelayRendezvous.exact(payload, '');
+    const previous = this.hosts.get(fingerprint);
+    if (!previous) {
+      if (this.hosts.size >= this.limits.maxHosts || (this.hostsByIp.get(ip) ?? 0) >= this.limits.maxHostsPerIp) {
+        throw new Error('Service is busy; try again shortly');
+      }
+    } else if (previous.ip !== ip && (this.hostsByIp.get(ip) ?? 0) >= this.limits.maxHostsPerIp) {
+      throw new Error('Service is busy; try again shortly');
+    }
     const pendingDrop = this.dropTimers.get(fingerprint);
     if (pendingDrop) { clearTimeout(pendingDrop); this.dropTimers.delete(fingerprint); }
     const entry: HostEntry = { socket, ip };
-    const previous = this.hosts.get(fingerprint);
+    if (previous) decCount(this.hostsByIp, previous.ip);
     this.hosts.set(fingerprint, entry);
+    incCount(this.hostsByIp, ip);
     if (previous && previous.socket !== socket) previous.socket.destroy();
     socket.setKeepAlive(true, 10000);
     socket.setNoDelay(true);
     socket.once('close', () => {
       if (this.hosts.get(fingerprint) !== entry) return;
       this.hosts.delete(fingerprint);
+      decCount(this.hostsByIp, entry.ip);
       this.clearStandby(fingerprint);
-      const waiting = [...this.pending.values()].some(p => p.host === fingerprint);
+      const waiting = (this.hostCounts.get(fingerprint) ?? 0) > 0 && [...this.pending.values()].some(p => p.host === fingerprint);
       if (waiting && !this.closed) {
         const timer = setTimeout(() => {
           this.dropTimers.delete(fingerprint);
@@ -179,7 +216,13 @@ export class RelayRendezvous {
       }
     });
     try { await writeFrame(socket, { type: 'account-result', data: { hosting: true } }); }
-    catch (error) { if (this.hosts.get(fingerprint) === entry) this.hosts.delete(fingerprint); throw error; }
+    catch (error) {
+      if (this.hosts.get(fingerprint) === entry) {
+        this.hosts.delete(fingerprint);
+        decCount(this.hostsByIp, entry.ip);
+      }
+      throw error;
+    }
     // Re-dispatch any friend connections waiting during a brief host reconnect so they succeed without hanging.
     for (const [session, p] of this.pending) {
       if (p.host === fingerprint) {
@@ -203,35 +246,61 @@ export class RelayRendezvous {
     if (typeof target !== 'string' || !FINGERPRINT.test(target)) throw new Error('Invalid relay request');
     const host = this.hosts.get(target);
     if (!host || host.socket.destroyed || host.socket.writableEnded) throw new Error(HOST_OFFLINE_MESSAGE);
-    let perHost = 0, perClient = 0;
-    for (const s of this.splices) { if (s.host === target) perHost++; if (s.ip === ip) perClient++; }
-    for (const p of this.pending.values()) { if (p.host === target) perHost++; if (p.ip === ip) perClient++; }
-    if (this.splices.size + this.pending.size >= this.limits.total || perHost >= this.limits.perHost || perClient >= this.limits.perClient) throw new Error('Service is busy; try again shortly');
-    let hostSide = this.popStandby(target);
-    if (!hostSide) {
-      const session = randomUUID();
-      hostSide = await new Promise<TLSSocket>((resolve, reject) => {
-        let done = false;
-        const finish = (error: Error | null, accepted?: TLSSocket) => {
-          if (done) { accepted?.destroy(); return; }
-          done = true; clearTimeout(timer); socket.removeListener('close', gaveUp); this.pending.delete(session);
-          if (error) reject(error); else resolve(accepted!);
-        };
-        const gaveUp = () => finish(new Error('The friend’s PC disconnected before the host answered'));
-        const timer = setTimeout(() => finish(new Error('The group’s host PC did not answer in time. Try again in a moment.')), this.limits.acceptTimeoutMs);
-        this.pending.set(session, { host: target, ip, resolve: (accepted) => finish(null, accepted), reject: (error) => finish(error) });
-        socket.once('close', gaveUp);
-        writeFrame(host.socket, { type: 'relay-incoming', session }).catch(() => finish(new Error(HOST_OFFLINE_MESSAGE)));
-      });
+    const perHost = this.hostCounts.get(target) ?? 0;
+    const perClient = this.clientCounts.get(ip) ?? 0;
+    if (this.splices.size + this.connecting >= this.limits.total || perHost >= this.limits.perHost || perClient >= this.limits.perClient) {
+      throw new Error('Service is busy; try again shortly');
     }
+    // Reserve counts immediately (O(1), eliminates TOCTOU gaps across standby/accept/writeFrame).
+    this.connecting++;
+    incCount(this.hostCounts, target);
+    incCount(this.clientCounts, ip);
+    let slotReleased = false;
+    const releaseCounts = () => {
+      if (slotReleased) return;
+      slotReleased = true;
+      decCount(this.hostCounts, target);
+      decCount(this.clientCounts, ip);
+    };
+    let connectingDone = false;
+    const finishConnecting = () => {
+      if (connectingDone) return;
+      connectingDone = true;
+      this.connecting = Math.max(0, this.connecting - 1);
+    };
+    let transferred = false;
     try {
-      // Each side starts its end-to-end TLS only after both ends are attached, so no handshake byte can be lost.
-      await Promise.all([
-        writeFrame(hostSide, { type: 'account-result', data: { spliced: true } }),
-        writeFrame(socket, { type: 'account-result', data: { spliced: true } }),
-      ]);
-    } catch (error) { hostSide.destroy(); throw error; }
-    this.splice(socket, hostSide, target, ip);
+      let hostSide = this.popStandby(target);
+      if (!hostSide) {
+        const session = randomUUID();
+        hostSide = await new Promise<TLSSocket>((resolve, reject) => {
+          let done = false;
+          const finish = (error: Error | null, accepted?: TLSSocket) => {
+            if (done) { accepted?.destroy(); return; }
+            done = true; clearTimeout(timer); socket.removeListener('close', gaveUp); this.pending.delete(session);
+            if (error) reject(error); else resolve(accepted!);
+          };
+          const gaveUp = () => finish(new Error('The friend’s PC disconnected before the host answered'));
+          const timer = setTimeout(() => finish(new Error('The group’s host PC did not answer in time. Try again in a moment.')), this.limits.acceptTimeoutMs);
+          this.pending.set(session, { host: target, ip, resolve: (accepted) => finish(null, accepted), reject: (error) => finish(error) });
+          socket.once('close', gaveUp);
+          writeFrame(host.socket, { type: 'relay-incoming', session }).catch(() => finish(new Error(HOST_OFFLINE_MESSAGE)));
+        });
+      }
+      try {
+        // Each side starts its end-to-end TLS only after both ends are attached, so no handshake byte can be lost.
+        await Promise.all([
+          writeFrame(hostSide, { type: 'account-result', data: { spliced: true } }),
+          writeFrame(socket, { type: 'account-result', data: { spliced: true } }),
+        ]);
+      } catch (error) { hostSide.destroy(); throw error; }
+      finishConnecting();
+      transferred = true;
+      this.splice(socket, hostSide, target, ip, releaseCounts);
+    } finally {
+      finishConnecting();
+      if (!transferred) releaseCounts();
+    }
   }
 
   private async accept(socket: TLSSocket, payload: Record<string, unknown>, fingerprint: string): Promise<void> {
@@ -244,15 +313,51 @@ export class RelayRendezvous {
     pending.resolve(socket);
   }
 
-  private splice(a: TLSSocket, b: TLSSocket, host: string, ip: string): void {
-    const entry: Splice = { a, b, host, ip };
+  private splice(a: TLSSocket, b: TLSSocket, host: string, ip: string, releaseCounts: () => void): void {
+    const idleMs = this.limits.spliceIdleMs;
+    let ended = false;
+    let halfClosed = false;
+    let idleTimer: NodeJS.Timeout | undefined;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+      for (const side of [a, b]) {
+        side.off('data', resetIdle);
+        side.off('end', onHalfClose);
+        side.off('error', end);
+        side.off('close', end);
+      }
+      this.splices.delete(entry);
+      releaseCounts();
+      a.destroy();
+      b.destroy();
+    };
+    const resetIdle = () => {
+      if (ended || idleMs <= 0) return;
+      clearTimeout(idleTimer);
+      const timeout = halfClosed ? Math.min(idleMs, 30_000) : idleMs;
+      idleTimer = setTimeout(end, timeout);
+      idleTimer.unref?.();
+    };
+    const onHalfClose = () => {
+      halfClosed = true;
+      resetIdle();
+    };
+    const entry: Splice = { a, b, host, ip, close: end };
     this.splices.add(entry);
     a.setKeepAlive(true, 30000); b.setKeepAlive(true, 30000);
     a.setNoDelay(true); b.setNoDelay(true);
-    let ended = false;
-    const end = () => { if (ended) return; ended = true; this.splices.delete(entry); a.destroy(); b.destroy(); };
-    for (const side of [a, b]) { side.on('error', end); side.once('close', end); }
+    for (const side of [a, b]) {
+      side.on('error', end);
+      side.once('close', end);
+      side.once('end', onHalfClose);
+    }
     a.pipe(b); b.pipe(a);
+    // Attach data listeners after pipe() so flowing mode never drops bytes before pipes attach.
+    a.on('data', resetIdle); b.on('data', resetIdle);
+    resetIdle();
   }
 
   close(): void {
@@ -260,11 +365,16 @@ export class RelayRendezvous {
     for (const timer of this.dropTimers.values()) clearTimeout(timer);
     this.dropTimers.clear();
     for (const host of [...this.standby.keys()]) this.clearStandby(host);
+    this.standbyByIp.clear();
     for (const host of this.hosts.values()) host.socket.destroy();
     this.hosts.clear();
+    this.hostsByIp.clear();
     for (const pending of [...this.pending.values()]) pending.reject(new Error('Service is busy; try again shortly'));
-    for (const splice of [...this.splices]) { splice.a.destroy(); splice.b.destroy(); }
+    for (const splice of [...this.splices]) splice.close();
     this.splices.clear();
+    this.hostCounts.clear();
+    this.clientCounts.clear();
+    this.connecting = 0;
   }
 }
 
@@ -276,7 +386,11 @@ export class DirectoryRelayHost {
   private control?: TLSSocket;
   private loop?: Promise<void>;
   private wake?: () => void;
+  private sessionEpoch = 0;
   private readonly standbySockets = new Set<TLSSocket>();
+  private readonly dialingStandby = new Set<TLSSocket>();
+  private readonly acceptSockets = new Set<TLSSocket>();
+  private readonly acceptWakes = new Set<() => void>();
   private standbyDialing = 0;
   private standbySupported = true;
   private standbyBackoffUntil = 0;
@@ -296,9 +410,14 @@ export class DirectoryRelayHost {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.sessionEpoch++;
     clearTimeout(this.standbyTimer);
     this.standbyTimer = undefined;
     this.closeAllStandby();
+    for (const wake of [...this.acceptWakes]) wake();
+    this.acceptWakes.clear();
+    for (const s of [...this.acceptSockets]) s.destroy();
+    this.acceptSockets.clear();
     this.control?.destroy();
     this.wake?.();
     await this.loop?.catch(() => undefined);
@@ -306,6 +425,8 @@ export class DirectoryRelayHost {
   }
 
   private closeAllStandby(): void {
+    for (const s of [...this.dialingStandby]) s.destroy();
+    this.dialingStandby.clear();
     for (const s of [...this.standbySockets]) s.destroy();
     this.standbySockets.clear();
   }
@@ -327,31 +448,37 @@ export class DirectoryRelayHost {
       }
       return;
     }
-    while (this.standbySockets.size + this.standbyDialing < target && !this.stopped && this.current.state === 'online') {
-      void this.openStandby();
+    const epoch = this.sessionEpoch;
+    while (this.standbySockets.size + this.standbyDialing < target && !this.stopped && this.sessionEpoch === epoch && this.current.state === 'online') {
+      void this.openStandby(epoch);
     }
   }
 
-  private async openStandby(): Promise<void> {
+  private async openStandby(epoch: number): Promise<void> {
     this.standbyDialing++;
     let socket: TLSSocket | undefined;
     let countedAsStandby = false;
     try {
       socket = await connectPeerDirect(this.identity, this.endpoint.fingerprint, this.endpoint.host, this.endpoint.port);
-      if (this.stopped || this.current.state !== 'online') { socket.destroy(); return; }
+      if (this.stopped || this.sessionEpoch !== epoch || this.current.state !== 'online') { socket.destroy(); return; }
+      this.dialingStandby.add(socket);
+      socket.once('close', () => { this.dialingStandby.delete(socket!); });
       socket.setKeepAlive(true, 10000);
       socket.setNoDelay(true);
       await writeFrame(socket, { type: 'account', version: 1, op: 'relay-standby', payload: {} });
       const ready = await readFrame(socket, 4096, 10000);
+      this.dialingStandby.delete(socket);
       if (ready?.type === 'account-error') {
         // A directory older than standby support routes the unknown op to its signed-in RPCs and answers
         // "Sign in again" (the same reply AccountClient's keep-alive probe treats as unsupported).
-        if (ready.message === UNSUPPORTED || ready.message === 'Sign in again') this.standbySupported = false;
-        else this.standbyBackoffUntil = Date.now() + 2000;
+        if (this.sessionEpoch === epoch) {
+          if (ready.message === UNSUPPORTED || ready.message === 'Sign in again') this.standbySupported = false;
+          else this.standbyBackoffUntil = Date.now() + 2000;
+        }
         socket.destroy();
         return;
       }
-      if (ready?.type !== 'account-result' || ready.data?.standby !== true || this.stopped || this.current.state !== 'online') {
+      if (ready?.type !== 'account-result' || ready.data?.standby !== true || this.stopped || this.sessionEpoch !== epoch || this.current.state !== 'online') {
         socket.destroy();
         return;
       }
@@ -362,17 +489,20 @@ export class DirectoryRelayHost {
       // Wait for a friend to splice into this standby socket (or for the directory's 90 s idle refresh).
       const spliced = await readFrame(socket, 4096, 110_000);
       this.standbySockets.delete(socket);
-      if (spliced?.type === 'account-result' && spliced.data?.spliced === true && !this.stopped) {
+      if (spliced?.type === 'account-result' && spliced.data?.spliced === true && !this.stopped && this.sessionEpoch === epoch) {
         this.markActive();
         this.inject(socket);
         return;
       }
       socket.destroy();
     } catch {
-      socket?.destroy();
-      if (countedAsStandby) this.standbySockets.delete(socket!);
+      if (socket) {
+        this.dialingStandby.delete(socket);
+        socket.destroy();
+        if (countedAsStandby) this.standbySockets.delete(socket);
+      }
       // Clean idle timeout or transient network blip: small backoff before refreshing standby.
-      if (!this.stopped && this.current.state === 'online' && Date.now() < this.activeUntil) {
+      if (!this.stopped && this.sessionEpoch === epoch && this.current.state === 'online' && Date.now() < this.activeUntil) {
         this.standbyBackoffUntil = Math.max(this.standbyBackoffUntil, Date.now() + 250);
         this.warmStandby();
       }
@@ -397,7 +527,9 @@ export class DirectoryRelayHost {
         delay = Math.min(delay * 2, this.options.retryMaxMs ?? 30000);
       }
       if (this.stopped) break;
-      await new Promise<void>((resolve) => { const timer = setTimeout(resolve, wait); this.wake = () => { clearTimeout(timer); resolve(); }; });
+      // Randomized jitter prevents thundering-herd reconnect storms after a directory restart.
+      const jittered = Math.max(50, Math.round(wait * (0.5 + Math.random())));
+      await new Promise<void>((resolve) => { const timer = setTimeout(resolve, jittered); this.wake = () => { clearTimeout(timer); resolve(); }; });
       this.wake = undefined;
     }
   }
@@ -415,6 +547,7 @@ export class DirectoryRelayHost {
       const reply = await readFrame(socket, 4096, 10000);
       if (reply?.type === 'account-error') throw new Error(String(reply.message ?? 'Directory refused'));
       if (reply?.type !== 'account-result' || reply.data?.hosting !== true) throw new Error('Invalid directory reply');
+      this.sessionEpoch++;
       this.standbySupported = true;
       this.standbyBackoffUntil = 0;
       this.current = { state: 'online', detail: 'Friends on any network can reach this group through the SeedHost directory (encrypted end to end).', since: Date.now() };
@@ -431,6 +564,7 @@ export class DirectoryRelayHost {
         throw new Error('Invalid directory frame');
       }
     } finally {
+      this.sessionEpoch++;
       if (ping) clearInterval(ping);
       clearTimeout(this.standbyTimer);
       this.standbyTimer = undefined;
@@ -449,21 +583,40 @@ export class DirectoryRelayHost {
     const deadline = Date.now() + 12_000;
     for (let attempt = 0; attempt < 3 && !this.stopped; attempt++) {
       let socket: TLSSocket | undefined, answered = false;
+      const untrack = () => { if (socket) this.acceptSockets.delete(socket); };
       try {
         socket = await connectPeerDirect(this.identity, this.endpoint.fingerprint, this.endpoint.host, this.endpoint.port);
+        if (this.stopped) { socket.destroy(); return; }
+        this.acceptSockets.add(socket);
+        socket.once('close', untrack);
         socket.setNoDelay(true);
         await writeFrame(socket, { type: 'account', version: 1, op: 'relay-accept', payload: { session } });
         const reply = await readFrame(socket, 4096, 20000);
         answered = reply !== null && reply !== undefined;
         if (reply?.type !== 'account-result' || reply.data?.spliced !== true || this.stopped) throw new Error('Relay session refused');
+        socket.off('close', untrack);
+        this.acceptSockets.delete(socket);
         this.inject(socket);
         // Active group: warm standby sockets after answering the first friend so follow-up calls splice immediately.
         this.markActive();
         return;
       } catch {
-        socket?.destroy();
-        if (answered || Date.now() > deadline) return;
-        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+        if (socket) {
+          socket.off('close', untrack);
+          this.acceptSockets.delete(socket);
+          socket.destroy();
+        }
+        if (this.stopped || answered || Date.now() > deadline) return;
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            this.acceptWakes.delete(done);
+            resolve();
+          };
+          const timer = setTimeout(done, 250 * (attempt + 1));
+          timer.unref?.();
+          this.acceptWakes.add(done);
+        });
       }
     }
   }
@@ -479,7 +632,8 @@ export function directoryRouteFallback(endpoint: AccountEndpoint): PeerRouteFall
       const reply = await readFrame(socket, 4096, 25000);
       if (reply?.type === 'account-error') {
         const message = typeof reply.message === 'string' ? reply.message.slice(0, 200) : 'refused';
-        throw new PeerTransportError('PEER_DISCONNECTED', message === UNSUPPORTED ? 'the SeedHost directory cannot relay group connections yet' : message);
+        const code = message === HOST_OFFLINE_MESSAGE ? 'PEER_HOST_OFFLINE' : 'PEER_DISCONNECTED';
+        throw new PeerTransportError(code, message === UNSUPPORTED ? 'the SeedHost directory cannot relay group connections yet' : message);
       }
       if (reply?.type !== 'account-result' || reply.data?.spliced !== true) throw new PeerTransportError('PEER_DISCONNECTED', 'the SeedHost directory sent an invalid relay reply');
       return socket;
@@ -491,10 +645,12 @@ export function directoryRouteFallback(endpoint: AccountEndpoint): PeerRouteFall
     try {
       return await attemptConnect(identity, fingerprint);
     } catch (error) {
-      // Retry once silently on a brief host reconnect gap OR transient transport blip talking to the directory.
+      // Definitive offline answer: never retry internally so offline polls do not multiply 4x-8x.
+      if (error instanceof PeerTransportError && error.code === 'PEER_HOST_OFFLINE') throw error;
+      // Retry once silently on a brief host timeout/busy or transient transport blip talking to the directory.
       const msg = String((error as Error)?.message ?? '');
       const retryable = isRetryablePeerError(error) && !/cannot relay group connections yet/i.test(msg);
-      if (retryable || msg === HOST_OFFLINE_MESSAGE || /did not answer in time|Service is busy/i.test(msg)) {
+      if (retryable || /did not answer in time|Service is busy/i.test(msg)) {
         await new Promise((resolve) => setTimeout(resolve, 300));
         return attemptConnect(identity, fingerprint);
       }

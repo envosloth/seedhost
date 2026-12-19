@@ -1,8 +1,20 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, rm } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, readdir, rm } from 'node:fs/promises';
+import { fetchWithRetry, streamDownloadToFile } from './download-stream.js';
 import { isModName } from './mods.js';
 import path from 'node:path';
+
+const LINK_FALLBACK_CODES = new Set(['EPERM', 'ENOTSUP', 'EXDEV', 'EACCES']);
+async function publishExclusive(from: string, to: string): Promise<void> {
+  try {
+    await link(from, to);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? '';
+    if (!LINK_FALLBACK_CODES.has(code)) throw error;
+    await copyFile(from, to, constants.COPYFILE_EXCL);
+  }
+}
 
 export type ModLoader = 'fabric' | 'quilt' | 'forge' | 'neoforge' | 'paper' | 'purpur';
 export type ModSide = 'server' | 'client';
@@ -52,12 +64,12 @@ async function exists(file: string): Promise<boolean> {
 const newest = (versions: string[]) => versions.filter(isGameVersion)
   .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0] ?? null;
 
-/** NeoForge numbers releases after the Minecraft version: 21.1.x is 1.21.1, 21.0.x is 1.21, 26.x.y is 26.x. */
+/** NeoForge numbers releases after the Minecraft version: 21.1.x is 1.21.1, 21.0.x is 1.21, 26.x.y.z is 26.x (or 26.x.y when y > 0). */
 function neoforgeGameVersion(version: string): string | null {
-  const match = /^(\d+)\.(\d+)\./.exec(version);
+  const match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(version);
   if (!match) return null;
   const major = Number(match[1]), minor = Number(match[2]);
-  if (major >= 26) return `${major}.${minor}`;
+  if (major >= 26) return match[3] && match[3] !== '0' ? `${major}.${minor}.${match[3]}` : `${major}.${minor}`;
   if (major < 20) return null;
   return minor === 0 ? `1.${major}` : `1.${major}.${minor}`;
 }
@@ -65,9 +77,14 @@ function neoforgeGameVersion(version: string): string | null {
 /** Best-effort detection of the mod loader and Minecraft version from a server folder's launcher layout. */
 export async function detectModTarget(serverDir: string): Promise<ModTarget> {
   const libraries = path.join(serverDir, 'libraries');
-  const neoforge = newest(await names(path.join(libraries, 'net', 'neoforged', 'neoforge')).then((all) => all.map((v) => v.replace(/-beta$/, ''))))
-    ?? (await names(path.join(libraries, 'net', 'neoforged', 'neoforge')))[0];
-  if (neoforge) return { loader: 'neoforge', gameVersion: neoforgeGameVersion(neoforge) };
+  const neoforgeDirs = await names(path.join(libraries, 'net', 'neoforged', 'neoforge'));
+  if (neoforgeDirs.length) {
+    const parsed = neoforgeDirs
+      .filter((v) => neoforgeGameVersion(v) !== null)
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    const neoforge = parsed[0] ?? neoforgeDirs[0]!;
+    return { loader: 'neoforge', gameVersion: neoforgeGameVersion(neoforge) };
+  }
   const forge = (await names(path.join(libraries, 'net', 'minecraftforge', 'forge'))).map((v) => v.split('-')[0]!);
   if (forge.length) return { loader: 'forge', gameVersion: newest(forge) };
   const cacheJars = await readdir(path.join(serverDir, 'cache')).catch(() => [] as string[]);
@@ -146,6 +163,10 @@ const isSha512 = (value: unknown): value is string => typeof value === 'string' 
 
 /** release 0, beta 1, alpha (or anything unknown) 2: lower is more stable. */
 const channelRank = (type: unknown) => type === 'release' ? 0 : type === 'beta' ? 1 : 2;
+const publishedTimestamp = (v: Record<string, unknown>) => {
+  const parsed = Date.parse(str(v.date_published, 40));
+  return Number.isFinite(parsed) ? parsed : 0;
+};
 
 /**
  * The one "what should this mod update to" rule, for raw Modrinth versions. Only versions for this loader and
@@ -192,17 +213,17 @@ export class ModrinthClient {
   private async request(url: string, body?: unknown): Promise<Response> {
     let response: Response;
     try {
-      response = await fetch(url, body === undefined
-        ? { headers: { 'user-agent': this.userAgent, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs) }
-        : { method: 'POST', body: JSON.stringify(body), headers: { 'user-agent': this.userAgent, accept: 'application/json', 'content-type': 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs) });
+      response = await fetchWithRetry(url, body === undefined
+        ? { headers: { 'user-agent': this.userAgent, accept: 'application/json' }, redirect: 'error', timeoutMs: this.timeoutMs, retries: 2 }
+        : { method: 'POST', body: JSON.stringify(body), headers: { 'user-agent': this.userAgent, accept: 'application/json', 'content-type': 'application/json' }, redirect: 'error', timeoutMs: this.timeoutMs, retries: 2 });
     } catch (error) {
       throw new Error(`Modrinth is unreachable (${(error as Error).message}). Check your internet connection.`, { cause: error });
     }
     if (!response.ok) {
       await response.body?.cancel();
-      if (response.status === 429) throw new Error('Modrinth rate limit reached. Wait a minute and try again.');
-      if (response.status === 404) throw Object.assign(new Error('Mod not found on Modrinth (404)'), { code: 'ENOENT' });
-      throw new Error(`Modrinth returned HTTP ${response.status}`);
+      if (response.status === 429) throw Object.assign(new Error('Modrinth rate limit reached. Wait a minute and try again.'), { status: 429 });
+      if (response.status === 404) throw Object.assign(new Error('Mod not found on Modrinth (404)'), { code: 'ENOENT', status: 404 });
+      throw Object.assign(new Error(`Modrinth returned HTTP ${response.status}`), { status: response.status });
     }
     return response;
   }
@@ -298,7 +319,7 @@ export class ModrinthClient {
     const rank = (type: unknown) => type === 'release' ? 0 : type === 'beta' ? 1 : 2;
     const chosen = versions.map((v) => v as Record<string, unknown>)
       .filter((v) => v && Array.isArray(v.files) && v.files.length && Array.isArray(v.game_versions) && v.game_versions.includes(target.gameVersion) && Array.isArray(v.loaders) && v.loaders.some((loader) => typeof loader === 'string' && loaders.includes(loader)))
-      .sort((a, b) => rank(a.version_type) - rank(b.version_type) || str(b.date_published, 40).localeCompare(str(a.date_published, 40)))[0];
+      .sort((a, b) => rank(a.version_type) - rank(b.version_type) || publishedTimestamp(b) - publishedTimestamp(a))[0];
     if (!chosen) throw new Error(`${title} has no version for ${target.loader} ${target.gameVersion}`);
     return parseVersion(chosen);
   }
@@ -436,13 +457,14 @@ export class ModrinthClient {
   /** Fetch the newest .mrpack version metadata for a Modrinth modpack project. */
   async latestModpackVersion(projectId: string, gameVersion?: string): Promise<{ id: string; projectId: string; versionNumber: string; gameVersions: string[]; loaders: string[]; file: ModVersionFile }> {
     if (!isProjectKey(projectId)) throw new Error('Invalid Modrinth modpack id');
+    if (gameVersion !== undefined && !isGameVersion(gameVersion)) throw new Error('Invalid Minecraft version');
     const query = gameVersion ? `?game_versions=${encodeURIComponent(JSON.stringify([gameVersion]))}` : '';
     const versions = await this.json(`/project/${encodeURIComponent(projectId)}/version${query}`);
     if (!Array.isArray(versions)) throw new Error('Modrinth returned an unexpected modpack version list');
     const rank = (type: unknown) => type === 'release' ? 0 : type === 'beta' ? 1 : 2;
     const chosen = versions.map((v) => v as Record<string, unknown>)
       .filter((v) => v && Array.isArray(v.files) && v.files.some((f) => f && typeof f === 'object' && /\.mrpack$/i.test(String((f as Record<string, unknown>).filename))))
-      .sort((a, b) => rank(a.version_type) - rank(b.version_type) || str(b.date_published, 40).localeCompare(str(a.date_published, 40)))[0];
+      .sort((a, b) => rank(a.version_type) - rank(b.version_type) || publishedTimestamp(b) - publishedTimestamp(a))[0];
     if (!chosen) throw new Error('No verifiable .mrpack file is available for this modpack');
     const files = (chosen.files as Record<string, unknown>[]).filter((f) => /\.mrpack$/i.test(String(f.filename)));
     const raw = files.find((f) => f.primary === true) ?? files[0]!;
@@ -474,39 +496,37 @@ export class ModrinthClient {
     await mkdir(directory, { recursive: true });
     const st = await lstat(directory);
     if (st.isSymbolicLink() || !st.isDirectory()) throw new Error('Download folder must be an ordinary directory');
-    const response = await this.request(url.href);
-    if (!response.body) throw new Error('Modpack download returned no data');
     const temporary = path.join(directory, `${randomUUID()}.mrpack.download`);
-    const handle = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o644);
-    const hash = createHash('sha512');
-    let size = 0;
     try {
-      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-        size += chunk.length;
-        if (size > file.size || size > MAX_DOWNLOAD_BYTES) throw new Error(`${file.filename} exceeded declared size`);
-        hash.update(chunk);
-        let offset = 0;
-        while (offset < chunk.length) {
-          const { bytesWritten } = await handle.write(chunk, offset, chunk.length - offset);
-          if (!bytesWritten) throw new Error('Download write made no progress');
-          offset += bytesWritten;
+      let result;
+      try {
+        result = await streamDownloadToFile(url, temporary, {
+          maxBytes: Math.min(file.size, MAX_DOWNLOAD_BYTES),
+          expectedSize: file.size,
+          stallMs: 30_000,
+          retries: 2,
+          redirect: 'error',
+          headers: { 'user-agent': this.userAgent },
+          hashAlgorithms: ['sha512'],
+          mode: 0o644,
+          sync: true,
+        });
+      } catch (error) {
+        const message = (error as Error).message ?? '';
+        if (/exceeded allowed size|does not match expected metadata/i.test(message)) {
+          throw new Error(`${file.filename} failed its SHA-512 integrity check and was discarded`, { cause: error });
         }
+        throw error;
       }
-      await handle.sync();
-    } catch (error) {
-      await handle.close();
-      await rm(temporary, { force: true });
-      throw error;
+      if (result.bytes !== file.size || result.hashes.sha512 !== file.sha512) {
+        throw new Error(`${file.filename} failed its SHA-512 integrity check and was discarded`);
+      }
+      const verified = path.join(directory, file.filename);
+      await publishExclusive(temporary, verified);
+      return verified;
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
     }
-    await handle.close();
-    if (size !== file.size || hash.digest('hex') !== file.sha512) {
-      await rm(temporary, { force: true });
-      throw new Error(`${file.filename} failed its SHA-512 integrity check and was discarded`);
-    }
-    const verified = path.join(directory, file.filename);
-    try { await link(temporary, verified); }
-    finally { await rm(temporary, { force: true }); }
-    return verified;
   }
 
   /** Download into `directory` under a temporary name, verify size and SHA-512, and return the verified path. */
@@ -522,39 +542,37 @@ export class ModrinthClient {
     await mkdir(directory, { recursive: true });
     const stat = await lstat(directory);
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('Download folder must be an ordinary directory');
-    const response = await this.request(url.href);
-    if (!response.body) throw new Error('Download returned no data');
     const temporary = path.join(directory, `${randomUUID()}.download`);
-    const handle = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o644);
-    const hash = createHash('sha512');
-    let size = 0;
     try {
-      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-        size += chunk.length;
-        if (size > file.size || size > MAX_DOWNLOAD_BYTES) throw new Error(`${file.filename} is larger than Modrinth says it should be`);
-        hash.update(chunk);
-        let offset = 0;
-        while (offset < chunk.length) {
-          const { bytesWritten } = await handle.write(chunk, offset, chunk.length - offset);
-          if (!bytesWritten) throw new Error('Download write made no progress');
-          offset += bytesWritten;
+      let result;
+      try {
+        result = await streamDownloadToFile(url, temporary, {
+          maxBytes: Math.min(file.size, MAX_DOWNLOAD_BYTES),
+          expectedSize: file.size,
+          stallMs: 30_000,
+          retries: 2,
+          redirect: 'error',
+          headers: { 'user-agent': this.userAgent },
+          hashAlgorithms: ['sha512'],
+          mode: 0o644,
+          sync: true,
+        });
+      } catch (error) {
+        const message = (error as Error).message ?? '';
+        if (/exceeded allowed size|does not match expected metadata/i.test(message)) {
+          throw new Error(`${file.filename} failed its integrity check (SHA-512 or size mismatch); it was discarded`, { cause: error });
         }
+        throw error;
       }
-      await handle.sync();
-    } catch (error) {
-      await handle.close();
-      await rm(temporary, { force: true });
-      throw error;
+      if (result.bytes !== file.size || result.hashes.sha512 !== file.sha512) {
+        throw new Error(`${file.filename} failed its integrity check (SHA-512 or size mismatch); it was discarded`);
+      }
+      const verified = path.join(directory, file.filename);
+      await publishExclusive(temporary, verified);
+      return verified;
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
     }
-    await handle.close();
-    if (size !== file.size || hash.digest('hex') !== file.sha512) {
-      await rm(temporary, { force: true });
-      throw new Error(`${file.filename} failed its integrity check (SHA-512 or size mismatch); it was discarded`);
-    }
-    const verified = path.join(directory, file.filename);
-    try { await link(temporary, verified); }
-    finally { await rm(temporary, { force: true }); }
-    return verified;
   }
 }
 

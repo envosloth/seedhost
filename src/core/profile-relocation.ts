@@ -1,7 +1,7 @@
-import { cp, lstat, mkdir, open, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, readdir, readFile, rm, stat, statfs } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { durableWriteJson } from './atomic-fs.js';
 
 /** Small pointer kept in the default profile folder so later launches find a moved data folder. */
 export function dataLocationFile(defaultRoot: string): string {
@@ -76,31 +76,51 @@ function rebaseValue(value: unknown, from: string, to: string): { value: unknown
   return { value, changed: false };
 }
 
+const REBASE_EXCLUDED_DIRS = new Set([
+  'managed',
+  'stores',
+  'runtimes',
+  'updates',
+  'cache',
+  'code cache',
+  'gpucache',
+  'local storage',
+  'session storage',
+  'network',
+]);
+
 /**
  * Saved state records server folders, backup stores, ownership ledgers and bundled Java as absolute paths. After the
  * copy, every such path that pointed inside the old data folder is rewritten to the same place in the new one, so
  * no server is left pointing at a folder that is about to be deleted. Paths elsewhere (a world kept on another
- * drive) are left exactly as they were. Only the profile's own top-level JSON files are touched, never world data.
+ * drive) are left exactly as they were. Top-level and nested profile JSON configs are rebased, while world/store/
+ * runtime/browser-cache directories are never touched.
  */
 export async function rebaseProfilePaths(targetRoot: string, sourceRoot: string, skip: string | null = null): Promise<string[]> {
   const target = path.resolve(targetRoot), source = path.resolve(sourceRoot);
   const rewritten: string[] = [];
-  for (const entry of await readdir(target, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.json')) continue;
-    const file = path.join(target, entry.name);
-    if (skip && path.resolve(file) === skip) continue;
-    let parsed: unknown;
-    try { parsed = JSON.parse(await readFile(file, 'utf8')); } catch { continue; }
-    const result = rebaseValue(parsed, source, target);
-    if (!result.changed) continue;
-    // Same write discipline as the app's own state saves: keep the file's permissions, flush, then rename over it.
-    const mode = (await stat(file)).mode & 0o777;
-    const temporary = file + '.tmp-' + randomUUID();
-    const handle = await open(temporary, 'wx', mode);
-    try { await handle.writeFile(JSON.stringify(result.value)); await handle.sync(); } finally { await handle.close(); }
-    try { await rename(temporary, file); } finally { await rm(temporary, { force: true }); }
-    rewritten.push(entry.name);
+  async function visit(dir: string): Promise<void> {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (REBASE_EXCLUDED_DIRS.has(entry.name.toLowerCase())) continue;
+        await visit(file);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.json')) continue;
+      if (skip && path.resolve(file) === skip) continue;
+      let parsed: unknown;
+      try { parsed = JSON.parse(await readFile(file, 'utf8')); } catch { continue; }
+      const result = rebaseValue(parsed, source, target);
+      if (!result.changed) continue;
+      // Same write discipline as the app's own state saves: keep the file's permissions, flush, then rename over it.
+      const mode = (await stat(file)).mode & 0o777;
+      await durableWriteJson(file, result.value, { mode });
+      rewritten.push(path.relative(target, file));
+    }
   }
+  await visit(target);
   return rewritten;
 }
 
@@ -163,10 +183,7 @@ export async function relocateProfileData(sourceRoot: string, targetPath: string
     if (target === fallback) {
       await rm(pointer, { force: true });
     } else {
-      await mkdir(fallback, { recursive: true });
-      const temporary = pointer + '.tmp-' + randomUUID();
-      await writeFile(temporary, JSON.stringify({ version: 1, root: target }), 'utf8');
-      await rename(temporary, pointer);
+      await durableWriteJson(pointer, { version: 1, root: target }, { ensureDir: true, mode: 0o600 });
     }
   } catch (error) {
     // Roll back only the new copy. When moving back to the default folder, the pointer lives

@@ -1,7 +1,120 @@
 import { EventEmitter } from 'node:events';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createInterface } from 'node:readline';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { readdir } from 'node:fs/promises';
+import type { Readable } from 'node:stream';
 import { isJvmHousekeepingLine } from './crash-reports.js';
+
+const MAX_LINE_BYTES = 32 * 1024;
+
+/**
+ * Streaming line splitter that splits on `\r\n`, `\n`, and standalone `\r` while strictly capping
+ * buffered/emitted line length at 32 KiB UTF-8 bytes so runaway output can never OOM the app.
+ */
+function attachBoundedLineReader(stream: Readable, onLine: (line: string) => void): void {
+  const chunks: Buffer[] = [];
+  let bufferedBytes = 0;
+  let lastWasCr = false;
+
+  const flushLine = () => {
+    if (bufferedBytes === 0) {
+      chunks.length = 0;
+      return;
+    }
+    const line = (chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, bufferedBytes)).toString('utf8');
+    chunks.length = 0;
+    bufferedBytes = 0;
+    onLine(line);
+  };
+
+  const pushSlice = (buf: Buffer, start: number, end: number) => {
+    if (end <= start || bufferedBytes >= MAX_LINE_BYTES) return;
+    const take = Math.min(end - start, MAX_LINE_BYTES - bufferedBytes);
+    chunks.push(Buffer.from(buf.subarray(start, start + take)));
+    bufferedBytes += take;
+  };
+
+  stream.on('data', (raw: Buffer | string) => {
+    const buf = typeof raw === 'string' ? Buffer.from(raw, 'utf8') : raw;
+    let start = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const byte = buf[i]!;
+      if (lastWasCr) {
+        lastWasCr = false;
+        if (byte === 0x0a) { // second byte of \r\n
+          start = i + 1;
+          continue;
+        }
+      }
+      if (byte === 0x0a || byte === 0x0d) {
+        pushSlice(buf, start, i);
+        flushLine();
+        start = i + 1;
+        lastWasCr = byte === 0x0d;
+      }
+    }
+    if (start < buf.length) pushSlice(buf, start, buf.length);
+  });
+
+  stream.on('end', () => {
+    lastWasCr = false;
+    flushLine();
+  });
+}
+
+/** Terminate a process and any child/detached grandchild processes it spawned. */
+async function killProcessTree(pid: number): Promise<void> {
+  if (process.platform === 'win32') {
+    await new Promise<void>((resolve) => {
+      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { shell: false, windowsHide: true, timeout: 5_000 }, () => resolve());
+    });
+    try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    return;
+  }
+  // On POSIX, collect descendants via /proc (Linux) or pgrep (macOS/BSD) so detached grandchildren are killed too.
+  const targets = new Set<number>([pid]);
+  if (process.platform === 'linux') {
+    const entries = await readdir('/proc').catch(() => [] as string[]);
+    const children = new Map<number, number[]>();
+    for (const name of entries) {
+      if (!/^\d+$/.test(name)) continue;
+      const p = Number(name);
+      try {
+        const { readFile } = await import('node:fs/promises');
+        const stat = await readFile(`/proc/${p}/stat`, 'utf8');
+        const end = stat.lastIndexOf(')');
+        const ppid = Number(stat.slice(end + 1).trim().split(/\s+/)[1]);
+        if (Number.isInteger(ppid) && ppid > 0) {
+          const list = children.get(ppid) ?? [];
+          list.push(p);
+          children.set(ppid, list);
+        }
+      } catch { /* process exited */ }
+    }
+    const queue = [pid];
+    while (queue.length) {
+      const cur = queue.pop()!;
+      for (const childPid of children.get(cur) ?? []) {
+        if (!targets.has(childPid)) { targets.add(childPid); queue.push(childPid); }
+      }
+    }
+  } else {
+    const findChildren = (parentPid: number) => new Promise<number[]>((resolve) => {
+      execFile('pgrep', ['-P', String(parentPid)], { shell: false, timeout: 2_000 }, (_err, stdout) => {
+        resolve((stdout ?? '').split(/\s+/).map(Number).filter((n) => Number.isInteger(n) && n > 0));
+      });
+    });
+    const queue = [pid];
+    while (queue.length) {
+      const cur = queue.pop()!;
+      for (const childPid of await findChildren(cur)) {
+        if (!targets.has(childPid)) { targets.add(childPid); queue.push(childPid); }
+      }
+    }
+  }
+  for (const target of [...targets].reverse()) {
+    try { process.kill(target, 'SIGKILL'); } catch { /* already gone */ }
+  }
+}
 
 export type ServerProcessState = 'offline' | 'starting' | 'running' | 'stopping' | 'failed';
 
@@ -196,21 +309,52 @@ export class ServerProcess extends EventEmitter {
         this.emit('line', line);
       };
       let readinessTimer: ReturnType<typeof setTimeout> | undefined;
+      let closeGuardTimer: ReturnType<typeof setTimeout> | undefined;
+      let startupRejected = false;
+      const settleFailedStartup = () => {
+        if (startupRejected || !startupError) return;
+        startupRejected = true;
+        clearTimeout(readinessTimer);
+        clearTimeout(closeGuardTimer);
+        if (this.launch === launch) {
+          launch.child = undefined;
+          this.setState('failed', launch);
+        }
+        const detail = bindReason
+          ? `Configured Minecraft port is unavailable: ${bindReason}. Stop the conflicting process or change the server/gateway port, then retry.`
+          : startupLines.length ? `Startup log:\n${startupLines.join('\n')}` : '';
+        reject(detail ? new Error(`${startupError.message}. ${detail}`, { cause: startupError }) : startupError);
+        resolveClosed();
+      };
       const failStartup = (error: Error, terminate: boolean): void => {
         if (ready || startupError) return;
         startupError = error;
         clearTimeout(readinessTimer);
         this.setState('failed', launch);
-        if (terminate && this.launch === launch && child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-          child.kill('SIGKILL');
+        if (terminate && this.launch === launch && child.pid !== undefined) {
+          const targetPid = child.pid;
+          void killProcessTree(targetPid).finally(() => {
+            child.stdout.destroy();
+            child.stderr.destroy();
+            child.stdin.destroy();
+          });
+          // Bounded fallback in case an inherited pipe keeps 'close' from firing promptly.
+          closeGuardTimer = setTimeout(() => {
+            child.stdout.destroy();
+            child.stderr.destroy();
+            child.stdin.destroy();
+            settleFailedStartup();
+          }, 3_000);
+          closeGuardTimer.unref?.();
         }
       };
       child.once('close', () => {
         clearTimeout(readinessTimer);
+        clearTimeout(closeGuardTimer);
         if (!ready) failStartup(new Error('Server exited before stdout readiness'), false);
         if (this.launch === launch) {
           launch.child = undefined;
-          if (startupError) {
+          if (startupError || launch.shutdownError || launch.consoleError) {
             this.setState('failed', launch);
           } else if (this.currentState !== 'failed') {
             this.setState('offline', launch);
@@ -218,10 +362,8 @@ export class ServerProcess extends EventEmitter {
         }
         // close, unlike exit, guarantees both output streams have drained their diagnostics.
         if (startupError) {
-          const detail = bindReason
-            ? `Configured Minecraft port is unavailable: ${bindReason}. Stop the conflicting process or change the server/gateway port, then retry.`
-            : startupLines.length ? `Startup log:\n${startupLines.join('\n')}` : '';
-          reject(detail ? new Error(`${startupError.message}. ${detail}`, { cause: startupError }) : startupError);
+          settleFailedStartup();
+          return;
         }
         resolveClosed();
       });
@@ -246,9 +388,7 @@ export class ServerProcess extends EventEmitter {
       readinessTimer = setTimeout(() => {
         failStartup(new Error(`Server stdout readiness timed out after ${this.profile.startTimeoutMs ?? 60_000} ms`), true);
       }, this.profile.startTimeoutMs ?? 60_000);
-      const stdout = createInterface({ input: child.stdout, crlfDelay: Infinity });
-      const stderr = createInterface({ input: child.stderr, crlfDelay: Infinity });
-      stdout.on('line', (line: string) => {
+      attachBoundedLineReader(child.stdout, (line: string) => {
         if (this.launch !== launch) return;
         captureLine(line);
         if (this.launch === launch && !ready && !startupError && this.currentState === 'starting' && line.includes(this.profile.readyPattern ?? 'Done (')) {
@@ -258,7 +398,7 @@ export class ServerProcess extends EventEmitter {
           resolve();
         }
       });
-      stderr.on('line', (line: string) => {
+      attachBoundedLineReader(child.stderr, (line: string) => {
         if (this.launch === launch) captureLine(line);
       });
     });

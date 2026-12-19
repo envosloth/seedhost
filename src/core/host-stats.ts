@@ -1,4 +1,5 @@
 import { cpus, freemem, totalmem } from 'node:os';
+import { readFileSync } from 'node:fs';
 
 /**
  * Live statistics a hosting PC shares with its group while someone is viewing its server page. Numbers only: no
@@ -151,10 +152,39 @@ export class MachineCpu {
   }
 }
 
-export function machineMemory(): { memoryUsedMiB: number | null; memoryTotalMiB: number | null } {
-  const total = totalmem(), free = freemem();
-  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(free) || free < 0) return { memoryUsedMiB: null, memoryTotalMiB: null };
-  return { memoryUsedMiB: Math.round(Math.max(0, total - free) / 1048576), memoryTotalMiB: Math.round(total / 1048576) };
+/** Parse `MemAvailable` from Linux `/proc/meminfo` in bytes, or null when missing/malformed. */
+export function parseLinuxMemAvailableBytes(meminfo: string): number | null {
+  if (typeof meminfo !== 'string') return null;
+  const match = /^MemAvailable:\s+(\d+)\s+kB\s*$/m.exec(meminfo);
+  if (!match) return null;
+  const kib = Number(match[1]);
+  if (!Number.isSafeInteger(kib) || kib < 0) return null;
+  const bytes = kib * 1024;
+  return Number.isFinite(bytes) && bytes >= 0 ? bytes : null;
+}
+
+export function machineMemory(options?: {
+  platform?: string;
+  meminfo?: string | null;
+  totalBytes?: number;
+  freeBytes?: number;
+}): { memoryUsedMiB: number | null; memoryTotalMiB: number | null } {
+  const platform = options?.platform ?? process.platform;
+  const total = options?.totalBytes ?? totalmem();
+  const free = options?.freeBytes ?? freemem();
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(free) || free < 0) {
+    return { memoryUsedMiB: null, memoryTotalMiB: null };
+  }
+  let available = free;
+  if (platform === 'linux') {
+    let info = options?.meminfo;
+    if (info === undefined) {
+      try { info = readFileSync('/proc/meminfo', 'utf8'); } catch { info = null; }
+    }
+    const parsed = typeof info === 'string' ? parseLinuxMemAvailableBytes(info) : null;
+    if (parsed !== null) available = parsed;
+  }
+  return { memoryUsedMiB: Math.round(Math.max(0, total - available) / 1048576), memoryTotalMiB: Math.round(total / 1048576) };
 }
 
 const round = (value: number | null | undefined, max: number, digits = 0): number | null => {

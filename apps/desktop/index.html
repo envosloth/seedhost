@@ -532,6 +532,7 @@
           <section id="hosting-groups-card" class="social-section groups-card" aria-labelledby="hosting-groups-heading">
             <div class="social-section-head"><h2 id="hosting-groups-heading">Your hosting groups</h2>
               <div class="social-section-actions"><button id="hosting-requests-refresh" type="button" class="text-button" hidden>Check groups</button>
+                <button id="friends-paste-invite" type="button" class="button button-small" data-hint="Join a hosting group using a link or invite code a friend sent you.">Join with link…</button>
                 <div class="new-group"><button id="friends-new-group" type="button" class="button button-small" aria-haspopup="menu" aria-expanded="false" aria-controls="friends-new-group-menu"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New group</button>
                   <div id="friends-new-group-menu" class="menu new-group-menu" role="menu" aria-label="Choose the world for the new group" hidden></div></div></div></div>
             <ol id="groups-howto" class="groups-howto" aria-label="How hosting groups work">
@@ -597,7 +598,22 @@
                 <label class="keep-online-mode" for="keep-online-mode-address"><input id="keep-online-mode-address" type="radio" name="keep-online-mode" value="address" checked><span class="keep-online-mode-copy"><strong>Address + hand-offs</strong><small>Keeps the group’s address up and stores the world between hosts. It never runs Minecraft.</small></span></label>
                 <label class="keep-online-mode" for="keep-online-mode-server"><input id="keep-online-mode-server" type="radio" name="keep-online-mode" value="server"><span class="keep-online-mode-copy"><strong>Address + server</strong><small>Also runs the world whenever nobody else hosts. A friend’s Start moves hosting to their PC.</small></span></label>
               </fieldset>
-              <div class="keep-online-status-row"><p id="keep-online-status" class="keep-online-status" role="status" aria-live="polite">Checking…</p><button id="keep-online-address-setup" type="button" class="button button-small button-primary" hidden>Set up the group’s address</button></div>
+              <ol id="keep-online-steps" class="keep-online-steps" aria-label="Group address setup steps" hidden>
+                <li data-step="approve">Approve playit.gg</li>
+                <li data-step="address">Create group address</li>
+                <li data-step="online">Ready for friends</li>
+              </ol>
+              <div class="keep-online-status-row"><p id="keep-online-status" class="keep-online-status" role="status" aria-live="polite">Checking…</p><div class="keep-online-status-actions"><button id="keep-online-address-setup" type="button" class="button button-small button-primary" hidden>Set up the group’s address</button><button id="keep-online-reopen" type="button" class="button button-small" hidden>Open playit.gg again</button><button id="keep-online-agents" type="button" class="button button-small" hidden>Manage agents on playit.gg</button></div></div>
+              <div id="keep-online-recovery" class="keep-online-recovery" hidden>
+                <p id="keep-online-recovery-note" class="field-help"></p>
+                <div id="keep-online-alternatives" class="keep-online-alternatives" hidden>
+                  <p class="subtle-label">Alternative ways to connect</p>
+                  <ul id="keep-online-fallback-list" class="keep-online-fallback-list" aria-label="Fallback join addresses"></ul>
+                  <div class="keep-online-actions">
+                    <button id="keep-online-use-per-host" type="button" class="button button-small">Use per-host addresses instead</button>
+                  </div>
+                </div>
+              </div>
               <dl id="keep-online-facts" class="keep-online-facts" hidden>
                 <div><dt>Kept online by</dt><dd id="keep-online-by"></dd></div>
                 <div><dt>Mode</dt><dd id="keep-online-mode-label"></dd></div>
@@ -612,7 +628,7 @@
             </section>
           </section>
             <div id="hosting-invite-section" class="hosting-invite-section">
-            <div class="compact-heading"><h3 data-hint="Choose a friend below to invite to host. They accept in their app.">Invite to host <strong id="hosting-server-name">this server</strong></h3><button id="hosting-share-link" type="button" class="text-button" data-hint="Copies a short invite message with the download link so a friend who doesn’t have the app yet can install it.">Copy install link</button></div>
+            <div class="compact-heading"><h3 data-hint="Choose a friend below to invite to host. They accept in their app.">Invite to host <strong id="hosting-server-name">this server</strong></h3><button id="hosting-share-link" type="button" class="text-button" data-hint="Copies a group hosting link. Friends with Seed Hosting open it to join right away; friends without it download Seed Hosting and get prompted to join automatically.">Copy group invite link</button></div>
             <ul id="hosting-friend-list" class="friend-list" aria-label="Friends available to invite to host"></ul>
             <form id="hosting-add-form" class="account-invite-form" hidden>
               <label for="hosting-add-username" data-hint="Sends an ordinary friend request. Hosting access needs a separate group invitation.">Add a friend by username</label>
@@ -1172,6 +1188,31 @@
       <button id="zip-import-cancel" type="button" class="button">Cancel</button>
       <button id="zip-import-go" type="button" class="button button-primary">Import</button>
     </footer>
+  </dialog>
+  <dialog id="group-invite-link-dialog" class="sheet account-dialog group-invite-link-dialog" aria-labelledby="group-invite-link-title">
+    <div class="sheet-head"><div><h2 id="group-invite-link-title">Join hosting group?</h2></div><button id="group-invite-link-close" type="button" class="icon-button" aria-label="Close group invitation" data-hint="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div id="group-invite-paste-section" class="group-invite-paste-section" hidden>
+      <p class="field-help">Paste the group hosting link or invite code your friend sent you.</p>
+      <label for="group-invite-paste-input">Group invite link or code</label>
+      <div class="account-input-row">
+        <input id="group-invite-paste-input" type="text" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="https://seedhost.org/join#code=… or SEEDHOST-…">
+        <button id="group-invite-paste-submit" type="button" class="button button-primary">Check invite</button>
+      </div>
+    </div>
+    <div id="group-invite-confirm-section" class="group-invite-confirm-section" hidden>
+      <p id="group-invite-link-summary" class="group-invite-link-summary"></p>
+      <p id="group-invite-link-detail" class="field-help">Joining lets you take turns hosting this world with the group. Nothing is downloaded or started until you choose.</p>
+      <p id="group-invite-link-warning" class="notice notice-warning" hidden></p>
+      <div class="form-field group-invite-name-field">
+        <label for="group-invite-link-name">Your name in this group</label>
+        <input id="group-invite-link-name" type="text" maxlength="50" autocomplete="off" spellcheck="false" placeholder="Your name">
+      </div>
+      <footer class="location-dialog-footer">
+        <button id="group-invite-link-dismiss" type="button" class="button">Not now</button>
+        <button id="group-invite-link-accept" type="button" class="button button-primary">Join group</button>
+      </footer>
+    </div>
+    <p id="group-invite-link-error" class="field-help is-error" role="alert" hidden></p>
   </dialog>
   <div id="zip-drop-overlay" class="zip-drop-overlay" hidden><div class="zip-drop-card"><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg><strong>Drop to import this server</strong><span>A server folder or .zip</span></div></div>
   <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>

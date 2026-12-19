@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PlayitApiRefusal } from './playit-network.js';
+import { durableWriteJson } from './atomic-fs.js';
 
 /*
  * Address health: notice by itself when a public address was deleted on playit.gg (this PC's agent, a world's
@@ -19,23 +19,52 @@ export type DeletedPart = 'agent' | 'tunnel';
 export type HealthVerdict = { state: 'ok' } | { state: 'missing'; what: DeletedPart };
 export type PlayitApi = (key: string, route: string, payload?: unknown) => Promise<any>;
 
+export type PlayitListCache = Map<PlayitApi, Map<string, Promise<any>>>;
+
 /**
  * Does playit still have the agent behind `key` and the tunnel `tunnelId`? One call: playit refuses a deleted
  * agent's key at once (AgentNotFound / InvalidAgentKey), and a deleted tunnel is simply absent from the list.
  * Throws when the answer is uncertain (network, an unexpected reply), so nothing is ever called deleted on a guess.
  */
-export async function checkPlayitAddress(api: PlayitApi, key: string, target: { agentId: string; tunnelId: string }): Promise<HealthVerdict> {
+export async function checkPlayitAddress(
+  api: PlayitApi,
+  key: string,
+  target: { agentId: string; tunnelId: string },
+  listCache?: PlayitListCache,
+): Promise<HealthVerdict> {
   let list: any;
-  try { list = await api(key, '/v1/tunnels/list'); }
+  try {
+    if (listCache) {
+      let byKey = listCache.get(api);
+      if (!byKey) { byKey = new Map(); listCache.set(api, byKey); }
+      let pending = byKey.get(key);
+      if (!pending) {
+        pending = api(key, '/v1/tunnels/list');
+        byKey.set(key, pending);
+        pending.catch(() => undefined);
+      }
+      list = await pending;
+    } else {
+      list = await api(key, '/v1/tunnels/list');
+    }
+  }
   catch (error) { if (agentGone(error)) return { state: 'missing', what: 'agent' }; throw error; }
   if (!Array.isArray(list?.tunnels) || list.tunnels.length > 1000) throw new Error('Unexpected playit tunnel list');
-  return list.tunnels.some((entry: any) => entry?.id === target.tunnelId) ? { state: 'ok' } : { state: 'missing', what: 'tunnel' };
+  const matched = list.tunnels.some((entry: any) =>
+    entry?.id === target.tunnelId
+    && (!target.agentId || entry?.origin === undefined || entry?.origin?.details?.agent_id === target.agentId),
+  );
+  return matched ? { state: 'ok' } : { state: 'missing', what: 'tunnel' };
+}
+
+export interface HealthCheckContext {
+  listCache: PlayitListCache;
 }
 
 /** One address to watch. `onDeleted`/`onRestored` run once when the verdict changes. */
 export interface HealthTarget {
   id: string;
-  check(): Promise<HealthVerdict>;
+  check(context?: HealthCheckContext): Promise<HealthVerdict>;
   onDeleted?(what: DeletedPart): void | Promise<void>;
   onRestored?(): void | Promise<void>;
 }
@@ -127,6 +156,7 @@ export class AddressHealthMonitor {
     }
     const wakeAll = this.wakeAll;
     this.wakeAll = false;
+    const roundContext: HealthCheckContext = { listCache: new Map() };
     for (const target of targets) {
       let entry = this.entries.get(target.id);
       if (!entry) { entry = { misses: 0, failures: 0, nextAt: 0, deleted: null, target }; this.entries.set(target.id, entry); }
@@ -134,7 +164,7 @@ export class AddressHealthMonitor {
       if (!wakeAll && entry.nextAt > now) continue;
       if (this.options.busy?.()) break;
       let verdict: HealthVerdict;
-      try { verdict = await target.check(); }
+      try { verdict = await target.check(roundContext); }
       catch {
         // Uncertain: neither a deletion nor proof of health. Wait longer each time playit keeps failing.
         entry.failures++;
@@ -193,7 +223,7 @@ export function groupHealthTargets(groups: Iterable<{ fingerprint: string; holde
     const { key, record } = credential;
     targets.push({
       id: `group:${fingerprint}`,
-      check: () => checkPlayitAddress(api, key, record),
+      check: (context) => checkPlayitAddress(api, key, record, context?.listCache),
       onDeleted: () => holder.markSharedAddressGone(true),
       onRestored: () => holder.markSharedAddressGone(false),
     });
@@ -228,13 +258,7 @@ export class OldAddressChoices {
     const next = this.queue.catch(() => undefined).then(async () => {
       const choices = await this.read();
       mutate(choices);
-      await mkdir(this.root, { recursive: true });
-      const temporary = `${this.file}.${randomUUID()}.tmp`;
-      try {
-        const handle = await open(temporary, 'wx', 0o600);
-        try { await handle.writeFile(JSON.stringify(choices)); await handle.sync(); } finally { await handle.close(); }
-        await rename(temporary, this.file);
-      } finally { await rm(temporary, { force: true }); }
+      await durableWriteJson(this.file, choices, { ensureDir: true, mode: 0o600 });
       return choices;
     });
     this.queue = next;

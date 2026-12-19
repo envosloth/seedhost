@@ -1,4 +1,5 @@
 import { safeDirectEndpoint, PlayitApiRefusal } from './playit-network.js';
+import { AGENT_CHECK_IN_MS, AGENT_OVER_LIMIT_HELP, agentLogRefusal, createOnceAgentCheckedIn } from './public-address.js';
 
 /*
  * The Bedrock half of a public address: one playit "minecraft-bedrock" UDP tunnel per world, carried by the same
@@ -45,7 +46,15 @@ async function list(api: PlayitApi, key: string): Promise<any[]> {
   return data.tunnels;
 }
 
-export interface BedrockTunnelOptions { agentId: string; name: string; localPort: number; pollMs?: number; createVisibleMs?: number }
+export interface BedrockTunnelOptions {
+  agentId: string;
+  name: string;
+  localPort: number;
+  pollMs?: number;
+  createVisibleMs?: number;
+  agentReadyMs?: number;
+  agentLogPath?: string;
+}
 
 /** Exactly one Bedrock tunnel with this name on this agent, forwarding to 127.0.0.1:localPort. Never a second one. */
 export async function ensureBedrockTunnel(api: PlayitApi, key: string, options: BedrockTunnelOptions): Promise<{ tunnelId: string; endpoint: BedrockEndpoint | null }> {
@@ -55,9 +64,20 @@ export async function ensureBedrockTunnel(api: PlayitApi, key: string, options: 
   if (tunnels.length > 1) throw new Error('playit lists more than one Bedrock tunnel for this world. Remove the extra one in your playit account.');
   let tunnel = tunnels[0];
   if (!tunnel) {
-    const created = await api(key, '/tunnels/create', { name, tunnel_type: 'minecraft-bedrock', port_type: 'udp', port_count: 1,
+    const request = {
+      name, tunnel_type: 'minecraft-bedrock', port_type: 'udp', port_count: 1,
       origin: { type: 'agent', data: { agent_id: agentId, local_ip: '127.0.0.1', local_port: localPort } }, enabled: true,
-      alloc: { type: 'region', details: { region: 'global' } }, firewall_id: null, proxy_protocol: null });
+      alloc: { type: 'region', details: { region: 'global' } }, firewall_id: null, proxy_protocol: null,
+    };
+    const created = await createOnceAgentCheckedIn(
+      () => api(key, '/tunnels/create', request),
+      {
+        waitMs: options.agentReadyMs ?? AGENT_CHECK_IN_MS,
+        pollMs: options.pollMs ?? 2000,
+        refusal: options.agentLogPath ? () => agentLogRefusal(options.agentLogPath!, AGENT_OVER_LIMIT_HELP) : undefined,
+        message: 'playit hasn’t seen this PC’s playit agent come online yet, so it can’t make the Bedrock address. Try again in a minute.',
+      },
+    );
     // playit lists a new tunnel a few seconds after acknowledging it.
     const deadline = Date.now() + (options.createVisibleMs ?? 60_000);
     for (;;) {

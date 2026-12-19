@@ -18,10 +18,11 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
   const index = await readModIndex(serverDir);
   const target = await modTarget(serverDir, index);
   assertModTarget(target);
-  const selected = new Map<string, { project: ModProject; version: ModVersion; targets: ModSide[] }>();
+  let selected = new Map<string, { project: ModProject; version: ModVersion; targets: ModSide[] }>();
   const projectCache = new Map<string, ModProject>();
   const versionCache = new Map<string, ModVersion>();
-  let visits = 0;
+  const compatibleCache = new Map<string, ModVersion>();
+  const pins = new Map<string, string>();
   const expectedProjectType = isPluginLoader(target.loader) ? 'plugin' : 'mod';
   const getProject = async (key: string) => {
     const cached = projectCache.get(key);
@@ -40,6 +41,14 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
     }
     return version;
   };
+  const getCompatibleVersion = async (project: ModProject) => {
+    let version = compatibleCache.get(project.id);
+    if (!version) {
+      version = await client.compatibleVersion(project.id, target, project.title);
+      compatibleCache.set(project.id, version);
+    }
+    return version;
+  };
   // An unpinned dependency ("needs Fabric API", any version) that is already installed for this exact target and
   // still fits is kept. Otherwise a routine upstream update of the dependency would block every install and update.
   const installedVersion = async (projectId: string): Promise<ModVersion | undefined> => {
@@ -50,26 +59,62 @@ export async function installMod(serverDir: string, stagingRoot: string, client:
     }
     return undefined;
   };
-  const dependents = new Map<string, string>();
-  const visit = async (key: string | null, pinned: string | null, inherited: ModSide[] | undefined, depth: number, parentTitle?: string): Promise<void> => {
-    if (++visits > 1000 || depth > 32 || selected.size > 100) throw new Error('Mod dependency graph exceeds the safety limit');
-    const pinnedVersion = pinned ? await getVersion(pinned) : undefined;
-    if (pinnedVersion && key && pinnedVersion.projectId !== key) throw new Error('Required dependency version belongs to another project');
-    const project = await getProject(key ?? pinnedVersion!.projectId);
-    const previous = selected.get(project.id);
-    if (previous && pinned && previous.version.id !== pinned) throw new Error(`Conflicting required versions of ${project.title}; nothing installed`);
-    if (parentTitle && !dependents.has(project.id)) dependents.set(project.id, parentTitle);
-    const version = previous?.version ?? pinnedVersion ?? (depth > 0 ? await installedVersion(project.id) : undefined) ?? await client.compatibleVersion(project.id, target, project.title);
-    if (version.projectId !== project.id || !versionCompatible(version, target)) throw new Error(`${project.title} has no version for ${target.loader} ${target.gameVersion}`);
-    const wanted = inherited ?? project.placement;
-    if (wanted.some((side) => !project.supportedSides.includes(side))) throw new Error(`${project.title} does not support the required mod target`);
-    const merged = (['server', 'client'] as const).filter((side) => wanted.includes(side) || previous?.targets.includes(side));
-    if (previous && merged.length === previous.targets.length) return; // Cycles are bounded and side propagation reaches a fixed point.
-    selected.set(project.id, { project, version, targets: merged });
-    if (selected.size > 100) throw new Error('Mod dependency graph exceeds the safety limit');
-    for (const dependency of version.requiredProjects) await visit(dependency.projectId, dependency.versionId, merged, depth + 1, project.title);
-  };
-  await visit(input.projectId, input.versionId ?? null, input.targets, 0);
+  let dependents = new Map<string, string>();
+  for (let pass = 0; ; pass++) {
+    if (pass > 100) throw new Error('Mod dependency graph exceeds the safety limit');
+    selected = new Map();
+    dependents = new Map();
+    let visits = 0;
+    let repinNeeded = false;
+    const visit = async (key: string | null, pinned: string | null, inherited: ModSide[] | undefined, depth: number, parentTitle?: string): Promise<void> => {
+      if (repinNeeded) return;
+      if (++visits > 1000 || depth > 32 || selected.size > 100) throw new Error('Mod dependency graph exceeds the safety limit');
+      const pinnedVersion = pinned ? await getVersion(pinned) : undefined;
+      if (pinnedVersion && key && pinnedVersion.projectId !== key) throw new Error('Required dependency version belongs to another project');
+      const project = await getProject(key ?? pinnedVersion!.projectId);
+      const previous = selected.get(project.id);
+      if (pinned) {
+        if (pinnedVersion!.projectId !== project.id || !versionCompatible(pinnedVersion!, target)) {
+          throw new Error(`${project.title} has no version for ${target.loader} ${target.gameVersion}`);
+        }
+        const existingPin = pins.get(project.id);
+        if (existingPin && existingPin !== pinned) throw new Error(`Conflicting required versions of ${project.title}; nothing installed`);
+        if (!existingPin) pins.set(project.id, pinned);
+        if (previous && previous.version.id !== pinned) {
+          // A previous branch picked an unpinned default version; restart resolution with this pin locked in
+          // so orphaned transitive dependencies from the old unpinned version are discarded cleanly.
+          repinNeeded = true;
+          return;
+        }
+      }
+      if (parentTitle && !dependents.has(project.id)) dependents.set(project.id, parentTitle);
+      const effectivePin = pinned ?? pins.get(project.id) ?? null;
+      const effectivePinnedVersion = effectivePin ? await getVersion(effectivePin) : undefined;
+      const version = previous?.version ?? effectivePinnedVersion ?? (depth > 0 ? await installedVersion(project.id) : undefined) ?? await getCompatibleVersion(project);
+      if (version.projectId !== project.id || !versionCompatible(version, target)) throw new Error(`${project.title} has no version for ${target.loader} ${target.gameVersion}`);
+      let wanted: ModSide[];
+      if (depth === 0) {
+        wanted = inherited ?? project.placement;
+        if (wanted.some((side) => !project.supportedSides.includes(side))) throw new Error(`${project.title} does not support the required mod target`);
+      } else {
+        const base = inherited ?? project.placement;
+        wanted = base.filter((side) => project.supportedSides.includes(side));
+        if (!wanted.length) throw new Error(`${project.title} does not support the required mod target`);
+      }
+      const merged = (['server', 'client'] as const).filter((side) => wanted.includes(side) || previous?.targets.includes(side));
+      if (previous && merged.length === previous.targets.length) return; // Cycles are bounded and side propagation reaches a fixed point.
+      selected.set(project.id, { project, version, targets: merged });
+      if (selected.size > 100) throw new Error('Mod dependency graph exceeds the safety limit');
+      // Visit pinned dependencies before unpinned ones to avoid unnecessary re-resolution passes.
+      const ordered = [...version.requiredProjects].sort((a, b) => Number(Boolean(b.versionId)) - Number(Boolean(a.versionId)));
+      for (const dependency of ordered) {
+        await visit(dependency.projectId, dependency.versionId, merged, depth + 1, project.title);
+        if (repinNeeded) return;
+      }
+    };
+    await visit(input.projectId, input.versionId ?? null, input.targets, 0);
+    if (!repinNeeded) break;
+  }
 
   for (const mod of selected.values()) {
     for (const conflict of mod.version.incompatibleProjects) {

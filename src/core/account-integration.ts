@@ -1,11 +1,11 @@
-import { readFile, mkdir, open, rename, rm } from 'node:fs/promises';
-import { randomUUID, createHash } from 'node:crypto';
+import { readFile, rm, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { AccountClient, AccountOperationError, accountUsername, accountPassword, accountSignInPassword, type AccountEndpoint } from './accounts.js';
 import { decodeInvite, inviteRoutes, USERNAME_INVITE_HOURS } from './invites.js';
 import { isPrivateEndpointHost } from './endpoints.js';
 import { fingerprintOK } from './relay-friends-store.js';
-import { syncDirectory } from './snapshots.js';
+import { durableWriteFile, durableWriteJson } from './atomic-fs.js';
 import { isRetryablePeerError, type PeerIdentity } from './peer-transport.js';
 import { relayFriends } from './relay-client.js';
 import type { SeedHostApplication } from './application.js';
@@ -25,7 +25,10 @@ const MAX_RETRACT=20;
 const MAX_REMEMBERED_WITHDRAWN=1000;
 /** Profile reads are cached this long; a photo is cached by its content hash for as long as the app runs. */
 const PROFILE_TTL=60000;
+const MAX_PROFILE_CACHE=256;
 const MAX_PHOTO_CACHE=300;
+/** Directory/client clock skew tolerance for timestamps issued by the directory. */
+const CLOCK_SKEW_MS=24*60*60*1000;
 // Photos come from the shared directory, which admits only a limited number of new connections at once: download a
 // few at a time so a long friends list never crowds out other people's sign-ins and invitations.
 const MAX_PHOTO_FETCHES=4;
@@ -51,6 +54,7 @@ export class AccountIntegration {
   }
   /** Whether the directory speaks protocol 2 (profiles); an older answer is re-checked after ten minutes. */
   private support?:{supported:boolean;features:string[];at:number};
+  private sessionCache?:{key:string;session:Session};
   private profileOwner='';
   private readonly profileCache=new Map<string,{at:number;profile:PublicProfile|null}>();
   private readonly photoCache=new Map<string,string|null>();
@@ -60,16 +64,25 @@ export class AccountIntegration {
   private get file(){return path.join(this.root,'account.enc');}
   private async load():Promise<Session|null>{
     if(!this.client)return null;
-    let bytes:Buffer;try{bytes=await readFile(this.file);}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return null;throw e;}
+    let info;
+    try{info=await stat(this.file,{bigint:true});}
+    catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT'){this.sessionCache=undefined;return null;}throw e;}
+    const key=`${info.ino}:${info.size}:${info.mtimeNs}`;
+    if(this.sessionCache&&this.sessionCache.key===key)return {...this.sessionCache.session};
+    let bytes:Buffer;
+    try{bytes=await readFile(this.file);}
+    catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT'){this.sessionCache=undefined;return null;}throw e;}
     try {
       const v=JSON.parse(this.vault.decrypt(bytes)) as Session;
       if(!fingerprintOK(v.token)||accountUsername(v.username)!==v.username||!Number.isSafeInteger(v.expiresAt)||v.service?.fingerprint!==this.client.endpoint.fingerprint)throw new Error();
+      this.sessionCache={key,session:{...v}};
       return v;
-    }catch{throw new Error('Saved account could not be read; it was left unchanged');}
+    }catch{this.sessionCache=undefined;throw new Error('Saved account could not be read; it was left unchanged');}
   }
   private async store(s:Session){
-    await mkdir(this.root,{recursive:true});const temp=this.file+'.'+randomUUID()+'.tmp',h=await open(temp,'wx',0o600);
-    try {try{await h.writeFile(this.vault.encrypt(JSON.stringify(s)));await h.sync();}finally{await h.close();}await rename(temp,this.file);await syncDirectory(this.root);}finally{await rm(temp,{force:true});}
+    const encrypted=this.vault.encrypt(JSON.stringify(s));
+    this.sessionCache=undefined;
+    await durableWriteFile(this.file,encrypted,{ensureDir:true,mode:0o600});
   }
   async status(){
     if(!this.client)return {configured:false,signedIn:false,online:false,username:null,detail:'Online accounts are not connected in this build yet. Local hosting still works.'};
@@ -129,10 +142,11 @@ export class AccountIntegration {
   private socialId(id:unknown):string {if(typeof id!=='string'||! /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id))throw new Error('Invalid friend request');return id;}
   private async socialInbox() {
     const reply=await this.call('friend-inbox');this.socialObject(reply,'requests,sent');
+    const minExpiry=Date.now()-CLOCK_SKEW_MS;
     for(const [key,name,max] of [['requests','from',100],['sent','username',30]] as const){
       if(!Array.isArray(reply[key])||reply[key].length>max)throw new Error('Invalid friendship inbox');
       const ids=new Set();
-      for(const r of reply[key]){this.socialObject(r,name==='from'?'expiresAt,from,id':'expiresAt,id,username');this.socialId(r.id);if(accountUsername(r[name])!==r[name]||!Number.isSafeInteger(r.expiresAt)||r.expiresAt<=Date.now()||ids.has(r.id))throw new Error('Invalid friendship inbox');ids.add(r.id);}
+      for(const r of reply[key]){this.socialObject(r,name==='from'?'expiresAt,from,id':'expiresAt,id,username');this.socialId(r.id);if(accountUsername(r[name])!==r[name]||!Number.isSafeInteger(r.expiresAt)||r.expiresAt<=0||r.expiresAt<=minExpiry||ids.has(r.id))throw new Error('Invalid friendship inbox');ids.add(r.id);}
     }
     return reply as {requests:{id:string;from:string;expiresAt:number}[];sent:{id:string;username:string;expiresAt:number}[]};
   }
@@ -140,9 +154,8 @@ export class AccountIntegration {
     const reply=await this.call('friend-list');this.socialObject(reply,'friends');
     // The directory's clock is not this PC's clock: a friendship created a moment ago must not make the whole list
     // (and the acceptance readback that depends on it) unreadable because of a few seconds of skew.
-    const skew=24*60*60*1000;
     if(!Array.isArray(reply.friends)||reply.friends.length>1000)throw new Error('Invalid friendship list');
-    const names=new Set();for(const r of reply.friends){this.socialObject(r,'since,username');if(accountUsername(r.username)!==r.username||!Number.isSafeInteger(r.since)||r.since<=0||r.since>Date.now()+skew||names.has(r.username))throw new Error('Invalid friendship list');names.add(r.username);}
+    const names=new Set();for(const r of reply.friends){this.socialObject(r,'since,username');if(accountUsername(r.username)!==r.username||!Number.isSafeInteger(r.since)||r.since<=0||r.since>Date.now()+CLOCK_SKEW_MS||names.has(r.username))throw new Error('Invalid friendship list');names.add(r.username);}
     return reply.friends;
   }
   async socialRequests():Promise<{id:string;from:string;expiresAt:number}[]> {return (await this.socialInbox()).requests;}
@@ -225,6 +238,10 @@ export class AccountIntegration {
     if(accountUsername(value.username)!==value.username||(allowed&&!allowed.has(value.username))||profileColor(value.color)!==value.color||profileBio(value.bio)!==value.bio||!(value.photo===null||fingerprintOK(value.photo)))throw new Error('Invalid profile reply');
     return {username:value.username,color:value.color,bio:value.bio,photo:value.photo};
   }
+  private rememberProfile(name:string,entry:{at:number;profile:PublicProfile|null}){
+    this.profileCache.delete(name);this.profileCache.set(name,entry);
+    while(this.profileCache.size>MAX_PROFILE_CACHE)this.profileCache.delete(this.profileCache.keys().next().value!);
+  }
   private rememberPhoto(hash:string,url:string|null){
     this.photoCache.delete(hash);this.photoCache.set(hash,url);
     while(this.photoCache.size>MAX_PHOTO_CACHE)this.photoCache.delete(this.photoCache.keys().next().value!);
@@ -269,13 +286,22 @@ export class AccountIntegration {
     if(!(await this.profileSupport()))return {supported:false,profiles:[]};
     if(this.profileOwner!==s.username){this.profileOwner=s.username;this.profileCache.clear();}
     const names=[...new Set((Array.isArray(input)?input:[]).flatMap(n=>{try{return [accountUsername(n)];}catch{return [];}}))].slice(0,MAX_PROFILE_BATCH);
-    const now=Date.now(),wanted=names.filter(n=>options.fresh||!(now-(this.profileCache.get(n)?.at??-Infinity)<PROFILE_TTL));
+    const now=Date.now(),wanted:string[]=[];
+    for(const n of names){
+      const cached=this.profileCache.get(n);
+      if(!options.fresh&&cached&&now-cached.at<PROFILE_TTL){
+        // Refresh LRU recency for warm cache hits.
+        this.profileCache.delete(n);this.profileCache.set(n,cached);
+      }else{
+        wanted.push(n);
+      }
+    }
     if(wanted.length){
       const reply=await this.call('profile-get',{usernames:wanted});this.socialObject(reply,'profiles');
       const allowed=new Set(wanted);
       if(!Array.isArray(reply.profiles)||reply.profiles.length>wanted.length)throw new Error('Invalid profile reply');
       const found=new Map<string,PublicProfile>(reply.profiles.map((r:unknown)=>{const p=this.profileReply(r,allowed);return [p.username,p] as const;}));
-      for(const name of wanted)this.profileCache.set(name,{at:now,profile:found.get(name)??null});
+      for(const name of wanted)this.rememberProfile(name,{at:now,profile:found.get(name)??null});
     }
     const visible=names.map(n=>this.profileCache.get(n)?.profile).filter((p):p is PublicProfile=>Boolean(p));
     return {supported:true,profiles:await Promise.all(visible.map(p=>this.shown(p)))};
@@ -287,15 +313,16 @@ export class AccountIntegration {
     if(!(await this.profileSupport()))throw new Error(OLD_DIRECTORY);
     const profile=this.profileReply(await this.call('profile-set',{color,bio}));
     if(profile.username!==s.username||profile.color!==color||profile.bio!==bio)throw new Error('Your profile could not be confirmed. Open it again to check.');
-    this.profileCache.set(profile.username,{at:Date.now(),profile});
+    this.rememberProfile(profile.username,{at:Date.now(),profile});
     return {supported:true,profile:await this.shown(profile)};
   });}
   /** `data` is a base64 PNG or WebP already cropped and shrunk by the app; null removes the photo. */
   async setProfilePhoto(data:string|null){return this.exclusive(async()=>{
     let bytes:Buffer|null=null;
+    let photoType:'png'|'webp'|null=null;
     if(data!==null){
       if(typeof data!=='string'||!data||(bytes=Buffer.from(data,'base64')).toString('base64')!==data)throw new Error('The photo must be a valid PNG or WebP image');
-      validateProfilePhoto(bytes);
+      photoType=validateProfilePhoto(bytes).type;
     }
     const s=await this.load();if(!s||!this.client)throw new Error('Sign in first');
     if(!(await this.profileSupport()))throw new Error(OLD_DIRECTORY);
@@ -303,7 +330,7 @@ export class AccountIntegration {
     this.socialObject(reply,'photo');
     const hash=bytes?createHash('sha256').update(bytes).digest('hex'):null;
     if(reply.photo!==hash)throw new Error('Your photo could not be confirmed. Open your profile again to check.');
-    if(bytes&&hash)this.rememberPhoto(hash,`data:image/${validateProfilePhoto(bytes).type};base64,${data}`);
+    if(bytes&&hash&&photoType)this.rememberPhoto(hash,`data:image/${photoType};base64,${data}`);
     const [profile]=(await this.profiles([s.username],{fresh:true})).profiles;
     if(!profile||(profile.photo===null)!==(hash===null))throw new Error('Your photo could not be confirmed. Open your profile again to check.');
     return {supported:true,profile};
@@ -319,6 +346,7 @@ export class AccountIntegration {
       else if(/^Sign in first$/.test((e as Error)?.message))throw e;
       else unreachable=true;
     }
+    this.sessionCache=undefined;
     await rm(this.file,{force:true});
     const status=await this.status();
     return unreachable?{...status,detail:'Signed out on this PC. The account service could not be reached, so this PC’s old session stays valid there until it expires.'}:status;
@@ -455,8 +483,7 @@ export class AccountIntegration {
     }catch{return new Set();}
   }
   private async rememberWithdrawn(owner:string,groups:Set<string>){
-    await mkdir(this.root,{recursive:true});const temp=this.withdrawnFile+'.'+randomUUID()+'.tmp',h=await open(temp,'wx',0o600);
-    try {try{await h.writeFile(JSON.stringify({version:1,owner,groups:[...groups].slice(-MAX_REMEMBERED_WITHDRAWN)}));await h.sync();}finally{await h.close();}await rename(temp,this.withdrawnFile);}finally{await rm(temp,{force:true});}
+    await durableWriteJson(this.withdrawnFile,{version:1,owner,groups:[...groups].slice(-MAX_REMEMBERED_WITHDRAWN)},{ensureDir:true,mode:0o600});
   }
   /** Disband exactly as the application does, then withdraw the invitations already delivered for that group. The
    *  withdrawal is best effort and bounded: it never fails, undoes or holds up a verified disband. */
@@ -468,5 +495,5 @@ export class AccountIntegration {
     clearTimeout(timer);
     return result;
   }
-  close(){this.client?.close();}
+  close(){this.sessionCache=undefined;this.client?.close();}
 }

@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { IdentityVault } from './identity-store.js';
 import { removeGroupAddress } from './group-address.js';
+import { PlayitApiRefusal } from './playit-network.js';
+import { durableWriteJson } from './atomic-fs.js';
 
 /*
  * playit.gg removals that could not finish right away (playit unreachable when a group was closed or its owner
@@ -13,7 +15,10 @@ import { removeGroupAddress } from './group-address.js';
 
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
 
-interface Job { id: string; kind: 'group-address'; agentId: string; tunnelId: string; encryptedKey: string; since: number }
+const MAX_PERMANENT_ATTEMPTS = 10;
+const MAX_CLEANUP_JOBS = 1000;
+
+interface Job { id: string; kind: 'group-address'; agentId: string; tunnelId: string; encryptedKey: string; since: number; attempts?: number }
 
 export interface PlayitCleanupDeps {
   vault: IdentityVault;
@@ -52,19 +57,14 @@ export class PlayitCleanupJobs {
     try { value = JSON.parse(await readFile(this.file, 'utf8')); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw new Error('The saved playit clean-up list cannot be read.'); }
     if (value?.version !== 1 || !Array.isArray(value.jobs)) throw new Error('The saved playit clean-up list cannot be read.');
-    return value.jobs.slice(0, 100).filter((job: any): job is Job => job?.kind === 'group-address' && typeof job.id === 'string' && uuid(job.agentId) &&
-      uuid(job.tunnelId) && typeof job.encryptedKey === 'string' && job.encryptedKey.length > 0 && job.encryptedKey.length <= 8192 && Number.isSafeInteger(job.since));
+    return value.jobs.slice(0, 10_000).filter((job: any): job is Job => job?.kind === 'group-address' && typeof job.id === 'string' && uuid(job.agentId) &&
+      uuid(job.tunnelId) && typeof job.encryptedKey === 'string' && job.encryptedKey.length > 0 && job.encryptedKey.length <= 8192 && Number.isSafeInteger(job.since) &&
+      (job.attempts === undefined || (Number.isSafeInteger(job.attempts) && job.attempts >= 0)));
   }
 
   private async write(jobs: Job[]): Promise<void> {
-    await mkdir(this.root, { recursive: true });
     if (!jobs.length) { await rm(this.file, { force: true }); return; }
-    const temporary = `${this.file}.${randomUUID()}.tmp`;
-    try {
-      const handle = await open(temporary, 'wx', 0o600);
-      try { await handle.writeFile(JSON.stringify({ version: 1, jobs })); await handle.sync(); } finally { await handle.close(); }
-      await rename(temporary, this.file);
-    } finally { await rm(temporary, { force: true }); }
+    await durableWriteJson(this.file, { version: 1, jobs }, { ensureDir: true, mode: 0o600 });
   }
 
   /** One change to the saved list at a time. */
@@ -83,6 +83,7 @@ export class PlayitCleanupJobs {
       const jobs = await this.read();
       const existing = jobs.find((job) => job.tunnelId === target.tunnelId && job.agentId === target.agentId);
       if (existing) return existing.id;
+      if (jobs.length >= MAX_CLEANUP_JOBS) throw new Error('Too many pending playit clean-up jobs.');
       const job: Job = { id: randomUUID(), kind: 'group-address', agentId: target.agentId, tunnelId: target.tunnelId,
         encryptedKey: this.deps.vault.encrypt(key).toString('base64'), since: Date.now() };
       await this.write([...jobs, job]);
@@ -90,7 +91,7 @@ export class PlayitCleanupJobs {
     });
   }
 
-  /** Try every saved removal (or only `only`). Finished ones are dropped; the rest wait for the next try. */
+  /** Try every saved removal (or only `only`). Finished ones (or zombie jobs past 10 permanent failures) are dropped; the rest wait for the next try. */
   run(only?: string): Promise<{ removed: number; waiting: number }> {
     return this.serial(async () => {
       const jobs = await this.read();
@@ -98,11 +99,27 @@ export class PlayitCleanupJobs {
       const left: Job[] = [];
       for (const job of jobs) {
         if (only !== undefined && job.id !== only) { left.push(job); continue; }
+        let key: string;
         try {
-          const key = this.deps.vault.decrypt(Buffer.from(job.encryptedKey, 'base64'));
+          key = this.deps.vault.decrypt(Buffer.from(job.encryptedKey, 'base64'));
+        } catch {
+          const attempts = (job.attempts ?? 0) + 1;
+          if (attempts < MAX_PERMANENT_ATTEMPTS) left.push({ ...job, attempts });
+          continue;
+        }
+        try {
           await removeGroupAddress(this.deps.api, key, job, this.deps.pollMs);
           removed++;
-        } catch { left.push(job); }
+        } catch (error) {
+          const permanent = error instanceof PlayitApiRefusal
+            || /Invalid group public address/i.test(String((error as Error)?.message ?? error));
+          if (permanent) {
+            const attempts = (job.attempts ?? 0) + 1;
+            if (attempts < MAX_PERMANENT_ATTEMPTS) left.push({ ...job, attempts });
+          } else {
+            left.push(job);
+          }
+        }
       }
       await this.write(left);
       return { removed, waiting: left.length };

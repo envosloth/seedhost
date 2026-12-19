@@ -36,6 +36,7 @@ const HANDSHAKE_TIMEOUT_MS = 5000;
 const RELAYED_HANDSHAKE_TIMEOUT_MS = 12000;
 const FRAME_TIMEOUT_MS = 5000;
 const MAX_FRAME_BYTES = 1048576;
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 const verifiedSockets = new WeakSet<TLSSocket>();
 const inviteSockets = new WeakSet<TLSSocket>();
 
@@ -44,7 +45,10 @@ export class PeerTransportError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'PeerTransportError'; }
 }
 export function isRetryablePeerError(error: unknown): boolean {
-  if (error instanceof PeerTransportError) return ['PEER_HANDSHAKE_TIMEOUT', 'PEER_FRAME_TIMEOUT', 'PEER_DISCONNECTED'].includes(error.code);
+  if (error instanceof PeerTransportError) {
+    if (error.code === 'PEER_HOST_OFFLINE') return false;
+    return ['PEER_HANDSHAKE_TIMEOUT', 'PEER_FRAME_TIMEOUT', 'PEER_DISCONNECTED'].includes(error.code);
+  }
   return error instanceof Error && ['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN'].includes((error as NodeJS.ErrnoException).code ?? '');
 }
 
@@ -77,15 +81,25 @@ const normalizeAddress = (address: string | undefined) => (address ?? '').replac
 function readProxyHeader(raw: Socket, timeoutMs = 5000): Promise<string | null> {
   return new Promise((resolve, reject) => {
     let buffered = Buffer.alloc(0);
+    let settled = false;
     const timer = setTimeout(() => finish(new Error('PROXY header timed out')), timeoutMs);
+    timer.unref?.();
     const finish = (error: Error | null, client: string | null = null, rest = Buffer.alloc(0)) => {
-      clearTimeout(timer); raw.removeListener('data', onData); raw.removeListener('end', onEnd);
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      raw.removeListener('data', onData);
+      raw.removeListener('end', onEnd);
+      raw.removeListener('close', onClose);
+      raw.removeListener('error', onError);
       if (error) { reject(error); return; }
       raw.pause();
       if (rest.length) raw.unshift(rest);
       resolve(client);
     };
     const onEnd = () => finish(new Error('Connection closed before the PROXY header'));
+    const onClose = () => finish(new Error('Connection closed before the PROXY header'));
+    const onError = (error: Error) => finish(error);
     const onData = (chunk: Buffer) => {
       buffered = Buffer.concat([buffered, chunk]);
       const prefix = Buffer.from('PROXY ');
@@ -100,7 +114,11 @@ function readProxyHeader(raw: Socket, timeoutMs = 5000): Promise<string | null> 
       if (parts.length !== 6 || !['TCP4', 'TCP6'].includes(parts[1]!) || isIP(parts[2]!) === 0) { finish(new Error('Invalid PROXY header')); return; }
       finish(null, parts[2]!, rest);
     };
-    raw.on('data', onData); raw.once('end', onEnd);
+    raw.on('data', onData);
+    raw.once('end', onEnd);
+    raw.once('close', onClose);
+    raw.once('error', onError);
+    if (raw.destroyed) onClose();
   });
 }
 
@@ -125,7 +143,7 @@ export async function listenPeer(
   const trustedPins = trustedFingerprints.map(pinBytes);
   if (proxyProtocolFrom !== undefined && (!Array.isArray(proxyProtocolFrom) || proxyProtocolFrom.some(address => isIP(normalizeAddress(address)) === 0))) throw new Error('Invalid PROXY protocol source list');
   const proxySources = new Set((proxyProtocolFrom ?? []).map(normalizeAddress));
-  const clientAddresses = new Map<string, string>();
+  const clientAddresses = new Map<string, { raw: Socket; address: string }>();
   const connectionKey = (socket: Socket) => `${normalizeAddress(socket.remoteAddress)}|${socket.remotePort}`;
   const sockets = new Set<Socket>();
   // Network sockets still before their completed TLS handshake, keyed like clientAddresses (unique per live TCP connection).
@@ -149,11 +167,12 @@ export async function listenPeer(
   }, (socket) => {
     track(socket);
     if (typeof socket.setNoDelay === "function") socket.setNoDelay(true);
-    if (unfinished.get(connectionKey(socket))) unfinished.delete(connectionKey(socket));
+    const connKey = connectionKey(socket);
+    if (unfinished.get(connKey)) unfinished.delete(connKey);
     if (stopping) return;
     socket.on("error", () => {});
-    const forwarded = clientAddresses.get(connectionKey(socket));
-    if (forwarded !== undefined) { clientAddresses.delete(connectionKey(socket)); (socket as TLSSocket & { seedhostClientAddress?: string }).seedhostClientAddress = forwarded; }
+    const forwarded = clientAddresses.get(connKey);
+    if (forwarded !== undefined) { clientAddresses.delete(connKey); (socket as TLSSocket & { seedhostClientAddress?: string }).seedhostClientAddress = forwarded.address; }
     // Certificate possession is authenticated by TLS; capability is decided before the callback.
     const raw = socket.getPeerCertificate().raw;
     if (!raw) { socket.destroy(); return; }
@@ -163,7 +182,23 @@ export async function listenPeer(
       const access = authorizeCertificate ? await authorizeCertificate(fingerprint)
         : trustedPins.some((pin) => timingSafeEqual(pin, hash)) ? 'trusted' : false;
       if (stopping || socket.destroyed) { socket.destroy(); return; }
-      if (!access) { socket.end(REFUSED); return; }
+      if (!access) {
+        socket.write(REFUSED);
+        // Legitimate peers read REFUSED and close immediately; stalled attackers are force-reset after 1 s.
+        const killer = setTimeout(() => {
+          const inner = (socket as unknown as { _handle?: { _parentWrap?: Socket & { _handle?: { reset?: (cb: () => void) => void } } }; _parent?: Socket })._handle?._parentWrap
+            ?? (socket as unknown as { _parent?: Socket & { _handle?: { reset?: (cb: () => void) => void } } })._parent;
+          if (inner?._handle && typeof inner._handle.reset === 'function') {
+            try { inner._handle.reset(() => {}); } catch { /* fall through */ }
+          } else if (inner && typeof inner.resetAndDestroy === 'function') {
+            try { inner.resetAndDestroy(); } catch { inner.destroy(); }
+          }
+          socket.destroy();
+        }, 1000);
+        killer.unref?.();
+        socket.once("close", () => clearTimeout(killer));
+        return;
+      }
       socket.disableRenegotiation();
       if (access === 'trusted') verifiedSockets.add(socket);
       else inviteSockets.add(socket);
@@ -173,29 +208,40 @@ export async function listenPeer(
   });
   server.on("connection", track);
   server.on("tlsClientError", (_error, socket) => socket.destroy());
-  const gateHandshake = (raw: Socket): boolean => {
-    if (maxHandshakes === undefined || injected.has(raw)) return true;
+  const gateHandshake = (raw: Socket): (() => void) | null => {
+    if (maxHandshakes === undefined || injected.has(raw)) return () => {};
     const key = connectionKey(raw);
-    if (unfinished.size >= maxHandshakes) { raw.destroy(); return false; }
+    if (unfinished.size >= maxHandshakes) { raw.destroy(); return null; }
     unfinished.set(key, raw);
-    raw.once("close", () => { if (unfinished.get(key) === raw) unfinished.delete(key); });
-    return true;
+    const release = () => { if (unfinished.get(key) === raw) unfinished.delete(key); };
+    raw.once("close", release);
+    raw.once("error", release);
+    return release;
   };
   // With PROXY support a plain TCP front accepts, strips the forwarder's header, then hands the socket to TLS.
   const front = proxySources.size || maxHandshakes !== undefined ? createTcpServer((raw) => {
     track(raw); raw.on("error", () => {});
     raw.setNoDelay(true);
     if (stopping) { raw.destroy(); return; }
-    if (!gateHandshake(raw)) return;
-    if (!proxySources.has(normalizeAddress(raw.remoteAddress))) { server.emit("connection", raw); return; }
+    const releaseHandshake = gateHandshake(raw);
+    if (!releaseHandshake) return;
+    const rawKey = connectionKey(raw);
+    if (!proxySources.has(normalizeAddress(raw.remoteAddress))) {
+      clientAddresses.delete(rawKey);
+      server.emit("connection", raw);
+      return;
+    }
     readProxyHeader(raw).then((client) => {
-      if (stopping || raw.destroyed) { raw.destroy(); return; }
+      if (stopping || raw.destroyed) { releaseHandshake(); raw.destroy(); return; }
       if (client) {
-        clientAddresses.set(connectionKey(raw), normalizeAddress(client));
-        raw.once("close", () => clientAddresses.delete(connectionKey(raw)));
+        // Capture connectionKey BEFORE close (remoteAddress/remotePort become undefined on close).
+        clientAddresses.set(rawKey, { raw, address: normalizeAddress(client) });
+        raw.once("close", () => { if (clientAddresses.get(rawKey)?.raw === raw) clientAddresses.delete(rawKey); });
+      } else {
+        clientAddresses.delete(rawKey);
       }
       server.emit("connection", raw); raw.resume();
-    }, () => raw.destroy());
+    }, () => { releaseHandshake(); raw.destroy(); });
   }) : server;
   if (maxConnections !== undefined) front.maxConnections = maxConnections;
   await new Promise<void>((resolve, reject) => {
@@ -222,6 +268,8 @@ export async function listenPeer(
     close: () => {
       if (!closing) {
         stopping = true;
+        clientAddresses.clear();
+        unfinished.clear();
         closing = new Promise<void>((resolve, reject) => {
           front.close((error) => error ? reject(error) : resolve());
           for (const socket of sockets) socket.destroy();
@@ -265,7 +313,7 @@ export function wrongPeerAnswered(error: unknown, depth = 0): boolean {
 }
 /** Only "could not reach it" failures use the second route. A refusal, wrong pin or protocol error is definitive. */
 export function isPeerRouteFailure(error: unknown): boolean {
-  if (error instanceof PeerTransportError) return error.code === 'PEER_HANDSHAKE_TIMEOUT' || error.code === 'PEER_DISCONNECTED';
+  if (error instanceof PeerTransportError) return error.code === 'PEER_HANDSHAKE_TIMEOUT' || error.code === 'PEER_DISCONNECTED' || error.code === 'PEER_HOST_OFFLINE';
   return error instanceof Error && ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN', 'ENOTFOUND', 'EADDRNOTAVAIL', 'ENETDOWN', 'EHOSTDOWN'].includes((error as NodeJS.ErrnoException).code ?? '');
 }
 
@@ -334,16 +382,36 @@ export async function connectPeerOver(identity: PeerIdentity, expectedFingerprin
 
 /** TLS layered on another stream destroys that stream as soon as it closes, which can discard its final bytes (a
  *  refusal preface, the last frame, close_notify) still queued in the carrier. This adapter ends the carrier instead,
- *  so everything written is delivered before the carrier closes. */
+ *  so everything written is delivered before the carrier closes. On an error destroy, tear down immediately. */
 function gracefulStream(carrier: Duplex): Duplex {
   let ended = false;
-  const finish = () => {
+  let timer: NodeJS.Timeout | undefined;
+  const detachIO = () => {
+    carrier.off("data", onData);
+    carrier.off("end", onEnd);
+  };
+  const cleanup = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    detachIO();
+    carrier.off("error", onError);
+    carrier.off("close", onClose);
+  };
+  const finish = (immediate: boolean) => {
+    if (immediate) {
+      ended = true;
+      clearTimeout(timer);
+      timer = undefined;
+      detachIO();
+      if (!carrier.destroyed) carrier.destroy();
+      if (carrier.closed) cleanup();
+      return;
+    }
     if (ended || carrier.destroyed) return;
     ended = true;
     carrier.end();
-    const timer = setTimeout(() => carrier.destroy(), 10000);
+    timer = setTimeout(() => { if (!carrier.destroyed) carrier.destroy(); }, 2000);
     timer.unref?.();
-    carrier.once("close", () => clearTimeout(timer));
   };
   const adapter = new Duplex({
     read() { carrier.resume(); },
@@ -351,13 +419,18 @@ function gracefulStream(carrier: Duplex): Duplex {
       if (carrier.destroyed || carrier.writableEnded) { callback(new PeerTransportError('PEER_DISCONNECTED', 'Relayed connection closed')); return; }
       carrier.write(chunk, encoding, callback);
     },
-    final(callback) { finish(); callback(); },
-    destroy(error, callback) { finish(); callback(error); },
-  });
-  carrier.on("data", (chunk: Buffer) => { if (!adapter.push(chunk)) carrier.pause(); });
-  carrier.once("end", () => adapter.push(null));
-  carrier.on("error", (error: Error) => adapter.destroy(error));
-  carrier.once("close", () => { if (!adapter.destroyed) adapter.destroy(); });
+    final(callback) { finish(false); callback(); },
+    destroy(error, callback) { finish(Boolean(error)); callback(error); },
+  }) as Duplex & { destroyImmediate?: () => void };
+  adapter.destroyImmediate = () => finish(true);
+  const onData = (chunk: Buffer) => { if (!adapter.push(chunk)) carrier.pause(); };
+  const onEnd = () => adapter.push(null);
+  const onError = (error: Error) => { if (!adapter.destroyed) adapter.destroy(error); };
+  const onClose = () => { cleanup(); if (!adapter.destroyed) adapter.destroy(); };
+  carrier.on("data", onData);
+  carrier.once("end", onEnd);
+  carrier.on("error", onError);
+  carrier.once("close", onClose);
   carrier.resume();
   return adapter;
 }
@@ -386,7 +459,8 @@ function establishPeer(identity: PeerIdentity, expectedFingerprint: string, targ
       if (settled) return;
       settled = true;
       cleanup();
-      socket.destroy();
+      if ('socket' in target) (target.socket as Duplex & { destroyImmediate?: () => void }).destroyImmediate?.();
+      socket.destroy(error);
       reject(error);
     };
     const disconnected = () => fail(new PeerTransportError('PEER_DISCONNECTED', "Peer disconnected before client acceptance"));
@@ -453,10 +527,9 @@ export async function writeBinaryFrame(socket: TLSSocket, payload: Buffer, timeo
   if (!Buffer.isBuffer(payload) || payload.length < 1 || payload.length > MAX_FRAME_BYTES) {
     throw new RangeError("Binary frame must be 1 to 1048576 bytes");
   }
-  const packet = Buffer.allocUnsafe(4 + payload.length);
-  packet.writeUInt32BE(payload.length, 0);
-  payload.copy(packet, 4);
-  return serialize(writeQueues, socket, () => writePacket(socket, packet, timeoutMs));
+  const header = Buffer.allocUnsafe(4);
+  header.writeUInt32BE(payload.length, 0);
+  return serialize(writeQueues, socket, () => writeFramedParts(socket, header, payload, timeoutMs));
 }
 
 export async function writeInviteFrame(socket: TLSSocket, value: unknown): Promise<void> {
@@ -472,6 +545,49 @@ function writeCheckedFrame(socket: TLSSocket, value: unknown, timeoutMs = FRAME_
   packet.writeUInt32BE(body.length, 0);
   body.copy(packet, 4);
   return serialize(writeQueues, socket, () => writePacket(socket, packet, timeoutMs));
+}
+
+function writeFramedParts(socket: TLSSocket, header: Buffer, payload: Buffer, timeoutMs: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.removeListener("error", fail);
+      socket.removeListener("close", disconnected);
+    };
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      socket.destroy();
+      reject(error);
+    };
+    const disconnected = () => fail(new PeerTransportError('PEER_DISCONNECTED', "Peer disconnected during a frame write"));
+    const timer = setTimeout(() => fail(new PeerTransportError('PEER_FRAME_TIMEOUT', "Frame write timed out")), timeoutMs);
+    socket.once("error", fail);
+    socket.once("close", disconnected);
+    if (socket.destroyed || !socket.writable || socket.writableEnded) { disconnected(); return; }
+    let headerFailed = false;
+    try {
+      socket.cork();
+      try {
+        socket.write(header, (error) => {
+          if (error) { headerFailed = true; fail(error); }
+        });
+        socket.write(payload, (error) => {
+          if (error) { fail(error); return; }
+          if (headerFailed || settled) return;
+          settled = true;
+          cleanup();
+          resolve();
+        });
+      } finally {
+        socket.uncork();
+      }
+    } catch (error) {
+      fail(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
 }
 
 function writePacket(socket: TLSSocket, packet: Buffer, timeoutMs: number): Promise<void> {
@@ -629,7 +745,7 @@ function readOneFrame(socket: TLSSocket, maxBytes: number, timeoutMs: number): P
         const body = socket.read(length) as Buffer | null;
         if (!body) { missing(); return; }
         if (body.length !== length) throw new PeerTransportError('PEER_DISCONNECTED', "Truncated frame body");
-        const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+        const value: unknown = JSON.parse(utf8Decoder.decode(body));
         settled = true;
         cleanup();
         resolve(value);

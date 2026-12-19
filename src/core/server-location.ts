@@ -421,8 +421,10 @@ export async function scanServerStore(
       let manifestStat;
       try { manifestStat = await lstat(manifestFile); }
       catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT' && cursor !== startId) break;
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') break;
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          if (cursor !== startId) break;
+          refuse(`A backup record (${cursor.slice(0, 8)}) is missing from the backup store, so this server’s backups can’t be moved safely.`);
+        }
         throw error;
       }
       if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {

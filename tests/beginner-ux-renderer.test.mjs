@@ -89,6 +89,8 @@ test('New server opens a fresh guide instead of borrowing the selected world', a
   const existing=server(), finished={...progress('ready'),dismissed:true,completed:true,skipped:['friends','gateway'],draft:{...progress().draft,name:'Weekend world',gameVersion:'1.21.1',memoryMiB:4096}};
   const page=await renderer(t, appState(existing,{onboarding:finished,newServerOnboarding:progress()}));
   await page.locator('#add-server').click();
+  assert.equal(await page.locator('#setup-choices').isVisible(),true,'an existing server still shows the 4-option setup chooser');
+  await page.locator('#setup-choose-create').click();
   assert.equal(await page.locator('#setup-create-form').isVisible(),true,'an existing server does not hide New server creation');
   assert.equal(await page.locator('#setup-existing').isHidden(),true,'does not say the selected world is already created');
   assert.equal(await page.locator('#setup-name').inputValue(),'My Minecraft server');
@@ -101,7 +103,7 @@ test('New server opens a fresh guide instead of borrowing the selected world', a
 test('explicitly saving a new-world draft preserves the selected world guide and resumes independently', async t => {
   const existing=server(),finished={...progress('ready'),dismissed:true,completed:true,skipped:['friends','gateway']};
   const page=await renderer(t,appState(existing,{onboarding:finished,newServerOnboarding:progress()}));
-  await page.locator('#add-server').click();await page.locator('#setup-name').fill('A second world');
+  await page.locator('#add-server').click();await page.locator('#setup-choose-create').click();await page.locator('#setup-name').fill('A second world');
   // Selecting a stage explicitly saves progress; X then closes without creating anything.
   await page.locator('[data-setup-step="server"]').click();await settled(page);
   await page.locator('#setup-save-close').click();await page.waitForFunction(()=>!document.querySelector('#setup-dialog').open);
@@ -109,14 +111,15 @@ test('explicitly saving a new-world draft preserves the selected world guide and
   assert.equal(await page.evaluate(()=>window.fixture.calls.find(c=>c.method==='saveOnboarding').payload.serverId),null);
   await page.locator('#nav-setup').click();assert.equal(await page.locator('#setup-ready').isVisible(),true);
   await page.locator('#setup-save-close').click();await page.waitForFunction(()=>!document.querySelector('#setup-dialog').open);
-  await page.locator('#add-server').click();assert.equal(await page.locator('#setup-name').inputValue(),'A second world');
+  await page.locator('#add-server').click();assert.equal(await page.locator('#setup-choices').isVisible(),true);
+  await page.locator('#setup-choose-create').click();assert.equal(await page.locator('#setup-name').inputValue(),'A second world');
   assert.equal(await page.locator('#setup-create-form').isVisible(),true);
 });
 
 test('new-server creation binds runtime progress to the created world and leaves the next guide fresh', async t => {
   const existing=server(),finished={...progress('ready'),dismissed:true,completed:true,skipped:['friends','gateway']};
   const page=await renderer(t,appState(existing,{onboarding:finished,newServerOnboarding:progress()}));
-  await page.locator('#add-server').click();await page.locator('#setup-name').fill('A second world');
+  await page.locator('#add-server').click();await page.locator('#setup-choose-create').click();await page.locator('#setup-name').fill('A second world');
   await page.waitForFunction(()=>document.querySelector('#setup-version').value==='1.21.15');await page.locator('#setup-create').click();
   await page.waitForFunction(()=>!document.querySelector('#setup-address').hidden&&document.querySelector('#setup-status').textContent==='Progress is saved automatically.');
   assert.equal(await page.evaluate(()=>window.fixture.calls.find(c=>c.method==='saveOnboarding'&&c.payload.step==='address').payload.serverId),'new-world-fixture');
@@ -127,7 +130,7 @@ test('new-server creation binds runtime progress to the created world and leaves
   assert.deepEqual(await page.evaluate(id=>window.fixture.guides[id],existing.id),finished);
   assert.equal(await page.evaluate(()=>window.fixture.calls.find(c=>c.method==='saveOnboarding'&&c.payload.step==='runtime').payload.serverId),'new-world-fixture');
   await page.locator('#setup-save-close').click();await page.waitForFunction(()=>!document.querySelector('#setup-dialog').open);
-  await page.locator('#add-server').click();assert.equal(await page.locator('#setup-name').inputValue(),'My Minecraft server');
+  await page.locator('#add-server').click();await page.locator('#setup-choose-create').click();assert.equal(await page.locator('#setup-name').inputValue(),'My Minecraft server');
   assert.equal(await page.locator('[data-setup-step="server"]').getAttribute('data-done'),'false');
 });
 
@@ -135,12 +138,12 @@ test('late post-create metadata cannot overwrite a reopened completed guide or n
  const existing=server(),finished={...progress('ready'),dismissed:true,completed:true,skipped:['friends','gateway']};
  const page=await renderer(t,appState(existing,{onboarding:finished,newServerOnboarding:progress()}));
  t.after(()=>page.isClosed()?undefined:page.evaluate(()=>window.fixture.releaseCreatedMetadata?.()));
- await page.locator('#add-server').click();await page.waitForFunction(()=>document.querySelector('#setup-version').value==='1.21.15');
+ await page.locator('#add-server').click();await page.locator('#setup-choose-create').click();await page.waitForFunction(()=>document.querySelector('#setup-version').value==='1.21.15');
  await page.evaluate(()=>window.fixture.holdCreatedMetadata=true);await page.locator('#setup-name').fill('Created X');await page.locator('#setup-create').click();
  await page.waitForFunction(()=>window.fixture.createdMetadataPending);
  try{
   await page.locator('#setup-save-close').click();await page.waitForFunction(()=>!document.querySelector('#setup-dialog').open);
-  await page.locator('#add-server').click();await page.locator('#setup-name').fill('Newer pending draft');await page.locator('#setup-save-close').click();await page.waitForFunction(()=>!document.querySelector('#setup-dialog').open);
+  await page.locator('#add-server').click();await page.locator('#setup-choose-create').click();await page.locator('#setup-name').fill('Newer pending draft');await page.locator('#setup-save-close').click();await page.waitForFunction(()=>!document.querySelector('#setup-dialog').open);
   await page.locator(`#server-list [data-action="open"][data-id="${existing.id}"]`).click();await settled(page);await page.locator('#nav-setup').click();
   const pending=await page.evaluate(()=>structuredClone(window.fixture.state.newServerOnboarding));
   await page.evaluate(()=>window.fixture.releaseCreatedMetadata());await page.waitForFunction(()=>document.querySelector('#action-loading').hidden);await settled(page);
@@ -152,7 +155,7 @@ test('late post-create metadata cannot overwrite a reopened completed guide or n
 
 test('cancelled creation never advances the new guide using an existing server', async t => {
   const page=await renderer(t,appState(server(),{newServerOnboarding:progress()}));
-  await page.evaluate(()=>window.fixture.cancelCreate=true);await page.locator('#add-server').click();
+  await page.evaluate(()=>window.fixture.cancelCreate=true);await page.locator('#add-server').click();await page.locator('#setup-choose-create').click();
   await page.waitForFunction(()=>document.querySelector('#setup-version').value==='1.21.15');await page.locator('#setup-name').fill('Keep this draft');
   await page.locator('#setup-create').click();await settled(page);
   assert.equal(await page.locator('#setup-create-form').isVisible(),true);

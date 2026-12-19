@@ -13,6 +13,30 @@
   const validGroupCheck=g=>g&&validPin(g.fingerprint)&&typeof g.closed==='boolean'&&typeof g.reachable==='boolean'&&Array.isArray(g.members);
   const isGroupClosed=g=>Boolean(groupChecks.get(g.fingerprint)?.closed??g.closed);
   const openGroups=()=>hostingGroups.filter(g=>!isGroupClosed(g));
+  const normName=value=>String(value??'').replace(/^@/,'').trim().toLowerCase();
+  const observedMembersByGroup=new Map();
+  function isMemberOfGroup(fingerprint,username){
+    if(!validPin(fingerprint))return false;
+    const check=groupChecks.get(fingerprint);
+    if(!check||check.closed||!Array.isArray(check.members))return false;
+    const target=normName(username);
+    if(!target)return false;
+    return check.members.some(m=>!m.you&&normName(m.name)===target);
+  }
+  function pruneGuideInvitesForMembership(fingerprint,members){
+    if(!validPin(fingerprint)||!Array.isArray(members))return;
+    const currentSet=new Set(members.filter(m=>!m.you).map(m=>normName(m.name)).filter(Boolean));
+    const prevSet=observedMembersByGroup.get(fingerprint);
+    const toClear=new Set(currentSet);
+    if(prevSet){for(const old of prevSet)if(!currentSet.has(old))toClear.add(old);}
+    observedMembersByGroup.set(fingerprint,currentSet);
+    if(!toClear.size)return;
+    try{
+      const existing=inviteRows();
+      const filtered=existing.filter(row=>!(row.fingerprint===fingerprint&&toClear.has(normName(row.username))));
+      if(filtered.length!==existing.length)localStorage.setItem(guideStorage,JSON.stringify(filtered.slice(-200)));
+    }catch{/* ignore storage errors */}
+  }
   function dedupeGroups(list){
     const byPin=new Map();
     for(const g of Array.isArray(list)?list:[]){
@@ -43,13 +67,16 @@
       if(generation!==context||!Array.isArray(checked))return;
       for(const entry of checked){
         if(!validGroupCheck(entry))continue;
-        groupChecks.set(entry.fingerprint,{closed:entry.closed,reachable:entry.reachable,members:entry.members.filter(validMember)});
+        const validMembers=entry.members.filter(validMember);
+        groupChecks.set(entry.fingerprint,{closed:entry.closed,reachable:entry.reachable,members:validMembers});
         const existing=hostingGroups.find(g=>g.fingerprint===entry.fingerprint);
         if(existing)existing.closed=entry.closed;
+        if(!entry.closed&&entry.reachable)pruneGuideInvitesForMembership(entry.fingerprint,validMembers);
       }
       groupCheckAt=Date.now();
       renderGroups();
       renderFriendLists();
+      renderGuideGroup();
     }catch{/* Best-effort group status check: local group list stays intact. */}
     finally{groupCheckInFlight=false;}
   }
@@ -185,6 +212,9 @@
               overview.addEventListener('click',()=>{menu.open=false;if(!overview.disabled)window.dispatchEvent(new CustomEvent('seedhost-group-action',{detail:{fingerprint:g.fingerprint,serverId:g.serverId,pending:false,openPage:'operate'}}));});
               items.push(overview);
             }
+            const shareLink=element('button','','Copy group invite link');shareLink.type='button';shareLink.dataset.groupShareLink=g.fingerprint;shareLink.disabled=working;
+            shareLink.addEventListener('click',()=>{menu.open=false;if(!shareLink.disabled)void copyInstallLink(null,'hosting-group-feedback',true,{fingerprint:g.fingerprint,serverId:g.serverId??null,name:g.name});});
+            items.push(shareLink);
             if(g.localAuthority){
               const routeButton=element('button','','Group settings…');routeButton.type='button';routeButton.dataset.controlRoute=g.fingerprint;routeButton.disabled=working;
               routeButton.addEventListener('click',()=>{menu.open=false;if(!routeButton.disabled)void openControlRoute(g.fingerprint);});
@@ -571,12 +601,13 @@
       }
       return a.username.localeCompare(b.username);
     });
-    const invitableKey=invitable.map(g=>[g.fingerprint,g.name,g.serverId]);
     const friendEntries=sortedFriends.map(f=>{
       const online=presence.supported?presence.online.has(f.username.toLowerCase()):null;
+      const friendInvitable=invitable.filter(g=>!isMemberOfGroup(g.fingerprint,f.username));
+      const friendInvitableKey=friendInvitable.map(g=>[g.fingerprint,g.name,g.serverId]);
       return {
         key:f.username,
-        sig:JSON.stringify([f.username,f.since,presence.supported,online,invitableKey]),
+        sig:JSON.stringify([f.username,f.since,presence.supported,online,invitable.length>0,friendInvitableKey]),
         build:()=>{
           const li=element('li','friend-item'); li.dataset.friendUsername=f.username; li.dataset.initial=f.username.slice(0,1).toUpperCase(); withLook(li,f.username);
           const copy=element('div','friend-copy');
@@ -586,12 +617,14 @@
           if(presence.supported)li.append(presenceNode(Boolean(online),true));
           const menu=makeMenu(`More options for @${f.username}`,m=>{
             const items=[];
-            if(invitable.length){
-              for(const g of invitable){
+            if(friendInvitable.length){
+              for(const g of friendInvitable){
                 const inv=element('button','',`Invite to “${g.name}”`);inv.type='button';inv.dataset.friendInvite=g.fingerprint;
                 inv.addEventListener('click',()=>{m.open=false;if(!inv.disabled)void inviteFriendToGroup(f.username,g);});
                 items.push(inv);
               }
+            }else if(invitable.length){
+              items.push(element('p','','Already in all your hosting groups.'));
             }else{
               items.push(element('p','','Make a hosting group from a world (New group, or the world’s Sharing → Group) to invite friends.'));
             }
@@ -611,8 +644,9 @@
   function renderHostingLists(){
     const signedIn=Boolean(status?.signedIn);
     $('hosting-requests-refresh').hidden=!signedIn;
-    // Invite buttons only appear for accepted friends and only once a hosting group exists.
-    const inviteEntries=signedIn?friends.map(f=>({
+    // Invite buttons only appear for accepted friends who are not already in this hosting group.
+    const invitableFriends=signedIn?friends.filter(f=>!(hasGroup&&isMemberOfGroup(selectedGroupPin,f.username))):[];
+    const inviteEntries=invitableFriends.map(f=>({
       key:f.username,
       sig:JSON.stringify([f.username,hasGroup,serverName]),
       build:()=>{
@@ -625,8 +659,9 @@
         invite.addEventListener('click',()=>{ if(!invite.disabled) void inviteToHost(f.username); });
         li.append(invite); return li;
       },
-    })):[];
-    reconcileKeyed($('hosting-friend-list'),inviteEntries,signedIn?'No friends yet. Add a friend by username above.':'Sign in to invite friends to host.');
+    }));
+    const emptyInviteText=!signedIn?'Sign in to invite friends to host.':!friends.length?'No friends yet. Add a friend by username above.':'All your friends are already in this hosting group.';
+    reconcileKeyed($('hosting-friend-list'),inviteEntries,emptyInviteText);
     // Hosting invitations stay separate from ordinary friend requests and keep the endpoint/consent explanations.
     renderHostingRequests(signedIn,Boolean(status?.online));
     syncInboxAndAlerts();
@@ -798,13 +833,20 @@
     if(!hasGroup||!status?.signedIn)return;
     const rows=inviteRows().filter(x=>x.account===guideAccount()&&x.fingerprint===selectedGroupPin&&x.serverId===selectedServerId);
     const list=$('setup-invites'),pending=$('setup-pending');
-    const signature=JSON.stringify([selectedGroupPin,rows,friends.map(f=>f.username),status.online,working,[...sending]]);
+    const joinedSet=new Set(friends.filter(f=>isMemberOfGroup(selectedGroupPin,f.username)).map(f=>f.username));
+    const signature=JSON.stringify([selectedGroupPin,rows,friends.map(f=>f.username),[...joinedSet],status.online,working,[...sending]]);
     if(list.dataset.sig===signature)return;
     list.dataset.sig=signature;list.replaceChildren();pending.replaceChildren();
     for(const f of friends){
+      if(joinedSet.has(f.username)){
+        const li=element('li','is-member');
+        li.append(element('span','',`@${f.username}`),element('span','subtle-label','In group'));
+        list.append(li);
+        continue;
+      }
       const row=rows.find(x=>x.username===f.username)??newInvite(f.username);
       const li=element('li',''),btn=element('button','button button-small',row.stage==='sent'?'Invited':row.stage==='retry'?'Retry':'Invite');
-      btn.type='button';btn.disabled=working||!status.online||row.stage==='sent'||sending.has(inviteKey(row));
+      btn.type='button';btn.dataset.setupInvite=f.username;btn.disabled=working||!status.online||row.stage==='sent'||sending.has(inviteKey(row));
       btn.onclick=()=>{btn.disabled=true;void sendGuideInvite(row,true);};
       li.append(element('span','',`@${f.username}`),btn);list.append(li);
     }
@@ -1163,28 +1205,166 @@
   bindFriendAdd('friend-add-form','friend-add-username','friend-add-submit','account-friends-feedback');
   bindFriendAdd('setup-friend-add-form','setup-friend-username','setup-friend-send','setup-friend-feedback');
   bindFriendAdd('hosting-add-form','hosting-add-username','hosting-add-submit','hosting-friend-feedback');
-  async function copyInstallLink(buttonId,feedbackId,worldScoped){
-    const btn=$(buttonId),feedback=$(feedbackId);
-    if(!btn||btn.disabled)return;
-    const name=worldScoped&&validText(serverName)?serverName.trim():'';
-    const url=name?`https://seedhost.org/join?world=${encodeURIComponent(name)}`:'https://seedhost.org/join';
-    const handle=status?.signedIn&&validUsername(status?.username)?`@${status.username}`:'';
-    const text=name
-      ?(handle?`Take turns hosting "${name}" with me in SeedHost (free & open-source): ${url} — install the app and add ${handle}.`:`Take turns hosting "${name}" in SeedHost (free & open-source): ${url}`)
-      :(handle?`Download SeedHost (free & open-source) so we can share Minecraft server hosting, then add ${handle}: ${url}`:`Download SeedHost (free & open-source) to take turns hosting a Minecraft server together: ${url}`);
-    const label=btn.dataset.label||btn.textContent;
-    btn.dataset.label=label;
+  async function copyInstallLink(buttonId,feedbackId,worldScoped,explicitGroup=null){
+    const btn=buttonId?$(buttonId):null,feedback=feedbackId?$(feedbackId):null;
+    if(btn&&btn.disabled)return;
+    const targetPin=explicitGroup?.fingerprint??(worldScoped&&hasGroup?selectedGroupPin:null);
+    const targetServerId=explicitGroup?(explicitGroup.serverId??null):(worldScoped?selectedServerId:null);
+    const fallbackName=explicitGroup?.name??(worldScoped&&validText(serverName)?serverName.trim():'');
+    let invite=null;
+    if(validPin(targetPin)){
+      try{
+        const created=await window.seedhost.call('createGroupInvite',{fingerprint:targetPin,serverId:targetServerId});
+        if(created&&typeof created.code==='string'&&created.code.startsWith('SEEDHOST-'))invite=created;
+      }catch{/* offline or test fixture without group invite creation — fall back cleanly to world/install link */}
+    }
+    const name=validText(invite?.worldName)?invite.worldName.trim():fallbackName;
+    const username=status?.signedIn&&validUsername(status?.username)?status.username:'';
+    const handle=username?`@${username}`:'';
+    const query=[];
+    if(name)query.push(`world=${encodeURIComponent(name)}`);
+    if(username&&invite)query.push(`from=${encodeURIComponent(username)}`);
+    const baseUrl=query.length?`https://seedhost.org/join?${query.join('&')}`:'https://seedhost.org/join';
+    const url=invite?`${baseUrl}#code=${encodeURIComponent(invite.code)}`:baseUrl;
+    const text=invite
+      ?(name
+        ?(handle?`Take turns hosting "${name}" with me in SeedHost (free & open-source): ${url} — open the link to join (invited by ${handle}).`:`Take turns hosting "${name}" in SeedHost (free & open-source): ${url} — open the link to join.`)
+        :(handle?`Join my hosting group in SeedHost (free & open-source): ${url} (invited by ${handle}).`:`Join my hosting group in SeedHost (free & open-source): ${url}`))
+      :name
+        ?(handle?`Take turns hosting "${name}" with me in SeedHost (free & open-source): ${url} — install the app and add ${handle}.`:`Take turns hosting "${name}" in SeedHost (free & open-source): ${url}`)
+        :(handle?`Download SeedHost (free & open-source) so we can share Minecraft server hosting, then add ${handle}: ${url}`:`Download SeedHost (free & open-source) to take turns hosting a Minecraft server together: ${url}`);
+    const label=btn?(btn.dataset.label||btn.textContent):'';
+    if(btn)btn.dataset.label=label;
     try{
       await navigator.clipboard.writeText(text);
-      btn.textContent='Copied ✓';
-      if(feedback){delete feedback.dataset.tone;feedback.textContent='Copied install link — paste it to a friend so they can download the app.';}
-      setTimeout(()=>{if(btn.isConnected)btn.textContent=label;},2000);
+      if(btn)btn.textContent='Copied ✓';
+      if(feedback){
+        delete feedback.dataset.tone;
+        feedback.textContent=invite
+          ?'Copied install link for this hosting group — friends with Seed Hosting open it to join right away, and friends without it download Seed Hosting and get prompted to join automatically.'
+          :'Copied install link — paste it to a friend so they can download the app.';
+      }
+      if(btn)setTimeout(()=>{if(btn.isConnected)btn.textContent=label;},2000);
     }catch{
       if(feedback){feedback.dataset.tone='error';feedback.textContent=`Could not access clipboard. Share ${url} directly.`;}
     }
   }
   $('friends-share-link')?.addEventListener('click',()=>void copyInstallLink('friends-share-link','account-friends-feedback',false));
   $('hosting-share-link')?.addEventListener('click',()=>void copyInstallLink('hosting-share-link','hosting-friend-feedback',true));
+  // ---- Group hosting deep links (protocol + post-install handoff + manual paste) ----
+  let activeLinkInvite=null, linkInviteBusy=false, pendingLinkCheckInFlight=false;
+  function validLinkInvite(v){return Boolean(v)&&typeof v==='object'&&validText(v.token)&&validText(v.relayName)&&validPin(v.relayFingerprint);}
+  function closeLinkInviteDialog(dismiss=false){
+    const dialog=$('group-invite-link-dialog');
+    const token=dismiss?activeLinkInvite?.token:null;
+    activeLinkInvite=null;
+    if($('group-invite-link-error')){$('group-invite-link-error').textContent='';$('group-invite-link-error').hidden=true;}
+    if(dialog?.open)dialog.close();
+    if(token)void window.seedhost.call('dismissGroupInvite',{token}).catch(()=>{});
+  }
+  function defaultGroupJoinName(){
+    if(status?.signedIn&&validUsername(status?.username))return status.username;
+    return 'Friend';
+  }
+  function openPasteGroupInviteDialog(){
+    const dialog=$('group-invite-link-dialog');
+    if(!dialog||linkInviteBusy)return;
+    activeLinkInvite=null;
+    $('group-invite-link-title').textContent='Join a hosting group';
+    $('group-invite-paste-section').hidden=false;
+    $('group-invite-confirm-section').hidden=true;
+    $('group-invite-link-error').hidden=true;
+    $('group-invite-paste-input').value='';
+    if(!dialog.open)dialog.showModal();
+    $('group-invite-paste-input').focus();
+  }
+  function presentGroupInvite(invite){
+    const dialog=$('group-invite-link-dialog');
+    if(!dialog||!validLinkInvite(invite))return;
+    if(dialog.open&&activeLinkInvite?.token===invite.token)return;
+    if($('account-dialog')?.open)return;
+    activeLinkInvite=invite;
+    const label=validText(invite.world)?invite.world.trim():invite.relayName;
+    const inviter=validUsername(invite.from)?` from @${invite.from}`:'';
+    const via=invite.source==='clipboard'?'We found a group invite link you copied. ':'';
+    $('group-invite-link-title').textContent='Join hosting group?';
+    $('group-invite-link-summary').textContent=`${via}You were invited${inviter} to join “${label}”.`;
+    const warn=$('group-invite-link-warning');
+    const warnings=[];
+    if(invite.expired)warnings.push('This PC’s clock thinks this invitation may have expired. You can still try joining if your clock is off, or ask your friend for a fresh link.');
+    if(typeof invite.host==='string'&&/^(localhost|127(?:\.[0-9]{1,3}){3}|\[?::1\]?)$/i.test(invite.host))warnings.push('Same-PC address only: this link points to localhost and can only connect on the same computer.');
+    warn.textContent=warnings.join(' ');
+    warn.hidden=warnings.length===0;
+    const nameInput=$('group-invite-link-name');
+    nameInput.value=defaultGroupJoinName();
+    $('group-invite-paste-section').hidden=true;
+    $('group-invite-confirm-section').hidden=false;
+    $('group-invite-link-error').hidden=true;
+    $('group-invite-link-accept').disabled=false;
+    $('group-invite-link-dismiss').disabled=false;
+    if(!dialog.open)dialog.showModal();
+    $('group-invite-link-accept').focus();
+  }
+  async function checkPendingGroupInvite(){
+    if(pendingLinkCheckInFlight||linkInviteBusy||$('group-invite-link-dialog')?.open)return;
+    pendingLinkCheckInFlight=true;
+    try{
+      const invite=await window.seedhost.call('pendingGroupInvite');
+      if(validLinkInvite(invite))presentGroupInvite(invite);
+    }catch{/* older fixture or unavailable bridge */}
+    finally{pendingLinkCheckInFlight=false;}
+  }
+  $('friends-paste-invite')?.addEventListener('click',()=>openPasteGroupInviteDialog());
+  $('group-invite-paste-submit')?.addEventListener('click',async()=>{
+    if(linkInviteBusy)return;
+    const input=$('group-invite-paste-input')?.value?.trim()||'';
+    const err=$('group-invite-link-error');
+    if(!input){err.textContent='Paste a SeedHost group invite link or SEEDHOST- code first.';err.hidden=false;return;}
+    linkInviteBusy=true;err.hidden=true;$('group-invite-paste-submit').disabled=true;
+    try{
+      const parsed=await window.seedhost.call('parseGroupInvite',{input});
+      if(!validLinkInvite(parsed))throw new Error('That doesn’t look like a valid SeedHost group invite link or code.');
+      presentGroupInvite(parsed);
+    }catch(e){err.textContent=message(e);err.hidden=false;}
+    finally{linkInviteBusy=false;$('group-invite-paste-submit').disabled=false;}
+  });
+  $('group-invite-paste-input')?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();$('group-invite-paste-submit')?.click();}});
+  $('group-invite-link-dismiss')?.addEventListener('click',()=>{if(!linkInviteBusy)closeLinkInviteDialog(true);});
+  $('group-invite-link-close')?.addEventListener('click',()=>{if(!linkInviteBusy)closeLinkInviteDialog(Boolean(activeLinkInvite));});
+  $('group-invite-link-dialog')?.addEventListener('cancel',event=>{
+    if(linkInviteBusy){event.preventDefault();return;}
+    event.preventDefault();
+    closeLinkInviteDialog(Boolean(activeLinkInvite));
+  });
+  $('group-invite-link-accept')?.addEventListener('click',async()=>{
+    if(linkInviteBusy||!activeLinkInvite)return;
+    const name=$('group-invite-link-name').value.trim();
+    const err=$('group-invite-link-error');
+    if(!name){err.textContent='Enter a name for yourself in this group.';err.hidden=false;$('group-invite-link-name').focus();return;}
+    const invite=activeLinkInvite;
+    linkInviteBusy=true;err.hidden=true;
+    $('group-invite-link-accept').disabled=true;$('group-invite-link-dismiss').disabled=true;
+    const finishLoading=window.seedLoading?.begin('Joining hosting group…');
+    try{
+      const joined=await window.seedhost.call('acceptGroupInviteLink',{token:invite.token,name});
+      const label=validText(invite.world)?invite.world.trim():(validText(joined?.relayName)?joined.relayName:invite.relayName);
+      closeLinkInviteDialog(false);
+      if($('setup-dialog')?.open)$('setup-dialog').close();
+      changed();
+      await readGroups(()=>true).catch(()=>{});
+      renderFriendLists();
+      window.seedSounds?.action('accountAccept');
+      window.seedToast?.(`Joined “${label}”! Press Start server on Friends whenever you’re ready to host.`,'success',5500,null);
+      window.dispatchEvent(new CustomEvent('seedhost-open-friends-page'));
+    }catch(e){
+      err.textContent=message(e);err.hidden=false;
+    }finally{
+      finishLoading?.();
+      linkInviteBusy=false;
+      if($('group-invite-link-accept'))$('group-invite-link-accept').disabled=false;
+      if($('group-invite-link-dismiss'))$('group-invite-link-dismiss').disabled=false;
+    }
+  });
   $('friend-requests-refresh').addEventListener('click',()=>void refreshLists());
   $('hosting-requests-refresh').addEventListener('click',()=>{void refreshLists();void checkGroups(true);});
   $('hosting-start-group').addEventListener('click',()=>{if($('hosting-start-group').disabled)return;void withOp('hosting-friend-feedback',async current=>{
@@ -1207,13 +1387,34 @@
     renderFriendLists(); render();
   });});
   window.addEventListener('seedhost-account-changed',()=>void update());
-  // Sharing → Group opens the same Group settings sheet for the selected world's group.
-  window.seedAccounts=Object.freeze({openGroupSettings:pin=>{if(validPin(pin))void openControlRoute(pin);}});
+  // Sharing → Group opens the same Group settings sheet for the selected world's group, and syncs live group members.
+  window.seedAccounts=Object.freeze({
+    openGroupSettings:pin=>{if(validPin(pin))void openControlRoute(pin);},
+    presentGroupInvite:invite=>presentGroupInvite(invite),
+    checkPendingGroupInvite:()=>void checkPendingGroupInvite(),
+    syncGroupMembers:(pin,info)=>{
+      if(!validPin(pin)||!info||typeof info!=='object')return;
+      const members=Array.isArray(info.members)?info.members.filter(validMember):[];
+      const prev=groupChecks.get(pin);
+      const next={closed:Boolean(info.closed),reachable:info.reachable!==false,members};
+      const prevSig=prev?JSON.stringify(prev):null;
+      const nextSig=JSON.stringify(next);
+      groupChecks.set(pin,next);
+      const existing=hostingGroups.find(g=>g.fingerprint===pin);
+      if(existing)existing.closed=next.closed;
+      if(!next.closed&&next.reachable)pruneGuideInvitesForMembership(pin,members);
+      if(prevSig!==nextSig){
+        renderGroups();
+        renderFriendLists();
+        renderGuideGroup();
+      }
+    },
+  });
   window.addEventListener('seedhost-page-changed',()=>{closeAllMenus();if(!$('friends-panel').hidden&&status?.signedIn)void checkGroups();});
   document.addEventListener('click',event=>{if(!event.target?.closest?.('details.card-menu'))closeAllMenus();});
   document.addEventListener('keydown',event=>{if(event.key==='Escape')closeAllMenus();});
-  void update().finally(schedulePoll);
-  window.addEventListener('focus',pollSoon);window.addEventListener('online',pollSoon);
+  void update().finally(()=>{schedulePoll();void checkPendingGroupInvite();});
+  window.addEventListener('focus',()=>{pollSoon();void checkPendingGroupInvite();});window.addEventListener('online',pollSoon);
   // Signup appears after the splash; do not block local use if the directory is not configured.
-  const initial=setInterval(()=>{if(!document.body.classList.contains('is-splashing')){clearInterval(initial);void update();}},500);
+  const initial=setInterval(()=>{if(!document.body.classList.contains('is-splashing')){clearInterval(initial);void update().finally(()=>void checkPendingGroupInvite());}},500);
 })();

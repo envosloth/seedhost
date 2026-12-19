@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { durableWriteFile, renameRetryingWindowsLock } from './atomic-fs.js';
+import { streamDownloadToFile } from './download-stream.js';
 import { readZip, writeZip, type ZipEntry } from './zip.js';
 import { validateRelativePath } from './paths.js';
-import { CLIENT_PACK_DIR, isModName, listMods, modsDirectory } from './mods.js';
+import { CLIENT_PACK_DIR, isModName, modsDirectory } from './mods.js';
 import { indexedMods, modTarget, readModIndex } from './mod-index.js';
 import { isGameVersion, isPluginLoader, ModrinthClient, type ModLoader } from './modrinth.js';
 import type { ServerLoader } from './server-setup.js';
-import { minimumFabricLoader, readFabricModRequirements, readInstalledFabricLoader } from './fabric-loader.js';
+import { compareFabricVersions, isLoaderVersion, minimumFabricLoader, readFabricModRequirements, readInstalledFabricLoader } from './fabric-loader.js';
 
 /** Used only when nothing better is known (no readable loader, no mod naming a minimum). */
 const FALLBACK_FABRIC_LOADER = '0.20.1';
@@ -83,7 +85,42 @@ function isReservedControlFile(relativePath: string): boolean {
   return lower === 'eula.txt'
     || lower === 'seedhost-mods.json'
     || lower === 'seedhost-mod-install.json'
+    || lower === 'seedhost-bedrock.json'
+    || lower === 'server.jar'
+    || lower === 'fabric-server-launch.jar'
+    || lower === 'paper-server.jar'
+    || lower === 'purpur-server.jar'
+    || lower === 'libraries'
+    || lower.startsWith('libraries/')
+    || lower === 'seedhost-last-working'
+    || lower.startsWith('seedhost-last-working/')
     || lower.startsWith('.seedhost-');
+}
+
+function isAllowedMrpackUrl(url: URL, allowedTestOrigin?: string): boolean {
+  if (allowedTestOrigin && url.origin === allowedTestOrigin) return true;
+  return url.protocol === 'https:'
+    && url.port === ''
+    && !url.username
+    && !url.password
+    && ALLOWED_MRPACK_HOSTS.has(url.hostname);
+}
+
+async function assertSafeDestinationPath(serverDir: string, relativePath: string): Promise<void> {
+  const parts = relativePath.split('/');
+  let current = serverDir;
+  for (let i = 0; i < parts.length - 1; i++) {
+    current = path.join(current, parts[i]!);
+    const st = await lstat(current).catch(() => null);
+    if (st && (st.isSymbolicLink() || !st.isDirectory())) {
+      throw new Error(`Refusing to write through non-directory or symlink: ${relativePath}`);
+    }
+  }
+  const dest = path.join(current, parts[parts.length - 1]!);
+  const existing = await lstat(dest).catch(() => null);
+  if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
+    throw new Error(`Refusing to overwrite symlink or non-regular file: ${relativePath}`);
+  }
 }
 
 function detectLoaderFromDeps(deps: Record<string, unknown>): { loader: ServerLoader; loaderVersion: string | null } {
@@ -182,90 +219,65 @@ export async function inspectMrpack(mrpackPath: string): Promise<MrpackInspectio
   };
 }
 
-async function downloadVerifiedMrpackFile(entry: MrpackFileEntry, destination: string, allowedTestOrigin?: string): Promise<void> {
+async function downloadVerifiedMrpackFile(
+  entry: MrpackFileEntry,
+  serverDir: string,
+  destinationRelativePath: string,
+  destination: string,
+  allowedTestOrigin?: string,
+  signal?: AbortSignal,
+): Promise<void> {
   let lastError: unknown = new Error(`No allowed download URL for ${entry.path}`);
+  const hashAlgorithms: Array<'sha512' | 'sha1'> = [];
+  if (entry.hashes.sha512) hashAlgorithms.push('sha512');
+  if (entry.hashes.sha1) hashAlgorithms.push('sha1');
+
   for (const rawUrl of entry.downloads) {
+    if (signal?.aborted) throw signal.reason ?? new Error('Download cancelled');
     let url: URL;
     try { url = new URL(rawUrl); } catch { continue; }
-    const isTestLoopback = Boolean(allowedTestOrigin && url.origin === allowedTestOrigin);
-    if (!isTestLoopback && (url.protocol !== 'https:' || url.username || url.password || !ALLOWED_MRPACK_HOSTS.has(url.hostname))) {
+    if (!isAllowedMrpackUrl(url, allowedTestOrigin)) {
       continue;
     }
+    let temp: string | null = null;
     try {
-      let current = url;
-      let response: Response | null = null;
-      for (let hop = 0; hop < 5; hop++) {
-        const candidate = await fetch(current.href, {
-          headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/seedhost/seedhost)' },
-          redirect: 'manual',
-          signal: AbortSignal.timeout(45_000),
-        });
-        if (candidate.status >= 300 && candidate.status < 400) {
-          const location = candidate.headers.get('location');
-          await candidate.body?.cancel().catch(() => undefined);
-          if (!location) throw new Error(`Download redirect is missing its destination for ${entry.path}`);
-          let next: URL;
-          try { next = new URL(location, current); } catch { throw new Error(`Invalid download redirect for ${entry.path}`); }
-          const loopbackNext = Boolean(allowedTestOrigin && next.origin === allowedTestOrigin);
-          if (!loopbackNext && (next.protocol !== 'https:' || next.username || next.password || !ALLOWED_MRPACK_HOSTS.has(next.hostname))) {
-            throw new Error(`Disallowed redirect host ${next.hostname} for ${entry.path}`);
-          }
-          current = next;
-          continue;
-        }
-        if (!candidate.ok || !candidate.body) {
-          await candidate.body?.cancel().catch(() => undefined);
-          throw new Error(`HTTP ${candidate.status} for ${entry.path}`);
-        }
-        response = candidate;
-        break;
-      }
-      if (!response || !response.body) throw new Error(`Too many redirects for ${entry.path}`);
-      const finalUrl = current;
-      const finalLoopback = Boolean(allowedTestOrigin && finalUrl.origin === allowedTestOrigin);
-      if (!finalLoopback && (finalUrl.protocol !== 'https:' || finalUrl.username || finalUrl.password || !ALLOWED_MRPACK_HOSTS.has(finalUrl.hostname))) {
-        await response.body.cancel();
-        throw new Error(`Disallowed redirect host ${finalUrl.hostname} for ${entry.path}`);
-      }
+      await assertSafeDestinationPath(serverDir, destinationRelativePath);
+      if (signal?.aborted) throw signal.reason ?? new Error('Download cancelled');
       await mkdir(path.dirname(destination), { recursive: true });
-      const temp = `${destination}.${randomUUID()}.tmp`;
-      const handle = await open(temp, 'wx', 0o644);
-      const sha512 = entry.hashes.sha512 ? createHash('sha512') : null;
-      const sha1 = entry.hashes.sha1 ? createHash('sha1') : null;
-      let size = 0;
-      try {
-        for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-          size += chunk.length;
-          if (size > entry.fileSize || size > MAX_SINGLE_FILE_BYTES) throw new Error(`${entry.path} exceeded declared size`);
-          sha512?.update(chunk);
-          sha1?.update(chunk);
-          let written = 0;
-          while (written < chunk.length) {
-            const { bytesWritten } = await handle.write(chunk, written, chunk.length - written);
-            if (!bytesWritten) throw new Error('Write made no progress');
-            written += bytesWritten;
+      if (signal?.aborted) throw signal.reason ?? new Error('Download cancelled');
+      temp = `${destination}.${randomUUID()}.tmp`;
+      const result = await streamDownloadToFile(url, temp, {
+        maxBytes: Math.min(entry.fileSize, MAX_SINGLE_FILE_BYTES),
+        expectedSize: entry.fileSize,
+        stallMs: 30_000,
+        retries: 2,
+        signal,
+        headers: { 'user-agent': 'SeedHost/0.7.0 (github.com/seedhost/seedhost)' },
+        redirect: 'manual',
+        maxRedirects: 5,
+        hashAlgorithms,
+        mode: 0o644,
+        sync: true,
+        validateUrl: (candidate, hop) => {
+          if (!isAllowedMrpackUrl(candidate, allowedTestOrigin)) {
+            throw new Error(`Disallowed ${hop ? 'redirect ' : ''}host ${candidate.hostname} for ${entry.path}`);
           }
-        }
-        await handle.sync();
-      } catch (err) {
-        await handle.close();
-        await rm(temp, { force: true });
-        throw err;
-      }
-      await handle.close();
-      if (size !== entry.fileSize
-          || (sha512 && sha512.digest('hex') !== entry.hashes.sha512)
-          || (sha1 && sha1.digest('hex') !== entry.hashes.sha1)) {
-        await rm(temp, { force: true });
+        },
+      });
+      if (signal?.aborted) throw signal.reason ?? new Error('Download cancelled');
+      if (result.bytes !== entry.fileSize
+          || (entry.hashes.sha512 && result.hashes.sha512 !== entry.hashes.sha512)
+          || (entry.hashes.sha1 && result.hashes.sha1 !== entry.hashes.sha1)) {
         throw new Error(`Checksum mismatch for ${entry.path}`);
       }
-      const existing = await lstat(destination).catch(() => null);
-      if (existing) await rm(destination, { force: true });
-      await mkdir(path.dirname(destination), { recursive: true });
-      const { rename } = await import('node:fs/promises');
-      await rename(temp, destination);
+      await assertSafeDestinationPath(serverDir, destinationRelativePath);
+      if (signal?.aborted) throw signal.reason ?? new Error('Download cancelled');
+      await renameRetryingWindowsLock(temp, destination);
+      temp = null;
       return;
     } catch (err) {
+      if (temp) await rm(temp, { force: true }).catch(() => undefined);
+      if (signal?.aborted) throw signal.reason ?? err;
       lastError = err;
     }
   }
@@ -277,30 +289,45 @@ export async function populateServerDirFromMrpack(
   serverDir: string,
   options: { testOrigin?: string } = {},
 ): Promise<{ serverFiles: number; clientMods: number; overridesApplied: number }> {
-  const tasks: Array<{ entry: MrpackFileEntry; destination: string; kind: 'server' | 'client' }> = [];
+  const tasks: Array<{ entry: MrpackFileEntry; relativePath: string; destination: string; kind: 'server' | 'client' }> = [];
   for (const entry of parsed.files) {
     if (isReservedControlFile(entry.path)) continue;
     if (entry.env.server !== 'unsupported') {
-      tasks.push({ entry, destination: path.join(serverDir, ...entry.path.split('/')), kind: 'server' });
+      tasks.push({ entry, relativePath: entry.path, destination: path.join(serverDir, ...entry.path.split('/')), kind: 'server' });
     } else if (entry.env.client !== 'unsupported' && entry.path.startsWith('mods/') && isModName(path.basename(entry.path))) {
-      tasks.push({ entry, destination: path.join(serverDir, CLIENT_PACK_DIR, path.basename(entry.path)), kind: 'client' });
+      const base = path.basename(entry.path);
+      tasks.push({ entry, relativePath: `${CLIENT_PACK_DIR}/${base}`, destination: path.join(serverDir, CLIENT_PACK_DIR, base), kind: 'client' });
     }
   }
 
+  const cancel = new AbortController();
   let cursor = 0;
+  let firstError: unknown;
   const workers = Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, Math.max(1, tasks.length)) }, async () => {
-    while (cursor < tasks.length) {
-      const task = tasks[cursor++]!;
-      await downloadVerifiedMrpackFile(task.entry, task.destination, options.testOrigin);
+    while (!cancel.signal.aborted) {
+      const index = cursor++;
+      if (index >= tasks.length) return;
+      const task = tasks[index]!;
+      try {
+        await downloadVerifiedMrpackFile(task.entry, serverDir, task.relativePath, task.destination, options.testOrigin, cancel.signal);
+      } catch (err) {
+        if (!firstError) {
+          firstError = err;
+          cancel.abort(err);
+        }
+        return;
+      }
     }
   });
-  await Promise.all(workers);
+  await Promise.allSettled(workers);
+  if (firstError) throw firstError;
 
   let overridesApplied = 0;
   for (const override of parsed.overrideEntries) {
+    if (isReservedControlFile(override.targetPath)) continue;
+    await assertSafeDestinationPath(serverDir, override.targetPath);
     const dest = path.join(serverDir, ...override.targetPath.split('/'));
-    await mkdir(path.dirname(dest), { recursive: true });
-    await writeFile(dest, override.data, { mode: 0o644 });
+    await durableWriteFile(dest, override.data, { mode: 0o644, ensureDir: true, dirSync: false });
     overridesApplied++;
   }
 
@@ -330,6 +357,55 @@ async function fileHashes(filePath: string): Promise<{ sha1: string; sha512: str
     await handle.close();
   }
   return { sha1: sha1.digest('hex'), sha512: sha512.digest('hex'), size };
+}
+
+async function listDirNames(directory: string): Promise<string[]> {
+  try {
+    return (await readdir(directory, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
+async function detectInstalledQuiltLoader(serverDir: string): Promise<string | null> {
+  const dirs = await listDirNames(path.join(serverDir, 'libraries', 'org', 'quiltmc', 'quilt-loader'));
+  const valid = dirs.filter(isLoaderVersion).sort(compareFabricVersions);
+  return valid.at(-1) ?? null;
+}
+
+async function detectInstalledNeoForgeVersion(serverDir: string): Promise<string | null> {
+  const dirs = await listDirNames(path.join(serverDir, 'libraries', 'net', 'neoforged', 'neoforge'));
+  const valid = dirs.filter(isLoaderVersion).sort(compareFabricVersions);
+  if (valid.length) return valid.at(-1)!;
+  const legacyDirs = await listDirNames(path.join(serverDir, 'libraries', 'net', 'neoforged', 'forge'));
+  const legacyVersions = legacyDirs
+    .map((dir) => {
+      const dash = dir.indexOf('-');
+      return dash > 0 ? dir.slice(dash + 1) : dir;
+    })
+    .filter(isLoaderVersion)
+    .sort(compareFabricVersions);
+  return legacyVersions.at(-1) ?? null;
+}
+
+async function detectInstalledForgeVersion(serverDir: string, gameVersion: string): Promise<string | null> {
+  const dirs = await listDirNames(path.join(serverDir, 'libraries', 'net', 'minecraftforge', 'forge'));
+  const matching = dirs.filter((d) => d.startsWith(`${gameVersion}-`));
+  const pool = matching.length ? matching : dirs;
+  const versions = pool
+    .map((dir) => {
+      const dash = dir.indexOf('-');
+      return dash > 0 ? dir.slice(dash + 1) : dir;
+    })
+    .filter(isLoaderVersion)
+    .sort(compareFabricVersions);
+  if (versions.length) return versions.at(-1)!;
+  const rootFiles = await readdir(serverDir).catch(() => [] as string[]);
+  for (const name of rootFiles) {
+    const match = /^forge-\d+\.\d+(?:\.\d+)?-([0-9A-Za-z._+-]+?)(?:-universal)?\.jar$/i.exec(name);
+    if (match && !/installer/i.test(name) && isLoaderVersion(match[1])) return match[1]!;
+  }
+  return null;
 }
 
 /**
@@ -411,9 +487,13 @@ export async function exportClientMrpack(
 
   const dependencies: Record<string, string> = { minecraft: gameVersion };
   if (loader === 'fabric') dependencies['fabric-loader'] = await clientPackFabricLoader(serverDir);
-  else if (loader === 'quilt') dependencies['quilt-loader'] = '0.26.4';
-  else if (loader === 'neoforge') dependencies['neoforge'] = gameVersion.startsWith('1.') ? `${gameVersion.slice(2)}.0` : `${gameVersion}.0`;
-  else if (loader === 'forge') dependencies['forge'] = gameVersion;
+  else if (loader === 'quilt') dependencies['quilt-loader'] = await detectInstalledQuiltLoader(serverDir) ?? '0.26.4';
+  else if (loader === 'neoforge') {
+    dependencies['neoforge'] = await detectInstalledNeoForgeVersion(serverDir)
+      ?? (gameVersion.startsWith('1.') ? `${gameVersion.slice(2)}.0` : `${gameVersion}.0`);
+  } else if (loader === 'forge') {
+    dependencies['forge'] = await detectInstalledForgeVersion(serverDir, gameVersion) ?? gameVersion;
+  }
 
   const mrpackIndex = {
     formatVersion: 1,

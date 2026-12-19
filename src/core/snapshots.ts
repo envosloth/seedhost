@@ -1,11 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, createReadStream, createWriteStream } from 'node:fs';
-import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
+import { constants, createReadStream, createWriteStream, type BigIntStats } from 'node:fs';
+import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { durableWriteFile, renameRetryingWindowsLock, syncDirectory } from './atomic-fs.js';
 import { validateRelativePath } from './paths.js';
 import { checkWindowsRoots } from './windows-probe.js';
+
+export { syncDirectory } from './atomic-fs.js';
 
 export interface SnapshotManifest {
   version: 1;
@@ -249,30 +252,34 @@ function manifestId(parentId: string | null, files: SnapshotManifest['files']): 
   return createHash('sha256').update(JSON.stringify({ version: 1, parentId, files })).digest('hex');
 }
 
-/** Flush a directory entry list (new links/removals). Windows cannot open directories for flushing. */
-export async function syncDirectory(directory: string): Promise<void> {
-  if (process.platform === 'win32') return;
-  const handle = await open(directory, 'r');
-  try { await handle.sync(); } finally { await handle.close(); }
-}
-
-async function writeDurable(filename: string, data: string): Promise<void> {
+async function writeDurable(filename: string, data: string): Promise<BigIntStats> {
   const handle = await open(filename, 'wx');
   try {
     await handle.writeFile(data);
     await handle.sync();
+    return await handle.stat({ bigint: true });
   } finally { await handle.close(); }
 }
 
 /**
- * The temporary has already been written, flushed and hashed while streaming. After linking, the target is
- * either that same inode or a previously published object; both are verified by reading the target once.
+ * The temporary has already been written, flushed and hashed while streaming. When `link` creates the target fresh
+ * (no EEXIST), confirming exact inode identity proves the published path points to that freshly verified immutable
+ * inode without re-reading multi-GB worlds from disk. On EEXIST (existing or concurrent collision), the published
+ * target is still fully SHA-256 verified.
  */
-async function publish(temporary: string, target: string, expected: { size: number; hash: string }): Promise<void> {
+async function publish(temporary: string, target: string, expected: { size: number; hash: string }, stagedStat?: BigIntStats): Promise<void> {
+  let existed = false;
   try {
     await link(temporary, target); // Atomic, never overwrites a published revision/object.
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    existed = true;
+  }
+  if (!existed && stagedStat) {
+    const actual = await lstat(target, { bigint: true });
+    if (actual.isFile() && !actual.isSymbolicLink() && actual.dev === stagedStat.dev && actual.ino === stagedStat.ino && actual.size === BigInt(expected.size)) {
+      return;
+    }
   }
   const actual = await hashFile(target);
   if (actual.hash !== expected.hash || actual.size !== expected.size) {
@@ -290,9 +297,12 @@ async function hashFile(filename: string): Promise<{ size: number; hash: string 
   return { size, hash: hash.digest('hex') };
 }
 
-async function syncFile(filename: string): Promise<void> {
+async function syncFile(filename: string): Promise<BigIntStats> {
   const handle = await open(filename, 'r+');
-  try { await handle.sync(); } finally { await handle.close(); }
+  try {
+    await handle.sync();
+    return await handle.stat({ bigint: true });
+  } finally { await handle.close(); }
 }
 
 async function streamObject(source: string, temporary: string): Promise<{ size: number; hash: string }> {
@@ -326,7 +336,7 @@ function contentKey(stat: import('node:fs').BigIntStats): string {
   return [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
 }
 
-interface StatCache { version: 1; entries: Record<string, { key: string; hash: string; size: number }> }
+interface StatCache { version: 1; sourceDir?: string; entries: Record<string, { key: string; hash: string; size: number }> }
 
 async function statCacheFile(store: string, sourceDir: string): Promise<string> {
   const source = await canonicalRoot(sourceDir);
@@ -347,13 +357,39 @@ async function readStatCache(filename: string): Promise<Map<string, { key: strin
   } catch { return new Map(); }
 }
 
-async function writeStatCache(filename: string, entries: StatCache['entries']): Promise<void> {
-  await mkdir(path.dirname(filename), { recursive: true });
-  const temporary = `${filename}.${randomUUID()}.tmp`;
-  try {
-    await writeDurable(temporary, JSON.stringify({ version: 1, entries } satisfies StatCache));
-    await rename(temporary, filename);
-  } finally { await rm(temporary, { force: true }); }
+async function writeStatCache(filename: string, entries: StatCache['entries'], sourceDir?: string): Promise<void> {
+  const payload: StatCache = sourceDir !== undefined ? { version: 1, sourceDir, entries } : { version: 1, entries };
+  await durableWriteFile(filename, JSON.stringify(payload), { ensureDir: true, mode: 0o600 });
+}
+
+/** Remove stat-cache/*.json entries whose cached source path no longer exists on disk (or that are corrupt). */
+async function cleanOrphanedStatCaches(store: string): Promise<void> {
+  const dir = path.join(store, 'stat-cache');
+  let names: string[];
+  try { names = await readdir(dir); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
+  let removed = 0;
+  await mapLimit(names, WALK_CONCURRENCY, async (name) => {
+    if (!name.endsWith('.json')) return;
+    const file = path.join(dir, name);
+    const info = await lstat(file).catch(() => null);
+    if (!info || info.isSymbolicLink() || !info.isFile()) return;
+    let parsed: StatCache | null = null;
+    try { parsed = JSON.parse(await readFile(file, 'utf8')) as StatCache; } catch { parsed = null; }
+    let orphan = !parsed || parsed.version !== 1 || !parsed.entries || typeof parsed.entries !== 'object';
+    if (!orphan && typeof parsed!.sourceDir === 'string' && parsed!.sourceDir.length > 0) {
+      const sourceInfo = await lstat(parsed!.sourceDir).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+        return 'keep' as const;
+      });
+      if (sourceInfo === null) orphan = true;
+    }
+    if (orphan) {
+      await rm(file, { force: true }).catch(() => undefined);
+      removed++;
+    }
+  });
+  if (removed) await syncDirectory(dir).catch(() => undefined);
 }
 
 async function objectPresent(store: string, hash: string, size: number): Promise<boolean> {
@@ -366,8 +402,11 @@ async function objectPresent(store: string, hash: string, size: number): Promise
   }
 }
 
-async function sourceInventory(source: string, exclude?: SnapshotOptions['exclude']): Promise<string> {
+interface ScannedSourceFile { relative: string; absolute: string; stat: BigIntStats }
+
+async function scanSource(source: string, exclude?: SnapshotOptions['exclude']): Promise<{ inventory: string; files: ScannedSourceFile[] }> {
   const inventory: Array<[string, string]> = [];
+  const files: ScannedSourceFile[] = [];
   const seen = new Map<string, { spelling: string; directory: boolean }>();
   async function visit(absolute: string, relative: string): Promise<void> {
     const stat = await lstat(absolute, { bigint: true });
@@ -378,14 +417,20 @@ async function sourceInventory(source: string, exclude?: SnapshotOptions['exclud
       registerPath(seen, relative, stat.isDirectory());
     }
     inventory.push([relative, statIdentity(stat)]);
-    if (stat.isDirectory()) {
+    if (stat.isFile()) {
+      files.push({ relative, absolute, stat });
+    } else if (stat.isDirectory()) {
       const names = (await readdir(absolute)).sort();
       await mapLimit(names, WALK_CONCURRENCY, (name) => visit(path.join(absolute, name), relative ? `${relative}/${name}` : name));
     }
   }
   await visit(path.resolve(source), '');
   inventory.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
-  return JSON.stringify(inventory);
+  return { inventory: JSON.stringify(inventory), files };
+}
+
+async function sourceInventory(source: string, exclude?: SnapshotOptions['exclude']): Promise<string> {
+  return (await scanSource(source, exclude)).inventory;
 }
 
 function validateId(id: unknown): asserts id is string {
@@ -517,6 +562,7 @@ async function pruneStoreVerified(
     bytesFreed += object.size;
   });
   if (objects.length) await syncDirectory(objectsDir);
+  await cleanOrphanedStatCaches(store).catch(() => undefined);
   return { snapshotsRemoved: toDeleteSnapshots.length, objectsRemoved: objects.length, bytesFreed };
 }
 
@@ -737,23 +783,35 @@ export async function deleteSnapshots(storeDir: string, remove: string[], { unre
   return { snapshotsRemoved: gone.length, objectsRemoved, bytesFreed };
 }
 
-export async function materializeSnapshot(storeDir: string, id: string, destinationDir: string): Promise<void> {
+export async function materializeSnapshot(
+  storeDir: string,
+  id: string,
+  destinationDir: string,
+  options: { keepBackup?: boolean } = {},
+): Promise<void> {
   assertDisjoint(storeDir, destinationDir);
   await assertSafeRoots([destinationDir, storeDir]);
   const manifest = await loadManifest(storeDir, id);
   await assertPhysicalDisjoint(storeDir, destinationDir);
+  const store = path.resolve(storeDir);
   const destination = path.resolve(destinationDir);
   const parent = path.dirname(destination);
   await mkdir(parent, { recursive: true });
   const staging = path.join(parent, `.seedhost-staging-${randomUUID()}`);
   await mkdir(staging);
+  const pendingFlushes = new Set<Promise<void>>();
+  let flushError: unknown;
+  // Backdate materialized mtimes past STAT_CACHE_SETTLE_MS so an immediate follow-up snapshot reuses objects
+  // while any later real edit advances mtime/ctime cleanly and still invalidates the cache entry.
+  const settledTime = new Date(Date.now() - STAT_CACHE_SETTLE_MS - 1000);
   try {
     const dirs = new Set<string>();
     for (const file of manifest.files) dirs.add(path.dirname(path.join(staging, ...file.path.split('/'))));
     await mapLimit([...dirs], WALK_CONCURRENCY, (dir) => mkdir(dir, { recursive: true }));
     await mapLimit(manifest.files, IO_CONCURRENCY, async (file) => {
+      if (flushError !== undefined) throw flushError;
       const target = path.join(staging, ...file.path.split('/'));
-      const copied = await streamObject(path.join(storeDir, 'objects', file.hash), target);
+      const copied = await streamObject(path.join(store, 'objects', file.hash), target);
       if (copied.hash !== file.hash || copied.size !== file.size) {
         throw new Error(`Snapshot object integrity hash/size mismatch: ${file.path}`);
       }
@@ -761,7 +819,22 @@ export async function materializeSnapshot(storeDir: string, id: string, destinat
       if (verified.hash !== file.hash || verified.size !== file.size) {
         throw new Error(`Staged file integrity hash/size mismatch: ${file.path}`);
       }
+      // Bounded async flush queue: set settled mtime and fsync before staging is renamed into place.
+      while (pendingFlushes.size >= IO_CONCURRENCY) {
+        await Promise.race(pendingFlushes);
+        if (flushError !== undefined) throw flushError;
+      }
+      const flushJob = (async () => {
+        await utimes(target, settledTime, settledTime).catch(() => undefined);
+        await syncFile(target);
+      })().catch((error) => { if (flushError === undefined) flushError = error; });
+      pendingFlushes.add(flushJob);
+      void flushJob.finally(() => pendingFlushes.delete(flushJob));
     });
+    await Promise.all([...pendingFlushes]);
+    if (flushError !== undefined) throw flushError;
+    await mapLimit([...dirs], WALK_CONCURRENCY, (dir) => syncDirectory(dir));
+    await syncDirectory(staging);
     let exists = false;
     try {
       const stat = await lstat(destination);
@@ -770,13 +843,32 @@ export async function materializeSnapshot(storeDir: string, id: string, destinat
     }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     const backup = path.join(parent, `.seedhost-previous-${path.basename(destination)}-${randomUUID()}`);
-    if (exists) await rename(destination, backup);
-    try { await rename(staging, destination); }
+    if (exists) await renameRetryingWindowsLock(destination, backup);
+    try { await renameRetryingWindowsLock(staging, destination); }
     catch (error) {
-      if (exists) await rename(backup, destination);
+      if (exists) await renameRetryingWindowsLock(backup, destination);
       throw error;
     }
+    await syncDirectory(parent);
+    if (exists && options.keepBackup === false) {
+      await rm(backup, { recursive: true, force: true }).catch(() => undefined);
+    }
+    // Seed stat-cache for the materialized destination so the first Stop after claim/restore avoids re-reading unchanged files.
+    try {
+      const canonicalDest = await canonicalRoot(destination);
+      const cacheFile = await statCacheFile(store, destination);
+      const seededCache: StatCache['entries'] = {};
+      await mapLimit(manifest.files, WALK_CONCURRENCY, async (file) => {
+        const finalPath = path.join(destination, ...file.path.split('/'));
+        const st = await lstat(finalPath, { bigint: true });
+        if (st.isFile() && !st.isSymbolicLink() && st.size === BigInt(file.size)) {
+          seededCache[file.path] = { key: contentKey(st), hash: file.hash, size: file.size };
+        }
+      });
+      await writeStatCache(cacheFile, seededCache, canonicalDest);
+    } catch { /* Optimization only; a failed cache seed just means a full read next time. */ }
   } finally {
+    await Promise.allSettled([...pendingFlushes]);
     await rm(staging, { recursive: true, force: true });
   }
 }
@@ -839,8 +931,9 @@ export async function createSnapshot(
   // The store was walked once above; reading the parent does not repeat that walk.
   if (parentId !== null) await loadManifest(storeDir, parentId);
   const started = Date.now();
-  const before = await sourceInventory(sourceDir, options.exclude);
+  const { inventory: before, files: entries } = await scanSource(sourceDir, options.exclude);
   const store = path.resolve(storeDir);
+  const canonicalSource = await canonicalRoot(sourceDir);
   await mkdir(path.join(store, 'objects'), { recursive: true });
   await mkdir(path.join(store, 'snapshots'), { recursive: true });
   const cacheFile = await statCacheFile(store, sourceDir);
@@ -850,23 +943,8 @@ export async function createSnapshot(
   await mkdir(staging);
   const files: SnapshotManifest['files'] = [];
   let published = 0;
-  const entries: Array<{ relative: string; absolute: string }> = [];
-  async function collect(directory: string, prefix: string): Promise<void> {
-    const list = await readdir(directory, { withFileTypes: true });
-    const dirs: Array<{ absolute: string; relative: string }> = [];
-    for (const entry of list) {
-      const relative = validateRelativePath(prefix ? `${prefix}/${entry.name}` : entry.name);
-      const absolute = path.join(directory, entry.name);
-      if (entry.isDirectory()) dirs.push({ absolute, relative });
-      else entries.push({ relative, absolute });
-    }
-    await mapLimit(dirs, WALK_CONCURRENCY, (dir) => collect(dir.absolute, dir.relative));
-  }
   try {
-    await collect(path.resolve(sourceDir), '');
-    await mapLimit(entries, IO_CONCURRENCY, async ({ relative, absolute }) => {
-      const stat = await lstat(absolute, { bigint: true });
-      if (options.exclude?.(relative, Number(stat.size))) return;
+    await mapLimit(entries, IO_CONCURRENCY, async ({ relative, absolute, stat }) => {
       const key = contentKey(stat);
       const settled = Number(stat.mtimeMs) < started - STAT_CACHE_SETTLE_MS;
       const cached = cache.get(relative);
@@ -877,11 +955,14 @@ export async function createSnapshot(
       } else {
         const temporary = path.join(staging, randomUUID());
         result = await streamObject(absolute, temporary);
+        let stagedStat: BigIntStats | undefined;
         if (!await objectPresent(store, result.hash, result.size)) {
-          await syncFile(temporary); // New content must reach the disk before any manifest can reference it.
+          stagedStat = await syncFile(temporary); // New content must reach the disk before any manifest can reference it.
           published++;
+        } else {
+          stagedStat = await lstat(temporary, { bigint: true });
         }
-        await publish(temporary, path.join(store, 'objects', result.hash), result);
+        await publish(temporary, path.join(store, 'objects', result.hash), result, stagedStat);
       }
       if (settled) nextCache[relative] = { key, hash: result.hash, size: result.size };
       files.push({ path: relative, size: result.size, hash: result.hash });
@@ -895,12 +976,12 @@ export async function createSnapshot(
     const manifest: SnapshotManifest = { version: 1, id: manifestId(parentId, files), parentId, files };
     const temporary = path.join(staging, 'manifest.json');
     const encoded = JSON.stringify(manifest);
-    await writeDurable(temporary, encoded);
+    const manifestStat = await writeDurable(temporary, encoded);
     await publish(temporary, path.join(store, 'snapshots', `${manifest.id}.json`), {
       size: Buffer.byteLength(encoded), hash: createHash('sha256').update(encoded).digest('hex'),
-    });
+    }, manifestStat);
     await syncDirectory(path.join(store, 'snapshots'));
-    await writeStatCache(cacheFile, nextCache).catch(() => {}); // Optimization only; a failed write just means a full read next time.
+    await writeStatCache(cacheFile, nextCache, canonicalSource).catch(() => {}); // Optimization only; a failed write just means a full read next time.
     return manifest;
   } finally {
     await rm(staging, { recursive: true, force: true });

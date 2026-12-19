@@ -6,6 +6,7 @@ import { decodeInvite, inviteRoutes, type CreatedInvite } from './invites.js';
 import { isPrivateEndpointHost } from './endpoints.js';
 import { friendName, validateServerMetadata } from './relay-friends-store.js';
 import { validHostStats, validLiveStats, encodeLiveStats, legacyHostStats, liveFromLegacy, type HostStats, type LiveStats } from './host-stats.js';
+import { sameOffer } from './ownership.js';
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
@@ -32,12 +33,16 @@ export interface RelayHostConsole {
 }
 export interface RelayConsoleCommandRequest { id: string; sender: string; senderName: string; command: string }
 export interface RelayConsoleCommandResult { id: string; ok: boolean; error?: string; attributed?: string }
+const ANSI_ESCAPE_RE = /(?:\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])|\u009b[0-?]*[ -/]*[@-~])/g;
 export function sanitizeConsoleLine(line: unknown): string {
-  return String(line ?? '').replace(/[\u0000\r\n]+/g, ' ').slice(0, HOST_CONSOLE_LINE_MAX);
+  return String(line ?? '')
+    .replace(ANSI_ESCAPE_RE, '')
+    .replace(/\p{Cc}+/gu, ' ')
+    .slice(0, HOST_CONSOLE_LINE_MAX);
 }
 export function validateConsoleCommand(command: unknown): string {
   if (typeof command !== 'string') throw new Error('Enter a console command.');
-  if (/[\u0000\r\n]/.test(command)) throw new Error('Commands must be a single line without control characters.');
+  if (/\p{Cc}/u.test(command)) throw new Error('Commands must be a single line without control characters.');
   const trimmed = command.trim();
   if (!trimmed || trimmed.length > HOST_CONSOLE_COMMAND_MAX) throw new Error('Enter a command up to 1024 characters.');
   return trimmed;
@@ -378,7 +383,7 @@ export async function relayWithdrawOffer(identity: PeerIdentity, relay: RelayPee
   const reply = await friendRequest(identity, relay, request);
   const custody = reply.custody as import('./ownership.js').OwnershipState;
   if (Object.keys(reply).sort().join(',') !== 'custody,disposition,offer,type' || reply.type !== 'relay-withdrawal' ||
-      !['accepted','withdrawn'].includes(reply.disposition as string) || JSON.stringify(reply.offer) !== JSON.stringify(offer) || !custody ||
+      !['accepted','withdrawn'].includes(reply.disposition as string) || !sameOffer(reply.offer, offer) || !custody ||
       !hex(custody.owner) || !hex(custody.snapshotId) || custody.version !== 1 || custody.lineage !== offer.lineage || !Number.isSafeInteger(custody.generation) ||
       (reply.disposition === 'withdrawn' && (custody.owner !== identity.fingerprint || custody.state !== 'transferred' || custody.generation + 1 !== offer.generation || custody.offer)) ||
       (reply.disposition === 'accepted' && custody.generation < offer.generation)) throw new Error('Exact durable offer withdrawal could not be verified');
@@ -445,6 +450,7 @@ export async function openRelayHostSession(identity: PeerIdentity, relay: RelayP
     const reply = await readFrame(socket) as Record<string, unknown>;
     if (reply?.type === 'error') throw new Error(`Relay refused: ${String(reply.message).slice(0, 512)}`);
     if (!reply || Object.keys(reply).join(',') !== 'type' || reply.type !== 'relay-host-accepted') throw new Error('Group host session could not be verified');
+    try { if (typeof socket.setKeepAlive === 'function') socket.setKeepAlive(true, 15000); } catch { /* non-TCP stream */ }
     socket.on('error', () => {});
     let closedByCaller = false;
     let notifiedClose = false;
@@ -531,6 +537,8 @@ function attachRelaySignalParser(socket: TLSSocket, options: RelayHostSessionOpt
         try { options.onStatsWanted?.(); } catch { /* a listener failure never breaks the session */ }
       } else if (keys === 'type' && record.type === 'console-wanted') {
         try { options.onConsoleWanted?.(); } catch { /* never break host session */ }
+      } else if (keys === 'type' && record.type === 'host-ping') {
+        void writeFrame(socket, { type: 'host-pong' }).catch(() => {});
       } else if (record.type === 'host-console-command' && keys === 'command,id,sender,senderName,type' &&
           typeof record.id === 'string' && record.id.length > 0 && record.id.length <= 64 &&
           hex(record.sender) && typeof record.senderName === 'string' && typeof record.command === 'string') {

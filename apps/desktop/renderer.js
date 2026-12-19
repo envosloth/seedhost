@@ -59,7 +59,7 @@
     addMods: 'Adding mods…', removeMod: 'Removing mod…', updateMod: 'Updating mod…', updateAllMods: 'Updating mods…', undoModChange: 'Putting back the mods that last worked…', exportClientPack: 'Exporting the client pack…',
     parkAtRelay: 'Giving the world back to the group…', claimFromRelay: 'Taking over hosting…', checkRelay: 'Checking the always-on PC…',
     saveModTarget: 'Saving mod compatibility…', installMod: 'Reviewing / installing mod and dependencies…',
-    createInvite: 'Creating an invitation code…', joinWithInvite: 'Joining the group…',
+    createInvite: 'Creating an invitation code…', createGroupInvite: 'Creating a group invite link…', joinWithInvite: 'Joining the group…',
     alwaysOnEnable: 'Setting up this PC as the always-on PC…', alwaysOnDisable: 'Turning off the always-on PC…', alwaysOnNewCode: 'Making a new code…',
     keepOnlineSet: 'Changing who keeps the group online…', keepOnlineApprove: 'Answering the request to keep the group online…',
     keepOnlineSetUpAddress: 'Setting up the group’s address…', keepOnlineRequests: 'Checking group requests…',
@@ -193,7 +193,7 @@
     startPeerListener: 'Couldn’t start the listener', cleanUp: 'Couldn’t free up space', addMods: 'Couldn’t add the mods',
     deleteSnapshot: 'Couldn’t delete the backup', scanStorage: 'Couldn’t check what can be freed', freeUpSpace: 'Couldn’t free up space',
     removeMod: 'Couldn’t remove the mod', updateMod: 'Couldn’t update the mod', updateAllMods: 'Couldn’t update the mods', undoModChange: 'Couldn’t undo the mod change', exportClientPack: 'Couldn’t export the client pack', installMod: 'Couldn’t install the mod',
-    saveModTarget: 'Couldn’t save mod compatibility', createInvite: 'Couldn’t create an invitation', joinWithInvite: 'Couldn’t join the group',
+    saveModTarget: 'Couldn’t save mod compatibility', createInvite: 'Couldn’t create an invitation', createGroupInvite: 'Couldn’t create a group invite link', joinWithInvite: 'Couldn’t join the group',
     parkAtRelay: 'Couldn’t give the world back to the group', claimFromRelay: 'Couldn’t take over hosting', saveOnboarding: 'Couldn’t save your setup progress',
     saveGameGateway: 'Couldn’t save the player address', checkGameGateway: 'Couldn’t test the player address', recoverStopped: 'Couldn’t recover ownership',
     selectServer: 'Couldn’t switch servers', deleteServer: 'Couldn’t delete the server', managePlayer: 'Couldn’t manage the player',
@@ -518,7 +518,7 @@
     }
     $('setup-position').textContent = `Step ${setupSteps.indexOf(step) + 1} of ${setupSteps.length}`;
     const choosingWorld = step === 'server' && !server;
-    const titles = { choose: 'Welcome to Seed Hosting', create: 'Create a new world', modpack: 'Install a modpack' };
+    const titles = { choose: state?.servers?.length ? 'Add a server' : 'Welcome to Seed Hosting', create: 'Create a new world', modpack: 'Install a modpack' };
     $('setup-title').textContent = choosingWorld ? titles[setupMode] : 'Setup guide';
     for (const id of ['setup-back', 'setup-later', 'setup-save-close', 'setup-skip', 'setup-unskip', 'setup-next']) $(id).disabled = blocked;
     $('setup-back').hidden = step === 'server' && (setupMode === 'choose' || Boolean(server));
@@ -577,6 +577,10 @@
   }
   function setupAddressValue() {
     const server = setupServer(); if (!server) return null;
+    if (setupPublicServerId === server.id) {
+      const pushed = setupServerPublic?.address || setupServerPublic?.reservedAddress || null;
+      if (pushed) return pushed;
+    }
     const entry = state?.servers?.find(candidate => candidate.id === server.id);
     return entry?.publicJoinAddress?.address || entry?.publicReservedAddress || null;
   }
@@ -615,7 +619,7 @@
     const approved = Boolean(state?.publicAgent || playitAgent?.approved);
     const server = setupServer();
     const canFetchServerPublic = Boolean(approved && server && state?.server?.id === server.id && !setupAddressValue());
-    const ms = !onStep ? 0 : !approved ? 1500 : server && !setupAddressValue() ? 3000 : 0;
+    const ms = !onStep ? 0 : !approved ? 1000 : server && !setupAddressValue() ? 1000 : 0;
     const needImmediate = Boolean(ms && !playitAgentInFlight && (!playitAgentQueried || (canFetchServerPublic && setupPublicFetchedId !== server.id)));
     if ((playitAgentTimer?.ms ?? 0) !== ms) {
       clearInterval(playitAgentTimer?.id);
@@ -713,7 +717,7 @@
       setupServerId = newServer ? null : state.server?.id ?? null;
       const saved = setupProgress();
       setupDraft = saved && setupSteps.includes(saved.step) && saved.draft ? { step: saved.step, dismissed: saved.dismissed, completed: saved.completed, skipped: [...(saved.skipped || [])].filter(s => s !== 'gateway'), ...(saved.friendsConfigured ? { friendsConfigured: saved.friendsConfigured } : {}), draft: { ...saved.draft } } : defaultSetup();
-      setupMode = setupDraft.draft.gameVersion || setupDraft.draft.name !== DEFAULT_SERVER_NAME ? 'create' : 'choose';
+      setupMode = 'choose';
       setupDraftEdited = false;
       $('setup-name').value = setupDraft.draft.name;
       $('setup-loader').value = setupDraft.draft.loader;
@@ -805,8 +809,8 @@
     };
   } });
   $('nav-setup').addEventListener('click', () => openSetup());
-  $('create-server-empty').addEventListener('click', () => { openSetup('server'); if (!state?.server) { setupMode = 'create'; renderSetup(); $('setup-name').focus(); } });
-  $('add-server').addEventListener('click', () => { if ($('add-server').disabled) return; openSetup('server', true); setupMode = 'create'; renderSetup(); $('setup-name').focus(); });
+  $('create-server-empty').addEventListener('click', () => { openSetup('server'); if (!state?.server) { setupMode = 'choose'; renderSetup(); $('setup-choose-create')?.focus(); } });
+  $('add-server').addEventListener('click', () => { if ($('add-server').disabled) return; openSetup('server', true); setupMode = 'choose'; renderSetup(); $('setup-choose-create')?.focus(); });
   $('server-list').addEventListener('click', (event) => {
     const button = event.target instanceof Element ? event.target.closest('button[data-action]') : null;
     if (!button || button.disabled) return;
@@ -2659,6 +2663,15 @@
     const groupOwner = String(Boolean(renameServer?.group && ownsGroup));
     const groupAddress = $('group-address');
     if (groupAddress?.dataset && groupAddress.dataset.groupOwner !== groupOwner) { groupAddress.dataset.groupOwner = groupOwner; window.dispatchEvent?.(new Event('seedhost-group-address-changed')); }
+    if (context && friends && !friendError && !groupClosed) {
+      window.seedAccounts?.syncGroupMembers?.(context, {
+        closed: false,
+        reachable: true,
+        members: members.map((member) => ({ name: member.name, you: Boolean(member.you), owner: member.fingerprint === friends.owner })),
+      });
+    } else if (context && groupClosed) {
+      window.seedAccounts?.syncGroupMembers?.(context, { closed: true, reachable: true, members: [] });
+    }
     window.seedDashboard.updateGroupMembership({ id: state?.server?.id, fingerprint: state?.relay?.fingerprint,
       owner: Boolean(verifiedMember && friends.canManage === true && friends.owner === state.deviceId),
       member: Boolean(verifiedMember && friends.canManage === false && friends.owner !== state.deviceId),
@@ -2740,6 +2753,7 @@
     }
     return `Start needs attention: ${text || 'check the message above, then retry.'}`;
   }
+  window.addEventListener('seedhost-open-friends-page', () => { openFriendsDestination('friends'); });
   window.addEventListener('seedhost-account-changed', () => { void refresh(); void refreshFriends(); });
   window.addEventListener('seedhost-group-settings-changed', () => { void refreshFriends(); });
   async function refreshFriends(foreground = false) {
@@ -3037,19 +3051,107 @@
     else if (offline) line = `Can’t reach ${k.keptByThisPc || k.mode === 'off' ? 'the group’s PC' : k.keptBy} right now.${offlineReason ? ' ' + offlineReason : ''}`.trim();
     else if (k.waitingForOwner) line = `Waiting for ${k.ownerName || 'the group owner'} to allow this PC (${KEEP_ONLINE_MODES[k.myRequest?.mode ?? (k.mode === 'off' ? chosen : k.mode)] ?? KEEP_ONLINE_MODES[chosen]}).`;
     else if (on) line = k.problem || (phase === 'online' ? 'On. Keep this PC on with Seed Hosting open; it can sit in the tray.' : k.addressDetail || (phase === 'needs-setup' ? 'Set up the group’s address so friends can join.' : phase === 'error' ? 'The group’s address is offline. Press Try again.' : 'On. The group’s address is being set up.'));
-    else if (otherKeeps) line = `${k.keptBy} keeps this group online.`;
+    else if (otherKeeps) line = (remotePhase === 'needs-setup' || remotePhase === 'setup' || remotePhase === 'error') && k.addressDetail
+      ? `${k.keptBy} keeps this group online. ${k.addressDetail}`
+      : `${k.keptBy} keeps this group online.`;
     else line = 'Off. Between hosts the world waits on the group owner’s PC, which must be on for friends to start.';
     if (!pending && k && on && k.problem && k.addressDetail && phase !== 'online') line = `${k.problem} ${k.addressDetail}`;
     setText($('keep-online-status'), line);
     const nextTone = !k && keepOnlineError || offline || (on && (k.problem || phase === 'error' || k.addressState === 'error')) ? 'problem' : 'normal';
     if ($('keep-online-status').dataset.tone !== nextTone) $('keep-online-status').dataset.tone = nextTone;
+    const errKind = k?.addressErrorKind || null;
+    const isOverLimit = errKind === 'over-limit' || (on && phase === 'error' && agentLimitHit(k?.addressDetail));
     const setupBtn = $('keep-online-address-setup');
     if (setupBtn) {
       const showSetup = Boolean(on && !pending && !offline && (k.addressAction === 'approve' || k.addressAction === 'retry'));
       if (setupBtn.hidden !== !showSetup) setupBtn.hidden = !showSetup;
       const setupDisabled = !showSetup || isBusy();
       if (setupBtn.disabled !== setupDisabled) setupBtn.disabled = setupDisabled;
-      if (showSetup) setText(setupBtn, k.addressAction === 'retry' ? 'Try again' : 'Set up the group’s address');
+      if (showSetup) {
+        const label = errKind === 'deleted-agent' ? 'Approve a new playit agent'
+          : errKind === 'deleted-tunnel' ? 'Set up a new group address'
+          : k.addressAction === 'retry' ? 'Try again'
+          : 'Set up the group’s address';
+        setText(setupBtn, label);
+      }
+    }
+    const reopenBtn = $('keep-online-reopen');
+    if (reopenBtn) {
+      const showReopen = Boolean(on && !pending && !offline && (k.addressState === 'awaiting-approval' || k.addressState === 'approve' || k.addressStep === 'approve' || Boolean(k.addressApproveUrl)));
+      if (reopenBtn.hidden !== !showReopen) reopenBtn.hidden = !showReopen;
+      reopenBtn.disabled = !showReopen || isBusy();
+    }
+    const agentsBtn = $('keep-online-agents');
+    if (agentsBtn) {
+      const showAgents = Boolean(on && !pending && !offline && isOverLimit);
+      if (agentsBtn.hidden !== !showAgents) agentsBtn.hidden = !showAgents;
+      agentsBtn.disabled = !showAgents || isBusy();
+    }
+    // 3-step live setup progress (obvious what is happening while setting up the group address).
+    const stepsEl = $('keep-online-steps');
+    if (stepsEl) {
+      const showSteps = Boolean(on && !pending && !offline && (phase === 'needs-setup' || phase === 'setup'));
+      if (stepsEl.hidden !== !showSteps) stepsEl.hidden = !showSteps;
+      if (showSteps) {
+        const stepKey = k.addressStep || (phase === 'needs-setup' ? 'needs-approval' : k.addressState === 'awaiting-approval' ? 'approve' : 'creating');
+        const activeStep = ['needs-approval', 'downloading', 'approve'].includes(stepKey) ? 'approve' : 'address';
+        const order = ['approve', 'address', 'online'];
+        const activeIdx = order.indexOf(activeStep);
+        for (const li of stepsEl.querySelectorAll('li[data-step]')) {
+          const idx = order.indexOf(li.dataset.step);
+          li.classList.toggle('is-now', idx === activeIdx);
+          li.classList.toggle('is-done', idx >= 0 && idx < activeIdx);
+        }
+      }
+    }
+    // Recovery & fallback alternatives panel when the group address fails.
+    const recoveryEl = $('keep-online-recovery');
+    if (recoveryEl) {
+      const showRecovery = Boolean(on && !pending && !offline && phase === 'error' && (k.retriesExhausted || isOverLimit || errKind === 'deleted-agent' || errKind === 'deleted-tunnel' || (k.retryAttempt ?? 0) > 0));
+      if (recoveryEl.hidden !== !showRecovery) recoveryEl.hidden = !showRecovery;
+      if (showRecovery) {
+        const attempts = Number.isFinite(k.retryAttempt) ? k.retryAttempt : 0;
+        const note = isOverLimit
+          ? 'Your playit.gg account reached its agent limit. Delete an unused agent on playit.gg, then press Try again — or use an alternative below.'
+          : errKind === 'deleted-agent'
+          ? 'This PC’s playit.gg agent was deleted. Approve a new playit agent above to restore the group’s address, or use an alternative below.'
+          : errKind === 'deleted-tunnel'
+          ? 'The group’s playit.gg tunnel was deleted. Press “Set up a new group address” above to recreate it, or use an alternative below.'
+          : k.retriesExhausted
+          ? `Seed Hosting retried automatically${attempts ? ` ${attempts} times` : ''}, and playit.gg still couldn’t finish. Press Try again, or use an alternative below — world hand-offs still work normally.`
+          : `Retrying the group’s address automatically (attempt ${attempts} of 3)… World hand-offs still work while playit reconnects.`;
+        setText($('keep-online-recovery-note'), note);
+        const altWrap = $('keep-online-alternatives');
+        const showAlts = Boolean(k.retriesExhausted || isOverLimit || errKind === 'deleted-agent' || errKind === 'deleted-tunnel');
+        if (altWrap && altWrap.hidden !== !showAlts) altWrap.hidden = !showAlts;
+        const list = $('keep-online-fallback-list');
+        if (list && showAlts) {
+          const fallbacks = Array.isArray(k.fallbackAddresses) ? k.fallbackAddresses : [];
+          const sig = JSON.stringify(fallbacks);
+          if (list.dataset.sig !== sig) {
+            list.dataset.sig = sig;
+            list.replaceChildren();
+            for (const fb of fallbacks) {
+              if (!fb?.address) continue;
+              const li = element('li', '');
+              const meta = element('div', 'keep-online-fallback-meta');
+              meta.append(element('span', 'keep-online-fallback-label', fb.label || 'Direct address'), element('code', 'mono', fb.address));
+              const copy = element('button', 'button button-small', 'Copy');
+              copy.type = 'button';
+              copy.addEventListener('click', () => {
+                void navigator.clipboard?.writeText?.(fb.address).then(() => {
+                  copy.textContent = 'Copied ✓';
+                  setTimeout(() => { if (copy.isConnected) copy.textContent = 'Copy'; }, 2000);
+                }).catch(() => {});
+              });
+              li.append(meta, copy);
+              list.append(li);
+            }
+          }
+        }
+        const perHostBtn = $('keep-online-use-per-host');
+        if (perHostBtn) perHostBtn.disabled = isBusy();
+      }
     }
     // Facts, once anybody keeps the group online.
     const showFacts = Boolean(k && k.mode !== 'off');
@@ -3062,12 +3164,15 @@
       const online = $('keep-online-online');
       const stateName = offline ? 'offline'
         : effectivePhase === 'online' ? 'online'
-        : effectivePhase === 'setup' ? 'setup'
-        : effectivePhase === 'error' || effectivePhase === 'needs-setup' ? 'offline'
+        : effectivePhase === 'setup' || effectivePhase === 'needs-setup' ? 'setup'
+        : effectivePhase === 'error' ? 'offline'
         : !k.keptByThisPc ? 'online' : 'offline';
       if (online.dataset.state !== stateName) online.dataset.state = stateName;
       const lastSeen = offline && Number.isFinite(k?.lastSeenAt) && k.lastSeenAt > 0 ? formatLastSeen(k.lastSeenAt) : '';
-      const nextLabel = stateName === 'online' ? 'Online' : stateName === 'setup' ? 'Setting up the address' : lastSeen ? `Offline · last seen ${lastSeen}` : 'Offline';
+      const nextLabel = stateName === 'online' ? 'Online'
+        : effectivePhase === 'needs-setup' ? 'Needs address setup'
+        : stateName === 'setup' ? 'Setting up the address'
+        : lastSeen ? `Offline · last seen ${lastSeen}` : 'Offline';
       const nextDotState = stateName === 'online' ? 'leaf' : stateName === 'setup' ? 'sprout' : 'failed';
       // Reuse the existing status dot and text node across polls so the pulsing ring never restarts.
       let dot = online.firstElementChild;
@@ -3152,6 +3257,18 @@
     void runAction('keepOnlineSetUpAddress', { fingerprint }, result => {
       if (state?.server?.group?.fingerprint === fingerprint && result) { keepOnline = result; keepOnlineLast = result; keepOnlineError = ''; keepOnlineFreshAt = Date.now(); }
     }).then(renderKeepOnline);
+  });
+  $('keep-online-reopen')?.addEventListener('click', () => {
+    if ($('keep-online-reopen').disabled) return;
+    void window.seedhost.call('playitAgentOpenApproval').catch(() => undefined);
+  });
+  $('keep-online-agents')?.addEventListener('click', () => {
+    if ($('keep-online-agents').disabled) return;
+    void runAction('openSetupLink', { page: 'playit-agents' });
+  });
+  $('keep-online-use-per-host')?.addEventListener('click', () => {
+    if ($('keep-online-use-per-host').disabled) return;
+    void setKeepOnline('off');
   });
   $('keep-online-switch').addEventListener('change', () => {
     const sw = $('keep-online-switch'), wanted = sw.checked;
@@ -4228,14 +4345,25 @@
       if (msg.type === 'update' && msg.status) { updateInfo = msg.status; renderUpdates(); return; }
       if (msg.type === 'updated' && typeof msg.version === 'string' && msg.version) { window.seedToast?.(`Updated to Seed Hosting v${msg.version}`, 'success'); return; }
       if (msg.type === 'open-friends') { openFriendsDestination(msg.destination === 'hosting' ? 'hosting' : 'friends'); return; }
+      if (msg.type === 'group-invite-link' && msg.invite) { window.seedAccounts?.presentGroupInvite?.(msg.invite); return; }
       if (msg.type === 'keep-online-requests' && Array.isArray(msg.requests)) { keepOnlineRequestsList = msg.requests; renderKeepOnlineBannerAndBadges(); return; }
       // The main process found an important event itself (someone started or stopped hosting a group world).
       if (msg.type === 'notify' && msg.event && typeof msg.event === 'object') { window.seedNotifications?.post?.(msg.event); return; }
       if (msg.type === 'notify-sound') { window.seedSounds?.notify?.(); return; }
       if (msg.type === 'open-notification') { window.dispatchEvent(new CustomEvent('seedhost-notification-open', { detail: { destination: msg.destination, serverId: msg.serverId, fingerprint: msg.fingerprint } })); return; }
       if (msg.type === 'open-keep-online') { void openKeepOnlineGroup(msg.fingerprint ?? null, msg.serverId ?? null); return; }
+      if (msg.type === 'playit-agent-status' && typeof msg.state === 'string') {
+        playitAgent = { approved: Boolean(msg.approved), state: msg.state, detail: typeof msg.detail === 'string' ? msg.detail : '', approveUrl: typeof msg.approveUrl === 'string' ? msg.approveUrl : null };
+        if ($('setup-dialog').open && setupDraft?.step === 'address') renderSetup();
+        return;
+      }
       if (msg.type === 'public-status' && typeof msg.serverId === 'string' && msg.status) {
         if (syncPublicContext() === msg.serverId) { publicStatus = msg.status; renderPublicCard(); }
+        if (syncSetupPublicContext() === msg.serverId) {
+          setupServerPublic = msg.status;
+          setupPublicFetchedId = msg.serverId;
+          if ($('setup-dialog').open && setupDraft?.step === 'address') renderSetup();
+        }
         return;
       }
       if (msg.type === 'state') { if (!document.hidden) void refresh(); return; }
