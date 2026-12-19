@@ -10,7 +10,7 @@ import { sameOffer } from './ownership.js';
 
 /** Relay connections start with one of these frames; `park` and `claim` then run the ordinary transfer protocol. */
 export const RELAY_PROTOCOL_VERSION = 1;
-export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'claim-v3' | 'fetch' | 'fetch-v3' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-notice' | 'disband-ack' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'set-members-can-reset' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2' | 'host-console' | 'host-console-command';
+export type RelayOperation = 'recover-checkout' | 'recover-host' | 'release-idle' | 'withdraw-offer' | 'recovery-status' | 'status' | 'park' | 'claim' | 'claim-v3' | 'claim-v4' | 'fetch' | 'fetch-v3' | 'fetch-v4' | 'join' | 'invite' | 'friends' | 'gateway-status' | 'game-tunnel' | 'public-status' | 'public-enable' | 'public-disable' | 'remove-friend' | 'invite-for' | 'disband' | 'disband-notice' | 'disband-ack' | 'disband-status' | 'leave' | 'leave-status' | 'initial-publish' | 'host-start' | 'host-running' | 'host-cancel' | 'host-stopped' | 'server-metadata' | 'set-members-can-reset' | 'shared-address' | 'shared-address-set' | 'shared-address-key' | 'host-stats' | 'host-stats-2' | 'host-console' | 'host-console-command';
 export const relayRequest = (op: RelayOperation) => ({ type: 'relay', version: RELAY_PROTOCOL_VERSION, op });
 
 /** Bounded shared group console parameters (memory-safe, zero impact on Minecraft). */
@@ -704,14 +704,18 @@ export async function relayInitialPublish(identity: PeerIdentity, relay: RelayPe
   if (Object.keys(reply).sort().join(',') !== 'type' || reply.type !== 'relay-initial-published') throw new Error('Initial publication could not be verified');
 }
 
-/** Highest verified transfer protocol version advertised by each pinned relay (2 for 0.9.x, 3 for binary streaming). */
-const relayTransferVersions = new Map<string, 2 | 3>();
-export function relayTransferVersion(fingerprint: string): 2 | 3 {
+/**
+ * Highest verified transfer protocol version advertised by each pinned relay (2 for 0.9.x, 3 for binary streaming,
+ * 4 for 1.0.6+). 1.0.6 relays keep `transferVersion: 3` for 1.0.5 members and announce 4 in `transferVersionMax`.
+ */
+const relayTransferVersions = new Map<string, 2 | 3 | 4>();
+export function relayTransferVersion(fingerprint: string): 2 | 3 | 4 {
   return relayTransferVersions.get(fingerprint) ?? 2;
 }
 function rememberTransferVersion(fingerprint: string, frame: unknown): void {
   if (!frame || typeof frame !== 'object' || Array.isArray(frame)) return;
-  const v = (frame as Record<string, unknown>).transferVersion === 3 ? 3 : 2;
+  const reply = frame as Record<string, unknown>;
+  const v = reply.transferVersionMax === 4 ? 4 : reply.transferVersion === 3 ? 3 : 2;
   if (relayTransferVersions.size >= 128 && !relayTransferVersions.has(fingerprint)) relayTransferVersions.clear();
   relayTransferVersions.set(fingerprint, v);
 }
@@ -738,7 +742,7 @@ export async function relayStatus(identity: PeerIdentity, relay: RelayPeer, opti
 }
 
 /** Open a pinned relay connection that has already selected an operation. */
-export async function openRelayOperation(identity: PeerIdentity, relay: TransferPeer, op: 'park' | 'claim' | 'claim-v3' | 'fetch' | 'fetch-v3'): Promise<TLSSocket> {
+export async function openRelayOperation(identity: PeerIdentity, relay: TransferPeer, op: 'park' | 'claim' | 'claim-v3' | 'claim-v4' | 'fetch' | 'fetch-v3' | 'fetch-v4'): Promise<TLSSocket> {
   const socket = await connectPeer(identity, relay.fingerprint, relay.host, relay.port);
   try { await writeFrame(socket, relayRequest(op)); return socket; }
   catch (error) { socket.destroy(); throw error; }

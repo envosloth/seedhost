@@ -1379,7 +1379,7 @@ export class RelayNode {
     let retained = false;
     try {
       const request = await readInviteFrame(socket, 4096, REQUEST_TIMEOUT_MS) as Record<string, unknown>;
-      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'claim-v3', 'fetch', 'fetch-v3', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-notice', 'disband-ack', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'set-members-can-reset', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', 'host-console', 'host-console-command', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
+      if (!request || request.type !== 'relay' || request.version !== RELAY_PROTOCOL_VERSION || !['recover-checkout', 'recover-host', 'release-idle', 'withdraw-offer', 'recovery-status', 'status', 'park', 'claim', 'claim-v3', 'claim-v4', 'fetch', 'fetch-v3', 'fetch-v4', 'join', 'invite', 'friends', 'gateway-status', 'game-tunnel', 'public-status', 'public-enable', 'public-disable', 'remove-friend', 'invite-for', 'disband', 'disband-notice', 'disband-ack', 'disband-status', 'leave', 'leave-status', 'initial-publish', 'host-start', 'host-running', 'host-cancel', 'host-stopped', 'server-metadata', 'set-members-can-reset', 'shared-address', 'shared-address-set', 'shared-address-key', 'host-stats', 'host-stats-2', 'host-console', 'host-console-command', ...KEEP_ONLINE_OPS].includes(request.op as string) ||
           Object.keys(request).length !== (request.op === 'host-start' && request.tunnels === true ? 8 : ['host-start', 'host-running', 'host-cancel', 'host-stopped'].includes(request.op as string) ? 7 : request.op === 'join' || request.op === 'game-tunnel' || request.op === 'keep-online-approve' ? 5 : request.op === 'recover-checkout' || request.op === 'withdraw-offer' || request.op === 'remove-friend' || request.op === 'invite-for' || request.op === 'server-metadata' || request.op === 'set-members-can-reset' || request.op === 'shared-address-set' || request.op === 'keep-online-request' || request.op === 'home-move-status' || request.op === 'home-move-done' || request.op === 'host-console' || request.op === 'host-console-command' ? 4 : 3)) {
         throw new Error('Unsupported relay request; both ends must run the same SeedHost alpha');
       }
@@ -1870,19 +1870,19 @@ export class RelayNode {
         const hosting: true | null = current ? true : null;
         const holderEndpoint = current?.endpoint ? { address: current.endpoint.address, verifiedAt: current.endpoint.verifiedAt } : null;
         const worldBytes = custody ? await this.snapshotBytes(custody.snapshotId) : null;
-        await writeFrame(socket, { type: 'relay-status', custody, hosting, pendingStart, holderEndpoint, stuckHosting, worldBytes, transferVersion: 3,
+        await writeFrame(socket, { type: 'relay-status', custody, hosting, pendingStart, holderEndpoint, stuckHosting, worldBytes, transferVersion: 3, transferVersionMax: 4,
           ownerName: this.nameOf(custody?.owner ?? null), pendingName: this.nameOf(custody?.pendingTarget ?? null) });
         socket.end();
         return;
       }
-      if (request.op === 'fetch' || request.op === 'fetch-v3') {
-        await this.serveFetch(socket, source, who, request.op === 'fetch-v3' ? 3 : 2);
+      if (request.op === 'fetch' || request.op === 'fetch-v3' || request.op === 'fetch-v4') {
+        await this.serveFetch(socket, source, who, request.op === 'fetch-v4' ? 4 : request.op === 'fetch-v3' ? 3 : 2);
         return;
       }
       await this.enqueue(async () => {
         if (this.closed || socket.destroyed) return;
         await this.reload(); this.requireMember(source);
-        return request.op === 'park' ? this.receivePark(socket, source, who) : this.serveClaim(socket, source, who, request.op === 'claim-v3' ? 3 : 2);
+        return request.op === 'park' ? this.receivePark(socket, source, who) : this.serveClaim(socket, source, who, request.op === 'claim-v4' ? 4 : request.op === 'claim-v3' ? 3 : 2);
       }, socket);
     } catch (error) {
       this.log(`Relay ${who}: ${(error as Error).message}`);
@@ -2009,7 +2009,7 @@ export class RelayNode {
    * client pack) is current without taking the world. No offer is attached, so custody never moves; it works while
    * another PC holds or hosts the world, because that revision is exactly what the next holder would receive.
    */
-  private async serveFetch(socket: TLSSocket, source: string, who: string, protocolVersion: 2 | 3 = 2): Promise<void> {
+  private async serveFetch(socket: TLSSocket, source: string, who: string, protocolVersion: 2 | 3 | 4 = 2): Promise<void> {
     const snapshotId = await withRelayLock(this.root, async () => {
       await this.reload(); this.requireMember(source);
       const custody = await this.custody();
@@ -2026,7 +2026,7 @@ export class RelayNode {
   }
 
   /** The relay hands the server to a trusted host, or resends a pending claim to the host it is pending for. */
-  private async serveClaim(socket: TLSSocket, target: string, who: string, protocolVersion: 2 | 3 = 2): Promise<void> {
+  private async serveClaim(socket: TLSSocket, target: string, who: string, protocolVersion: 2 | 3 | 4 = 2): Promise<void> {
     const ledger = this.ledger();
     // The handoff decision commits under the cross-process lock shared with revocation: a claim can never be
     // prepared for a just-revoked member, and no removal can slip between the membership check and the preparation.

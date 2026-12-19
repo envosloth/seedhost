@@ -103,7 +103,7 @@ test('transfers: batched need (>12,000 hashes) transfers >15,651 objects without
     });
     const socket = await connectPeer(sender, receiver.fingerprint, listener.host, listener.port);
     try {
-      await writeFrame(socket, { type: 'snapshot', version: 3, snapshotId, parentId: null, fileCount: files.length, offer: null });
+      await writeFrame(socket, { type: 'snapshot', version: 4, snapshotId, parentId: null, fileCount: files.length, offer: null });
       // Send manifest entries in bounded batches of 1000.
       for (let i = 0; i < files.length; i += 1000) {
         await writeFrame(socket, { type: 'files', files: files.slice(i, i + 1000) });

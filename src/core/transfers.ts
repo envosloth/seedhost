@@ -15,7 +15,12 @@ export interface ReceiveOptions {
   /** Interval (ms) between Protocol v3 `need-progress` heartbeats while verifying pre-existing objects. Default 20000 ms (0 disables). */
   needProgressIntervalMs?: number;
 }
-export type TransferProtocolVersion = 2 | 3;
+/**
+ * 2 = base64 JSON chunks (0.9.x), 3 = raw binary chunks (1.0.x), 4 = protocol 3 plus `need-progress` heartbeats and
+ * `need-batch` requests (1.0.6+). A 1.0.5 sender accepts exactly one `need` answer, so a receiver only uses the
+ * protocol 4 frames when the sender's hello says 4, and a sender only says 4 when the other side announced it.
+ */
+export type TransferProtocolVersion = 2 | 3 | 4;
 export interface SendOptions {
   preface?: unknown;
   /** Protocol 2 = base64 JSON chunks (0.9.x compatible); Protocol 3 = raw 256 KiB binary chunks (zero base64 overhead). */
@@ -25,6 +30,7 @@ type FileEntry = SnapshotManifest['files'][number];
 
 const PROTOCOL_VERSION = 2;
 const PROTOCOL_VERSION_V3 = 3;
+const PROTOCOL_VERSION_V4 = 4;
 const CHUNK_BYTES = 65536;
 const V3_CHUNK_BYTES = 262144;
 const VERIFY_CHUNK_BYTES = 262144;
@@ -238,8 +244,8 @@ async function prepareSend(storeDir: string, snapshotId: string, offer?: Transfe
 
 async function sendPrepared(socket: TLSSocket, { storeDir, snapshotId, snapshot, offer, batches, objects }: Awaited<ReturnType<typeof prepareSend>>, beforeComplete?: () => Promise<void>, protocolVersion: TransferProtocolVersion = PROTOCOL_VERSION): Promise<SendResult> {
   {
-    const version = protocolVersion === PROTOCOL_VERSION_V3 ? PROTOCOL_VERSION_V3 : PROTOCOL_VERSION;
-    const chunkBytes = version === PROTOCOL_VERSION_V3 ? V3_CHUNK_BYTES : CHUNK_BYTES;
+    const version = protocolVersion === PROTOCOL_VERSION_V4 || protocolVersion === PROTOCOL_VERSION_V3 ? protocolVersion : PROTOCOL_VERSION;
+    const chunkBytes = version >= PROTOCOL_VERSION_V3 ? V3_CHUNK_BYTES : CHUNK_BYTES;
     await writeTransferFrame(socket, { type: 'snapshot', version, snapshotId, parentId: snapshot.parentId,
       fileCount: snapshot.files.length, offer: offer ?? null });
     for (const files of batches) await writeTransferFrame(socket, { type: 'files', files });
@@ -284,7 +290,7 @@ async function sendPrepared(socket: TLSSocket, { storeDir, snapshotId, snapshot,
           size += buf.length;
           if (size > object.size) throw new Error('Source object integrity length mismatch');
           digest.update(buf);
-          if (version === PROTOCOL_VERSION_V3) {
+          if (version >= PROTOCOL_VERSION_V3) {
             await writeBinaryFrame(socket, buf, SLOW_PHASE_TIMEOUT_MS);
           } else {
             await writeTransferFrame(socket, { type: 'chunk', data: buf.toString('base64') });
@@ -326,7 +332,7 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
     const hello = await frame(socket, 5000); // The transport gate refuses unpinned TLS before any application frame.
     fields(hello, ['type', 'version', 'snapshotId', 'parentId', 'fileCount', 'offer']);
     if (hello.type !== 'snapshot') throw new Error('Invalid snapshot transfer metadata');
-    if (hello.version !== PROTOCOL_VERSION && hello.version !== PROTOCOL_VERSION_V3) {
+    if (hello.version !== PROTOCOL_VERSION && hello.version !== PROTOCOL_VERSION_V3 && hello.version !== PROTOCOL_VERSION_V4) {
       throw new Error(`Unsupported transfer protocol version ${String(hello.version).slice(0, 32)}; both peers must run the same SeedHost alpha`);
     }
     const version = hello.version;
@@ -345,7 +351,7 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
     let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
     let heartbeatInFlight: Promise<void> = Promise.resolve();
     let verifying = true;
-    if (version === PROTOCOL_VERSION_V3 && uniqueObjects.length > 0 && needProgressIntervalMs > 0) {
+    if (version === PROTOCOL_VERSION_V4 && uniqueObjects.length > 0 && needProgressIntervalMs > 0) {
       let sendingBeat = false;
       heartbeatTimer = setInterval(() => {
         if (!verifying || sendingBeat || socket.destroyed) return;
@@ -382,7 +388,8 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
     if (neededBytes > 0) await requireFreeSpace(storeDir, neededBytes, reserveBytes);
     staging = await mkdtemp(path.join(storeDir, '.transfer-'));
     await mkdir(path.join(staging, 'objects'));
-    if (hashes.length <= NEED_BATCH_SIZE) {
+    // Older senders read exactly one `need` frame (bounded by the 1 MiB frame limit, as in 1.0.5).
+    if (version !== PROTOCOL_VERSION_V4 || hashes.length <= NEED_BATCH_SIZE) {
       await writeTransferFrame(socket, { type: 'need', hashes });
     } else {
       for (let offset = 0; offset < hashes.length; offset += NEED_BATCH_SIZE) {
@@ -404,7 +411,7 @@ export async function receiveSnapshot(socket: TLSSocket, authenticatedFingerprin
       const digest = createHash('sha256');
       let handedToFlush = false;
       try {
-        if (version === PROTOCOL_VERSION_V3) {
+        if (version >= PROTOCOL_VERSION_V3) {
           while (size < object.size) {
             const chunk = await readBinaryFrame(socket, V3_CHUNK_BYTES, SLOW_PHASE_TIMEOUT_MS);
             if (!chunk.length || chunk.length > V3_CHUNK_BYTES) throw new Error('Invalid object chunk');
