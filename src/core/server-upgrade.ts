@@ -6,6 +6,7 @@ import { indexedMods, modTarget, readModIndex, writeModIndex } from './mod-index
 import { isGameVersion, isModLoader, ModrinthClient, type ModLoader } from './modrinth.js';
 import { modsDirectory, type ModKind } from './mods.js';
 import { validateLaunchProfile, type LaunchProfile } from './saved-state.js';
+import { renameRetryingWindowsLock } from './atomic-fs.js';
 import type { PreparedServer, ServerLoader } from './server-setup.js';
 
 export type UpgradeModStatus = 'compatible' | 'upgradable' | 'incompatible' | 'manual' | 'error';
@@ -248,9 +249,14 @@ export async function applyPreparedServerUpgrade(
     for (const name of created) {
       await rm(path.join(serverDir, name), { recursive: true, force: true }).catch(() => undefined);
     }
+    const notRestored: string[] = [];
     for (const name of backedUp) {
       await rm(path.join(serverDir, name), { recursive: true, force: true }).catch(() => undefined);
-      await rename(path.join(rollbackDir, name), path.join(serverDir, name)).catch(() => undefined);
+      await renameRetryingWindowsLock(path.join(rollbackDir, name), path.join(serverDir, name)).catch(() => { notRestored.push(name); });
+    }
+    // The set-aside folder is the only copy of anything that could not be moved back: keep it and say where it is.
+    if (notRestored.length) {
+      throw new Error(`${(error as Error)?.message ?? String(error)}. The original ${notRestored.join(', ')} could not be put back and ${notRestored.length === 1 ? 'is' : 'are'} kept in ${rollbackDir}; restore a backup or move ${notRestored.length === 1 ? 'it' : 'them'} back before starting.`, { cause: error });
     }
     await rm(rollbackDir, { recursive: true, force: true }).catch(() => undefined);
     throw error;
