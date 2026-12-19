@@ -367,6 +367,13 @@ export class SeedHostApplication {
   /** Groups whose own always-on PC refused this PC after a verified handshake: the owner closed the group, or removed
    *  this PC. Learned from the group itself, never guessed from a network failure. Kept for this session only. */
   private readonly closedGroups = new Set<string>();
+  /**
+   * Groups whose own pinned always-on PC refused this PC after the verified handshake (closed by the owner, or this PC
+   * removed). Saved, so the group stays "Closed" and removable after a restart and after that PC goes offline for good,
+   * which is normal once a group is disbanded. A later admitted answer from it clears the entry.
+   */
+  private readonly confirmedClosed = new Set<string>();
+  private confirmedClosedWrite: Promise<void> = Promise.resolve();
   /** Closed groups whose always-on PC now answers as another group this PC is in: they can never answer again. */
   private readonly replacedGroups = new Set<string>();
   private groupCheckInFlight?: Promise<HostingGroupCheck[]>;
@@ -530,6 +537,7 @@ export class SeedHostApplication {
     this.startScheduleTimer();
     try { for (const k of JSON.parse(await readFile(path.join(this.root,'welcome-history.json'),'utf8'))) if(typeof k==='string')this.greeted.add(k); } catch { /* first run */ }
     await this.loadDisbands();
+    await this.loadConfirmedClosed();
     this.opened = true;
     // A claim acknowledges ownership as soon as the verified replica is published; the (potentially very slow)
     // server-folder copy happens after that acknowledgement. If this app died or the copy failed, finish it now from
@@ -6171,11 +6179,12 @@ export class SeedHostApplication {
             new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The group did not answer in time')), GROUP_CHECK_TIMEOUT_MS); })]);
           this.closedGroups.delete(group.fingerprint);
           this.replacedGroups.delete(group.fingerprint);
+          await this.noteConfirmedClosed(group.fingerprint, false);
           return { check: { ...group, closed: false, reachable: true,
             members: friends.members.map((member) => ({ name: member.name, you: member.you, owner: member.fingerprint === friends.owner })) }, wrongPeer: false };
         } catch (error) {
-          if (!deniedByRelay(error)) return { check: { ...group, reachable: false, members: [] }, wrongPeer: wrongPeerAnswered(error) };
-          this.closedGroups.add(group.fingerprint);
+          if (!deniedByRelay(error)) return { check: { ...group, closed: this.confirmedClosed.has(group.fingerprint), reachable: false, members: [] }, wrongPeer: wrongPeerAnswered(error) };
+          await this.noteConfirmedClosed(group.fingerprint, true);
           return { check: { ...group, closed: true, reachable: true, members: [] }, wrongPeer: false };
         } finally { clearTimeout(timer); }
       }));
@@ -6364,8 +6373,16 @@ export class SeedHostApplication {
       const peer = this.saved.peers.find(entry => entry.fingerprint === fingerprint);
       if (!peer) throw new Error('Pinned group relay is unavailable; local membership retained');
       const previous = server?.group, previousPending = this.saved.pendingGroups, previousActive = this.saved.activeServerId;
+      let offlineClosed = false;
       try { await relayLeaveGroup(this.identity, peer); }
       catch (error) {
+        // This PC already received the group's own authenticated refusal (closed, or this PC removed), and now its
+        // always-on PC can't be reached (it is normally switched off after a disband). The membership already ended, so
+        // removing the group finishes here instead of waiting forever. Nothing is deleted on this path.
+        offlineClosed = this.confirmedClosed.has(fingerprint) && !deniedByRelay(error) && !(error instanceof RelayMembershipEnded);
+        if (offlineClosed) {
+          this.log('This group was already closed by its owner, and its always-on PC can’t be reached now, so this PC removed it from its list. Any copy of the world here was kept as a normal world.');
+        } else {
         // The group's own always-on PC refuses this PC (the group was disbanded, or this PC removed): the membership
         // already ended, so leaving finishes here. Offline or unverifiable answers still change nothing.
         // A group with no world on this PC whose always-on PC now answers as another of this PC's groups (it was
@@ -6373,12 +6390,13 @@ export class SeedHostApplication {
         const replaced = server === null && this.replacedGroups.has(fingerprint) && !deniedByRelay(error);
         if (!(error instanceof RelayMembershipEnded) && !replaced) throw error;
         this.log(replaced ? 'The group was replaced by a newer group on its always-on PC, so this PC removed it from its list.' : 'The group’s always-on PC no longer admits this PC (the group was closed or this PC was removed), so this PC has left it.');
+        }
       }
       if (server && (this.selectedServer(id!) !== server || server.group !== previous)) throw new Error('The selected group changed after leave; refresh to finish cleanup');
       // The relay refuses to let the holder of the newest world leave, so the group keeps every change. A copy this
       // PC has handed back is only a stale local copy of the group's world, and leaving removes it from this PC.
       // A copy this PC still records as its own ('owned') is kept: fail closed when the two records disagree.
-      const deleteCopy = server !== null && handedBack;
+      const deleteCopy = server !== null && handedBack && !offlineClosed;
       const index = server ? this.saved.servers.indexOf(server) : -1;
       if (server) server.group = null;
       if (deleteCopy) {
@@ -6395,6 +6413,7 @@ export class SeedHostApplication {
       }
       this.closedGroups.delete(fingerprint);
       this.replacedGroups.delete(fingerprint);
+      await this.noteConfirmedClosed(fingerprint, false);
       // Membership is revoked and saved: everything below is local cleanup. A failing step never skips the next one
       // or turns the verified leave into an error; what is left over is logged (and swept at the next start).
       const cleanupFailed = (what: string) => (error: unknown) => this.log(`Left the group, but ${what}: ${String((error as Error)?.message ?? error).replace(/[a-fA-F0-9]{32,}/g, '[redacted]').slice(0, 300)}`);
@@ -6408,6 +6427,22 @@ export class SeedHostApplication {
   private disbandTimer?: NodeJS.Timeout;
   private pollingDisbands = false;
   private disbands: {waiting: Array<{serverId:string;fingerprint:string;text:string}>; notices:Array<{id:string;text:string}>} = {waiting:[],notices:[]};
+  private async loadConfirmedClosed(): Promise<void> {
+    this.confirmedClosed.clear();
+    try {
+      const data = JSON.parse(await readFile(path.join(this.root, 'closed-groups.json'), 'utf8'));
+      if (data?.version === 1 && Array.isArray(data.groups)) for (const pin of data.groups) if (typeof pin === 'string' && fingerprintOK(pin)) { this.confirmedClosed.add(pin); this.closedGroups.add(pin); }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.log('Could not read the list of closed hosting groups; they show as unreachable until checked again.'); }
+  }
+  private noteConfirmedClosed(pin: string, closed: boolean): Promise<void> {
+    if (closed ? this.confirmedClosed.has(pin) : !this.confirmedClosed.has(pin)) return this.confirmedClosedWrite;
+    if (closed) { this.confirmedClosed.add(pin); this.closedGroups.add(pin); } else this.confirmedClosed.delete(pin);
+    const groups = [...this.confirmedClosed];
+    this.confirmedClosedWrite = this.confirmedClosedWrite.catch(() => undefined)
+      .then(() => atomicReplace(path.join(this.root, 'closed-groups.json'), JSON.stringify({ version: 1, groups })))
+      .catch((error) => this.log('Could not save the list of closed hosting groups: ' + String((error as Error)?.message ?? error).slice(0, 200)));
+    return this.confirmedClosedWrite;
+  }
   private async loadDisbands() {
     try {
       const data = JSON.parse(await readFile(path.join(this.root, 'group-disbands.json'), 'utf8'));
@@ -6586,7 +6621,7 @@ export class SeedHostApplication {
       // The group's own always-on PC refused this PC (not offline): the owner closed the group or removed this PC.
       if (deniedByRelay(error)) {
         const closed = this.selectedGroup()?.relay.fingerprint;
-        if (closed) this.closedGroups.add(closed);
+        if (closed) await this.noteConfirmedClosed(closed, true);
         throw new Error('The group’s always-on PC no longer admits this PC: the group was closed or this PC was removed.', { cause: error });
       }
       throw error;
