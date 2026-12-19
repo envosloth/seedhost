@@ -12,8 +12,19 @@ export const MAX_SERVER_TEXT_BYTES = 256 * 1024;
 const writableExtensions = new Set(['.properties', '.json', '.txt', '.yaml', '.yml', '.toml', '.cfg', '.conf', '.md', '.csv', '.xml']);
 const samePath = (a: string, b: string): boolean => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 export const textHash = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
+/**
+ * Heavy game-data/runtime folders the unfinished-save scan skips for speed (a big world has 100k+ files there). The
+ * editor never writes inside them, so an unfinished save can never hide where the scan doesn't look. World folders
+ * themselves stay scanned: datapacks and per-world configs (world/serverconfig) are edited there.
+ */
+export const UNSCANNED_SERVER_DIRS: ReadonlySet<string> = new Set([
+  'region', 'entities', 'poi', 'playerdata', 'logs', 'crash-reports',
+  'libraries', 'versions', 'cache', 'bundler', '.fabric', '.quilt',
+]);
 export function editableServerPath(relative: string): boolean {
-  return writableExtensions.has(path.extname(relative).toLowerCase()) && !relative.split('/').some(part => /^\.seedhost/i.test(part));
+  const parts = relative.split('/');
+  return writableExtensions.has(path.extname(relative).toLowerCase()) && !parts.some(part => /^\.seedhost/i.test(part))
+    && !parts.slice(0, -1).some(part => UNSCANNED_SERVER_DIRS.has(part.toLowerCase()));
 }
 
 /**

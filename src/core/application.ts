@@ -290,6 +290,11 @@ async function atomicReplace(file: string, text: string): Promise<void> {
  */
 export const GROUP_PUBLISH_PENDING = 'GROUP_PUBLISH_PENDING';
 
+/** The relay operation for the newest transfer protocol both sides speak (a 1.0.5 relay knows only claim/claim-v3). */
+function transferOp<T extends 'claim' | 'fetch'>(op: T, version: 2 | 3 | 4): T | `${T}-v3` | `${T}-v4` {
+  return version === 4 ? `${op}-v4` : version === 3 ? `${op}-v3` : op;
+}
+
 export type AppPushEvent =
   | { type: 'log'; serverId: string; line: string }
   | { type: 'log-clear'; serverId: string }
@@ -5838,7 +5843,7 @@ export class SeedHostApplication {
     const relay = this.requireRelay();
     const status = await this.reachRelay(relay, 'This PC’s copy was not changed.');
     if (!status || status.snapshotId === server.snapshotId) return unchanged;
-    const socket = await openRelayOperation(this.identity, relay, relayTransferVersion(relay.fingerprint) === 3 ? 'fetch-v3' : 'fetch');
+    const socket = await openRelayOperation(this.identity, relay, transferOp('fetch', relayTransferVersion(relay.fingerprint)));
     let received: SnapshotManifest | undefined;
     try {
       await receiveSnapshot(socket, relay.fingerprint, server.storeDir, async (snapshot, _source, offer) => {
@@ -7531,7 +7536,7 @@ export class SeedHostApplication {
       const held = this.activeServer();
       this.claimReuse = held && !held.installPending && status.state === 'owned' && status.snapshotId === held.snapshotId && await this.folderHolds(held)
         ? { serverId: held.id, snapshotId: held.snapshotId } : undefined;
-      const socket = await openRelayOperation(this.identity, relay, relayTransferVersion(relay.fingerprint) === 3 ? 'claim-v3' : 'claim');
+      const socket = await openRelayOperation(this.identity, relay, transferOp('claim', relayTransferVersion(relay.fingerprint)));
       let activation: Promise<void> | undefined;
       let accepted = false;
       let decline: IncomingPreAcceptanceDecline | undefined;
@@ -7933,7 +7938,7 @@ export class SeedHostApplication {
     }
     const targetStoreDir = container ? path.join(container, SERVER_BACKUPS_FOLDER, newStoreFolderId()) : sharedDefaultStore(this.root);
     if (container && pathTooLong(targetStoreDir, STORE_LONGEST_RELATIVE)) throw new Error(PATH_TOO_LONG + ' Nothing was changed.');
-    const socket = await openRelayOperation(this.identity, peer, relayTransferVersion(peer.fingerprint) === 3 ? 'claim-v3' : 'claim');
+    const socket = await openRelayOperation(this.identity, peer, transferOp('claim', relayTransferVersion(peer.fingerprint)));
     let activation: Promise<void> | undefined;
     let accepted = false;
     let decline: IncomingPreAcceptanceDecline | undefined;

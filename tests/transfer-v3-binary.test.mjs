@@ -148,9 +148,9 @@ test('RelayNode + SeedHostApplication negotiate binary v3 automatically and stay
     await rm(root, { recursive: true, force: true });
   });
 
-  // Checking relayStatus advertises transferVersion 3 even before any world is parked.
+  // Checking relayStatus advertises the newest transfer version (4 since 1.0.6; 1.0.5 members still read 3) even before any world is parked.
   assert.equal(await relayStatus(ownerId, peer), null);
-  assert.equal(relayTransferVersion(peer.fingerprint), 3);
+  assert.equal(relayTransferVersion(peer.fingerprint), 4);
 
   await owner.addPeer({ name: 'Relay', ...peer });
   await member.addPeer({ name: 'Relay', ...peer });
